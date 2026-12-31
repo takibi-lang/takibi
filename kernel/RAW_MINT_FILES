@@ -121,6 +121,7 @@ call kernel/arch/arm64/kernel/el1_resume_probe.tkb
 call kernel/arch/arm64/kernel/gicv2.tkb
 call kernel/arch/arm64/kernel/irq_finish.tkb
 call kernel/arch/arm64/kernel/secondary.tkb
+call kernel/drivers/serial/terminal_io.tkb
 call kernel/init/boot_memory.tkb
 call kernel/init/boot_prologue.tkb
 call kernel/kernel/el1_preempt_scenario.tkb
@@ -136,6 +137,7 @@ call kernel/kernel/pool_walk_contention_evidence.tkb
 call kernel/kernel/process.tkb
 call kernel/kernel/profile_samples.tkb
 call kernel/kernel/profile_session.tkb
+call kernel/kernel/pty.tkb
 call kernel/kernel/schedule_contention_evidence.tkb
 call kernel/kernel/signal_contention_evidence.tkb
 call kernel/kernel/syscall.tkb

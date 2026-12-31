@@ -41,11 +41,14 @@ struct UartRxState {
     lines: usize;
     canonical: bool;
     line_columns: usize;
+    // A pseudo terminal's input: DDB's word and the drop count are the UART's.
+    unnoted: bool;
 }
 private let mut kernel_uart_rx_dropped: AtomicWord;
 private let mut kernel_uart_rx_queued_word: AtomicWord;
 
 private fn kernel_uart_rx_publish(state: borrow &mut UartRxState) {
+    if (state.unnoted) { return; }
     atomic_word_store(&kernel_uart_rx_queued_word, kernel_uart_rx_queued(state));
 }
 
@@ -146,8 +149,8 @@ fn kernel_uart_rx_readable(state: borrow &mut UartRxState,
     return 0;
 }
 
-private fn kernel_uart_rx_count_drop() -> UartRxPushResult {
-    atomic_word_fetch_add(&kernel_uart_rx_dropped, 1);
+private fn kernel_uart_rx_count_drop(state: borrow &mut UartRxState) -> UartRxPushResult {
+    if (state.unnoted == false) { atomic_word_fetch_add(&kernel_uart_rx_dropped, 1); }
     return UartRxPushResult::Dropped;
 }
 
@@ -171,15 +174,15 @@ fn kernel_uart_rx_terminal_push(state: borrow &mut UartRxState,
     // line readable, even if its sender ignores input flow control.
     if (state.canonical && mark == 0 &&
         kernel_uart_rx_queued(state) >= KERNEL_UART_RX_CAPACITY - 2) {
-        return kernel_uart_rx_count_drop();
+        return kernel_uart_rx_count_drop(state);
     }
     let head: usize = state.head;
     if (head >= KERNEL_UART_RX_CAPACITY) {
-        return kernel_uart_rx_count_drop();
+        return kernel_uart_rx_count_drop(state);
     }
     let next: usize = (head + 1) % KERNEL_UART_RX_CAPACITY;
     if (next == state.tail) {
-        return kernel_uart_rx_count_drop();
+        return kernel_uart_rx_count_drop(state);
     }
     buf[head] = c;
     marks[head] = mark;

@@ -1,0 +1,563 @@
+/* Pseudo terminals from EL0 (GitHub issue #2655): a static PIE, kept free of
+ * writable globals and compiled with the trap-site rejection, run from the shared
+ * ash transcript. The same program passes on Linux under scripts/qemu_user.sh.
+ *
+ * It prints one line per group:
+ *   - names: ptmx, the lock, the number, the slave's path, stat and readlink;
+ *   - lines: what the slave reads of what the master writes, and the echo;
+ *   - raw: the same without the line editing, VMIN, and the settings themselves;
+ *   - output: what the master reads, and a full or a stopped terminal;
+ *   - session: the controlling terminal, its signals and its window size;
+ *   - ends: what each side sees once the other is closed.
+ * A check that fails prints its group and its number and exits 1, so the
+ * transcript differs.
+ */
+use "kernel/arch/arm64/kernel/el0_plain.tkb";
+use "kernel/arch/arm64/kernel/el0_write.tkb";
+
+const DUP3_SYSCALL: usize = 24;
+const IOCTL_SYSCALL: usize = 29;
+const OPENAT_SYSCALL: usize = 56;
+const CLOSE_SYSCALL: usize = 57;
+const READ_SYSCALL: usize = 63;
+const WRITE_SYSCALL: usize = 64;
+const PPOLL_SYSCALL: usize = 73;
+const READLINKAT_SYSCALL: usize = 78;
+const NEWFSTATAT_SYSCALL: usize = 79;
+const FSTAT_SYSCALL: usize = 80;
+const EXIT_SYSCALL: usize = 93;
+const NANOSLEEP_SYSCALL: usize = 101;
+const RT_SIGPROCMASK_SYSCALL: usize = 135;
+const RT_SIGTIMEDWAIT_SYSCALL: usize = 137;
+const SETSID_SYSCALL: usize = 157;
+const CLONE_SYSCALL: usize = 220;
+const WAIT4_SYSCALL: usize = 260;
+const EIO: usize = 0xFFFFFFFFFFFFFFFB;
+const EBADF: usize = 0xFFFFFFFFFFFFFFF7;
+const ENOENT: usize = 0xFFFFFFFFFFFFFFFE;
+const EPERM: usize = 0xFFFFFFFFFFFFFFFF;
+const EAGAIN: usize = 0xFFFFFFFFFFFFFFF5;
+const EFAULT: usize = 0xFFFFFFFFFFFFFFF2;
+const EINVAL: usize = 0xFFFFFFFFFFFFFFEA;
+const ENOTTY: usize = 0xFFFFFFFFFFFFFFE7;
+const ERROR_FLOOR: usize = 0xFFFFFFFFFFFFF000;
+const AT_FDCWD: usize = 0xFFFFFFFFFFFFFF9C;
+// O_RDWR | O_NOCTTY, and with O_NONBLOCK.
+const OPEN: usize = 0x102;
+const OPEN_NONBLOCK: usize = 0x902;
+const TCGETS: usize = 0x5401;
+const TCSETS: usize = 0x5402;
+const TCSETSF: usize = 0x5404;
+const TCSBRK: usize = 0x5409;
+const TCXONC: usize = 0x540A;
+const TCFLSH: usize = 0x540B;
+const TIOCSCTTY: usize = 0x540E;
+const TIOCOUTQ: usize = 0x5411;
+const TIOCGWINSZ: usize = 0x5413;
+const TIOCSWINSZ: usize = 0x5414;
+const FIONREAD: usize = 0x541B;
+const TIOCNOTTY: usize = 0x5422;
+const TIOCGPTN: usize = 0x80045430;
+const TIOCSPTLCK: usize = 0x40045431;
+const POLLIN: usize = 1;
+const POLLOUT: usize = 4;
+const POLLERR: usize = 8;
+const POLLHUP: usize = 16;
+
+private fn pty_probe_write(bytes: borrow []const u8) {
+    el0_write(1, bytes);
+}
+
+private fn pty_probe_check(group: borrow []const u8, number: usize, ok: bool) {
+    if (ok) { return; }
+    let mut digits: [u8; 2];
+    digits[0] = (48 + (number / 10) % 10) as u8;
+    digits[1] = (48 + number % 10) as u8;
+    pty_probe_write(group);
+    pty_probe_write(bs": check ");
+    pty_probe_write(digits as []const u8);
+    pty_probe_write(bs" failed\n");
+    svc5_plain(EXIT_SYSCALL, 1, 0, 0, 0, 0);
+}
+
+private fn pty_probe_open(path: borrow []const u8, flags: usize) -> usize {
+    return unsafe { svc5(OPENAT_SYSCALL, AT_FDCWD, path as *u8 as usize, flags, 0, 0) };
+}
+
+private fn pty_probe_close(fd: usize) { svc5_plain(CLOSE_SYSCALL, fd, 0, 0, 0, 0); }
+
+private fn pty_probe_ioctl(fd: usize, command: usize, argument: usize) -> usize {
+    return unsafe { svc5(IOCTL_SYSCALL, fd, command, argument, 0, 0) };
+}
+
+private fn pty_probe_nap(milliseconds: usize) {
+    let mut pause: [u64; 2] = { 0, (milliseconds as u64) * 1000000 };
+    unsafe { svc5(NANOSLEEP_SYSCALL, pause as *u64 as usize, 0, 0, 0, 0) };
+}
+
+// Waits so long for something to read, then says all that is ready.
+private fn pty_probe_poll(fd: usize, milliseconds: usize) -> usize {
+    let mut asked: [u32; 2] = { (fd & 0xFFFFFFFF) as u32, 1 };
+    let mut time: [u64; 2] = { (milliseconds / 1000) as u64, ((milliseconds % 1000) as u64) * 1000000 };
+    if (milliseconds != 0) { unsafe { svc5(PPOLL_SYSCALL, asked as *u32 as usize, 1, time as *u64 as usize, 0, 0) }; }
+    asked[1] = 5;
+    time[0] = 0;
+    time[1] = 0;
+    unsafe { svc5(PPOLL_SYSCALL, asked as *u32 as usize, 1, time as *u64 as usize, 0, 0) };
+    return (asked[1] >> 16) as usize;
+}
+
+// The strings below say `%C` for the byte that ^C gives, `%?` for DEL and `%!`
+// for 0xE1. Fills `bytes`, and answers how many there are.
+private fn pty_probe_spell(bytes: borrow [u8; 64..], text: borrow []const u8) -> usize {
+    let mut length: usize = 0;
+    let mut control: bool = false;
+    for index: usize in 0..<64 {
+        if (index < text.len) {
+            let shown: u8 = text[index];
+            let mut value: u8 = shown;
+            if (control) {
+                value = shown & 31;
+                if (shown == 63) { value = 127; }
+                if (shown == 33) { value = 0xE1; }
+            }
+            if (control == false && shown == 37) { control = true; }
+            else {
+                bytes[length & 63] = value;
+                length = length + 1;
+                control = false;
+            }
+        }
+    }
+    return length;
+}
+
+private fn pty_probe_send(fd: usize, text: borrow []const u8) -> usize {
+    let mut bytes: [u8; 64];
+    zero_fill(bytes as []u8);
+    let length: usize = pty_probe_spell(bytes as [u8; 64..], text);
+    return unsafe { svc5(WRITE_SYSCALL, fd, bytes as *u8 as usize, length, 0, 0) };
+}
+
+// A read of up to 64 bytes gives exactly these.
+private fn pty_probe_gets(fd: usize, text: borrow []const u8) -> bool {
+    let mut bytes: [u8; 64];
+    let mut wanted: [u8; 64];
+    zero_fill(bytes as []u8);
+    zero_fill(wanted as []u8);
+    let length: usize = pty_probe_spell(wanted as [u8; 64..], text);
+    if (unsafe { svc5(READ_SYSCALL, fd, bytes as *u8 as usize, 64, 0, 0) } != length) { return false; }
+    for index: usize in 0..<64 { if (bytes[index] != wanted[index]) { return false; } }
+    return true;
+}
+
+private fn pty_probe_read(fd: usize, count: usize) -> usize {
+    let mut bytes: [u8; 64];
+    zero_fill(bytes as []u8);
+    return unsafe { svc5(READ_SYSCALL, fd, bytes as *u8 as usize, count & 63, 0, 0) };
+}
+
+private fn pty_probe_number(master: usize) -> usize {
+    let mut number: [u32; 1] = { 0xFFFFFFFF };
+    if (pty_probe_ioctl(master, TIOCGPTN, number as *u32 as usize) != 0) { return 0xFFFFFFFF; }
+    return number[0] as usize;
+}
+
+// The slave's path, NUL and all; its length without that is the answer.
+private fn pty_probe_path(path: borrow [u8; 16..], number: usize) -> usize {
+    let name = bs"/dev/pts/";
+    for index: usize in 0..<16 { path[index] = 0; }
+    for index: usize in 0..<9 { path[index] = name[index]; }
+    let mut at: usize = 9;
+    let left: usize = number % 1000;
+    if (number >= 100) { path[at & 15] = (48 + left / 100) as u8; at = at + 1; }
+    if (number >= 10) { path[at & 15] = (48 + (left / 10) % 10) as u8; at = at + 1; }
+    path[at & 15] = (48 + left % 10) as u8;
+    return at + 1;
+}
+
+private fn pty_probe_slave(master: usize, flags: usize) -> usize {
+    let mut path: [u8; 16];
+    zero_fill(path as []u8);
+    let length: usize = pty_probe_path(path as [u8; 16..], pty_probe_number(master));
+    return pty_probe_open(path as []const u8, flags);
+}
+
+// Both ends of a new pseudo terminal. A read of the master does not wait.
+private fn pty_probe_pair(group: borrow []const u8) -> (usize, usize) {
+    let master: usize = pty_probe_open(bs"/dev/ptmx\0", OPEN_NONBLOCK);
+    let mut unlocked: [u32; 1] = { 0 };
+    pty_probe_check(group, 90, pty_probe_ioctl(master, TIOCSPTLCK, unlocked as *u32 as usize) == 0);
+    let slave: usize = pty_probe_slave(master, OPEN);
+    pty_probe_check(group, 91, slave < ERROR_FLOOR);
+    return (master, slave);
+}
+
+// What the master reads next, which on Linux can come in parts.
+private fn pty_probe_shows(master: usize, text: borrow []const u8) -> bool {
+    let mut byte: [u8; 1] = { 0 };
+    let mut wanted: [u8; 64];
+    zero_fill(wanted as []u8);
+    let length: usize = pty_probe_spell(wanted as [u8; 64..], text);
+    for index: usize in 0..<64 {
+        if (index < length) {
+            if ((pty_probe_poll(master, 5000) & POLLIN) == 0 ||
+                unsafe { svc5(READ_SYSCALL, master, byte as *u8 as usize, 1, 0, 0) } != 1 ||
+                byte[0] != wanted[index]) { return false; }
+        }
+    }
+    return true;
+}
+
+private fn pty_probe_silent(master: usize) -> bool { return pty_probe_read(master, 8) == EAGAIN; }
+
+private fn pty_probe_names() {
+    let group = bs"pty-probe names";
+    let master: usize = pty_probe_open(bs"/dev/ptmx\0", OPEN);
+    pty_probe_check(group, 1, master < ERROR_FLOOR);
+    let number: usize = pty_probe_number(master);
+    pty_probe_check(group, 2, number < 1000 && pty_probe_slave(master, OPEN) == EIO);
+    let mut word: [u32; 1] = { 0 };
+    pty_probe_check(group, 3, pty_probe_ioctl(master, TIOCSPTLCK, word as *u32 as usize) == 0 &&
+        pty_probe_ioctl(master, TIOCGPTN, 8) == EFAULT);
+    let slave: usize = pty_probe_slave(master, OPEN);
+    pty_probe_check(group, 4, slave < ERROR_FLOOR &&
+        pty_probe_ioctl(slave, TIOCGPTN, word as *u32 as usize) == ENOTTY &&
+        pty_probe_ioctl(slave, TIOCSPTLCK, word as *u32 as usize) == ENOTTY);
+    // stat by the name and by the descriptor: one inode, char 136:N.
+    let mut path: [u8; 16];
+    zero_fill(path as []u8);
+    let length: usize = pty_probe_path(path as [u8; 16..], number);
+    let mut named: [u64; 16];
+    let mut held: [u64; 16];
+    for index: usize in 0..<16 { named[index] = 0; held[index] = 0; }
+    let status: usize = unsafe { svc5(NEWFSTATAT_SYSCALL, AT_FDCWD, path as *u8 as usize,
+                             named as *u64 as usize, 0, 0) };
+    let device: u64 = (0x8800 | number) as u64;
+    pty_probe_check(group, 5, status == 0 &&
+        unsafe { svc5(FSTAT_SYSCALL, slave, held as *u64 as usize, 0, 0, 0) } == 0 &&
+        named[1] == held[1] && named[4] == device && held[4] == device &&
+        (held[2] & 0xF000) == 0x2000);
+    pty_probe_check(group, 6, unsafe { svc5(FSTAT_SYSCALL, master, held as *u64 as usize, 0, 0, 0) } == 0 &&
+        held[4] == 0x502 && held[1] != named[1]);
+    // /proc/self/fd names it, by which ttyname works.
+    let mut link: [u8; 17];
+    let start = bs"/proc/self/fd/0\0";
+    for index: usize in 0..<17 { link[index] = 0; }
+    for index: usize in 0..<15 { link[index] = start[index]; }
+    pty_probe_check(group, 7, slave < 10);
+    link[14] = (48 + slave % 10) as u8;
+    let mut target: [u8; 16];
+    zero_fill(target as []u8);
+    let linked: usize = unsafe { svc5(READLINKAT_SYSCALL, AT_FDCWD, link as *u8 as usize,
+                             target as *u8 as usize, 16, 0) };
+    let mut same: bool = linked == length;
+    for index: usize in 0..<16 { if (target[index] != path[index]) { same = false; } }
+    pty_probe_check(group, 8, same);
+    // A second pair has its own number.
+    let other: usize = pty_probe_open(bs"/dev/ptmx\0", OPEN);
+    pty_probe_check(group, 9, pty_probe_number(other) != number);
+    pty_probe_close(other);
+    pty_probe_close(slave);
+    pty_probe_close(master);
+    pty_probe_check(group, 10, pty_probe_open(path as []const u8, OPEN) == ENOENT &&
+        pty_probe_open(bs"/dev/pts/x\0", OPEN) == ENOENT &&
+        pty_probe_open(bs"/dev/pts/00\0", OPEN) == ENOENT);
+    pty_probe_write(bs"pty-probe: a slave opens once it is unlocked; its number, path, stat and link agree, and go with the master\n");
+}
+
+private fn pty_probe_lines() {
+    let group = bs"pty-probe lines";
+    let (master, slave) = pty_probe_pair(group);
+    // Nothing is there to read before the end of the line; it is echoed at once.
+    pty_probe_check(group, 1, pty_probe_send(master, bs"ab") == 2 && pty_probe_shows(master, bs"ab") &&
+        pty_probe_poll(slave, 0) == POLLOUT);
+    pty_probe_check(group, 2, pty_probe_send(master, bs"c\rnext\n") == 7 &&
+        pty_probe_shows(master, bs"c\r\nnext\r\n") && pty_probe_poll(slave, 5000) == (POLLIN | POLLOUT));
+    let mut waiting: [u32; 1] = { 0 };
+    pty_probe_check(group, 3, pty_probe_ioctl(slave, FIONREAD, waiting as *u32 as usize) == 0 &&
+        waiting[0] == 9 && pty_probe_read(slave, 2) == 2 && pty_probe_gets(slave, bs"c\n") &&
+        pty_probe_gets(slave, bs"next\n"));
+    // DEL takes a byte back, ^W a word, ^U the line; ^V makes the next one data.
+    pty_probe_check(group, 4, pty_probe_send(master, bs"xy%?z\n") == 5 &&
+        pty_probe_shows(master, bs"xy%H %Hz\r\n") && pty_probe_gets(slave, bs"xz\n"));
+    pty_probe_check(group, 5, pty_probe_send(master, bs"one two%W\n") == 9 &&
+        pty_probe_shows(master, bs"one two%H %H%H %H%H %H\r\n") && pty_probe_gets(slave, bs"one \n"));
+    pty_probe_check(group, 6, pty_probe_send(master, bs"no%U%V%C\n") == 6 &&
+        pty_probe_shows(master, bs"no%H %H%H %H^%H^C\r\n") && pty_probe_gets(slave, bs"%C\n"));
+    // ^D gives what there is, and with nothing there the end of the file.
+    pty_probe_check(group, 7, pty_probe_send(master, bs"end%D%D") == 5 &&
+        pty_probe_shows(master, bs"end") && pty_probe_gets(slave, bs"end") && pty_probe_gets(slave, bs""));
+    // A read that waits gets the line that comes.
+    let child: usize = svc5_plain(CLONE_SYSCALL, 17, 0, 0, 0, 0);
+    if (child == 0) {
+        pty_probe_nap(30);
+        pty_probe_send(master, bs"late\n");
+        svc5_plain(EXIT_SYSCALL, 0, 0, 0, 0, 0);
+    }
+    pty_probe_check(group, 8, pty_probe_gets(slave, bs"late\n") && pty_probe_shows(master, bs"late\r\n") &&
+        svc5_plain(WAIT4_SYSCALL, child, 0, 0, 0, 0) == child);
+    // tcflush of the slave's input.
+    pty_probe_check(group, 9, pty_probe_send(master, bs"gone\n") == 5 && pty_probe_shows(master, bs"gone\r\n") &&
+        pty_probe_poll(slave, 5000) == (POLLIN | POLLOUT) && pty_probe_ioctl(slave, TCFLSH, 0) == 0 &&
+        pty_probe_poll(slave, 0) == POLLOUT && pty_probe_ioctl(slave, TCFLSH, 3) == EINVAL);
+    pty_probe_close(slave);
+    pty_probe_close(master);
+    pty_probe_write(bs"pty-probe: the slave reads whole lines, edited with DEL, ^W, ^U and ^V, and ^D ends one; the master reads their echo\n");
+}
+
+private fn pty_probe_flag(settings: borrow [u8; 36..], field: {0..<4 as usize}) -> usize {
+    let at: usize = field * 4;
+    return (settings[at] as usize) | ((settings[at + 1] as usize) << 8) |
+        ((settings[at + 2] as usize) << 16) | ((settings[at + 3] as usize) << 24);
+}
+
+private fn pty_probe_flag_set(settings: borrow [u8; 36..], field: {0..<4 as usize}, value: usize) {
+    for byte: usize in 0..<4 { settings[field * 4 + byte] = ((value >> (byte * 8)) & 0xFF) as u8; }
+}
+
+private fn pty_probe_raw() {
+    let group = bs"pty-probe raw";
+    let (master, slave) = pty_probe_pair(group);
+    let mut settings: [u8; 36];
+    zero_fill(settings as []u8);
+    let at: usize = settings as *u8 as usize;
+    pty_probe_check(group, 1, pty_probe_ioctl(slave, TCGETS, at) == 0 &&
+        pty_probe_flag(settings as [u8; 36..], 0) == 0x500 && pty_probe_flag(settings as [u8; 36..], 1) == 5 &&
+        pty_probe_flag(settings as [u8; 36..], 2) == 0xBF && pty_probe_flag(settings as [u8; 36..], 3) == 0x8A3B);
+    let mut standard: [u8; 19] = { 3, 28, 127, 21, 4, 0, 1, 0, 17, 19, 26, 0, 18, 15, 23, 22, 0, 0, 0 };
+    let mut same: bool = true;
+    for index: usize in 0..<19 { if (settings[17 + index] != standard[index]) { same = false; } }
+    pty_probe_check(group, 2, same);
+    // cfmakeraw, and flags that nothing here acts on, which come back as set.
+    pty_probe_flag_set(settings as [u8; 36..], 0, 0x2004);
+    pty_probe_flag_set(settings as [u8; 36..], 1, 0);
+    pty_probe_flag_set(settings as [u8; 36..], 3, 0);
+    pty_probe_check(group, 3, pty_probe_ioctl(slave, TCSETSF, at) == 0);
+    zero_fill(settings as []u8);
+    pty_probe_check(group, 4, pty_probe_ioctl(master, TCGETS, at) == 0 &&
+        pty_probe_flag(settings as [u8; 36..], 0) == 0x2004 && pty_probe_flag(settings as [u8; 36..], 3) == 0);
+    pty_probe_check(group, 5, pty_probe_send(master, bs"%C%D\r\n%?") == 5 &&
+        pty_probe_poll(slave, 5000) == (POLLIN | POLLOUT) && pty_probe_gets(slave, bs"%C%D\r\n%?") &&
+        pty_probe_silent(master));
+    pty_probe_check(group, 6, pty_probe_send(slave, bs"a\nb\t") == 4 && pty_probe_shows(master, bs"a\nb\t"));
+    // VMIN 3: one byte is not enough, for poll either. VMIN 0 never waits.
+    settings[23] = 3;
+    pty_probe_check(group, 7, pty_probe_ioctl(slave, TCSETS, at) == 0 && pty_probe_send(master, bs"1") == 1 &&
+        pty_probe_poll(slave, 30) == POLLOUT && pty_probe_send(master, bs"23") == 2 &&
+        pty_probe_poll(slave, 5000) == (POLLIN | POLLOUT) && pty_probe_gets(slave, bs"123"));
+    settings[23] = 0;
+    pty_probe_check(group, 8, pty_probe_ioctl(slave, TCSETS, at) == 0 && pty_probe_gets(slave, bs""));
+    // IGNCR, INLCR and ISTRIP; ECHO alone echoes what is read raw.
+    settings[23] = 1;
+    pty_probe_flag_set(settings as [u8; 36..], 0, 0xE0);
+    pty_probe_flag_set(settings as [u8; 36..], 3, 8);
+    pty_probe_check(group, 9, pty_probe_ioctl(slave, TCSETS, at) == 0 && pty_probe_send(master, bs"%!\r\n") == 3 &&
+        pty_probe_shows(master, bs"a\r") && pty_probe_gets(slave, bs"a\r"));
+    // A line that was not whole is one once the editing is off.
+    pty_probe_flag_set(settings as [u8; 36..], 0, 0);
+    pty_probe_flag_set(settings as [u8; 36..], 3, 2);
+    pty_probe_check(group, 10, pty_probe_ioctl(slave, TCSETS, at) == 0 && pty_probe_send(master, bs"half") == 4 &&
+        pty_probe_poll(slave, 30) == POLLOUT);
+    pty_probe_flag_set(settings as [u8; 36..], 3, 0);
+    pty_probe_check(group, 11, pty_probe_ioctl(slave, TCSETS, at) == 0 && pty_probe_gets(slave, bs"half"));
+    pty_probe_check(group, 12, pty_probe_ioctl(slave, TCSETS, 8) == EFAULT &&
+        pty_probe_ioctl(slave, 0x5499, at) == ENOTTY);
+    pty_probe_close(slave);
+    pty_probe_close(master);
+    pty_probe_write(bs"pty-probe: the settings start as Linux's and keep what is set; without ICANON bytes pass as they are, VMIN of them at least\n");
+}
+
+private fn pty_probe_output() {
+    let group = bs"pty-probe output";
+    let (master, slave) = pty_probe_pair(group);
+    pty_probe_check(group, 1, pty_probe_poll(master, 0) == POLLOUT && pty_probe_silent(master) &&
+        pty_probe_send(slave, bs"one\ntwo\r") == 8 && pty_probe_shows(master, bs"one\r\ntwo\r") &&
+        pty_probe_silent(master));
+    let mut count: [u32; 1] = { 9 };
+    pty_probe_check(group, 2, pty_probe_ioctl(slave, TIOCOUTQ, count as *u32 as usize) == 0 && count[0] == 0 &&
+        pty_probe_ioctl(slave, TCSBRK, 0) == 0 && pty_probe_ioctl(slave, TCSBRK, 1) == 0);
+    // The master's own tcflush drops what it has not read.
+    pty_probe_check(group, 3, pty_probe_send(slave, bs"abcd") == 4 && pty_probe_poll(master, 5000) == (POLLIN | POLLOUT) &&
+        pty_probe_read(master, 2) == 2 && pty_probe_ioctl(master, TCFLSH, 1) == 0 && pty_probe_read(master, 1) == 1 &&
+        pty_probe_ioctl(master, TCFLSH, 0) == 0 && pty_probe_silent(master));
+    // TCOOFF, and ^S from the master, stop the slave's writes until TCOON or ^Q.
+    pty_probe_check(group, 4, pty_probe_ioctl(slave, TCXONC, 0) == 0);
+    let child: usize = svc5_plain(CLONE_SYSCALL, 17, 0, 0, 0, 0);
+    if (child == 0) {
+        pty_probe_send(slave, bs"held");
+        svc5_plain(EXIT_SYSCALL, 0, 0, 0, 0, 0);
+    }
+    pty_probe_nap(30);
+    pty_probe_check(group, 5, pty_probe_silent(master) && svc5_plain(WAIT4_SYSCALL, child, 0, 1, 0, 0) == 0 &&
+        pty_probe_ioctl(slave, TCXONC, 1) == 0 && pty_probe_shows(master, bs"held") &&
+        svc5_plain(WAIT4_SYSCALL, child, 0, 0, 0, 0) == child);
+    pty_probe_check(group, 6, pty_probe_send(master, bs"%S") == 1);
+    let second: usize = svc5_plain(CLONE_SYSCALL, 17, 0, 0, 0, 0);
+    if (second == 0) {
+        pty_probe_send(slave, bs"again");
+        svc5_plain(EXIT_SYSCALL, 0, 0, 0, 0, 0);
+    }
+    pty_probe_nap(30);
+    pty_probe_check(group, 7, pty_probe_silent(master) && pty_probe_send(master, bs"%Q") == 1 &&
+        pty_probe_shows(master, bs"again") && svc5_plain(WAIT4_SYSCALL, second, 0, 0, 0, 0) == second);
+    pty_probe_check(group, 8, pty_probe_ioctl(slave, TCXONC, 2) == 0 && pty_probe_shows(master, bs"%S") &&
+        pty_probe_ioctl(slave, TCXONC, 3) == 0 && pty_probe_shows(master, bs"%Q") &&
+        pty_probe_ioctl(slave, TCXONC, 4) == EINVAL);
+    // A writer that is ahead of the reader waits, and loses nothing.
+    let mut bytes: [u8; 64];
+    zero_fill(bytes as []u8);
+    let writer: usize = svc5_plain(CLONE_SYSCALL, 17, 0, 0, 0, 0);
+    if (writer == 0) {
+        for index: usize in 0..<64 { bytes[index] = (48 + index) as u8; }
+        for round: usize in 0..<4096 { unsafe { svc5(WRITE_SYSCALL, slave, bytes as *u8 as usize, 64, 0, 0) }; }
+        svc5_plain(EXIT_SYSCALL, 0, 0, 0, 0, 0);
+    }
+    pty_probe_nap(20);
+    let mut total: usize = 0;
+    let mut right: bool = true;
+    while (total < 262144 && right) {
+        if ((pty_probe_poll(master, 5000) & POLLIN) == 0) { right = false; }
+        else {
+            let got: usize = unsafe { svc5(READ_SYSCALL, master, bytes as *u8 as usize, 61, 0, 0) };
+            // Linux's poll can be ahead of its read.
+            if (got == EAGAIN) { continue; }
+            if (got == 0 || got > 61) { right = false; }
+            for index: usize in 0..<61 {
+                if (index < got && bytes[index] != (48 + (total + index) % 64) as u8) { right = false; }
+            }
+            total = total + got;
+        }
+    }
+    pty_probe_check(group, 9, right && total == 262144 && svc5_plain(WAIT4_SYSCALL, writer, 0, 0, 0, 0) == writer);
+    pty_probe_close(slave);
+    pty_probe_close(master);
+    pty_probe_write(bs"pty-probe: the master reads what the slave writes, a newline as CR LF; a stopped or a full terminal makes the writer wait\n");
+}
+
+// Waits up to a second for one of the signals that are blocked.
+private fn pty_probe_signal(mask: u64) -> usize {
+    let mut set: [u64; 1] = { mask };
+    let mut time: [u64; 2] = { 1, 0 };
+    return unsafe { svc5(RT_SIGTIMEDWAIT_SYSCALL, set as *u64 as usize, 0, time as *u64 as usize, 8, 0) };
+}
+
+// SIGHUP and SIGCONT, in either order.
+private fn pty_probe_hangup(mask: u64) -> bool {
+    let first: usize = pty_probe_signal(mask);
+    let next: usize = pty_probe_signal(mask);
+    return first + next == 19 && (first == 1 || first == 18);
+}
+
+// The leader of a session of its own, whose exit code tells the first check that
+// failed.
+private fn pty_probe_leader(master: usize, slave: usize) {
+    // SIGHUP, SIGINT, SIGQUIT, SIGCONT, SIGTSTP and SIGWINCH, blocked.
+    let mut set: [u64; 1] = { 0x080A0007 };
+    let blocked: usize = unsafe { svc5(RT_SIGPROCMASK_SYSCALL, 0, set as *u64 as usize, 0, 8, 0) };
+    let mut failed: usize = 0;
+    // Not a leader yet.
+    if (pty_probe_ioctl(slave, TIOCSCTTY, 0) != EPERM) { failed = 1; }
+    let session: usize = svc5_plain(SETSID_SYSCALL, 0, 0, 0, 0, 0);
+    if (session >= ERROR_FLOOR || pty_probe_open(bs"/dev/tty\0", OPEN) < ERROR_FLOOR) { failed = 2; }
+    if (failed == 0 && pty_probe_ioctl(slave, TIOCSCTTY, 0) != 0) { failed = 3; }
+    let terminal: usize = pty_probe_open(bs"/dev/tty\0", OPEN);
+    if (failed == 0 && (terminal >= ERROR_FLOOR || pty_probe_send(terminal, bs"tty\n") != 4)) { failed = 4; }
+    pty_probe_close(terminal);
+    if (failed == 0 && (pty_probe_shows(master, bs"tty\r\n") == false)) { failed = 5; }
+    // ^C, ^\ and ^Z, which drop the line that is there.
+    if (failed == 0 && (pty_probe_send(master, bs"x") != 1 ||
+        pty_probe_shows(master, bs"x") == false || pty_probe_send(master, bs"%C") != 1 || pty_probe_signal(set[0]) != 2)) { failed = 6; }
+    if (failed == 0 && (pty_probe_send(master, bs"%\\") != 1 || pty_probe_signal(set[0]) != 3)) { failed = 7; }
+    if (failed == 0 && (pty_probe_send(master, bs"%Zy\n") != 3 || pty_probe_signal(set[0]) != 20 ||
+        pty_probe_gets(slave, bs"y\n") == false)) { failed = 8; }
+    if (failed == 0 && pty_probe_shows(master, bs"^C^\\^Zy\r\n") == false) { failed = 9; }
+    // A new window size is told once.
+    let mut window: [u16; 4] = { 33, 101, 5, 6 };
+    let mut seen: [u16; 4] = { 0, 0, 0, 0 };
+    if (failed == 0 && (pty_probe_ioctl(master, TIOCSWINSZ, window as *u16 as usize) != 0 ||
+        pty_probe_signal(set[0]) != 28 || pty_probe_ioctl(slave, TIOCGWINSZ, seen as *u16 as usize) != 0 ||
+        seen[0] != 33 || seen[1] != 101 || seen[2] != 5 || seen[3] != 6)) { failed = 10; }
+    // Given up and taken again, by an open without O_NOCTTY.
+    if (failed == 0 && (pty_probe_ioctl(slave, TIOCNOTTY, 0) != 0 ||
+        pty_probe_ioctl(slave, TIOCNOTTY, 0) != ENOTTY)) { failed = 11; }
+    // Who gives it up is told as at a hangup.
+    if (failed == 0 && pty_probe_hangup(set[0]) == false) { failed = 14; }
+    let again: usize = pty_probe_slave(master, 2);
+    if (failed == 0 && (again >= ERROR_FLOOR || pty_probe_send(master, bs"%C") != 1 ||
+        pty_probe_signal(set[0]) != 2)) { failed = 12; }
+    // The master's end hangs the terminal up.
+    pty_probe_close(master);
+    if (failed == 0 && pty_probe_hangup(set[0]) == false) { failed = 13; }
+    svc5_plain(EXIT_SYSCALL, failed, 0, 0, 0, 0);
+}
+
+private fn pty_probe_session() {
+    let group = bs"pty-probe session";
+    let (master, slave) = pty_probe_pair(group);
+    let child: usize = svc5_plain(CLONE_SYSCALL, 17, 0, 0, 0, 0);
+    if (child == 0) { pty_probe_leader(master, slave); }
+    pty_probe_close(master);
+    let mut status: [u32; 1] = { 0 };
+    let reaped: usize = unsafe { svc5(WAIT4_SYSCALL, child, status as *u32 as usize, 0, 0, 0) };
+    pty_probe_check(group, (status[0] >> 8) as usize, reaped == child && status[0] == 0);
+    pty_probe_close(slave);
+    pty_probe_write(bs"pty-probe: a session leader takes the terminal, as /dev/tty too; ^C, ^\\ and ^Z, a new window size and the master's end signal its session\n");
+}
+
+private fn pty_probe_ends() {
+    let group = bs"pty-probe ends";
+    let (master, slave) = pty_probe_pair(group);
+    let copy: usize = pty_probe_slave(master, OPEN);
+    // The last close of the slave: what it wrote is still read, then EIO.
+    pty_probe_check(group, 1, pty_probe_send(slave, bs"last") == 4);
+    pty_probe_close(slave);
+    pty_probe_check(group, 2, pty_probe_poll(master, 5000) == (POLLIN | POLLOUT));
+    pty_probe_close(copy);
+    pty_probe_check(group, 3, pty_probe_poll(master, 0) == (POLLIN | POLLOUT | POLLHUP) &&
+        pty_probe_gets(master, bs"last") && pty_probe_read(master, 4) == EIO &&
+        pty_probe_poll(master, 0) == (POLLOUT | POLLHUP));
+    // An open brings it back.
+    let back: usize = pty_probe_slave(master, OPEN);
+    pty_probe_check(group, 4, back < ERROR_FLOOR && pty_probe_silent(master) && pty_probe_poll(master, 0) == POLLOUT);
+    // A read of the slave that waits is EIO once the master goes, and one after
+    // that is the end of the file.
+    let child: usize = svc5_plain(CLONE_SYSCALL, 17, 0, 0, 0, 0);
+    if (child == 0) {
+        pty_probe_close(master);
+        svc5_plain(EXIT_SYSCALL, pty_probe_read(back, 4), 0, 0, 0, 0);
+    }
+    pty_probe_nap(30);
+    pty_probe_close(master);
+    let mut status: [u32; 1] = { 9 };
+    pty_probe_check(group, 5, unsafe { svc5(WAIT4_SYSCALL, child, status as *u32 as usize, 0, 0, 0) } == child &&
+        status[0] == 0xFB00);
+    let mut settings: [u8; 36];
+    zero_fill(settings as []u8);
+    pty_probe_check(group, 6, pty_probe_read(back, 4) == 0 && pty_probe_send(back, bs"x") == EIO &&
+        pty_probe_ioctl(back, TCGETS, settings as *u8 as usize) == EIO &&
+        pty_probe_poll(back, 0) == (POLLIN | POLLOUT | POLLERR | POLLHUP));
+    pty_probe_close(back);
+    // A slave opened for one way only.
+    let another: usize = pty_probe_open(bs"/dev/ptmx\0", OPEN_NONBLOCK);
+    let mut unlocked: [u32; 1] = { 0 };
+    let open: usize = pty_probe_ioctl(another, TIOCSPTLCK, unlocked as *u32 as usize);
+    let reads: usize = pty_probe_slave(another, 0x100);
+    let writes: usize = pty_probe_slave(another, 0x101);
+    pty_probe_check(group, 7, open == 0 && pty_probe_send(reads, bs"x") == EBADF && pty_probe_read(writes, 1) == EBADF &&
+        pty_probe_send(writes, bs"x") == 1 && pty_probe_shows(another, bs"x"));
+    pty_probe_close(reads);
+    pty_probe_close(writes);
+    pty_probe_close(another);
+    pty_probe_write(bs"pty-probe: without a slave the master reads what is left, then EIO, until one opens; without the master the slave is hung up\n");
+}
+
+fn pty_probe() {
+    pty_probe_names();
+    pty_probe_lines();
+    pty_probe_raw();
+    pty_probe_output();
+    pty_probe_session();
+    pty_probe_ends();
+    svc5_plain(EXIT_SYSCALL, 0, 0, 0, 0, 0);
+}

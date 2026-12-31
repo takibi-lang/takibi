@@ -43,8 +43,8 @@ private fn terminal_state_take(guard: borrow ProcessRunGuard[&scheduled_process_
         Place::Full(record) => { return record; }
         Place::Empty => {}
     }
-    let mut settings: TerminalSettings = { 0, 0, 0, 0, 0, false };
-    let mut rx: UartRxState = { 0, 0, 0, false, 0 };
+    let mut settings: TerminalSettings = { 0, 0, 0, 0, 0, false, false };
+    let mut rx: UartRxState = { 0, 0, 0, false, 0, false };
     let mut fresh: TerminalStateRecord[0] = { settings, rx };
     return fresh;
 }
@@ -157,21 +157,34 @@ fn terminal_input_flow_refresh(guard: borrow ProcessRunGuard[&scheduled_process_
     terminal_state_put(guard, record);
 }
 
+// Where the echo goes. Zeroed is the UART, whose log queue has it and the column
+// (kernel/printk/log.tkb).
+struct TerminalOut {
+    // A pseudo terminal's echo, a page of it (kernel/kernel/pty.tkb).
+    page: usize;
+    pending: {0..<PAGE_SIZE + 1 as usize};
+    column: usize;
+    // STOP came, and no START.
+    stopped: bool;
+}
+
 // One received byte's line edit, in terminal_io.tkb, on the state.
 fn terminal_state_edit(guard: borrow ProcessRunGuard[&scheduled_process_run_lock],
                        received: u8) -> TerminalIoAfter {
     terminal_state_frames_claim(guard);
     let mut record: TerminalStateRecord[0] = terminal_state_take(guard);
+    let mut out: TerminalOut = { 0, 0, 0, false };
     let after: TerminalIoAfter = match place_borrow(guard, terminal_state_store.frames) {
         Place::Empty => { TerminalIoAfter::Nothing }
         Place::Full(frames) => {
-            terminal_io_edit(&record.settings, &record.rx,
+            terminal_io_edit(&record.settings, &record.rx, &out,
                              region_at(frames, 0).bytes as [u8; KERNEL_UART_RX_CAPACITY..],
                              region_at(frames, 1).bytes as [u8; KERNEL_UART_RX_CAPACITY..],
                              region_at(frames, 2).bytes as [u8; KERNEL_UART_RX_CAPACITY..],
                              received)
         }
     };
+    terminal_input_flow_update(&record.settings, kernel_uart_rx_queued(&record.rx));
     terminal_state_put(guard, record);
     return after;
 }

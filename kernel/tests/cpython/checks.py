@@ -16,6 +16,7 @@ import http.server
 import mmap
 import os
 import pathlib
+import pty
 import resource
 import select
 import shutil
@@ -25,6 +26,7 @@ import sqlite3
 import subprocess
 import sys
 import tempfile
+import termios
 import threading
 import time
 import urllib.request
@@ -686,6 +688,49 @@ def lowered_limit():
         assert (told.read(), status) == (b"20", 0), status
 
 
+def terminal():
+    """A program on a pseudo terminal of its own: its window, ^C, and its end."""
+    program = """import os, signal, sys, time
+def told(number, frame):
+    print("signal", number, flush=True)
+    sys.exit(3)
+signal.signal(signal.SIGINT, told)
+print(os.ttyname(0), *os.get_terminal_size(), input(), flush=True)
+time.sleep(60)"""
+    child, master = pty.fork()
+    if child == 0:
+        termios.tcsetwinsize(0, (30, 90))
+        os.execv(sys.executable, [sys.executable, "-c", program])
+    name = os.ptsname(master)
+    os.write(master, b"lin\x7fne\n")
+    shown = b""
+    while b"line\r\n" not in shown.partition(b"\n")[2]:
+        shown += os.read(master, 100)
+    os.write(master, b"\x03")
+    # What is left, and then EIO: the program has gone.
+    try:
+        while True:
+            shown += os.read(master, 100)
+    except OSError as error:
+        assert error.errno == errno.EIO, error
+    os.close(master)
+    status = os.waitstatus_to_exitcode(os.waitpid(child, 0)[1])
+    wanted = f"lin\b \bne\r\n{name} 90 30 line\r\n^Csignal 2\r\n".encode()
+    assert (shown, status) == (wanted, 3), (shown, status)
+    # Two reads take what one write put there, whatever their sizes are. The slave
+    # keeps its name when the master is gone and another terminal is made.
+    master, slave = pty.openpty()
+    data = bytes(ord("a") + i % 26 for i in range(900))
+    os.write(slave, data)
+    assert os.read(master, 300) + os.read(master, 700) == data
+    name = os.ttyname(slave)
+    os.close(master)
+    others = pty.openpty()
+    assert os.ttyname(others[1]) != name
+    for descriptor in (slave, *others):
+        os.close(descriptor)
+
+
 def randomness():
     assert len(os.urandom(64)) == 64 and os.urandom(16) != os.urandom(16)
 
@@ -696,7 +741,7 @@ CHECKS = (files, map_file, child, no_child, broken_pipe, all_threads_drop_root,
           nonblocking, long_pipe, free_port, loopback, connection_ends,
           web_server, socket_pair, messages, wait_and_keep, event_loop,
           events, closed_by_another_thread, thread_count, pipe_size,
-          lowered_limit, cpu_timers, awaited_signals, randomness)
+          lowered_limit, cpu_timers, awaited_signals, terminal, randomness)
 
 
 def main():

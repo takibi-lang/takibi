@@ -204,6 +204,7 @@ const AARCH64_NR_FLOCK: usize = 32;
 const AARCH64_NR_PIPE2: usize = 59;
 const LINUX_O_CLOEXEC: usize = 0x80000;
 const LINUX_O_NONBLOCK: usize = 0x800;
+const LINUX_O_NOCTTY: usize = 0x100;
 // SOCK_CLOEXEC and SOCK_NONBLOCK, by their values.
 const LINUX_SOCK_MAX: usize = 11;
 const LINUX_SOCK_DGRAM: usize = 2;
@@ -1790,6 +1791,8 @@ private fn syscall_mmap_descriptor(reader: borrow &SyscallExt2Reader,
         UnifiedFdKind::EventFd => { return SyscallAction::Resume(LINUX_ENODEV); }
         UnifiedFdKind::TimerFd => { return SyscallAction::Resume(LINUX_ENODEV); }
         UnifiedFdKind::PidFd => { return SyscallAction::Resume(LINUX_ENODEV); }
+        UnifiedFdKind::PtyMaster => { return SyscallAction::Resume(LINUX_ENODEV); }
+        UnifiedFdKind::PtySlave => { return SyscallAction::Resume(LINUX_ENODEV); }
         UnifiedFdKind::ZeroDevice => { return SyscallAction::Resume(LINUX_ENODEV); }
         UnifiedFdKind::NullDevice => { return SyscallAction::Resume(LINUX_ENODEV); }
         // syscall_mmap_framebuffer maps it, on a machine that has one.
@@ -2851,17 +2854,11 @@ private fn syscall_readlinkat_with(reader: borrow &SyscallExt2Reader,
         if (length == 0) { return LINUX_ENOENT; }
         // The record keeps up to 255 bytes. Linux says this past a page.
         if (length > 255) { return LINUX_ENAMETOOLONG; }
-        let count: usize = min(length, size);
-        match user_range_check_write(current, destination, count) {
-            UserWriteRangeResult::Fault => { return LINUX_EFAULT; }
-            UserWriteRangeResult::Ok(range) => {
-                match copy_to_user_span(current, range, bytes as []const u8, 0, count) {
-                    UserWriteResult::Fault => { return LINUX_EFAULT; }
-                    UserWriteResult::Written => { return count; }
-                }
-            }
-        }
-        return LINUX_EIO;
+        return syscall_link_write(current, bytes as []const u8, destination, min(length, size));
+    }
+    let written: usize = syscall_fd_link(bytes[0..<256], min(span.limit, 256));
+    if (written != 0) {
+        return syscall_link_write(current, bytes as []const u8, destination, min(written, size));
     }
     let mut mount: Ext2Mount = match syscall_filesystem_reading(reader) {
         SyscallFilesystemReady::Unconfigured => { return LINUX_ENOENT; }
@@ -2888,17 +2885,55 @@ private fn syscall_readlinkat_with(reader: borrow &SyscallExt2Reader,
         Ext2SymlinkResult::Read(count) => { count }
     };
     if (length > 64) { return LINUX_EIO; }
-    let count: usize = min(length, size);
+    return syscall_link_write(current, target as []const u8, destination, min(length, size));
+}
+
+private fn syscall_link_write(current: borrow ProcessCurrent[process, ProcessState::Running],
+        bytes: borrow []const u8, destination: usize, count: usize) -> usize {
     match user_range_check_write(current, destination, count) {
         UserWriteRangeResult::Fault => { return LINUX_EFAULT; }
         UserWriteRangeResult::Ok(range) => {
-            match copy_to_user_span(current, range, target as []const u8, 0, count) {
+            match copy_to_user_span(current, range, bytes, 0, count) {
                 UserWriteResult::Fault => { return LINUX_EFAULT; }
                 UserWriteResult::Written => { return count; }
             }
         }
     }
-    return LINUX_EIO;
+}
+
+private fn syscall_digit_put(bytes: borrow []u8, at: usize, value: usize) -> usize {
+    if (at < bytes.len) { bytes[at] = (48 + value % 10) as u8; }
+    return at + 1;
+}
+
+// The path that /proc/self/fd/N links to, in place of its name, and its length:
+// only a pseudo terminal has one here, by which ttyname finds it. 0 for any other.
+private fn syscall_fd_link(bytes: borrow []u8, length: usize) -> usize {
+    let prefix = bs"/proc/self/fd/";
+    if (length < 15 || length > 20 || length > bytes.len) { return 0; }
+    for index: usize in 0..<14 {
+        if (index < bytes.len && bytes[index] != prefix[index]) { return 0; }
+    }
+    let mut fd: usize = 0;
+    for index: usize in 14..<20 {
+        if (index < length && index < bytes.len) {
+            let digit: u8 = bytes[index];
+            if (digit < 48 || digit > 57) { return 0; }
+            fd = fd * 10 + ((digit - 48) as usize);
+        }
+    }
+    let mut pty: UnifiedPty = unified_pty_lookup(kernel_syscall_process_key(), fd);
+    if (pty.address == 0) { return 0; }
+    if (pty.master) {
+        slice_copy(bytes, bs"/dev/ptmx");
+        return 9;
+    }
+    slice_copy(bytes, bs"/dev/pts/");
+    let number: usize = syscall_pty_number(pty);
+    let mut at: usize = 9;
+    if (number >= 100) { at = syscall_digit_put(bytes, at, number / 100); }
+    if (number >= 10) { at = syscall_digit_put(bytes, at, number / 10); }
+    return syscall_digit_put(bytes, at, number);
 }
 
 // GitHub issue #538: a path a mutating syscall names, split into the
@@ -3073,12 +3108,12 @@ fn kernel_syscall_pipe_is_open(fd: usize) -> bool {
     }
 }
 
-// What syscall_pipe_io serves: an end of a pipe or of a socketpair, an eventfd
-// or a timerfd.
+// What syscall_pipe_io serves: an end of a pipe or of a socketpair, an eventfd,
+// a timerfd or a pseudo terminal.
 private inline fn syscall_kind_is_pipe(kind: UnifiedFdKind) -> bool {
     return kind == UnifiedFdKind::PipeRead || kind == UnifiedFdKind::PipeWrite ||
            kind == UnifiedFdKind::SocketPair || kind == UnifiedFdKind::EventFd ||
-           kind == UnifiedFdKind::TimerFd;
+           kind == UnifiedFdKind::TimerFd || syscall_kind_is_pty(kind);
 }
 
 // The caller's side of a read, readv, write or writev of a pipe or a socket:
@@ -3271,6 +3306,10 @@ private fn syscall_pipe_transfer(current: borrow ProcessCurrent[process, Process
     let write: bool = syscall_socket_io_writes(operation);
     let UnifiedPipeResult::Found(found) = unified_object_pipe(file, write) else {
         UnifiedPipeResult::Missing => {
+            let mut pty: UnifiedPty = unified_object_pty(file);
+            if (pty.address != 0) {
+                return (syscall_pty_transfer(current, pty, buffers, write, wait), false);
+            }
             return (syscall_event_transfer(current, file, buffers, write, wait), false);
         }
     };
@@ -3348,6 +3387,535 @@ private fn syscall_pipe_transfer(current: borrow ProcessCurrent[process, Process
         if (done >= total) { return (done, false); }
     }
     return (done, false);
+}
+
+// ---- Pseudo terminals (GitHub issue #2655, kernel/kernel/pty.tkb) ----
+
+private fn syscall_kind_is_pty(kind: UnifiedFdKind) -> bool {
+    return kind == UnifiedFdKind::PtyMaster || kind == UnifiedFdKind::PtySlave;
+}
+
+// Linux's n_tty_poll of either side. A slave that its master has left is ready
+// for all, as a hung up terminal.
+private fn syscall_pty_state_bits(state: usize, master: bool) -> usize {
+    let mut bits: usize = 0;
+    if (master) {
+        if (pipe_poll_readable(state)) { bits = POLLIN; }
+        if (pipe_poll_writer_closed(state)) { bits = bits | POLLHUP; }
+        if (pipe_poll_master_writable(state)) { bits = bits | POLLOUT; }
+        return bits;
+    }
+    if (pipe_poll_reader_closed(state)) { return POLLIN | POLLOUT | POLLERR | POLLHUP; }
+    if (pipe_poll_slave_readable(state)) { bits = POLLIN; }
+    if (pipe_poll_writable(state)) { bits = bits | POLLOUT; }
+    return bits;
+}
+
+private fn syscall_pty_fd_bits(fd: usize) -> usize {
+    let mut pty: UnifiedPty = unified_pty_lookup(kernel_syscall_process_key(), fd);
+    return syscall_pty_state_bits(syscall_pipe_state_now(pty.address, pty.generation), pty.master);
+}
+
+// The bytes of a transfer leave or reach the caller's memory this many at a time.
+const SYSCALL_PTY_CHUNK: usize = 256;
+
+// What one look at the terminal did.
+variant SyscallPtyStep {
+    // So many bytes, and whether the read has more to come.
+    Moved((usize, bool));
+    Ended;
+    HungUp;
+    Wait;
+}
+
+private fn syscall_pty_transfer(current: borrow ProcessCurrent[process, ProcessState::Running],
+        pty: UnifiedPty, buffers: borrow &SyscallBuffers, write: bool, wait: SyscallIoWait)
+        -> usize !{may_block} {
+    if ((write && pty.writable == false) || (write == false && pty.readable == false)) {
+        return LINUX_EBADF;
+    }
+    let total: usize = match syscall_buffer_total(current, buffers) {
+        SyscallBufferTotal::Errno(errno) => { return errno; }
+        SyscallBufferTotal::Total(sum) => { sum }
+    };
+    if (total == 0) { return 0; }
+    let ProcessTaskMutexWaiter::Task(original) = kernel_process_task_mutex_waiter() else {
+        ProcessTaskMutexWaiter::NoTask => { return LINUX_EAGAIN; }
+    };
+    let waits: bool = syscall_io_wait_refused(wait) == false;
+    let mut bytes: [u8; SYSCALL_PTY_CHUNK];
+    zero_fill(bytes as []u8);
+    let mut cursor: SyscallBufferCursor = { 0, 0 };
+    let mut done: usize = 0;
+    // A write: what is in `bytes`, and how much of that is in the terminal.
+    let mut held: usize = 0;
+    let mut sent: usize = 0;
+    let mut waited: bool = false;
+    while (true) {
+        if (write && sent >= held) {
+            if (done >= total) { return done; }
+            held = min(total - done, SYSCALL_PTY_CHUNK);
+            sent = 0;
+            if (syscall_buffer_copy(current, buffers, &cursor, bytes as []u8, 0, held, true) != held) {
+                return syscall_partial_answer(done, LINUX_EFAULT);
+            }
+        }
+        let PipeTakeResult::Ready(owner) = pipe_take(pty.address, pty.generation) else {
+            PipeTakeResult::Missing => { return syscall_partial_answer(done, LINUX_EIO); }
+        };
+        let mut signal: usize = 0;
+        let mut session: usize = 0;
+        let mut step: SyscallPtyStep = SyscallPtyStep::Wait;
+        if (write && pty.master) {
+            let (moved, asked) = syscall_pty_master_write(owner, bytes as []const u8, sent, held);
+            signal = asked;
+            session = pipe_of(owner).terminal.session;
+            if (moved != 0) { step = SyscallPtyStep::Moved((moved, true)); }
+        } else if (write) {
+            step = syscall_pty_slave_write(owner, bytes as []const u8, sent, held);
+        } else if (pty.master) {
+            step = syscall_pty_master_read(owner, bytes as []u8, min(total - done, SYSCALL_PTY_CHUNK));
+        } else {
+            step = syscall_pty_slave_read(owner, bytes as []u8, total - done, done != 0);
+        }
+        match step {
+            SyscallPtyStep::Moved(moved) => {
+                let (count, more) = moved;
+                let changed = pipe_changed(owner);
+                pipe_put_changed(owner, changed);
+                if (signal != 0 && session != 0) { kernel_process_session_signal(session, signal); }
+                if (write) {
+                    sent = sent + count;
+                    done = done + count;
+                    continue;
+                }
+                if (syscall_buffer_copy(current, buffers, &cursor, bytes as []u8, 0, count, false) != count) {
+                    return syscall_partial_answer(done, LINUX_EFAULT);
+                }
+                done = done + count;
+                if (more == false || done >= total) { return done; }
+            }
+            SyscallPtyStep::Ended => {
+                pipe_put(owner);
+                // Linux tells a read that waited of the hangup.
+                if (waited) { return syscall_partial_answer(done, LINUX_EIO); }
+                return done;
+            }
+            SyscallPtyStep::HungUp => {
+                pipe_put(owner);
+                return syscall_partial_answer(done, LINUX_EIO);
+            }
+            SyscallPtyStep::Wait => {
+                // Another reader took the rest.
+                if (write == false && done != 0) {
+                    pipe_put(owner);
+                    return done;
+                }
+                if (waits == false) {
+                    pipe_put(owner);
+                    return syscall_partial_answer(done, LINUX_EAGAIN);
+                }
+                pipe_put_waiting(owner);
+                waited = true;
+                if (kernel_process_current_poll_signal_pending()) {
+                    return syscall_partial_answer(done, LINUX_EINTR);
+                }
+                match kernel_process_pipe_park(original) {
+                    ProcessExt2Park::RetryAcquire => {}
+                    ProcessExt2Park::NoOrdinaryStack => { return syscall_partial_answer(done, LINUX_EAGAIN); }
+                }
+            }
+        }
+    }
+    return done;
+}
+
+// How many bytes went in, and the signal that the last of them asked for: the
+// rest waits until it is sent.
+private fn syscall_pty_master_write(owner: borrow PipeOwner[p, pipe], bytes: borrow []const u8,
+                                    from: usize, limit: usize) -> (usize, usize) {
+    let record: &mut Pipe = pipe_of(owner);
+    let mut at: usize = from;
+    while (at < limit && at < bytes.len) {
+        if (pty_input_room(&record.terminal) == false) { return (at - from, 0); }
+        let after: TerminalIoAfter = pty_receive(&record.terminal, &record.ring, bytes[at]);
+        at = at + 1;
+        match after {
+            TerminalIoAfter::Nothing => {}
+            TerminalIoAfter::WakeWriters => {}
+            TerminalIoAfter::Signal(signum) => { return (at - from, signum); }
+        }
+    }
+    return (at - from, 0);
+}
+
+private fn syscall_pty_slave_write(owner: borrow PipeOwner[p, pipe], bytes: borrow []const u8,
+                                   from: usize, limit: usize) -> SyscallPtyStep {
+    let record: &mut Pipe = pipe_of(owner);
+    if (record.reader_open == false) { return SyscallPtyStep::HungUp; }
+    let moved: usize = pty_transmit(&record.terminal, &record.ring, bytes, from, limit);
+    if (moved == 0) { return SyscallPtyStep::Wait; }
+    return SyscallPtyStep::Moved((moved, true));
+}
+
+private fn syscall_pty_master_read(owner: borrow PipeOwner[p, pipe], bytes: borrow []u8,
+                                   wanted: usize) -> SyscallPtyStep {
+    let record: &mut Pipe = pipe_of(owner);
+    let mut count: usize = 0;
+    while (count < wanted && byte_ring_length(&record.ring) != 0) {
+        let mut span: ByteRingSpan = byte_ring_span(&record.ring, 0,
+            min(wanted - count, byte_ring_length(&record.ring)));
+        let from: []u8 = byte_ring_bytes(&record.ring, span.page);
+        for index: usize in 0..<SYSCALL_PTY_CHUNK {
+            let target: usize = count + index;
+            let source: usize = span.offset + index;
+            if (index < span.length && target < bytes.len && source < from.len) {
+                bytes[target] = from[source];
+            }
+        }
+        byte_ring_consume(&record.ring, span.length);
+        count = count + span.length;
+    }
+    if (count == 0) {
+        if (pipe_terminal_left(record)) { return SyscallPtyStep::HungUp; }
+        return SyscallPtyStep::Wait;
+    }
+    pty_ring_read(&record.terminal, &record.ring);
+    return SyscallPtyStep::Moved((count, byte_ring_length(&record.ring) != 0));
+}
+
+// `begun`: the read has a part of a line already, and does not wait for more.
+private fn syscall_pty_slave_read(owner: borrow PipeOwner[p, pipe], bytes: borrow []u8,
+                                  wanted: usize, begun: bool) -> SyscallPtyStep {
+    let record: &mut Pipe = pipe_of(owner);
+    if (record.reader_open == false) { return SyscallPtyStep::Ended; }
+    if (begun == false && pty_read_ready(&record.terminal, wanted) == false) { return SyscallPtyStep::Wait; }
+    let (count, more) = pty_take(&record.terminal, bytes, wanted);
+    return SyscallPtyStep::Moved((count, more));
+}
+
+// open of /dev/ptmx: a new pseudo terminal, whose slave is locked.
+private fn syscall_open_pty_master(flags: usize) -> usize {
+    let PtyNumberResult::Taken(number) = pty_number_take() else {
+        PtyNumberResult::Full => { return LINUX_ENOSPC; }
+    };
+    let PipeAllocResult::Allocated(made) = pipe_alloc() else {
+        PipeAllocResult::Full => {
+            pty_number_free(number);
+            return LINUX_ENOMEM;
+        }
+    };
+    let (address, generation) = made;
+    let mut begun: bool = false;
+    match pipe_take(address, generation) {
+        PipeTakeResult::Missing => {}
+        PipeTakeResult::Ready(owner) => {
+            begun = pipe_terminal_begin(owner, number);
+            pipe_put(owner);
+        }
+    }
+    let mut answer: usize = LINUX_ENOMEM;
+    if (begun) {
+        pty_number_name(number, address, generation);
+        answer = syscall_pty_install(true, made, flags);
+    }
+    if (syscall_ppoll_errno(answer)) { pipe_terminal_close(address, generation, true); }
+    return answer;
+}
+
+private fn syscall_pty_install(master: bool, record: (usize, usize), flags: usize) -> usize {
+    let UnifiedFdAllocResult::Allocated(place) = unified_fd_alloc(
+            kernel_syscall_process_key(), 0, (flags & LINUX_O_CLOEXEC) != 0) else {
+        UnifiedFdAllocResult::Refused(why) => { return syscall_fd_refused(why); }
+    };
+    let fd: usize = unified_fd_place_number(place);
+    match unified_pty_open(place, master, record, syscall_open_status(flags)) {
+        UnifiedOpenResult::Ok => { return fd; }
+        UnifiedOpenResult::Invalid => { return LINUX_EMFILE; }
+        UnifiedOpenResult::Full => { return LINUX_ENFILE; }
+    }
+}
+
+// open of /dev/pts/N. Without O_NOCTTY it becomes the controlling terminal of a
+// session leader that has none, as in Linux's tty_open.
+private fn syscall_open_pty_slave(number: usize, flags: usize) -> usize {
+    let (address, generation) = pty_number_record(number);
+    let PipeTakeResult::Ready(owner) = pipe_take(address, generation) else {
+        PipeTakeResult::Missing => { return LINUX_ENOENT; }
+    };
+    if (pipe_of(owner).reader_open == false || pipe_of(owner).terminal.locked) {
+        pipe_put(owner);
+        return LINUX_EIO;
+    }
+    let opened = pipe_terminal_slave_open(owner);
+    pipe_put_changed(owner, opened);
+    let answer: usize = syscall_pty_install(false, (address, generation), flags);
+    if (syscall_ppoll_errno(answer)) {
+        pipe_terminal_close(address, generation, false);
+        return answer;
+    }
+    if ((flags & LINUX_O_NOCTTY) == 0 && (flags & 3) != 1) {
+        let claimed: usize = syscall_pty_control(address, generation);
+    }
+    return answer;
+}
+
+// The pseudo terminal that controls `session`: its number, or PTY_NUMBERS.
+private fn syscall_pty_of_session(session: usize) -> usize {
+    if (session == 0) { return PTY_NUMBERS; }
+    for number: usize in 0..<PTY_NUMBERS {
+        let (address, generation) = pty_number_record(number);
+        if (address != 0) {
+            match pipe_take(address, generation) {
+                PipeTakeResult::Missing => {}
+                PipeTakeResult::Ready(owner) => {
+                    let mine: bool = pipe_of(owner).terminal.session == session;
+                    pipe_put(owner);
+                    if (mine) { return number; }
+                }
+            }
+        }
+    }
+    return PTY_NUMBERS;
+}
+
+// TIOCSCTTY: a session leader without a controlling terminal takes one that
+// controls no other session.
+private fn syscall_pty_control(address: usize, generation: usize) -> usize {
+    let session: usize = kernel_process_session_led();
+    let held: usize = syscall_pty_of_session(session);
+    let PipeTakeResult::Ready(owner) = pipe_take(address, generation) else {
+        PipeTakeResult::Missing => { return LINUX_EIO; }
+    };
+    let holder: usize = pipe_of(owner).terminal.session;
+    let mut answer: usize = LINUX_EPERM;
+    if (session != 0 && holder == session) { answer = 0; }
+    else if (session != 0 && held >= PTY_NUMBERS && syscall_session_ended(holder)) {
+        pipe_of(owner).terminal.session = session;
+        answer = 0;
+    }
+    pipe_put(owner);
+    return answer;
+}
+
+// A session whose leader is gone has let its terminal go.
+private fn syscall_session_ended(session: usize) -> bool {
+    if (session == 0) { return true; }
+    let (state, generation) = kernel_process_pid_look(session);
+    match state {
+        ProcessPidState::Runs => { return false; }
+        ProcessPidState::Thread => { return true; }
+        ProcessPidState::Ended => { return true; }
+        ProcessPidState::Missing => { return true; }
+    }
+}
+
+const LINUX_TCGETS: usize = 0x5401;
+const LINUX_TCSETS: usize = 0x5402;
+const LINUX_TCSETSW: usize = 0x5403;
+const LINUX_TCSETSF: usize = 0x5404;
+const LINUX_TCSBRK: usize = 0x5409;
+const LINUX_TCXONC: usize = 0x540A;
+const LINUX_TCFLSH: usize = 0x540B;
+const LINUX_TIOCSCTTY: usize = 0x540E;
+const LINUX_TIOCOUTQ: usize = 0x5411;
+const LINUX_TIOCGWINSZ: usize = 0x5413;
+const LINUX_TIOCSWINSZ: usize = 0x5414;
+const LINUX_FIONREAD: usize = 0x541B;
+const LINUX_TIOCNOTTY: usize = 0x5422;
+const LINUX_TCSBRKP: usize = 0x5425;
+const LINUX_TIOCGPTN: usize = 0x80045430;
+const LINUX_TIOCSPTLCK: usize = 0x40045431;
+const LINUX_TIOCGPTLCK: usize = 0x80045439;
+const LINUX_SIGWINCH: usize = 28;
+
+private fn syscall_user_word_write(current: borrow ProcessCurrent[process, ProcessState::Running],
+                                   address: usize, value: usize) -> usize {
+    let UserWriteRangeResult::Ok(range) = user_range_check_write(current, address, 4) else {
+        UserWriteRangeResult::Fault => { return LINUX_EFAULT; }
+    };
+    match user_write_u32(current, range, 0, (value & 0xFFFFFFFF) as u32) {
+        UserWriteResult::Fault => { return LINUX_EFAULT; }
+        UserWriteResult::Written => { return 0; }
+    }
+}
+
+private fn syscall_user_window_write(current: borrow ProcessCurrent[process, ProcessState::Running],
+                                     address: usize, window: usize) -> usize {
+    let UserWriteRangeResult::Ok(range) = user_range_check_write(current, address, 8) else {
+        UserWriteRangeResult::Fault => { return LINUX_EFAULT; }
+    };
+    match user_write_u64(current, range, 0, window as u64) {
+        UserWriteResult::Fault => { return LINUX_EFAULT; }
+        UserWriteResult::Written => { return 0; }
+    }
+}
+
+// ioctl of either side. The settings and the window size are the slave's from
+// both, as in Linux.
+private noinline fn syscall_pty_ioctl(current: borrow ProcessCurrent[process, ProcessState::Running],
+        pty: UnifiedPty, command: usize, argument: usize) -> usize {
+    let mut settings: [u8; TERMINAL_TERMIOS_BYTES];
+    zero_fill(settings as []u8);
+    let mut word: u64 = 0;
+    // What the caller's memory has comes before the lock.
+    if (command == LINUX_TCSETS || command == LINUX_TCSETSW || command == LINUX_TCSETSF) {
+        let UserReadRangeResult::Ok(range) =
+                user_range_check_read(current, argument, TERMINAL_TERMIOS_BYTES) else {
+            UserReadRangeResult::Fault => { return LINUX_EFAULT; }
+        };
+        if (copy_from_user(range, settings as []u8) == false) { return LINUX_EFAULT; }
+    } else if (command == LINUX_TIOCSWINSZ) {
+        let UserReadRangeResult::Ok(range) = user_range_check_read(current, argument, 8) else {
+            UserReadRangeResult::Fault => { return LINUX_EFAULT; }
+        };
+        let (read, value) = user_read_u64(range, 0);
+        if (read == false) { return LINUX_EFAULT; }
+        word = value;
+    } else if (command == LINUX_TIOCSPTLCK) {
+        let UserReadRangeResult::Ok(range) = user_range_check_read(current, argument, 4) else {
+            UserReadRangeResult::Fault => { return LINUX_EFAULT; }
+        };
+        let (read, value) = user_read_u32(range, 0);
+        if (read == false) { return LINUX_EFAULT; }
+        word = value as u64;
+    }
+    if (command == LINUX_TIOCSCTTY) {
+        if (pty.master) { return LINUX_EIO; }
+        return syscall_pty_control(pty.address, pty.generation);
+    }
+    let PipeTakeResult::Ready(owner) = pipe_take(pty.address, pty.generation) else {
+        PipeTakeResult::Missing => { return LINUX_EIO; }
+    };
+    let record: &mut Pipe = pipe_of(owner);
+    if (pty.master == false && record.reader_open == false) {
+        pipe_put(owner);
+        return LINUX_EIO;
+    }
+    let mut answer: usize = 0;
+    let mut resized: usize = 0;
+    let mut left: usize = 0;
+    let mut result: usize = 0;
+    if (command == LINUX_TCGETS) {
+        pty_settings_get(&record.terminal, settings as [u8; TERMINAL_TERMIOS_BYTES..]);
+    } else if (command == LINUX_TCSETS || command == LINUX_TCSETSW || command == LINUX_TCSETSF) {
+        if (pty_settings_set(&record.terminal, &record.ring,
+                settings as [u8; TERMINAL_TERMIOS_BYTES..], command == LINUX_TCSETSF) == false) {
+            answer = LINUX_EINVAL;
+        }
+    } else if (command == LINUX_TIOCGWINSZ) {
+        word = record.terminal.window;
+    } else if (command == LINUX_TIOCSWINSZ) {
+        if (record.terminal.window != word) { resized = record.terminal.session; }
+        record.terminal.window = word;
+    } else if (command == LINUX_FIONREAD) {
+        result = byte_ring_length(&record.ring);
+        if (pty.master == false) { result = pty_input_length(&record.terminal); }
+    } else if (command == LINUX_TCXONC) {
+        answer = syscall_pty_flow(record, pty.master, argument);
+    } else if (command == LINUX_TCFLSH) {
+        if (argument > 2) { answer = LINUX_EINVAL; }
+        else if (argument != 1 && pty.master) { pty_output_drop(&record.terminal, &record.ring); }
+        else if (argument != 1) { pty_input_drop(&record.terminal); }
+    } else if (command == LINUX_TIOCNOTTY) {
+        let session: usize = kernel_process_session_led();
+        if (session == 0 || record.terminal.session != session) { answer = LINUX_ENOTTY; }
+        else {
+            record.terminal.session = 0;
+            left = session;
+        }
+    } else if (pty.master && command == LINUX_TIOCGPTN) {
+        result = record.terminal.number;
+    } else if (pty.master && command == LINUX_TIOCGPTLCK) {
+        if (record.terminal.locked) { result = 1; }
+    } else if (pty.master && command == LINUX_TIOCSPTLCK) {
+        record.terminal.locked = word != 0;
+    } else if (command != LINUX_TIOCOUTQ && command != LINUX_TCSBRK && command != LINUX_TCSBRKP) {
+        // Of those three there is nothing to do: what was written is the other
+        // side's at once.
+        answer = LINUX_ENOTTY;
+    }
+    let changed = pipe_changed(owner);
+    pipe_put_changed(owner, changed);
+    if (resized != 0) { kernel_process_session_signal(resized, LINUX_SIGWINCH); }
+    if (left != 0) { pipe_terminal_hangup(left); }
+    if (answer != 0) { return answer; }
+    if (command == LINUX_TCGETS) {
+        let UserWriteRangeResult::Ok(range) =
+                user_range_check_write(current, argument, TERMINAL_TERMIOS_BYTES) else {
+            UserWriteRangeResult::Fault => { return LINUX_EFAULT; }
+        };
+        match copy_to_user(current, range, settings as []const u8) {
+            UserWriteResult::Fault => { return LINUX_EFAULT; }
+            UserWriteResult::Written => { return 0; }
+        }
+    }
+    if (command == LINUX_TIOCGWINSZ) {
+        return syscall_user_window_write(current, argument, word as usize);
+    }
+    if (command == LINUX_FIONREAD || command == LINUX_TIOCOUTQ || command == LINUX_TIOCGPTN ||
+        command == LINUX_TIOCGPTLCK) {
+        return syscall_user_word_write(current, argument, result);
+    }
+    return 0;
+}
+
+// tcflow. Of the master only its own STOP and START characters are served.
+private fn syscall_pty_flow(record: &mut Pipe, master: bool, action: usize) -> usize {
+    if (action > 3) { return LINUX_EINVAL; }
+    if (master) { return LINUX_ENOTTY; }
+    if (action < 2) { pty_stop(&record.terminal, &record.ring, action == 0); }
+    else { pty_flow_send(&record.terminal, &record.ring, action == 2); }
+    return 0;
+}
+
+// The names of the pseudo terminals, which are in no file system.
+const SYSCALL_PTMX_INODE: usize = 2;
+
+private fn syscall_pts_number(name: borrow []const u8) -> usize {
+    // "dev/pts/" and up to three digits.
+    if (name.len < 9 || name.len > 11) { return PTY_NUMBERS; }
+    let prefix = bs"dev/pts/";
+    for index: usize in 0..<8 {
+        if (index < name.len && name[index] != prefix[index]) { return PTY_NUMBERS; }
+    }
+    let mut number: usize = 0;
+    for index: usize in 8..<11 {
+        if (index < name.len) {
+            let digit: u8 = name[index];
+            if (digit < 48 || digit > 57 || (index == 8 && digit == 48 && name.len > 9)) { return PTY_NUMBERS; }
+            number = number * 10 + ((digit - 48) as usize);
+        }
+    }
+    return min(number, PTY_NUMBERS);
+}
+
+private fn syscall_stat_write_pty(current: borrow ProcessCurrent[process, ProcessState::Running],
+        address: usize, number: usize) -> SyscallAction {
+    // devpts: inode 2 is ptmx, char 5:2, and N + 3 is N, char 136:N.
+    if (number >= PTY_NUMBERS) {
+        return syscall_stat_write(current, address, SYSCALL_PTMX_INODE, 0x21B6, 1, 0x502, 0, 4096, 0);
+    }
+    return syscall_stat_write(current, address, number + 3, 0x2190, 1, 0x8800 | number, 0, 4096, 0);
+}
+
+private fn syscall_fstat_pty(current: borrow ProcessCurrent[process, ProcessState::Running],
+        fd: usize, address: usize) -> SyscallAction {
+    let mut pty: UnifiedPty = unified_pty_lookup(kernel_syscall_process_key(), fd);
+    let mut number: usize = PTY_NUMBERS;
+    if (pty.master == false) { number = syscall_pty_number(pty); }
+    return syscall_stat_write_pty(current, address, number);
+}
+
+private fn syscall_pty_number(pty: UnifiedPty) -> usize {
+    match pipe_take(pty.address, pty.generation) {
+        PipeTakeResult::Missing => { return 0; }
+        PipeTakeResult::Ready(owner) => {
+            let number: usize = pipe_of(owner).terminal.number;
+            pipe_put(owner);
+            return number;
+        }
+    }
 }
 
 // ---- eventfd, timerfd and pidfd (GitHub issue #2385) ----
@@ -4413,6 +4981,8 @@ fn syscall_lseek(reader: borrow &SyscallExt2Reader, fd: usize, offset: usize, wh
         UnifiedFdKind::EventFd => { return 0; }
         UnifiedFdKind::TimerFd => { return 0; }
         UnifiedFdKind::PidFd => { return LINUX_ESPIPE; }
+        UnifiedFdKind::PtyMaster => { return LINUX_ESPIPE; }
+        UnifiedFdKind::PtySlave => { return LINUX_ESPIPE; }
         UnifiedFdKind::ZeroDevice => { return 0; }
         UnifiedFdKind::NullDevice => { return 0; }
         UnifiedFdKind::Framebuffer => { return LINUX_ESPIPE; }
@@ -4435,6 +5005,8 @@ private fn syscall_lseek_unheld(kind: UnifiedFdKind) -> usize {
         UnifiedFdKind::EventFd => { return 0; }
         UnifiedFdKind::TimerFd => { return 0; }
         UnifiedFdKind::PidFd => { return LINUX_ESPIPE; }
+        UnifiedFdKind::PtyMaster => { return LINUX_ESPIPE; }
+        UnifiedFdKind::PtySlave => { return LINUX_ESPIPE; }
         UnifiedFdKind::ZeroDevice => { return 0; }
         UnifiedFdKind::NullDevice => { return 0; }
         UnifiedFdKind::Framebuffer => { return LINUX_ESPIPE; }
@@ -4716,6 +5288,8 @@ fn syscall_write_segment_with(slot: borrow SyscallSlot[0],
             UnifiedFdKind::EventFd => { return SyscallIoResult::Errno(LINUX_EINVAL); }
             UnifiedFdKind::TimerFd => { return SyscallIoResult::Errno(LINUX_EINVAL); }
             UnifiedFdKind::PidFd => { return SyscallIoResult::Errno(LINUX_EINVAL); }
+            UnifiedFdKind::PtyMaster => { return SyscallIoResult::Errno(LINUX_EINVAL); }
+            UnifiedFdKind::PtySlave => { return SyscallIoResult::Errno(LINUX_EINVAL); }
             UnifiedFdKind::SocketPair => {
                 return syscall_write_pipe_end(current_authority, process, fd, address, length);
             }
@@ -5262,6 +5836,8 @@ fn syscall_read_segment_with(reader: borrow &SyscallExt2Reader, slot: borrow Sys
             UnifiedFdKind::EventFd => { return SyscallIoResult::Errno(LINUX_EINVAL); }
             UnifiedFdKind::TimerFd => { return SyscallIoResult::Errno(LINUX_EINVAL); }
             UnifiedFdKind::PidFd => { return SyscallIoResult::Errno(LINUX_EINVAL); }
+            UnifiedFdKind::PtyMaster => { return SyscallIoResult::Errno(LINUX_EINVAL); }
+            UnifiedFdKind::PtySlave => { return SyscallIoResult::Errno(LINUX_EINVAL); }
             UnifiedFdKind::SocketPair => {
                 return syscall_read_pipe_end(current_authority, process, fd, address, requested);
             }
@@ -5410,6 +5986,8 @@ fn syscall_poll_fd_ready(fd: usize) -> (bool, usize) {
         UnifiedFdKind::EventFd => { return (true, syscall_event_fd_bits(process, fd)); }
         UnifiedFdKind::TimerFd => { return (true, syscall_event_fd_bits(process, fd)); }
         UnifiedFdKind::PidFd => { return (true, syscall_event_fd_bits(process, fd)); }
+        UnifiedFdKind::PtyMaster => { return (true, syscall_pty_fd_bits(fd)); }
+        UnifiedFdKind::PtySlave => { return (true, syscall_pty_fd_bits(fd)); }
     }
 }
 
@@ -5953,6 +6531,8 @@ const PPOLL_NOTE_PAIR: usize = 0x40000;
 const PPOLL_NOTE_EPOLL: usize = 0x80000;
 // An eventfd or a timerfd, which is both ends of its record.
 const PPOLL_NOTE_EVENT: usize = 0x100000;
+const PPOLL_NOTE_PTY_MASTER: usize = 0x200000;
+const PPOLL_NOTE_PTY_SLAVE: usize = 0x400000;
 
 // GitHub issue #1957 slice 2b: one pipe or socket of an in-place ppoll's set,
 // for its registration: (address, generation, events | PPOLL_NOTE_*).
@@ -5972,6 +6552,13 @@ private fn syscall_ppoll_note(out: &mut SyscallPpollPipeWait,
     let (event, event_generation) = syscall_event_record(kernel_syscall_process_key(), fd);
     if (event != 0) {
         syscall_ppoll_note_add(out, polled, (event, event_generation), word | PPOLL_NOTE_EVENT);
+        return;
+    }
+    let mut pty: UnifiedPty = unified_pty_lookup(kernel_syscall_process_key(), fd);
+    if (pty.address != 0) {
+        let mut side: usize = PPOLL_NOTE_PTY_SLAVE;
+        if (pty.master) { side = PPOLL_NOTE_PTY_MASTER; }
+        syscall_ppoll_note_add(out, polled, (pty.address, pty.generation), word | side);
         return;
     }
     let mut kind: usize = 0;
@@ -6092,6 +6679,10 @@ private fn syscall_ppoll_register(table: sink PollTable[waiter],
     pipe_put(owner);
     if ((word & PPOLL_NOTE_EVENT) != 0) {
         mask = syscall_event_state_bits(syscall_pipe_state_now(address, generation));
+    }
+    if ((word & (PPOLL_NOTE_PTY_MASTER | PPOLL_NOTE_PTY_SLAVE)) != 0) {
+        mask = syscall_pty_state_bits(syscall_pipe_state_now(address, generation),
+                                      (word & PPOLL_NOTE_PTY_MASTER) != 0);
     }
     if ((word & PPOLL_NOTE_PAIR) != 0) {
         // Both directions are looked at once both can wake this call.
@@ -6611,6 +7202,10 @@ private fn syscall_poll_records_bits(records: borrow &UnifiedPollRecords) -> usi
             syscall_pipe_state_now(records.write_address, records.write_generation));
     }
     if (syscall_kind_is_event(records.kind)) { return syscall_event_bits(records); }
+    if (syscall_kind_is_pty(records.kind)) {
+        return syscall_pty_state_bits(syscall_pipe_state_now(records.address, records.generation),
+                                      records.kind == UnifiedFdKind::PtyMaster);
+    }
     let (open, bits) = syscall_pipe_poll_mask(records.address, records.generation,
                                               records.kind == UnifiedFdKind::PipeRead);
     return bits;
@@ -6768,6 +7363,8 @@ private noinline fn syscall_epoll_ctl(
         UnifiedFdKind::EventFd => {}
         UnifiedFdKind::TimerFd => {}
         UnifiedFdKind::PidFd => {}
+        UnifiedFdKind::PtyMaster => {}
+        UnifiedFdKind::PtySlave => {}
         // Linux nests instances up to five deep; this one does not.
         UnifiedFdKind::Epoll => { return LINUX_EINVAL; }
         // A file that has no poll operation.
@@ -7020,19 +7617,18 @@ fn syscall_terminal_ioctl(current_authority: borrow ProcessCurrent[current_proce
     if (kind == UnifiedFdKind::Empty) { return SyscallAction::Resume(LINUX_EBADF); }
     if (kind != UnifiedFdKind::Terminal) { return SyscallAction::Resume(LINUX_ENOTTY); }
     let command: usize = request & 0xFFFFFFFF;
-    if (command == 0x5413) {
-        match user_range_check_write(current_authority, address, 8) {
-            UserWriteRangeResult::Fault => { return SyscallAction::Resume(LINUX_EFAULT); }
-            UserWriteRangeResult::Ok(range) => {
-                let mut written = user_zero_fill(current_authority, range);
-                written = user_write_join(written, user_write_u16(current_authority, range, 0, 24));
-                written = user_write_join(written, user_write_u16(current_authority, range, 2, 80));
-                match written {
-                    UserWriteResult::Fault => { return SyscallAction::Resume(LINUX_EFAULT); }
-                    UserWriteResult::Written => { return SyscallAction::Resume(0); }
-                }
-            }
-        }
+    if (command == LINUX_TIOCGWINSZ) {
+        return SyscallAction::Resume(syscall_user_window_write(current_authority, address,
+            kernel_process_terminal_window()));
+    }
+    if (command == LINUX_TIOCSWINSZ) {
+        let UserReadRangeResult::Ok(range) = user_range_check_read(current_authority, address, 8) else {
+            UserReadRangeResult::Fault => { return SyscallAction::Resume(LINUX_EFAULT); }
+        };
+        let (read, window) = user_read_u64(range, 0);
+        if (read == false) { return SyscallAction::Resume(LINUX_EFAULT); }
+        kernel_process_terminal_window_set(window as usize, LINUX_SIGWINCH);
+        return SyscallAction::Resume(0);
     }
     // FIONREAD: an int, whose upper half the zero fill writes, since the
     // ring holds fewer than 4096 bytes.
@@ -11883,7 +12479,7 @@ private fn syscall_open_device(kind: UnifiedFdKind, flags: usize)
     return SyscallAction::Resume(fd);
 }
 
-must_use variant SyscallDeviceName { None; Device(UnifiedFdKind); }
+must_use variant SyscallDeviceName { None; Device(UnifiedFdKind); PtyMaster; Pts(usize); }
 
 // The devices that openat knows by their absolute path. Their names need no
 // file system, so they are looked at before one is asked for: a machine
@@ -11898,9 +12494,26 @@ private fn syscall_device_name(start: usize, path_name: borrow []u8) -> SyscallD
                 return SyscallDeviceName::Device(UnifiedFdKind::Framebuffer);
             }
         }
-        _ => {}
+        bs"dev/ptmx" => { return SyscallDeviceName::PtyMaster; }
+        // The terminal of the caller's session, when it is a pseudo terminal.
+        bs"dev/tty" => {
+            let number: usize = syscall_pty_of_session(syscall_caller_session());
+            if (number < PTY_NUMBERS) { return SyscallDeviceName::Pts(number); }
+        }
+        _ => {
+            let number: usize = syscall_pts_number(path_name as []const u8);
+            if (number < PTY_NUMBERS) { return SyscallDeviceName::Pts(number); }
+        }
     }
     return SyscallDeviceName::None;
+}
+
+private fn syscall_caller_session() -> usize {
+    match kernel_process_session_get(0) {
+        ProcessSessionResult::Id(id) => { return id; }
+        ProcessSessionResult::Missing => { return 0; }
+        ProcessSessionResult::Leader => { return 0; }
+    }
 }
 
 private fn syscall_openat_with(reader: borrow &SyscallExt2Reader, slot: borrow SyscallSlot[0],
@@ -11921,6 +12534,8 @@ private fn syscall_openat_with(reader: borrow &SyscallExt2Reader, slot: borrow S
     match syscall_device_name(path_name_span.start, path_name) {
         SyscallDeviceName::None => {}
         SyscallDeviceName::Device(kind) => { return syscall_open_device(kind, x2); }
+        SyscallDeviceName::PtyMaster => { return SyscallAction::Resume(syscall_open_pty_master(x2)); }
+        SyscallDeviceName::Pts(number) => { return SyscallAction::Resume(syscall_open_pty_slave(number, x2)); }
     }
     let mut mount: Ext2Mount = match syscall_filesystem_reading(reader) {
         SyscallFilesystemReady::Unconfigured => { return SyscallAction::Resume(LINUX_EBADF); }
@@ -12008,6 +12623,14 @@ private fn syscall_openat_create_under_with(slot: borrow SyscallSlot[0],
         SyscallDeviceName::Device(kind) => {
             if (exclusive) { return SyscallAction::Resume(LINUX_EEXIST); }
             return syscall_open_device(kind, x2);
+        }
+        SyscallDeviceName::PtyMaster => {
+            if (exclusive) { return SyscallAction::Resume(LINUX_EEXIST); }
+            return SyscallAction::Resume(syscall_open_pty_master(x2));
+        }
+        SyscallDeviceName::Pts(number) => {
+            if (exclusive) { return SyscallAction::Resume(LINUX_EEXIST); }
+            return SyscallAction::Resume(syscall_open_pty_slave(number, x2));
         }
     }
     let mut mount: Ext2Mount = match syscall_filesystem_mutating(guard) {
@@ -12597,6 +13220,16 @@ private fn syscall_newfstatat_with(reader: borrow &SyscallExt2Reader, slot: borr
     let path_name_buffer = syscall_scratch[slot.index].path_buffer as [u8; SYSCALL_PATH_MAX..];
     let absolute: bool = path_name_buffer[0] == 0x2F;
     let path_name: []u8 = path_name_buffer[path_name_span.start..<path_name_span.limit];
+    match syscall_device_name(path_name_span.start, path_name) {
+        SyscallDeviceName::None => {}
+        SyscallDeviceName::Device(_) => {}
+        SyscallDeviceName::PtyMaster => { return syscall_stat_write_pty(current_authority, x2, PTY_NUMBERS); }
+        SyscallDeviceName::Pts(number) => {
+            let (address, generation) = pty_number_record(number);
+            if (address == 0) { return SyscallAction::Resume(LINUX_ENOENT); }
+            return syscall_stat_write_pty(current_authority, x2, number);
+        }
+    }
     let lookup_inode: usize = match kernel_syscall_path_start(x0, absolute) {
         SyscallPathStart::Errno(errno) => { return SyscallAction::Resume(errno); }
         SyscallPathStart::Inode(inode) => { inode }
@@ -12816,12 +13449,12 @@ private fn syscall_fstat(reader: borrow &SyscallExt2Reader, current_authority: b
         return syscall_fstat_inode(reader, current_authority, address,
             kernel_syscall_directory_inode(fd), true);
     }
-    return syscall_fstat_unheld(current_authority, kind, address);
+    return syscall_fstat_unheld(current_authority, fd, kind, address);
 }
 
 // What has no inode of a file system: Linux's mode and device numbers.
 private fn syscall_fstat_unheld(current_authority: borrow ProcessCurrent[process, ProcessState::Running],
-        kind: UnifiedFdKind, address: usize) -> SyscallAction {
+        fd: usize, kind: UnifiedFdKind, address: usize) -> SyscallAction {
     match kind {
         UnifiedFdKind::Empty => { return SyscallAction::Resume(LINUX_EBADF); }
         UnifiedFdKind::Terminal => {
@@ -12849,6 +13482,8 @@ private fn syscall_fstat_unheld(current_authority: borrow ProcessCurrent[process
         UnifiedFdKind::PidFd => {
             return syscall_stat_write_special(current_authority, address, 0x1C0, 0);
         }
+        UnifiedFdKind::PtyMaster => { return syscall_fstat_pty(current_authority, fd, address); }
+        UnifiedFdKind::PtySlave => { return syscall_fstat_pty(current_authority, fd, address); }
         UnifiedFdKind::PipeRead => {
             return syscall_stat_write_special(current_authority, address, 0x1180, 0);
         }
@@ -13147,6 +13782,8 @@ private fn syscall_attributes_fd_target(fd: usize) -> SyscallAttributeTarget {
         UnifiedFdKind::EventFd => { 0 }
         UnifiedFdKind::TimerFd => { 0 }
         UnifiedFdKind::PidFd => { 0 }
+        UnifiedFdKind::PtyMaster => { 0 }
+        UnifiedFdKind::PtySlave => { 0 }
         UnifiedFdKind::ZeroDevice => { 0 }
         UnifiedFdKind::NullDevice => { 0 }
         UnifiedFdKind::Framebuffer => { 0 }
@@ -14046,6 +14683,8 @@ private noinline fn syscall_positioned_target(facts: UnifiedCallFacts, pos: usiz
         UnifiedFdKind::EventFd => { return SyscallPositioned::Refused(LINUX_ESPIPE); }
         UnifiedFdKind::TimerFd => { return SyscallPositioned::Refused(LINUX_ESPIPE); }
         UnifiedFdKind::PidFd => { return SyscallPositioned::Refused(LINUX_EINVAL); }
+        UnifiedFdKind::PtyMaster => { return SyscallPositioned::Refused(LINUX_ESPIPE); }
+        UnifiedFdKind::PtySlave => { return SyscallPositioned::Refused(LINUX_ESPIPE); }
         UnifiedFdKind::Directory => {
             if (read) { return SyscallPositioned::Refused(LINUX_EISDIR); }
             return SyscallPositioned::Refused(LINUX_EBADF);
@@ -14106,12 +14745,17 @@ private noinline fn syscall_unheld_call(reader: borrow &mut SyscallExt2Reader,
     }
     if (number == 80) {
         return syscall_finish_ext2_reader(reader, frame,
-            syscall_fstat_unheld(current, facts.kind, x1), current);
+            syscall_fstat_unheld(current, x0, facts.kind, x1), current);
     }
     if (number == AARCH64_NR_IOCTL) {
         if (facts.kind == UnifiedFdKind::Framebuffer && framebuffer_present()) {
             return syscall_finish_current(frame,
                 syscall_framebuffer_ioctl(current, x1, x2), current);
+        }
+        let mut pty: UnifiedPty = unified_pty_lookup(kernel_syscall_process_key(), x0);
+        if (pty.address != 0) {
+            return syscall_finish_current(frame, SyscallAction::Resume(
+                syscall_pty_ioctl(current, pty, x1 & 0xFFFFFFFF, x2)), current);
         }
         return syscall_finish_current(frame,
             syscall_terminal_ioctl(current, facts.kind, x1, x2), current);
@@ -14540,6 +15184,8 @@ private fn syscall_fsync(fd: usize) -> usize {
         UnifiedFdKind::EventFd => { return LINUX_EINVAL; }
         UnifiedFdKind::TimerFd => { return LINUX_EINVAL; }
         UnifiedFdKind::PidFd => { return LINUX_EINVAL; }
+        UnifiedFdKind::PtyMaster => { return LINUX_EINVAL; }
+        UnifiedFdKind::PtySlave => { return LINUX_EINVAL; }
         UnifiedFdKind::ZeroDevice => { return LINUX_EINVAL; }
         UnifiedFdKind::NullDevice => { return LINUX_EINVAL; }
         UnifiedFdKind::Framebuffer => { return LINUX_EINVAL; }
@@ -15822,6 +16468,12 @@ fn kernel_syscall_dispatch_action(is_syscall: bool, call: borrow &SyscallCall, f
                 return syscall_close_plain_with_slot(ext2_reader, frame, x0, current_authority);
             }
             UnifiedFdKind::PidFd => {
+                return syscall_close_plain_with_slot(ext2_reader, frame, x0, current_authority);
+            }
+            UnifiedFdKind::PtyMaster => {
+                return syscall_close_plain_with_slot(ext2_reader, frame, x0, current_authority);
+            }
+            UnifiedFdKind::PtySlave => {
                 return syscall_close_plain_with_slot(ext2_reader, frame, x0, current_authority);
             }
             UnifiedFdKind::ZeroDevice => {

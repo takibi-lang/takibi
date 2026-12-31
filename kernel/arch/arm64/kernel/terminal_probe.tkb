@@ -134,7 +134,7 @@ fn terminal_probe() {
         unsafe { svc5(29, 0, 0x5401, 0x7FFFFFFFF000, 0, 0) } != 0xFFFFFFFFFFFFFFF2 ||
         unsafe { svc5(29, 0, 0x5402, 0x7FFFFFFFF000, 0, 0) } != 0xFFFFFFFFFFFFFFF2 ||
         unsafe { svc5(29, 0, 0x541B, 0x7FFFFFFFF000, 0, 0) } != 0xFFFFFFFFFFFFFFF2 ||
-        unsafe { svc5(29, 0, 0x5414, 0, 0, 0) } != 0xFFFFFFFFFFFFFFE7) { terminal_probe_fail(src_loc()); }
+        unsafe { svc5(29, 0, 0x5414, 0x7FFFFFFFF000, 0, 0) } != 0xFFFFFFFFFFFFFFF2) { terminal_probe_fail(src_loc()); }
     let file: usize = el0_openat(0xFFFFFFFFFFFFFF9C, bs"/hello.txt\0", 0, 0);
     if (file >= TERMINAL_PROBE_ERROR ||
         unsafe { svc5(29, file, 0x5401, original as *u8 as usize, 0, 0) } != 0xFFFFFFFFFFFFFFE7) {
@@ -151,6 +151,19 @@ fn terminal_probe() {
             terminal_probe_fail(src_loc());
         }
     }
+    // TIOCSWINSZ: another size, every byte of it, and then the first one again.
+    let mut window: [u8; 8];
+    for index: usize in 0..<8 { window[index] = (index + 1) as u8; }
+    if (unsafe { svc5(29, 0, 0x5414, window as *u8 as usize, 0, 0) } != 0) { terminal_probe_fail(src_loc()); }
+    let mut seen: [u8; 8];
+    terminal_probe_size(seen[0..<8]);
+    for index: usize in 0..<8 {
+        if (seen[index] != window[index]) { terminal_probe_fail(src_loc()); }
+        window[index] = 0;
+    }
+    window[0] = 24;
+    window[2] = 80;
+    if (unsafe { svc5(29, 0, 0x5414, window as *u8 as usize, 0, 0) } != 0) { terminal_probe_fail(src_loc()); }
     for cpu: usize in 0..<2 {
         for index: usize in 0..<40 { settings[index] = original[index]; }
         // Unsupported bits and read timing must fail without mutating the
@@ -327,8 +340,8 @@ fn terminal_probe() {
     svc5_plain(93, 0, 0, 0, 0, 0);
 }
 
-// Audited ioctl output: the kernel clears eight bytes before writing rows
-// and columns, and returns success only if every write succeeded.
+// Audited ioctl output: the kernel writes all eight bytes, and returns success
+// only if it did.
 private fn terminal_probe_size(output: borrow uninit [u8; 8..])
         ensures init(output[0..<8]) {
     let raw: *u8 = unsafe { output as *u8 };

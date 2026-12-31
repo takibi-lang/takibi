@@ -81,6 +81,7 @@ pipe-probe
 ppoll-probe
 protocol-trace
 ps
+pty-probe
 rm
 rmdir
 script-interpreter-argument.sh
@@ -298,6 +299,12 @@ socket-probe: a socketpair carries bytes both ways; shutdown ends one way and cl
 socket-probe: sendmsg and recvmsg move what several buffers hold, MSG_PEEK leaves it, MSG_WAITALL waits for all of it, and a message that is not one is refused
 socket-probe: epoll tells what is ready until it is read, or once, of sockets and pairs, in turn when there are many, and forgets a closed file
 socket-probe: an eventfd counts, a timerfd tells its times and a pidfd tells that its process has ended, to read, poll, epoll and waitid
+pty-probe: a slave opens once it is unlocked; its number, path, stat and link agree, and go with the master
+pty-probe: the slave reads whole lines, edited with DEL, ^W, ^U and ^V, and ^D ends one; the master reads their echo
+pty-probe: the settings start as Linux's and keep what is set; without ICANON bytes pass as they are, VMIN of them at least
+pty-probe: the master reads what the slave writes, a newline as CR LF; a stopped or a full terminal makes the writer wait
+pty-probe: a session leader takes the terminal, as /dev/tty too; ^C, ^\ and ^Z, a new window size and the master's end signal its session
+pty-probe: without a slave the master reads what is left, then EIO, until one opens; without the master the slave is hung up
 3000
 y
 y

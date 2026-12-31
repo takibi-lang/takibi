@@ -141,6 +141,10 @@ enum UnifiedFdKind: u8 {
     EventFd;
     TimerFd;
     PidFd;
+    // GitHub issue #2655: the two sides of a pseudo terminal, which is one pipe
+    // record (kernel/kernel/pty.tkb).
+    PtyMaster;
+    PtySlave;
     ZeroDevice;
     // GitHub issue #1846: /dev/null, path-matched as /dev/zero is; the
     // ext2 image holds no inode for it.
@@ -1351,6 +1355,9 @@ private fn unified_object_release_in(cleanup: borrow mut Ext2InodeCleanup[scope]
                 pipe_end_close(pipe_address, pipe_generation, true);
                 pipe_end_close(pipe_address, pipe_generation, false);
             }
+            if (kind == UnifiedFdKind::PtyMaster || kind == UnifiedFdKind::PtySlave) {
+                pipe_terminal_close(pipe_address, pipe_generation, kind == UnifiedFdKind::PtyMaster);
+            }
             if (kind == UnifiedFdKind::SocketPair) {
                 pipe_end_close(pipe_address, pipe_generation, true);
                 pipe_end_close(write_address, write_generation, false);
@@ -2023,11 +2030,26 @@ fn unified_terminal_is_open(process: usize, fd: usize) -> bool {
 // check it as for an ext2 file.
 fn unified_device_open(place: sink FdPlace[number], kind: UnifiedFdKind, access: u32)
         -> UnifiedOpenResult {
+    return unified_record_open(place, kind, (0, 0), access);
+}
+
+// One side of the pseudo terminal `record`, which the caller still owns on
+// anything but Ok.
+fn unified_pty_open(place: sink FdPlace[number], master: bool, record: (usize, usize), access: u32)
+        -> UnifiedOpenResult {
+    let mut kind: UnifiedFdKind = UnifiedFdKind::PtySlave;
+    if (master) { kind = UnifiedFdKind::PtyMaster; }
+    return unified_record_open(place, kind, record, access);
+}
+
+private fn unified_record_open(place: sink FdPlace[number], kind: UnifiedFdKind,
+                               record: (usize, usize), access: u32) -> UnifiedOpenResult {
     match unified_object_alloc_with_status(kind,
             fd_status_largefile() | access) {
         UnifiedObjectResult::Invalid => { unified_fd_place_cancel(place); return UnifiedOpenResult::Invalid; }
         UnifiedObjectResult::Full => { unified_fd_place_cancel(place); return UnifiedOpenResult::Full; }
         UnifiedObjectResult::Allocated(handle) => {
+            unified_object_record_set(handle, record, access);
             match unified_fd_install(place, handle.slot, handle.generation) {
                 UnifiedFdInstallResult::Ok => { return UnifiedOpenResult::Ok; }
                 UnifiedFdInstallResult::NoMemory => {
@@ -2045,6 +2067,60 @@ fn unified_device_open(place: sink FdPlace[number], kind: UnifiedFdKind, access:
             }
         }
     }
+}
+
+private fn unified_object_record_set(handle: UnifiedObjectHandle, record: (usize, usize), access: u32) {
+    let (address, generation) = record;
+    match object_pin_handle(&object_pool, handle) {
+        RegionPinned(SharedObject)::Stale => {}
+        RegionPinned(SharedObject)::Pinned(pin) => {
+            let object: &mut SharedObject = region_pin_record(pin);
+            object.pipe_address = address;
+            object.pipe_generation = generation;
+            object.readable = (access & 3) != FD_STATUS_WRONLY;
+            object.writable = (access & 3) != 0;
+            object_unpin(pin);
+        }
+    }
+}
+
+// Which side of which pseudo terminal an open file is, and what it was opened
+// for; the address is 0 for any other file.
+struct UnifiedPty {
+    address: usize;
+    generation: usize;
+    master: bool;
+    readable: bool;
+    writable: bool;
+}
+
+fn unified_object_pty(handle: UnifiedObjectHandle) -> UnifiedPty {
+    let mut found: UnifiedPty = { 0, 0, false, false, false };
+    match object_pin_handle(&object_pool, handle) {
+        RegionPinned(SharedObject)::Stale => {}
+        RegionPinned(SharedObject)::Pinned(pin) => {
+            let object: &mut SharedObject = region_pin_record(pin);
+            found.master = object.kind == UnifiedFdKind::PtyMaster;
+            if (found.master || object.kind == UnifiedFdKind::PtySlave) {
+                found.address = object.pipe_address;
+                found.generation = object.pipe_generation;
+                found.readable = object.readable;
+                found.writable = object.writable;
+            }
+            object_unpin(pin);
+        }
+    }
+    return found;
+}
+
+fn unified_pty_lookup(process: usize, fd: usize) -> UnifiedPty {
+    let mut entry: FdEntry = fd_entry_read(process, fd);
+    let mut handle: UnifiedObjectHandle = { entry.object, entry.generation };
+    if (entry.kind == UnifiedFdKind::PtyMaster || entry.kind == UnifiedFdKind::PtySlave) {
+        return unified_object_pty(handle);
+    }
+    let mut none: UnifiedPty = { 0, 0, false, false, false };
+    return none;
 }
 
 // True when the device descriptor `fd` was opened for
@@ -2095,6 +2171,8 @@ private fn unified_object_alloc_blocking(kind: UnifiedFdKind, nonblocking: bool)
         UnifiedFdKind::EventFd => { FD_STATUS_RDWR }
         UnifiedFdKind::TimerFd => { FD_STATUS_RDWR }
         UnifiedFdKind::PidFd => { FD_STATUS_RDWR }
+        UnifiedFdKind::PtyMaster => { FD_STATUS_RDWR }
+        UnifiedFdKind::PtySlave => { FD_STATUS_RDWR }
         UnifiedFdKind::PipeWrite => { FD_STATUS_WRONLY }
         UnifiedFdKind::PipeRead => { 0 }
         UnifiedFdKind::OpenFile => { fd_status_largefile() }

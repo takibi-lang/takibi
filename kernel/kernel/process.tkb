@@ -11845,6 +11845,10 @@ fn kernel_process_probe_usr1_pending() -> bool {
 
 private let mut terminal_foreground_session: AtomicWord;
 
+// The UART terminal's struct winsize, exclusive or TERMINAL_WINDOW_DEFAULT, so
+// that zeroed memory is the default.
+private let mut terminal_window: AtomicWord;
+
 fn kernel_process_terminal_reader(
         guard: borrow ProcessRunGuard[&scheduled_process_run_lock]) {
     match kernel_process_current_read() {
@@ -11994,7 +11998,35 @@ fn kernel_process_pid_log_wait(
 fn kernel_process_terminal_signal(
         guard: borrow ProcessRunGuard[&scheduled_process_run_lock], signum: usize) {
     let foreground: usize = atomic_word_load(&terminal_foreground_session);
-    if (foreground == 0) { return; }
+    if (foreground != 0) { kernel_process_session_signal_locked(guard, foreground, signum); }
+}
+
+// 24 rows of 80 columns, until something says otherwise.
+const TERMINAL_WINDOW_DEFAULT: usize = 0x500018;
+
+fn kernel_process_terminal_window() -> usize {
+    return atomic_word_load(&terminal_window) ^ TERMINAL_WINDOW_DEFAULT;
+}
+
+// `signum` tells the foreground session of a new size.
+fn kernel_process_terminal_window_set(window: usize, signum: usize) {
+    let guard = process_run_lock();
+    let changed: bool = kernel_process_terminal_window() != window;
+    atomic_word_store(&terminal_window, window ^ TERMINAL_WINDOW_DEFAULT);
+    if (changed) { kernel_process_terminal_signal(guard, signum); }
+    process_run_unlock(guard);
+}
+
+// A signal from a pseudo terminal to the session that it controls (GitHub issue
+// #2655).
+fn kernel_process_session_signal(session: usize, signum: usize) {
+    let guard = process_run_lock();
+    kernel_process_session_signal_locked(guard, session, signum);
+    process_run_unlock(guard);
+}
+
+private fn kernel_process_session_signal_locked(
+        guard: borrow ProcessRunGuard[&scheduled_process_run_lock], session: usize, signum: usize) {
     let mut cursor = scheduled_process_first_slot();
     let mut walking: bool = true;
     while (walking) {
@@ -12006,7 +12038,7 @@ fn kernel_process_terminal_signal(
                 };
                 let mut ids: ProcessIds = process_ids_of_found(found, guard);
                 // One signal for a process, whatever number of threads it has.
-                if (ids.session_id == foreground && ids.pid != 1 && ids.thread == false) {
+                if (ids.session_id == session && ids.pid != 1 && ids.thread == false) {
                     match scheduled_process_handle_of_slot(guard, slot) {
                         ProcessHandleOfSlot::Absent => {}
                         ProcessHandleOfSlot::Live(handle) => {
@@ -15103,6 +15135,23 @@ fn kernel_process_session_get(pid: usize) -> ProcessSessionResult {
             return ProcessSessionResult::Id(id);
         }
     }
+}
+
+// The session that the caller's process leads, 0 for a process that leads none.
+fn kernel_process_session_led() -> usize {
+    let guard = process_run_lock();
+    let ProcessCurrentRead::Running(current_task) = kernel_process_current_read() else {
+        ProcessCurrentRead::Idle => {
+            process_run_unlock(guard);
+            return 0;
+        }
+    };
+    let mut leader: ProcessHandle = thread_group_leader(guard, current_task);
+    let id: usize = scheduled_process_pid_of_handle(leader);
+    let led: bool = scheduled_process_exec_live_locked(guard, leader).session_id == id;
+    process_run_unlock(guard);
+    if (led) { return id; }
+    return 0;
 }
 
 fn kernel_process_session_create() -> ProcessSessionResult {

@@ -2802,6 +2802,8 @@ private fn diagnostic_fd_kind_code(kind: UnifiedFdKind) -> usize {
         UnifiedFdKind::EventFd => { return 13; }
         UnifiedFdKind::TimerFd => { return 14; }
         UnifiedFdKind::PidFd => { return 15; }
+        UnifiedFdKind::PtyMaster => { return 16; }
+        UnifiedFdKind::PtySlave => { return 17; }
     }
 }
 

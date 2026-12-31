@@ -16,6 +16,10 @@
 // with a number in place of the bytes: they have a pipe's lock, waiters,
 // pollers and epoll entries. One descriptor is both of its ends.
 //
+// A pseudo terminal (GitHub issue #2655, kernel/kernel/pty.tkb) is one too: its
+// ring is what the slave wrote, so the master is its reader and the slave its
+// writer, of which there can be several open files or, for a while, none.
+//
 // Current limitations (2026-12-27). Keep this list current as call sites
 // change; a limitation that goes stale here is worse than none.
 // - EVERY FIELD IS UNDER THE PIPE'S OWN TaskMutex, through a linear
@@ -46,6 +50,7 @@
 use "kernel/kernel/epoll.tkb";
 use "kernel/kernel/pool_lock_wait.tkb";
 use "kernel/kernel/process.tkb";
+use "kernel/kernel/pty.tkb";
 use "kernel/mm/byte_ring.tkb";
 use "kernel/mm/page.tkb";
 use "kernel/lib/execution_model.tkb";
@@ -65,6 +70,8 @@ enum PipeContent: u8 {
     Semaphore;
     // A timerfd: how often `due` and its repeats have come.
     Timer;
+    // A pseudo terminal: bytes, with `terminal` between them and the slave.
+    Terminal;
 }
 
 // The largest count of an eventfd.
@@ -92,6 +99,7 @@ struct Pipe {
     // nanoseconds since the start of the counter.
     private due: u64;
     private interval: u64;
+    terminal: PtyTerminal;
     // GitHub issue #1957 slice 2b: the pollers sleeping on this pipe
     // (kernel/lib/wait_queue.tkb), under the pipe lock like every field
     // above. pipe_put_changed walks it. Zeroed is empty.
@@ -121,6 +129,10 @@ const PIPE_POLL_READABLE: usize = 1;
 const PIPE_POLL_WRITER_CLOSED: usize = 2;
 const PIPE_POLL_FULL: usize = 4;
 const PIPE_POLL_READER_CLOSED: usize = 8;
+// A pseudo terminal: the slave has something to read, and the master would wait
+// to write. The four above are its ring's, so the reader is the master.
+const PIPE_POLL_SLAVE_READABLE: usize = 32;
+const PIPE_POLL_MASTER_FULL: usize = 64;
 // A timerfd, for pipe_poll_state alone.
 const PIPE_POLL_TIMER: usize = 16;
 private let mut pipe_pool: RegionPool(PipeRecord);
@@ -326,6 +338,11 @@ private inline fn pipe_owner_release(owner: sink PipeOwner[p, k]) -> RegionPin(P
 }
 
 private fn pipe_poll_publish(record: borrow &mut PipeRecord) {
+    if (record.pipe.content == PipeContent::Terminal) {
+        let seen: usize = pipe_terminal_poll(&record.pipe);
+        atomic_word_store(&record.poll_state, seen);
+        return;
+    }
     let pipe: &Pipe = &record.pipe;
     let mut state: usize = 0;
     if (pipe.content != PipeContent::Bytes) {
@@ -340,6 +357,17 @@ private fn pipe_poll_publish(record: borrow &mut PipeRecord) {
     if (pipe_writable(pipe) == false) { state = state | PIPE_POLL_FULL; }
     if (pipe_reader_gone(pipe)) { state = state | PIPE_POLL_READER_CLOSED; }
     atomic_word_store(&record.poll_state, state);
+}
+
+private fn pipe_terminal_poll(pipe: borrow &mut Pipe) -> usize {
+    let mut state: usize = 0;
+    if (byte_ring_length(&pipe.ring) != 0) { state = PIPE_POLL_READABLE; }
+    if (pipe_terminal_left(pipe)) { state = state | PIPE_POLL_WRITER_CLOSED; }
+    if (pty_writable(&pipe.terminal, &pipe.ring) == false) { state = state | PIPE_POLL_FULL; }
+    if (pipe.reader_open == false) { state = state | PIPE_POLL_READER_CLOSED; }
+    if (pty_readable(&pipe.terminal)) { state = state | PIPE_POLL_SLAVE_READABLE; }
+    if (pty_input_room(&pipe.terminal) == false) { state = state | PIPE_POLL_MASTER_FULL; }
+    return state;
 }
 
 must_use variant PipePollState {
@@ -380,6 +408,8 @@ fn pipe_poll_readable(state: usize) -> bool { return (state & PIPE_POLL_READABLE
 fn pipe_poll_writer_closed(state: usize) -> bool { return (state & PIPE_POLL_WRITER_CLOSED) != 0; }
 fn pipe_poll_writable(state: usize) -> bool { return (state & PIPE_POLL_FULL) == 0; }
 fn pipe_poll_reader_closed(state: usize) -> bool { return (state & PIPE_POLL_READER_CLOSED) != 0; }
+fn pipe_poll_slave_readable(state: usize) -> bool { return (state & PIPE_POLL_SLAVE_READABLE) != 0; }
+fn pipe_poll_master_writable(state: usize) -> bool { return (state & PIPE_POLL_MASTER_FULL) == 0; }
 
 // The pipe an owner holds; it dies with the borrow of the owner.
 fn pipe_of(owner: borrow PipeOwner[p, pipe]) -> &mut Pipe @ pipe {
@@ -662,6 +692,79 @@ fn pipe_timer_clock(owner: borrow PipeOwner[p, pipe]) -> u64 { return pipe_of(ow
 fn pipe_timer_set(owner: borrow PipeOwner[p, pipe], due: u64, interval: u64) {
     pipe_of(owner).due = due;
     pipe_of(owner).interval = interval;
+}
+
+// ---- Pseudo terminals (GitHub issue #2655) ----
+
+// Makes a new record one, before it has a descriptor: its master is the end that
+// reads, and no slave is open yet. False: no memory.
+fn pipe_terminal_begin(owner: borrow PipeOwner[p, pipe], number: usize) -> bool !{allocates} {
+    let record: &mut Pipe = pipe_of(owner);
+    record.content = PipeContent::Terminal;
+    record.writer_open = false;
+    return pty_begin(&record.terminal, number);
+}
+
+// The slave was open and is not any more: the master reads EIO until it opens
+// again (Linux's TTY_OTHER_CLOSED).
+fn pipe_terminal_left(pipe: borrow &mut Pipe) -> bool {
+    return pipe.terminal.opened && pipe.terminal.slaves == 0;
+}
+
+fn pipe_terminal_slave_open(owner: borrow PipeOwner[p, pipe]) -> PipeChange[pipe] {
+    let record: &mut Pipe = pipe_of(owner);
+    record.terminal.slaves = record.terminal.slaves + 1;
+    record.terminal.opened = true;
+    record.writer_open = true;
+    let mut opened: PipeChange[pipe] = { true };
+    return opened;
+}
+
+// One open file of the pseudo terminal is gone. The master's end hangs the slave
+// up: its reads end, and the session whose terminal it was gets SIGHUP and
+// SIGCONT, as from Linux's __tty_hangup.
+fn pipe_terminal_close(address: usize, generation: usize, master: bool) {
+    let PipeTakeResult::Ready(owner) = pipe_take(address, generation) else {
+        PipeTakeResult::Missing => {
+            kernel_boot_log("pty: an end closed on a pseudo terminal already freed\n");
+            return;
+        }
+    };
+    let mut session: usize = 0;
+    let slaves: usize = pipe_of(owner).terminal.slaves;
+    if (master) {
+        pipe_of(owner).reader_open = false;
+        session = pipe_of(owner).terminal.session;
+        pipe_of(owner).terminal.session = 0;
+        // Its name goes with the master.
+        pty_number_unname(pipe_of(owner).terminal.number);
+    } else if (slaves > 0) {
+        pipe_of(owner).terminal.slaves = slaves - 1;
+        if (slaves == 1) { pipe_of(owner).writer_open = false; }
+    }
+    let closed = pipe_changed(owner);
+    if (pipe_of(owner).reader_open == false && pipe_of(owner).writer_open == false) {
+        pty_end(&pipe_of(owner).terminal);
+        pipe_free(owner, closed);
+    } else {
+        pipe_put_changed(owner, closed);
+    }
+    if (session != 0) { pipe_terminal_hangup(session); }
+}
+
+// A session has lost its controlling terminal.
+fn pipe_terminal_hangup(session: usize) {
+    kernel_process_session_signal(session, PIPE_SIGHUP);
+    kernel_process_session_signal(session, PIPE_SIGCONT);
+}
+
+const PIPE_SIGHUP: usize = 1;
+const PIPE_SIGCONT: usize = 18;
+
+// A change that whoever waits on the record has to look at.
+fn pipe_changed(owner: borrow PipeOwner[p, pipe]) -> PipeChange[pipe] {
+    let mut changed: PipeChange[pipe] = { true };
+    return changed;
 }
 
 // Nothing more will come in, and nobody will read what does.

@@ -1,0 +1,365 @@
+// GitHub issue #2655: pseudo terminals. One is a record of the pipe pool
+// (kernel/kernel/pipe.tkb) that holds a PtyTerminal: the record has the lock,
+// the waiters, the pollers and the epoll entries, and its ring is what the slave
+// has written for the master to read. This file is the terminal in between: the
+// line discipline of the slave, which the master's writes go through, and the
+// numbers under /dev/pts.
+//
+// The line editing is that of the UART's terminal
+// (kernel/drivers/serial/terminal_io.tkb); what echoes goes to a page here first,
+// as in Linux's n_tty, because the ring can be full.
+//
+// Current limitations (2026-12-27). Keep this list current:
+// - EVERY FIELD IS UNDER THE LOCK OF THE RECORD that embeds the terminal; the
+//   caller holds it.
+// - A session has one process group, so the terminal's foreground group is the
+//   session whose controlling terminal it is, and TIOCGPGRP is ENOTTY.
+// - VTIME, a timed read, is refused, and TIOCPKT does not exist.
+// - PARMRK, ECHOPRT, TOSTOP and IMAXBEL are kept and have no effect.
+// - What was written stays through a TCOFLUSH and a signal character of the
+//   other side. Linux keeps there what has reached the reader's 4 KiB buffer.
+// - An echo past a page that waits for a full ring to be read is lost.
+use "kernel/arch/@/kernel/cpu_stop_extern.tkb";
+use "kernel/drivers/serial/terminal.tkb";
+use "kernel/drivers/serial/terminal_io.tkb";
+use "kernel/drivers/serial/uart_rx_ring.tkb";
+use "kernel/lib/atomic_word.tkb";
+use "kernel/mm/byte_ring.tkb";
+use "kernel/mm/memory_map.tkb";
+use "kernel/mm/page.tkb";
+
+// The names 0 to 255 under /dev/pts. Linux's limit is 4096.
+const PTY_NUMBERS: usize = 256;
+
+// Zeroed is no terminal.
+struct PtyTerminal {
+    private settings: TerminalSettings;
+    private input: UartRxState;
+    private out: TerminalOut;
+    // The bytes of the input ring, their marks and their columns: a page each.
+    private pages: [usize; 3];
+    // struct winsize: rows, columns and the two pixel sizes, 16 bits each.
+    window: u64;
+    // The session whose controlling terminal this is, 0 for none.
+    session: usize;
+    number: usize;
+    // TIOCSPTLCK: the slave cannot be opened. A new one is.
+    locked: bool;
+    // How many open files of the slave there are, and whether there ever was one:
+    // until then the master waits for it.
+    slaves: usize;
+    opened: bool;
+}
+
+private fn pty_page_new() -> usize !{allocates} {
+    match page_alloc(PageOwnerTag::ByteRing) {
+        PageAllocResult::OutOfMemory => { return 0; }
+        PageAllocResult::Allocated(owner) => {
+            let physical: usize = page_physical_address(owner);
+            page_owner_transfer(owner);
+            return physical;
+        }
+    }
+}
+
+private fn pty_page_free(page: usize) {
+    // pty_page_new took it, and the terminal that named it is ending.
+    if (page != 0) { unsafe { page_run_transferred_release_physical(page, 1); } }
+}
+
+private fn pty_bytes(page: usize) -> [u8; KERNEL_UART_RX_CAPACITY..] {
+    static_assert(KERNEL_UART_RX_CAPACITY == PAGE_SIZE, "each input array is one page");
+    // The terminal's own page, which only the holder of its record's lock reaches.
+    return unsafe { memory_map_transferred_page_array(page) };
+}
+
+// False: no memory. pty_end gives back what there is.
+fn pty_begin(terminal: borrow &mut PtyTerminal, number: usize) -> bool !{allocates} {
+    terminal.number = number;
+    for index: usize in 0..<3 {
+        terminal.pages[index] = pty_page_new();
+        if (terminal.pages[index] == 0) { return false; }
+    }
+    terminal.out.page = pty_page_new();
+    if (terminal.out.page == 0) { return false; }
+    terminal_settings_standard(&terminal.settings);
+    terminal.input.unnoted = true;
+    terminal.input.canonical = true;
+    terminal.locked = true;
+    return true;
+}
+
+fn pty_end(terminal: borrow &mut PtyTerminal) {
+    for index: usize in 0..<3 {
+        let page: usize = terminal.pages[index];
+        terminal.pages[index] = 0;
+        pty_page_free(page);
+    }
+    let echo: usize = terminal.out.page;
+    terminal.out.page = 0;
+    pty_page_free(echo);
+    pty_number_free(terminal.number);
+}
+
+// ---- What the slave writes ----
+
+private fn pty_ring_put(ring: &mut ByteRing, value: u8) -> bool !{allocates} {
+    if (byte_ring_room(ring) == 0 || byte_ring_reserve(ring, 1) == 0) { return false; }
+    let mut span: ByteRingSpan = byte_ring_span(ring, byte_ring_length(ring), 1);
+    let bytes: []u8 = byte_ring_bytes(ring, span.page);
+    if (span.offset < bytes.len) { bytes[span.offset] = value; }
+    byte_ring_produce(ring, 1);
+    return true;
+}
+
+// Echoes go ahead of what is written after them.
+private fn pty_echo_flush(terminal: borrow &mut PtyTerminal, ring: &mut ByteRing) !{allocates} {
+    let pending = terminal.out.pending;
+    if (pending == 0 || terminal.out.stopped) { return; }
+    // The terminal's own page, as in pty_bytes.
+    let bytes = unsafe { memory_map_transferred_page_array(terminal.out.page) };
+    let mut moved: usize = 0;
+    for index: usize in 0..<PAGE_SIZE {
+        if (index >= pending || pty_ring_put(ring, bytes[index]) == false) { break; }
+        moved = index + 1;
+    }
+    if (moved == 0) { return; }
+    for index: usize in 0..<PAGE_SIZE {
+        let from: usize = moved + index;
+        if (from >= pending) { break; }
+        if (from < PAGE_SIZE) { bytes[index] = bytes[from]; }
+    }
+    if (moved <= pending) { terminal.out.pending = pending - moved; }
+}
+
+// Room for one byte whatever it turns into: a tab is eight spaces.
+private fn pty_output_room(terminal: borrow &mut PtyTerminal, ring: borrow &ByteRing) -> bool {
+    return terminal.out.stopped == false && terminal.out.pending == 0 && byte_ring_room(ring) >= 8;
+}
+
+// POLLOUT of the slave.
+fn pty_writable(terminal: borrow &mut PtyTerminal, ring: borrow &ByteRing) -> bool {
+    return pty_output_room(terminal, ring) && byte_ring_room(ring) >= PAGE_SIZE;
+}
+
+// Linux's do_output_char (drivers/tty/n_tty.c). The caller saw that there is room.
+private fn pty_output_byte(terminal: borrow &mut PtyTerminal, ring: &mut ByteRing, value: u8)
+        -> bool !{allocates} {
+    let flags: usize = terminal_output_flags(&terminal.settings);
+    if ((flags & 1) == 0) { return pty_ring_put(ring, value); }
+    let column: usize = terminal.out.column;
+    if (value == 10) {
+        if ((flags & 0x24) != 0) { terminal.out.column = 0; }
+        if ((flags & 4) != 0 && pty_ring_put(ring, 13) == false) { return false; }
+        return pty_ring_put(ring, 10);
+    }
+    if (value == 13) {
+        if ((flags & 0x10) != 0 && column == 0) { return true; }
+        if ((flags & 8) != 0) {
+            if ((flags & 0x20) != 0) { terminal.out.column = 0; }
+            return pty_ring_put(ring, 10);
+        }
+        terminal.out.column = 0;
+        return pty_ring_put(ring, 13);
+    }
+    if (value == 9) {
+        let spaces: usize = 8 - (column % 8);
+        terminal.out.column = column + spaces;
+        if ((flags & 0x1800) != 0x1800) { return pty_ring_put(ring, 9); }
+        for step: usize in 0..<8 {
+            if (step < spaces && pty_ring_put(ring, 32) == false) { return false; }
+        }
+        return true;
+    }
+    let mut shown: u8 = value;
+    if (value == 8) { if (column > 0) { terminal.out.column = column - 1; } }
+    else if (value >= 32 && value != 127) {
+        if ((flags & 2) != 0 && value >= 97 && value <= 122) { shown = value - 32; }
+        // The bytes of a UTF-8 character after its first take no column.
+        let more: bool = (terminal_input_flags(&terminal.settings) & 0x4000) != 0 && (value & 0xC0) == 0x80;
+        if (more == false) { terminal.out.column = column + 1; }
+    }
+    return pty_ring_put(ring, shown);
+}
+
+// How many of the bytes from `from` to `limit` went out; the rest has to wait.
+fn pty_transmit(terminal: borrow &mut PtyTerminal, ring: &mut ByteRing, bytes: borrow []const u8,
+                from: usize, limit: usize) -> usize !{allocates} {
+    let mut at: usize = from;
+    while (at < limit && at < bytes.len) {
+        pty_echo_flush(terminal, ring);
+        if (pty_output_room(terminal, ring) == false ||
+            pty_output_byte(terminal, ring, bytes[at]) == false) { return at - from; }
+        at = at + 1;
+    }
+    if (at < from) { return 0; }
+    return at - from;
+}
+
+// The master's TCIFLUSH: what it has not read is gone.
+fn pty_output_drop(terminal: borrow &mut PtyTerminal, ring: &mut ByteRing) {
+    terminal.out.pending = 0;
+    byte_ring_consume(ring, byte_ring_length(ring));
+}
+
+// ---- What the master writes ----
+
+// A line longer than the ring loses its end, and so a write of it never waits;
+// whole lines that nobody reads make it wait.
+fn pty_input_room(terminal: borrow &mut PtyTerminal) -> bool {
+    if (terminal.input.canonical && terminal.input.lines == 0) { return true; }
+    return kernel_uart_rx_queued(&terminal.input) < KERNEL_UART_RX_CAPACITY - 2;
+}
+
+// One byte from the master. The signal that it asks for is the caller's to send.
+fn pty_receive(terminal: borrow &mut PtyTerminal, ring: &mut ByteRing, received: u8)
+        -> TerminalIoAfter !{allocates} {
+    let (arrives, value) = terminal_input_filter(&terminal.settings, received);
+    if (arrives == false) { return TerminalIoAfter::Nothing; }
+    // IXANY with IXON: any byte resumes the output.
+    if (terminal.out.stopped && (terminal_input_flags(&terminal.settings) & 0xC00) == 0xC00) {
+        terminal.out.stopped = false;
+    }
+    let bytes: usize = terminal.pages[0];
+    let marks: usize = terminal.pages[1];
+    let columns: usize = terminal.pages[2];
+    let after: TerminalIoAfter = terminal_io_edit(&terminal.settings, &terminal.input, &terminal.out,
+        pty_bytes(bytes), pty_bytes(marks), pty_bytes(columns), value);
+    pty_echo_flush(terminal, ring);
+    return after;
+}
+
+// The master has read some: the echoes that waited can follow.
+fn pty_ring_read(terminal: borrow &mut PtyTerminal, ring: &mut ByteRing) !{allocates} {
+    pty_echo_flush(terminal, ring);
+}
+
+// ---- What the slave reads ----
+
+private fn pty_read_minimum(terminal: borrow &mut PtyTerminal) -> usize {
+    return terminal_control_byte(&terminal.settings, 6) as usize;
+}
+
+// Whether a read of `wanted` bytes has something to take, the end of a line's
+// file included. VMIN 0 never waits.
+fn pty_read_ready(terminal: borrow &mut PtyTerminal, wanted: usize) -> bool {
+    if (terminal.input.canonical) { return kernel_uart_rx_pending(&terminal.input); }
+    let least: usize = pty_read_minimum(terminal);
+    return kernel_uart_rx_queued(&terminal.input) >= min(least, wanted);
+}
+
+// POLLIN of the slave.
+fn pty_readable(terminal: borrow &mut PtyTerminal) -> bool {
+    if (terminal.input.canonical) { return kernel_uart_rx_pending(&terminal.input); }
+    return kernel_uart_rx_queued(&terminal.input) >= max(pty_read_minimum(terminal), 1);
+}
+
+// Takes up to `wanted` bytes, no more than one line. Says how many, and whether
+// the read goes on after them.
+fn pty_take(terminal: borrow &mut PtyTerminal, bytes: borrow []u8, wanted: usize)
+        -> (usize, bool) {
+    let data: usize = terminal.pages[0];
+    let marks: usize = terminal.pages[1];
+    let mut count: usize = 0;
+    while (count < wanted && count < bytes.len) {
+        if (kernel_uart_rx_pending(&terminal.input) == false) { return (count, false); }
+        match kernel_uart_rx_read(&terminal.input, pty_bytes(data), pty_bytes(marks)) {
+            UartRxReadResult::EndFile => { return (count, false); }
+            UartRxReadResult::Byte(pair) => {
+                let (value, end) = pair;
+                bytes[count] = value;
+                count = count + 1;
+                if (end) { return (count, false); }
+            }
+        }
+    }
+    return (count, count < wanted);
+}
+
+// FIONREAD of the slave.
+fn pty_input_length(terminal: borrow &mut PtyTerminal) -> usize {
+    let marks: usize = terminal.pages[1];
+    return kernel_uart_rx_readable(&terminal.input, pty_bytes(marks));
+}
+
+// TCIFLUSH: what the slave has not read is gone.
+fn pty_input_drop(terminal: borrow &mut PtyTerminal) { kernel_uart_rx_ring_reset(&terminal.input); }
+
+// ---- Settings ----
+
+fn pty_settings_get(terminal: borrow &mut PtyTerminal, bytes: borrow [u8; TERMINAL_TERMIOS_BYTES..]) {
+    for index: usize in 0..<TERMINAL_TERMIOS_BYTES {
+        bytes[index] = terminal_settings_byte(&terminal.settings, index);
+    }
+}
+
+// False: a setting that is refused. Nothing has changed then.
+fn pty_settings_set(terminal: borrow &mut PtyTerminal, ring: &mut ByteRing,
+                    bytes: borrow [u8; TERMINAL_TERMIOS_BYTES..], flush: bool) -> bool
+        !{allocates} {
+    if (terminal_settings_store(&terminal.settings, bytes) == false) { return false; }
+    if (flush) { pty_input_drop(terminal); }
+    let data: usize = terminal.pages[0];
+    let marks: usize = terminal.pages[1];
+    let columns: usize = terminal.pages[2];
+    let canonical: bool = terminal_canonical(&terminal.settings);
+    kernel_uart_rx_canonical_set(&terminal.input, pty_bytes(data), pty_bytes(marks),
+        pty_bytes(columns), canonical);
+    // Without IXON no START can come any more.
+    if ((terminal_input_flags(&terminal.settings) & 0x400) == 0) { pty_stop(terminal, ring, false); }
+    return true;
+}
+
+// TCOOFF and TCOON: the slave's output stops, or goes on.
+fn pty_stop(terminal: borrow &mut PtyTerminal, ring: &mut ByteRing, stop: bool) !{allocates} {
+    terminal.out.stopped = stop;
+    pty_echo_flush(terminal, ring);
+}
+
+// TCIOFF and TCION: STOP or START to the other side.
+fn pty_flow_send(terminal: borrow &mut PtyTerminal, ring: &mut ByteRing, stop: bool) !{allocates} {
+    let mut value: u8 = terminal_control_byte(&terminal.settings, 8);
+    if (stop) { value = terminal_control_byte(&terminal.settings, 9); }
+    if (value != 0 && pty_ring_put(ring, value) == false) { return; }
+}
+
+// ---- The numbers ----
+
+// The pipe record of each number: its address, 0 for a free number and 1 for one
+// whose record is on its way, and its generation. A pair that was read while the
+// number changed hands names no record (region_pin), so no lock orders the two.
+private let mut pty_addresses: [AtomicWord; PTY_NUMBERS];
+private let mut pty_generations: [AtomicWord; PTY_NUMBERS];
+
+must_use variant PtyNumberResult { Full; Taken(usize); }
+
+fn pty_number_take() -> PtyNumberResult {
+    for number: usize in 0..<PTY_NUMBERS {
+        if (atomic_word_compare_exchange(&pty_addresses[number], 0, 1)) {
+            return PtyNumberResult::Taken(number);
+        }
+    }
+    return PtyNumberResult::Full;
+}
+
+fn pty_number_name(number: usize, address: usize, generation: usize) {
+    if (number >= PTY_NUMBERS) { return; }
+    atomic_word_store(&pty_generations[number], generation);
+    atomic_word_store(&pty_addresses[number], address);
+}
+
+// The master has gone, and the name with it. A slave that is still open keeps the
+// number, so ttyname never says another terminal's name.
+fn pty_number_unname(number: usize) { pty_number_name(number, 1, 0); }
+
+fn pty_number_free(number: usize) {
+    if (number < PTY_NUMBERS) { atomic_word_store(&pty_addresses[number], 0); }
+}
+
+// (0, 0) for a number that names nothing.
+fn pty_number_record(number: usize) -> (usize, usize) {
+    if (number >= PTY_NUMBERS) { return (0, 0); }
+    let address: usize = atomic_word_load(&pty_addresses[number]);
+    if (address <= 1) { return (0, 0); }
+    return (address, atomic_word_load(&pty_generations[number]));
+}

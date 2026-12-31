@@ -1,4 +1,4 @@
-# UART terminal
+# Terminals
 
 The maintained platforms expose one local PL011 terminal. Every terminal fd
 alias uses the same termios settings and receive line discipline. UART IRQs
@@ -49,11 +49,12 @@ VTIME, VSWTC, VDISCARD and reserved control bytes, VMIN other than one, and
 other flag bits are rejected. These settings include every attribute that
 BusyBox init's `set_sane_term` requests. Unsupported ioctl requests return
 `ENOTTY`, valid nonterminal fds return `ENOTTY`, and missing fds return `EBADF`.
-`TIOCGWINSZ` returns a fixed 24 rows and 80 columns with zero pixel sizes.
+The window size is 24 rows and 80 columns until `TIOCSWINSZ` sets another; the
+foreground group then gets SIGWINCH.
 `FIONREAD` stores the number of bytes a read can take: every queued byte of a
 noncanonical terminal, and only the bytes of committed lines of a canonical
-one, where the EOF that ended a line is not counted. Setting a window size and
-controlling-terminal/job-control ioctls are rejected.
+one, where the EOF that ended a line is not counted. Controlling-terminal and
+job-control ioctls are rejected.
 
 ## Reads and signals
 
@@ -77,6 +78,34 @@ Each group is orphaned while there is only one group per session: no member
 has a parent in the same session and a different group. Therefore an unmasked
 SIGTSTP with its default disposition is ignored. A blocked SIGTSTP remains
 pending and can be consumed by `rt_sigtimedwait`.
+
+## Pseudo terminals
+
+`/dev/ptmx` makes one (#2655, `kernel/kernel/pty.tkb`): the descriptor is its
+master, `TIOCGPTN` says N, and `/dev/pts/N` opens the slave once `TIOCSPTLCK`
+has unlocked it. There are 256 numbers, then `ENOSPC`. What the master writes
+goes through the line discipline above, and what the slave writes through its
+output flags. The settings start as Linux's (`ICRNL IXON OPOST ONLCR ISIG ICANON
+ECHO ECHOE ECHOK ECHOCTL ECHOKE IEXTEN`, 38400 baud).
+
+- **Settings.** Every flag is kept as it is set. Beyond the table above ISTRIP,
+  IUCLC, IGNCR, INLCR, IXANY, IUTF8, OLCUC, OCRNL, ONOCR, ONLRET, XTABS, NOFLSH
+  and VMIN work as on Linux. The others have no effect, and VTIME is `EINVAL`.
+- **ioctl.** `TCGETS`, `TCSETS`, `TCSETSW`, `TCSETSF`, `TIOCGWINSZ`,
+  `TIOCSWINSZ`, `FIONREAD`, `TIOCOUTQ`, `TCSBRK`, `TCSBRKP`, `TCFLSH`,
+  `TIOCNOTTY` on both sides; `TCXONC` and `TIOCSCTTY` on the slave; `TIOCGPTN`,
+  `TIOCSPTLCK` and `TIOCGPTLCK` on the master. Any other is `ENOTTY`.
+- **Session.** A session leader takes a slave as its controlling terminal with
+  `TIOCSCTTY`, or by opening it without `O_NOCTTY`. INTR, QUIT and SUSP, a new
+  window size, `TIOCNOTTY` and the end of the master signal the session, which
+  is its one process group. The end of the leader signals nobody.
+- **Ends.** Without an open slave the master reads what is left, then `EIO`, and
+  polls `POLLHUP`; an open slave ends that. Without the master the slave reads
+  the end of the file, and its writes and ioctls are `EIO`.
+
+The slave's output waits when 64 KiB are not read, or after STOP. A master's
+write waits when whole lines fill the 4 KiB of input; a line that alone is
+longer loses its end. `/bin/pty-probe` checks all of this, on Linux as well.
 
 ## Synchronization and capacity
 
