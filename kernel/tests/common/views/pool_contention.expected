@@ -39,7 +39,7 @@ ext2 mutation contention core0 reader: control-overlap=1 waited-overlap=0
 ext2 mutation contention core0 reader: drain-refused=yes
 ext2 mutation contention stage: complete
 ext2 mutation contention counts: asked=every-peer-twice clear=every-peer held=every-peer
-ext2 mutation contention: every peer is told no mutation is in flight while core 0 holds nothing, told there is one while it holds the guard, and a mutation on any core waits for readers already inside on the others ok
+ext2 mutation contention: peers told none in flight while core 0 holds nothing and one while it holds the guard, a mutation waits for other cores' readers ok
 signal contention: every online core setting and clearing pending signal bits lost updates with a forged guard and none under the process-run lock ok
 world stop from a peer counts: complete=every-peer
 world stop from a peer: every peer in turn began a stop of every online core and the others acknowledged it ok
