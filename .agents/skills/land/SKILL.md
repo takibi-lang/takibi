@@ -135,7 +135,10 @@ above in code. It:
    land (`docs/RISCV_TIERS.md`);
    inside that allcheck, an allowlisted QEMU lane whose declared inputs are
    unchanged reuses its last green verdict, and the log lists every reused
-   lane (#1555, `docs/LANE_INVENTORY.md`). Board lanes always run.
+   lane (#1555, `docs/LANE_INVENTORY.md`). Board lanes always run, except
+   the two GEM TX lanes: `gemtxcheck` runs them when the pushed range
+   changes what they exercise (#2938, `scripts/gem_tx_lanes.py`), which
+   lengthens that land.
    `TAKIBI_LAND_FULL=1 scripts/land.sh` runs every lane; run it when land.sh
    announces that a full land is due (none in 7 days);
    except on the light route: when every path the push changes is listed in

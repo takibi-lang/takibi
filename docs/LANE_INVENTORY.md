@@ -51,6 +51,7 @@ point, one more GDB stop in affinity-gdb), not to a lane of its own.
 | kernelcheck-affinity-gdb-qemu | 387 | error-case | migration gate (#9) and wait4 double walk (#571) under GDB |
 | kernelcheck-alloc-rollback-qemu | 270 | error-case | each process-alloc acquisition fails once and rolls back (#414) |
 | kernelcheck-rpi5 | 94 | integration (hardware) | the suite on the real board; outside the QEMU budget |
+| gemtxcheck | - | error-case (hardware) | runs kernelcheck-gem-tx-rpi5 and kernelcheck-gem-tx-irq-rpi5 only when origin/main...HEAD changes what they exercise (`scripts/gem_tx_lanes.py`: kernel/drivers/net/, kernel/net/, kernel/tests/rpi5/gem_tx/, the gem-tx and RPi5 reset scripts); otherwise a 0 CPU-s skip receipt each. A break through a shared part (interrupt or DMA types) is found by the weekly run (#2938) |
 
 Totals: 13 integration QEMU lanes, 1792 s; 12 error-case lanes, 3807 s, which
 is about 68 % of QEMU lane-seconds and the most a simulation could save.
@@ -95,6 +96,7 @@ run stamps `<git common dir>/takibi-land/fullcheck-pass`; land.sh prints
 |---|---|---|
 | riscv-tier-full | integration | `make riscv-tier RISCV_TIER=full` (docs/RISCV_TIERS.md) |
 | perf-weekly | measurement | the #1158 time/space record (docs/perf/) |
+| kernelcheck-gem-tx-rpi5, kernelcheck-gem-tx-irq-rpi5 | error-case (hardware) | real GEM TX ownership, hidden completions and the closed window, and the primary against the wrong queue enable, on the board (#2938) |
 | ir-interp-check | host | every linux_user program gives the same output in the reference interpreter of the common IR (docs/IR_INTERPRETER.md); `make linuxcheck` compares those that are not expensive |
 | kernelcheck-reverted-boots-qemu | error-case | eight reverted kernels whose defect the build refuses on every land still fail at run time: #603's idle starvation report, #609's start on an owned stack, #638's ignored preempt count, #651's probe entry hold, #829's NetRx wake by core 0 and #1481's three (lost wake, consumed signal twice) (#2868); `check_race_window_builds.py` holds the wiring on every land |
 

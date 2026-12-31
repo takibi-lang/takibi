@@ -3972,9 +3972,25 @@ KERNELCHECK_QEMU_LANES := kernelcheck-qemu kernelcheck-qemu-debug \
 	kernelcheck-debug-return-abi-qemu kernelcheck-probe-ticks-qemu kernelcheck-console-gdb-qemu kernelcheck-churn-gdb-qemu \
 	kernelcheck-profile-qemu
 
-KERNELCHECK_LANES := $(KERNELCHECK_QEMU_LANES) kernelcheck-rpi5
+KERNELCHECK_LANES := $(KERNELCHECK_QEMU_LANES) kernelcheck-rpi5 gemtxcheck
 
 kernelcheck: $(KERNELCHECK_LANES)
+
+## gemtxcheck: the two GEM TX board lanes, when origin/main...HEAD changes
+## what they exercise (scripts/gem_tx_lanes.py, GitHub issue #2938);
+## otherwise a skip receipt for each. The weekly full set runs them always.
+GEM_TX_SELECT_ARGS ?=
+.PHONY: gemtxcheck
+gemtxcheck:
+	@out=$$(python3 scripts/gem_tx_lanes.py $(GEM_TX_SELECT_ARGS)) || { echo "FAIL gemtxcheck: scripts/gem_tx_lanes.py failed" >&2; exit 1; }; \
+	echo "$$out"; \
+	case "$$out" in \
+	  "gem-tx: run "*) $(MAKE) --no-print-directory kernelcheck-gem-tx-rpi5 kernelcheck-gem-tx-irq-rpi5 ;; \
+	  "gem-tx: skip "*) for lane in kernelcheck-gem-tx-rpi5 kernelcheck-gem-tx-irq-rpi5; do \
+	      bash scripts/lane_timing.sh record $$lane "$$(bash scripts/lane_timing.sh now)" 0 0 || exit 1; \
+	      echo "SKIP $$lane: not selected (skip receipt written)"; done ;; \
+	  *) echo "FAIL gemtxcheck: unexpected selection '$$out'" >&2; exit 1 ;; \
+	esac
 
 ## allcheck: run every check this Makefile knows about -- langcheck, test,
 ## linuxcheck, kernelcheck -- so a single command surfaces a failure
@@ -4691,6 +4707,8 @@ _kernelbuild: _kernelbuild-test-production-delta
 ##       (#2134); every land compares the ones that are not expensive.
 ##   kernelcheck-reverted-boots-qemu  reverted kernels the compiler refuses
 ##       on every land (#2868).
+##   kernelcheck-gem-tx-rpi5, -irq-rpi5  the physical GEM TX controls on the
+##       board; a land runs them only through gemtxcheck (#2938).
 KERNEL_PRODUCTION_BOOT_TIMEOUT ?= 120
 # The production boots' artifact root; slowcheck_kernel_net_readiness.py points
 # it at a temporary directory so its planted runners leave _build alone (#1801).
@@ -4698,7 +4716,7 @@ KERNEL_PRODUCTION_ARTIFACT_ROOT ?= $(CURDIR)/_build
 # The runner is a variable so slowcheck_kernel_net_readiness.py can plant one
 # that never reaches the prompt and see the recipe fail (#1800, D51).
 KERNEL_PRODUCTION_BOOT_RUNNER ?= scripts/run_kernel_shell_qemu.sh
-FULLCHECK_LANES := riscv-tier-full perf-weekly ir-interp-check kernelcheck-reverted-boots-qemu
+FULLCHECK_LANES := riscv-tier-full perf-weekly ir-interp-check kernelcheck-reverted-boots-qemu kernelcheck-gem-tx-rpi5 kernelcheck-gem-tx-irq-rpi5
 FULLCHECK_RECEIPT = $(shell git rev-parse --git-common-dir 2>/dev/null)/takibi-land/fullcheck-pass
 .PHONY: fullcheck kernelcheck-production-qemu _kernelcheck-production-qemu riscv-tier-full
 fullcheck:
