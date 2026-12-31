@@ -4682,7 +4682,7 @@ fullcheck:
 	echo "PASS fullcheck: $(FULLCHECK_LANES)"
 riscv-tier-full:
 	@$(MAKE) --no-print-directory riscv-tier RISCV_TIER=full
-## GitHub issue #2868 (maintainer decision, 2026-12-31): reverted-kernel
+## GitHub issue #2868 (maintainer decision): reverted-kernel
 ## boots that a land no longer runs, because the compiler refuses each defect
 ## on every land (scripts/buildcheck_reverted_controls.py). They still show
 ## that the runtime evidence notices the defect: #603's idle starvation
