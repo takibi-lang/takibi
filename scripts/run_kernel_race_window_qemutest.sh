@@ -215,6 +215,10 @@ if [ -n "$ARMED_WITH" ] && [ "${KERNEL_QEMU_RACE_WINDOW_ARMED:-run}" = run ] &&
     echo "FAIL $LABEL: the combined armed boot did not report every window's hold ($ARMED_WITH)" >&2
     exit 1
 fi
+if [ "$REVERTED" = skip ]; then
+    echo "PASS $LABEL: armed${ARMED_WITH:+ together with $ARMED_WITH}, the $WORKLOAD passed and every hold ran; the reverted kernel boots weekly (#2868)"
+    exit 0
+fi
 # The verdict below reads the signature from this file. A run that fails
 # before QEMU starts leaves an earlier run's capture there, whose signature
 # would pass for this one's (seen while repeating #2502's control).
