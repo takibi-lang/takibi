@@ -358,14 +358,42 @@ def web_server():
             serving.join()
 
 
+def socket_pair():
+    """Two threads, one end each, with more than a pipe holds."""
+    data = bytes(i * 7 & 0xFF for i in range(300_000))
+    ours, theirs = socket.socketpair()
+    assert ours.family == socket.AF_UNIX and ours.getsockname() == ours.getpeername() == ""
+    with ours, theirs, ThreadPoolExecutor(1) as pool:
+        sent = pool.submit(lambda: (theirs.sendall(data), theirs.shutdown(socket.SHUT_WR)))
+        with ours.makefile("rb") as stream:
+            assert stream.read() == data
+        sent.result()
+        ours.sendall(b"answer")
+        assert theirs.recv(64) == b"answer"
+        ours.close()
+        assert theirs.recv(64) == b""
+    # A write that the other end's close cuts short says how much went, without SIGPIPE.
+    ours, theirs = socket.socketpair()
+    child = os.fork()
+    if child == 0:
+        theirs.close()
+        signal.signal(signal.SIGPIPE, signal.SIG_DFL)
+        os._exit(0 if 0 < os.write(ours.fileno(), bytes(4 << 20)) < 4 << 20 else 1)
+    ours.close()
+    time.sleep(0.3)
+    theirs.close()
+    assert os.waitstatus_to_exitcode(os.waitpid(child, 0)[1]) == 0
+
+
 def randomness():
     assert len(os.urandom(64)) == 64 and os.urandom(16) != os.urandom(16)
 
 
-CHECKS = (files, map_file, child, no_child, broken_pipe, all_threads_drop_root, threads,
-          thread_children, signals, database, file_locks, growing_memory, cpu_clocks,
-          cancelled_thread, nonblocking, long_pipe, free_port, loopback,
-          connection_ends, web_server, randomness)
+CHECKS = (files, map_file, child, no_child, broken_pipe, all_threads_drop_root,
+          threads, thread_children, signals, database, file_locks,
+          growing_memory, cpu_clocks, cancelled_thread, nonblocking, long_pipe,
+          free_port, loopback, connection_ends, web_server, socket_pair,
+          randomness)
 
 
 def main():

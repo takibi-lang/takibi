@@ -55,6 +55,9 @@ struct Pipe {
     retired: bool;
     reader_open: bool;
     writer_open: bool;
+    // A shutdown of a socketpair's direction, from either side: no more goes in,
+    // and a reader finds the end of file once it is empty. The ends stay open.
+    shut: bool;
     // Whether a reader or writer named this pipe for a wait since the last
     // change (pipe_put_waiting); the change that finds it set wakes them
     // (pipe_put_changed). A change nobody waits for walks no process.
@@ -295,9 +298,9 @@ private fn pipe_poll_publish(record: borrow &mut PipeRecord) {
     let pipe: &Pipe = &record.pipe;
     let mut state: usize = 0;
     if (byte_ring_length(&pipe.ring) != 0) { state = state | PIPE_POLL_READABLE; }
-    if (pipe.writer_open == false) { state = state | PIPE_POLL_WRITER_CLOSED; }
+    if (pipe_writer_gone(pipe)) { state = state | PIPE_POLL_WRITER_CLOSED; }
     if (pipe_writable(pipe) == false) { state = state | PIPE_POLL_FULL; }
-    if (pipe.reader_open == false) { state = state | PIPE_POLL_READER_CLOSED; }
+    if (pipe_reader_gone(pipe)) { state = state | PIPE_POLL_READER_CLOSED; }
     atomic_word_store(&record.poll_state, state);
 }
 
@@ -490,6 +493,27 @@ private fn pipe_end_mark(owner: borrow PipeOwner[p, pipe], reader: bool)
     let mut closed: PipeChange[pipe] = { true };
     return closed;
 }
+
+// GitHub issue #2384: shutdown(2) of one direction of a socketpair.
+fn pipe_shut(address: usize, generation: usize) {
+    match pipe_take(address, generation) {
+        PipeTakeResult::Missing => {}
+        PipeTakeResult::Ready(owner) => {
+            let ended = pipe_shut_mark(owner);
+            pipe_put_changed(owner, ended);
+        }
+    }
+}
+
+private fn pipe_shut_mark(owner: borrow PipeOwner[p, pipe]) -> PipeChange[pipe] {
+    pipe_of(owner).shut = true;
+    let mut ended: PipeChange[pipe] = { true };
+    return ended;
+}
+
+// Nothing more will come in, and nobody will read what does.
+fn pipe_writer_gone(pipe: borrow &Pipe) -> bool { return pipe.shut || pipe.writer_open == false; }
+fn pipe_reader_gone(pipe: borrow &Pipe) -> bool { return pipe.shut || pipe.reader_open == false; }
 
 fn pipe_length(pipe: borrow &Pipe) -> usize { return byte_ring_length(&pipe.ring); }
 

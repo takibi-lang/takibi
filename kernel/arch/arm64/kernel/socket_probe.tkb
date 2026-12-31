@@ -28,6 +28,7 @@ const WRITE_SYSCALL: usize = 64;
 const CLOSE_SYSCALL: usize = 57;
 const EXIT_SYSCALL: usize = 93;
 const SOCKET_SYSCALL: usize = 198;
+const SOCKETPAIR_SYSCALL: usize = 199;
 const BIND_SYSCALL: usize = 200;
 const LISTEN_SYSCALL: usize = 201;
 const ACCEPT_SYSCALL: usize = 202;
@@ -36,12 +37,17 @@ const GETSOCKNAME_SYSCALL: usize = 204;
 const GETPEERNAME_SYSCALL: usize = 205;
 const SETSOCKOPT_SYSCALL: usize = 208;
 const GETSOCKOPT_SYSCALL: usize = 209;
+const SENDTO_SYSCALL: usize = 206;
+const RECVFROM_SYSCALL: usize = 207;
 const SHUTDOWN_SYSCALL: usize = 210;
 const EINVAL: usize = 0xFFFFFFFFFFFFFFEA;
 const EFAULT: usize = 0xFFFFFFFFFFFFFFF2;
 const EBADF: usize = 0xFFFFFFFFFFFFFFF7;
 const ENOPROTOOPT: usize = 0xFFFFFFFFFFFFFFA4;
 const EPROTONOSUPPORT: usize = 0xFFFFFFFFFFFFFFA3;
+const ESOCKTNOSUPPORT: usize = 0xFFFFFFFFFFFFFFA2;
+const EOPNOTSUPP: usize = 0xFFFFFFFFFFFFFFA1;
+const EPIPE: usize = 0xFFFFFFFFFFFFFFE0;
 const EAFNOSUPPORT: usize = 0xFFFFFFFFFFFFFF9F;
 const EADDRINUSE: usize = 0xFFFFFFFFFFFFFF9E;
 const EADDRNOTAVAIL: usize = 0xFFFFFFFFFFFFFF9D;
@@ -54,6 +60,7 @@ const ENOTCONN: usize = 0xFFFFFFFFFFFFFF95;
 const ECONNREFUSED: usize = 0xFFFFFFFFFFFFFF91;
 const EINPROGRESS: usize = 0xFFFFFFFFFFFFFF8D;
 const ERROR_FLOOR: usize = 0xFFFFFFFFFFFFF000;
+const AF_UNIX: usize = 1;
 const AF_INET: usize = 2;
 const AF_INET6: usize = 10;
 const SOL_SOCKET: usize = 1;
@@ -77,6 +84,10 @@ const F_SETFL: usize = 4;
 const O_NONBLOCK: usize = 0x800;
 const POLLIN: u32 = 1;
 const POLLOUT: u32 = 4;
+const POLLHUP: u32 = 16;
+const POLLRDHUP: u32 = 0x2000;
+const MSG_DONTWAIT: usize = 0x40;
+const MSG_NOSIGNAL: usize = 0x4000;
 
 private fn socket_probe_write(bytes: borrow []const u8) {
     el0_write(1, bytes);
@@ -477,6 +488,78 @@ private fn socket_probe_unwaited() {
     socket_probe_write(bs"socket-probe: a connect that does not wait is EINPROGRESS; poll and SO_ERROR tell how it ended, and a full connection is EAGAIN\n");
 }
 
+// socketpair (GitHub issue #2384): the two ends, or the errno in the first.
+private fn socket_probe_pair(family: usize, kind: usize, protocol: usize) -> (usize, usize) {
+    let mut fds: [u32; 2] = { 0, 0 };
+    let answer: usize = unsafe { svc5(SOCKETPAIR_SYSCALL, family, kind, protocol, fds as *u32 as usize, 0) };
+    if (answer != 0) { return (answer, 0); }
+    return (fds[0] as usize, fds[1] as usize);
+}
+
+private fn socket_probe_pair_refusal(family: usize, kind: usize, protocol: usize) -> usize {
+    let (answer, other) = socket_probe_pair(family, kind, protocol);
+    return answer;
+}
+
+private fn socket_probe_pair_send(fd: usize, bytes: borrow []const u8) -> usize {
+    return unsafe { svc5(SENDTO_SYSCALL, fd, (unsafe { bytes as *u8 }) as usize, bytes.len, MSG_NOSIGNAL, 0) };
+}
+
+private fn socket_probe_pairs() {
+    let group = bs"pair";
+    socket_probe_check(group, 1, socket_probe_pair_refusal(AF_INET, 1, 0) == EOPNOTSUPP &&
+        socket_probe_pair_refusal(99, 1, 0) == EAFNOSUPPORT &&
+        socket_probe_pair_refusal(AF_UNIX, 1, 6) == EPROTONOSUPPORT &&
+        socket_probe_pair_refusal(AF_UNIX, 4, 0) == ESOCKTNOSUPPORT);
+    socket_probe_check(group, 2, unsafe { svc5(SOCKETPAIR_SYSCALL, AF_UNIX, 1, 0, 8, 0) } == EFAULT);
+    let (left, right) = socket_probe_pair(AF_UNIX, 1, 0);
+    socket_probe_check(group, 3, left < 1000 && right > left);
+    // Both ways at once.
+    socket_probe_check(group, 4, socket_probe_send(left, bs"to the right") == 12 &&
+        socket_probe_send(right, bs"to the left") == 11 &&
+        socket_probe_receives(right, bs"to the right") && socket_probe_receives(left, bs"to the left"));
+    socket_probe_check(group, 5, socket_probe_get(left, SOL_SOCKET, SO_TYPE) == 1 &&
+        socket_probe_get(left, SOL_SOCKET, SO_DOMAIN) == AF_UNIX &&
+        socket_probe_get(left, SOL_SOCKET, SO_PROTOCOL) == 0 &&
+        socket_probe_get(left, SOL_SOCKET, SO_ERROR) == 0 &&
+        socket_probe_get(left, 6, 1) == EOPNOTSUPP && socket_probe_set(left, 6, 1, 1) == EOPNOTSUPP &&
+        socket_probe_set(left, SOL_SOCKET, SO_REUSEADDR, 1) == 0);
+    let mut name: [u8; 16] = { 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9 };
+    let mut length: u32 = 16;
+    socket_probe_check(group, 6,
+        unsafe { svc5(GETPEERNAME_SYSCALL, left, name as *u8 as usize, &length as usize, 0, 0) } == 0 &&
+        length == 2 && name[0] == 1 && name[1] == 0 && name[2] == 9);
+    socket_probe_check(group, 7, svc5_plain(LISTEN_SYSCALL, left, 1, 0, 0, 0) == EINVAL &&
+        svc5_plain(ACCEPT_SYSCALL, left, 0, 0, 0, 0) == EINVAL);
+    let mut byte: [u8; 1] = { 0 };
+    socket_probe_check(group, 8, unsafe { svc5(RECVFROM_SYSCALL, left, byte as *u8 as usize, 1,
+                                      MSG_DONTWAIT, 0) } == EAGAIN);
+    let every: u32 = POLLIN | POLLOUT | POLLRDHUP;
+    socket_probe_check(group, 9, socket_probe_poll(left, every) == POLLOUT);
+    // One direction ends: what is in it comes out first, and the other goes on.
+    socket_probe_check(group, 10, socket_probe_send(left, bs"last") == 4 &&
+        svc5_plain(SHUTDOWN_SYSCALL, left, 1, 0, 0, 0) == 0 &&
+        socket_probe_poll(right, every) == every && socket_probe_poll(left, every) == POLLOUT);
+    socket_probe_check(group, 11, socket_probe_pair_send(left, bs"more") == EPIPE &&
+        socket_probe_receives(right, bs"last") && socket_probe_read(right) == 0 &&
+        socket_probe_send(right, bs"back") == 4 && socket_probe_receives(left, bs"back"));
+    socket_probe_check(group, 12, svc5_plain(SHUTDOWN_SYSCALL, left, 0, 0, 0, 0) == 0 &&
+        socket_probe_read(left) == 0 && socket_probe_pair_send(right, bs"more") == EPIPE &&
+        (socket_probe_poll(right, 0) & POLLHUP) != 0 && (socket_probe_poll(left, 0) & POLLHUP) != 0);
+    socket_probe_close(left);
+    socket_probe_close(right);
+    // A close ends both, once the last bytes are read, and neither end waits.
+    let (one, other) = socket_probe_pair(AF_UNIX, 1 | O_NONBLOCK, 0);
+    socket_probe_check(group, 13, socket_probe_read(one) == EAGAIN && socket_probe_read(other) == EAGAIN);
+    socket_probe_check(group, 14, socket_probe_send(one, bs"bye") == 3);
+    socket_probe_close(one);
+    socket_probe_check(group, 15, socket_probe_poll(other, every) == (every | POLLHUP) &&
+        socket_probe_receives(other, bs"bye") && socket_probe_read(other) == 0 &&
+        socket_probe_pair_send(other, bs"more") == EPIPE);
+    socket_probe_close(other);
+    socket_probe_write(bs"socket-probe: a socketpair carries bytes both ways; shutdown ends one way and close both, as poll, read and write tell\n");
+}
+
 fn socket_probe() {
     socket_probe_names();
     socket_probe_sharing();
@@ -486,5 +569,6 @@ fn socket_probe() {
     socket_probe_connects();
     socket_probe_refused();
     socket_probe_unwaited();
+    socket_probe_pairs();
     svc5_plain(EXIT_SYSCALL, 0, 0, 0, 0, 0);
 }

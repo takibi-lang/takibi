@@ -129,6 +129,9 @@ enum UnifiedFdKind: u8 {
     // GitHub issue #1042: the two ends of a pipe (kernel/kernel/pipe.tkb).
     PipeRead;
     PipeWrite;
+    // GitHub issue #2384: one end of a socketpair, which is two pipes: it reads
+    // one and writes the other.
+    SocketPair;
     ZeroDevice;
     // GitHub issue #1846: /dev/null, path-matched as /dev/zero is; the
     // ext2 image holds no inode for it.
@@ -972,9 +975,12 @@ struct SharedObject {
     // GitHub issue #1042: the pipe a PipeRead or PipeWrite end belongs to,
     // as the (address, generation) its pool minted. Written once, by
     // unified_pipe_end_create before the end is installed, and read by the
-    // descriptor lookup and by the release that closes the end.
+    // descriptor lookup and by the release that closes the end. A SocketPair
+    // reads this one and writes the one in write_*, written as early.
     pipe_address: usize;
     pipe_generation: usize;
+    write_address: usize;
+    write_generation: usize;
     // GitHub issue #391: the reference count lives in the object, the way
     // Linux's `struct file.f_count` does, rather than in a parallel slot
     // of a refcounting container. Retained by unified_fd_install /
@@ -1309,7 +1315,8 @@ private fn unified_object_release_in(cleanup: borrow mut Ext2InodeCleanup[scope]
     // GitHub issue #1042: what a pipe end's release must close once the
     // object is gone. Read before the release, since the release frees the
     // record; written once at creation, so it cannot change in between.
-    let (kind, pipe_address, pipe_generation) = unified_object_pipe_of(handle);
+    let (kind, pipe_address, pipe_generation) = unified_object_pipe_of(handle, false);
+    let (same_kind, write_address, write_generation) = unified_object_pipe_of(handle, true);
     let guard = object_refcount_take();
     let result: UnifiedObjectReleaseResult =
         unified_object_release_locked(guard, cleanup, handle);
@@ -1326,21 +1333,31 @@ private fn unified_object_release_in(cleanup: borrow mut Ext2InodeCleanup[scope]
                 pipe_end_close(pipe_address, pipe_generation,
                                kind == UnifiedFdKind::PipeRead);
             }
+            // The peer's poll sees both gone at the second.
+            if (kind == UnifiedFdKind::SocketPair) {
+                pipe_end_close(pipe_address, pipe_generation, true);
+                pipe_end_close(write_address, write_generation, false);
+            }
             return UnifiedObjectReleaseResult::Freed;
         }
     }
 }
 
-// An object's kind and, for a pipe end, its pipe; (Empty, 0, 0) when stale.
-private fn unified_object_pipe_of(handle: UnifiedObjectHandle)
+// An object's kind and, for a pipe end, its pipe; (Empty, 0, 0) when stale. A
+// SocketPair has one to read and one to write.
+private fn unified_object_pipe_of(handle: UnifiedObjectHandle, write: bool)
         -> (UnifiedFdKind, usize, usize) {
     match object_pin_handle(&object_pool, handle) {
         RegionPinned(SharedObject)::Stale => { return (UnifiedFdKind::Empty, 0, 0); }
         RegionPinned(SharedObject)::Pinned(pin) => {
             let object: &mut SharedObject = region_pin_record(pin);
             let kind: UnifiedFdKind = object.kind;
-            let address: usize = object.pipe_address;
-            let generation: usize = object.pipe_generation;
+            let mut address: usize = object.pipe_address;
+            let mut generation: usize = object.pipe_generation;
+            if (write && kind == UnifiedFdKind::SocketPair) {
+                address = object.write_address;
+                generation = object.write_generation;
+            }
             object_unpin(pin);
             return (kind, address, generation);
         }
@@ -2032,6 +2049,7 @@ private fn unified_object_alloc_blocking(kind: UnifiedFdKind, nonblocking: bool)
     let mut flags: u32 = match kind {
         UnifiedFdKind::Terminal => { FD_STATUS_RDWR }
         UnifiedFdKind::Socket => { FD_STATUS_RDWR }
+        UnifiedFdKind::SocketPair => { FD_STATUS_RDWR }
         UnifiedFdKind::PipeWrite => { FD_STATUS_WRONLY }
         UnifiedFdKind::PipeRead => { 0 }
         UnifiedFdKind::OpenFile => { fd_status_largefile() }
@@ -2382,6 +2400,22 @@ fn unified_pipe_end_create(place: sink FdPlace[number], pipe_address: usize,
         -> UnifiedOpenResult {
     let mut kind: UnifiedFdKind = UnifiedFdKind::PipeWrite;
     if (reader) { kind = UnifiedFdKind::PipeRead; }
+    return pipe_object_install(place, kind, (pipe_address, pipe_generation), (0, 0), nonblocking);
+}
+
+// GitHub issue #2384: one end of a socketpair, which reads the pipe `read` and
+// writes the pipe `write`, each an (address, generation). On anything but Ok the
+// caller still owns both pipe ends, as with unified_pipe_end_create.
+fn unified_socket_pair_end_create(place: sink FdPlace[number], read: (usize, usize),
+                                  write: (usize, usize), nonblocking: bool) -> UnifiedOpenResult {
+    return pipe_object_install(place, UnifiedFdKind::SocketPair, read, write, nonblocking);
+}
+
+private fn pipe_object_install(place: sink FdPlace[number], kind: UnifiedFdKind,
+                               pipe: (usize, usize), write: (usize, usize), nonblocking: bool)
+        -> UnifiedOpenResult {
+    let (pipe_address, pipe_generation) = pipe;
+    let (write_address, write_generation) = write;
     match unified_object_alloc_blocking(kind, nonblocking) {
         UnifiedObjectResult::Invalid => { unified_fd_place_cancel(place); return UnifiedOpenResult::Invalid; }
         UnifiedObjectResult::Full => { unified_fd_place_cancel(place); return UnifiedOpenResult::Full; }
@@ -2393,8 +2427,10 @@ fn unified_pipe_end_create(place: sink FdPlace[number], pipe_address: usize,
             let object: &mut SharedObject = region_pin_record(object_pin);
             object.pipe_address = pipe_address;
             object.pipe_generation = pipe_generation;
-            object.readable = reader;
-            object.writable = reader == false;
+            object.write_address = write_address;
+            object.write_generation = write_generation;
+            object.readable = kind != UnifiedFdKind::PipeWrite;
+            object.writable = kind != UnifiedFdKind::PipeRead;
             match unified_fd_install(place, handle.slot, handle.generation) {
                 UnifiedFdInstallResult::Invalid => {
                     unified_object_free(handle.slot, handle.generation);
@@ -2415,25 +2451,29 @@ fn unified_pipe_end_create(place: sink FdPlace[number], pipe_address: usize,
 }
 
 // A pipe end at `fd`: its pipe's (address, generation) and whether it is
-// the read end.
+// the read end. Of a SocketPair, the pipe that a write uses or that a read does.
 must_use variant UnifiedPipeResult { Missing; Found((usize, usize, bool)); }
 
-fn unified_pipe_lookup(process: usize, fd: usize) -> UnifiedPipeResult {
+fn unified_pipe_lookup(process: usize, fd: usize, write: bool) -> UnifiedPipeResult {
     let mut entry: FdEntry = fd_entry_read(process, fd);
     let entry_read: bool = entry.kind == UnifiedFdKind::PipeRead;
     let entry_write: bool = entry.kind == UnifiedFdKind::PipeWrite;
     let mut handle: UnifiedObjectHandle = { entry.object, entry.generation };
-    if (entry_read == false && entry_write == false) {
+    let entry_pair: bool = entry.kind == UnifiedFdKind::SocketPair;
+    if (entry_read == false && entry_write == false && entry_pair == false) {
         return UnifiedPipeResult::Missing;
     }
     // The pool's own check on the descriptor's pair, then the object's kind
     // against the entry's: the record is read only through a pin.
-    let (kind, address, generation) = unified_object_pipe_of(handle);
+    let (kind, address, generation) = unified_object_pipe_of(handle, write);
     if (entry_read && kind == UnifiedFdKind::PipeRead) {
         return UnifiedPipeResult::Found((address, generation, true));
     }
     if (entry_write && kind == UnifiedFdKind::PipeWrite) {
         return UnifiedPipeResult::Found((address, generation, false));
+    }
+    if (entry_pair && kind == UnifiedFdKind::SocketPair) {
+        return UnifiedPipeResult::Found((address, generation, write == false));
     }
     return UnifiedPipeResult::Missing;
 }

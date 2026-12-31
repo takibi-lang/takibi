@@ -294,6 +294,7 @@ socket-probe: getsockopt gives the type, the domain, the protocol, no error and 
 socket-probe: connect reaches a listener of the same process; data, shutdown and close cross, and a listener's close resets who waits
 socket-probe: connect is ECONNREFUSED where nobody listens, and the socket may try again
 socket-probe: a connect that does not wait is EINPROGRESS; poll and SO_ERROR tell how it ended, and a full connection is EAGAIN
+socket-probe: a socketpair carries bytes both ways; shutdown ends one way and close both, as poll, read and write tell
 3000
 y
 y

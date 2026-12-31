@@ -58,10 +58,10 @@
 //   number means the same call in both ABIs is checked by no one.
 // - Purely arithmetic; no shared state.
 
-const SYSCALL_RV32_ENTRIES: usize = 101;
+const SYSCALL_RV32_ENTRIES: usize = 102;
 
 // rv32 number, canonical number; one row per entry.
-let SYSCALL_RV32_TABLE: [u16; 202] = {
+let SYSCALL_RV32_TABLE: [u16; 204] = {
     17, 17,      // getcwd
     23, 23,      // dup
     24, 24,      // dup3
@@ -133,6 +133,7 @@ let SYSCALL_RV32_TABLE: [u16; 202] = {
     179, 179,    // sysinfo (struct sysinfo per user ABI)
     198, 198,    // socket: sockaddr_in, sockaddr_in6 and socklen_t are the
                  // same on both ABIs
+    199, 199,    // socketpair
     200, 200,    // bind
     201, 201,    // listen
     202, 202,    // accept

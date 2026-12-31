@@ -159,6 +159,7 @@ EXPRESSION = {
 NOT_IN_UAPI = {
     "LINUX_AF_INET": "include/linux/socket.h",
     "LINUX_AF_INET6": "include/linux/socket.h",
+    "LINUX_AF_UNIX": "include/linux/socket.h",
     "LINUX_ERRNO_FLOOR": "MAX_ERRNO, include/linux/err.h",
     "LINUX_MSG_DONTWAIT": "include/linux/socket.h",
     "LINUX_MSG_NOSIGNAL": "include/linux/socket.h",
