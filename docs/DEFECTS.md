@@ -21,7 +21,7 @@ Each row records where it came from. The periods are not equally complete:
 
 | provenance | rows | dates | meaning |
 | --- | --- | --- | --- |
-| `audit` | 3251 | 2026-10-12 .. 2026-12-31 | a row of a session audit's defect table (complete from 2026-10-11) |
+| `audit` | 3258 | 2026-10-12 .. 2026-12-31 | a row of a session audit's defect table (complete from 2026-10-11) |
 | `issue+commit` | 485 | 2026-08-27 .. 2026-12-27 | reconstructed from a closed issue's Found-by and its closing commit only |
 | `intermittent` | 13 | 2026-09-29 .. 2026-12-09 | a live row of docs/KNOWN_INTERMITTENTS.md (cause not yet known) |
 | `wont-compile` | 11 | 2026-07-04 .. 2026-12-10 | a defect class of docs/wont-compile, enforced by the compiler |
@@ -69,7 +69,7 @@ every total and trend below leaves them out.
 
 | reason | rows |
 | --- | --- |
-| class `worker-slip` (a slip in a worker's own procedure) | 489 |
+| class `worker-slip` (a slip in a worker's own procedure) | 490 |
 | class `not-a-defect` (the row records no defect) | 84 |
 | `duplicate_of` set (a later copy of an earlier row) | 173 |
 
@@ -83,8 +83,8 @@ every total and trend below leaves them out.
 | kernel | 814 |
 | linux_user | 27 |
 | model | 55 |
-| test | 586 |
-| tooling | 695 |
+| test | 589 |
+| tooling | 698 |
 | docs | 115 |
 | hardware | 14 |
 | other | 36 |
@@ -98,10 +98,10 @@ every total and trend below leaves them out.
 | type-error | 79 |
 | compiler-lint | 40 |
 | runtime-check | 11 |
-| test | 910 |
-| qemu | 65 |
+| test | 912 |
+| qemu | 68 |
 | hardware | 64 |
-| review | 1834 |
+| review | 1835 |
 | design | 11 |
 
 ### Prevention rung
@@ -111,8 +111,8 @@ every total and trend below leaves them out.
 | type system | 574 |
 | compiler lint | 33 |
 | model check | 71 |
-| build check | 887 |
-| test | 767 |
+| build check | 889 |
+| test | 771 |
 | none | 682 |
 
 ## Trends by month (counted rows)
@@ -126,7 +126,7 @@ every total and trend below leaves them out.
 | 2026-09 | 7 | 53 | 1 | 0 | 18 | 9 | 1 | 2 | 0 | 0 | 0 | 91 |
 | 2026-10 | 147 | 323 | 7 | 23 | 254 | 226 | 48 | 5 | 5 | 0 | 0 | 1038 |
 | 2026-11 | 89 | 165 | 10 | 20 | 127 | 138 | 26 | 0 | 20 | 0 | 0 | 595 |
-| 2026-12 | 419 | 265 | 9 | 12 | 185 | 321 | 39 | 6 | 11 | 0 | 0 | 1267 |
+| 2026-12 | 419 | 265 | 9 | 12 | 188 | 324 | 39 | 6 | 11 | 0 | 0 | 1273 |
 
 ### Found by
 
@@ -137,7 +137,7 @@ every total and trend below leaves them out.
 | 2026-09 | 0 | 2 | 0 | 21 | 10 | 9 | 48 | 1 | 91 |
 | 2026-10 | 31 | 11 | 7 | 367 | 31 | 26 | 560 | 5 | 1038 |
 | 2026-11 | 31 | 3 | 2 | 225 | 2 | 0 | 332 | 0 | 595 |
-| 2026-12 | 16 | 24 | 2 | 297 | 20 | 28 | 879 | 1 | 1267 |
+| 2026-12 | 16 | 24 | 2 | 299 | 23 | 28 | 880 | 1 | 1273 |
 
 ### Prevention rung
 
@@ -148,7 +148,7 @@ every total and trend below leaves them out.
 | 2026-09 | 12 | 1 | 6 | 20 | 14 | 38 | 91 |
 | 2026-10 | 157 | 7 | 33 | 355 | 280 | 206 | 1038 |
 | 2026-11 | 91 | 2 | 18 | 173 | 84 | 227 | 595 |
-| 2026-12 | 308 | 22 | 14 | 337 | 388 | 198 | 1267 |
+| 2026-12 | 308 | 22 | 14 | 339 | 392 | 198 | 1273 |
 
 ## Root cause (rows written from 2026-12-11)
 
@@ -1334,3 +1334,10 @@ every total and trend below leaves them out.
 | D7107 | 2026-12-31 | worker-slip | the hand-edit script of the slice printers replaced text without checking that it was there, so after main changed linux_user/crc8 it left that program on raw pointers and reported nothing | none | #2137 |
 | D7108 | 2026-12-31 | worker-slip | a replayed branch kept the removed effect word unsafe on eight new signatures and one race-window anchor, in lines that merged without a conflict | none | #2868 |
 | D7109 | 2026-12-31 | worker-slip | the change that added the linear acquire functions taught the alloc-rollback caller check to look through an inline function, believing it has no frame, so point 6 kept its old caller chain; the debug image keeps the frame and the lane refused the caller | build check | #2868 |
+| D7110 | 2026-12-31 | tooling | Python 3.14 makes __conditional_annotations__ in a module by itself; check_python_names did not know the name and failed ten scripts that read only names they define | test | #2910 |
+| D7111 | 2026-12-31 | test | the debug return ABI fixture ran with the MMU off without mmu_off on its main, so an unaligned access faulted and the lane hung to its bound; its c-size-rule counterfactual then wrote through whatever x8 held | test | #2910 |
+| D7112 | 2026-12-31 | test | the riscv32 boot step 'a notify wakes a sleeping hart' assumed that wfi sleeps until rung; QEMU 10.2.1 with the alignment plugin's memory callbacks returns from wfi early, so the step passed with no sleeping hart and its no-ring control failed | test | #2910 |
+| D7113 | 2026-12-31 | test | peer_fault_start_release set a breakpoint on a source line with no code; GDB 15.1 moved it before the CAS, so the mode did not test its window (#556) and a planted later load passed | test | #2910 |
+| D7114 | 2026-12-31 | tooling | runner scripts asked date for %s.%3N; uutils date drops the leading zeros of the nanoseconds before it applies a width, so vCPU grant order, lease wait records and lane timing could read a time wrong | build check | #2910 |
+| D7115 | 2026-12-31 | tooling | the CI workflow saved the apt package cache from every ref; 28 copies of about 330 MB under pull request refs took the repository past its 10 GB cache limit | build check | #2910 |
+| D7116 | 2026-12-31 | worker-slip | the timestamp change edited two timing-sensitive controls and was committed without their run beside the CPU hog; langcheck and slowcheck were red on it | none | #2910 |
