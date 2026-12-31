@@ -15465,7 +15465,8 @@ fn kernel_process_exit_settle(
     let told: bool = run.ending;
     if (alone == false) {
         run.ending = true;
-        if (whole && told == false) {
+        // A leader that was only told to make a thread's execve ends it all.
+        if (whole && (told == false || (thread == false && thread_group_exec_is_left(guard, own)))) {
             let held: ProcessEnd = thread_group_exit_begin(guard, own, status);
             kernel_process_other_threads_kill(guard, own);
         }
@@ -15500,6 +15501,54 @@ fn kernel_process_exec_alone(
     let ends: bool = thread_group_is_exiting(last, own);
     process_run_unlock(last);
     return ends == false;
+}
+
+// GitHub issue #2599: execve by a thread that is not the leader. The leader is
+// taken out of what it does and makes the call in its place, so that the pid,
+// the children and the timers stay; every other thread ends, the caller too.
+fn kernel_process_exec_leave(
+        current_authority: borrow ProcessCurrent[process, ProcessState::Running],
+        exec: borrow &ThreadGroupExec) {
+    let mut own: ProcessHandle = process_current_handle(current_authority);
+    let guard = process_run_lock();
+    let mut leader: ProcessHandle = thread_group_leader(guard, own);
+    // One that is told to end already leaves nothing.
+    if (scheduled_process_run_live_locked(guard, own).ending == false &&
+        thread_group_exec_leave(guard, own, exec)) {
+        kernel_process_other_threads_kill(guard, leader);
+        kernel_process_thread_kill(guard, leader);
+    }
+    process_run_unlock(guard);
+}
+
+// The leader, told to end, asks whether it is to make a thread's execve. If so
+// it goes on, with that thread's signal mask.
+fn kernel_process_exec_take(
+        current_authority: borrow ProcessCurrent[process, ProcessState::Running],
+        exec: borrow &mut ThreadGroupExec) -> bool {
+    if (kernel_process_current_is_thread(current_authority)) { return false; }
+    let mut own: ProcessHandle = process_current_handle(current_authority);
+    let guard = process_run_lock();
+    let taken: bool = thread_group_exec_take(guard, own, exec);
+    if (taken) {
+        let run: &mut ProcessRunPart = scheduled_process_run_live_locked(guard, own);
+        run.ending = false;
+        run.own_pending = run.own_pending & ~PROCESS_SIGKILL_BIT;
+        run.ext2_reader_fatal = 0;
+        run.sigsuspend_mask_saved = false;
+    }
+    process_run_unlock(guard);
+    if (taken) { kernel_process_current_set_signal_mask(exec.mask); }
+    return taken;
+}
+
+fn kernel_process_exec_end(
+        current_authority: borrow ProcessCurrent[process, ProcessState::Running]) -> bool {
+    let mut own: ProcessHandle = process_current_handle(current_authority);
+    let guard = process_run_lock();
+    let taken: bool = thread_group_exec_end(guard, own);
+    process_run_unlock(guard);
+    return taken;
 }
 
 // Every other thread of the group ends at its next entry into the kernel or

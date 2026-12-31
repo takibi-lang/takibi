@@ -3815,8 +3815,8 @@ CPYTHON_CANARY_DIR := _build/cpython-canary
 CPYTHON_CANARY_IMAGE := $(CPYTHON_CANARY_DIR)/ext2.img
 CPYTHON_CANARY_KERNEL ?=
 CPYTHON_CANARY_FLAGS ?=
-$(CPYTHON_CANARY_IMAGE): scripts/cpython_canary_image.py scripts/cpython_canary_packages.mk kernel/tests/cpython/checks.py $(KERNEL_BUSYBOX_STATIC)
-	python3 scripts/cpython_canary_image.py --busybox $(KERNEL_BUSYBOX_STATIC) --out $@ --stage $(CPYTHON_CANARY_DIR)/stage
+$(CPYTHON_CANARY_IMAGE): scripts/cpython_canary_image.py scripts/cpython_canary_packages.mk kernel/tests/cpython/checks.py $(KERNEL_BUSYBOX_STATIC) $(KERNEL_THREAD_LINUX_ELF)
+	python3 scripts/cpython_canary_image.py --busybox $(KERNEL_BUSYBOX_STATIC) --thread-probe $(KERNEL_THREAD_LINUX_ELF) --out $@ --stage $(CPYTHON_CANARY_DIR)/stage
 .PHONY: cpython-canary-packages cpython-canary-image cpython-canary-host cpython-canary-qemu
 cpython-canary-packages:
 	@python3 scripts/cpython_canary_image.py --fetch-only

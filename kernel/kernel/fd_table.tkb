@@ -2440,6 +2440,76 @@ fn unified_fd_object(process: usize, fd: usize) -> UnifiedSocketResult {
     return UnifiedSocketResult::Found(handle);
 }
 
+// GitHub issue #2600: a call's own hold on the open file of a descriptor, for as
+// long as it may sleep, as Linux's fdget: a close of the descriptor by another
+// thread meanwhile leaves the file to this call. Linear, so every way out of the
+// call gives it back. `none` when there is nothing to give back.
+linear struct FdHold[unit: usize] {
+    private file: UnifiedObjectHandle;
+    private none: bool;
+}
+
+must_use variant FdHeld { Missing; Held(FdHold[0]); }
+
+// `shared` says that the process has another thread. One alone needs no hold: no
+// one else can close its descriptor while it is in the call.
+fn unified_fd_hold(process: usize, fd: usize, shared: bool) -> FdHeld {
+    let mut entry: FdEntry = fd_entry_read(process, fd);
+    if (entry.kind == UnifiedFdKind::Empty) { return FdHeld::Missing; }
+    let mut file: UnifiedObjectHandle = { entry.object, entry.generation };
+    let mut none: bool = true;
+    if (shared) {
+        match unified_object_retain(file) {
+            UnifiedObjectRetainResult::Invalid => { return FdHeld::Missing; }
+            // More holders than there are descriptors: this one goes without.
+            UnifiedObjectRetainResult::Overflow => {}
+            UnifiedObjectRetainResult::Ok => { none = false; }
+        }
+    }
+    let mut hold: FdHold[0] = { file, none };
+    return FdHeld::Held(hold);
+}
+
+fn unified_fd_hold_file(hold: borrow FdHold[0]) -> UnifiedObjectHandle {
+    return hold.file;
+}
+
+// Whether the file was closed meanwhile, and went with this hold.
+fn unified_fd_hold_end(hold: sink FdHold[0]) -> bool {
+    let mut file: UnifiedObjectHandle = hold.file;
+    let none: bool = hold.none;
+    fd_hold_end(hold);
+    if (none) { return false; }
+    let mut cleanup = ext2_inode_cleanup_begin(0);
+    let released: UnifiedObjectReleaseResult = unified_object_release_in(cleanup, file);
+    ext2_inode_cleanup_defer(cleanup);
+    match released {
+        UnifiedObjectReleaseResult::Invalid => { return false; }
+        UnifiedObjectReleaseResult::StillHeld => { return false; }
+        UnifiedObjectReleaseResult::Freed => { return true; }
+    }
+}
+
+private inline fn fd_hold_end(hold: sink FdHold[0]) {
+}
+
+// Is the open file one end of a socketpair?
+fn unified_object_is_pair(file: UnifiedObjectHandle) -> bool {
+    let (kind, address, generation) = unified_object_pipe_of(file, false);
+    return kind == UnifiedFdKind::SocketPair;
+}
+
+// The pipe that a read or a write of an open file uses, as unified_pipe_lookup.
+fn unified_object_pipe(file: UnifiedObjectHandle, write: bool) -> UnifiedPipeResult {
+    let (kind, address, generation) = unified_object_pipe_of(file, write);
+    if (kind == UnifiedFdKind::PipeRead) { return UnifiedPipeResult::Found((address, generation, true)); }
+    if (kind == UnifiedFdKind::PipeWrite) { return UnifiedPipeResult::Found((address, generation, false)); }
+    if (kind == UnifiedFdKind::SocketPair) {
+        return UnifiedPipeResult::Found((address, generation, write == false));
+    }
+    return UnifiedPipeResult::Missing;
+}
+
 // What poll looks at for an open file: its kind (Empty once it is closed) and
 // its records, zero for none. The second is what a socketpair's end writes.
 struct UnifiedPollRecords {

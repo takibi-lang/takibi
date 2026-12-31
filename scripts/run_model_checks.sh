@@ -514,7 +514,8 @@ check_model ThreadGroupExit Safety 6 \
     fixed:CInitFixed:pass:ok \
     noask:CInitNoAsk:MarkedOk:violated:8 \
     early:CInitEarly:Alone:violated:7 \
-    norecheck:CInitNoRecheck:WakeOk:violated:10
+    norecheck:CInitNoRecheck:WakeOk:violated:10 \
+    lost:CInitLost:LeftOk:violated:6
 check_model Futex Safety 6 \
     fixed:CInitFixed:pass:ok \
     readfirst:CInitReadFirst:NoLostWake:violated:7 \

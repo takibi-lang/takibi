@@ -93,6 +93,12 @@ def threads():
     assert not threading.Event().wait(0.02)
 
 
+def thread_probe():
+    """The kernel's own probe of threads (#2621), here with a CPU for each."""
+    told = subprocess.run(["/canary/thread-probe"], capture_output=True, check=False)
+    assert told.returncode == 0 and told.stdout.startswith(b"userspace threads: "), told
+
+
 def thread_children():
     def run(number):
         return subprocess.run(["/bin/echo", str(number)], capture_output=True, check=True).stdout
@@ -422,6 +428,39 @@ def event_loop():
     assert all(answers), answers
 
 
+def closed_by_another_thread():
+    """A blocked read keeps the file it began with, whatever becomes of the number."""
+    def blocked(work):
+        answer = pool.submit(work)
+        time.sleep(0.2)
+        return answer
+
+    with ThreadPoolExecutor(1) as pool:
+        for pair in (os.pipe, lambda: tuple(end.detach() for end in socket.socketpair())):
+            reader, writer = pair()
+            answer = blocked(lambda: os.read(reader, 10))
+            os.close(reader)
+            other = os.open("/dev/null", os.O_RDONLY)
+            assert other == reader
+            os.write(writer, b"x")
+            assert answer.result() == b"x"
+            os.close(other)
+            os.close(writer)
+        with socket.create_server(("127.0.0.1", 0)) as server:
+            address = server.getsockname()
+            answer = blocked(lambda number=server.fileno(): socket.socket(fileno=os.dup(number)).accept())
+            client = socket.create_connection(address)
+            peer, _ = answer.result()
+            number = peer.detach()
+            answer = blocked(lambda: os.read(number, 10))
+            os.close(number)
+            client.sendall(b"y")
+            assert answer.result() == b"y"
+            # The read was the last to hold it.
+            assert client.recv(10) == b""
+            client.close()
+
+
 def wait_and_keep():
     """waitid says how a child ended, and with WNOWAIT leaves it to be asked again."""
     def refused(*asked):
@@ -446,15 +485,45 @@ def wait_and_keep():
         assert refused(os.P_PID, child, os.WEXITED)
 
 
+def exec_from_thread():
+    """A program that a thread execs has the process's pid and parent, whatever main does."""
+    def program():
+        try:
+            os.execv("/no/such/program", ["none"])
+        except FileNotFoundError:
+            pass
+        # The new program has this thread's mask, not main's.
+        signal.pthread_sigmask(signal.SIG_BLOCK, {signal.SIGTERM})
+        os.execv("/bin/sh", ["sh", "-c", "kill $$; echo $$ $PPID; exit 7"])
+
+    for main_thread in (lambda: time.sleep(60), lambda: ctypes.CDLL(None).pthread_exit(None),
+                        lambda: os.read(os.pipe()[0], 1)):
+        reader, writer = os.pipe()
+        child = os.fork()
+        if child == 0:
+            os.dup2(writer, 1)
+            for _ in range(2):
+                threading.Thread(target=time.sleep, args=(60,)).start()
+            threading.Thread(target=program).start()
+            main_thread()
+            os._exit(1)
+        os.close(writer)
+        with open(reader, encoding="ascii") as told:
+            output = told.read()
+        status = os.waitstatus_to_exitcode(os.waitpid(child, 0)[1])
+        assert (output, status) == (f"{child} {os.getpid()}\n", 7), (output, status, child)
+
+
 def randomness():
     assert len(os.urandom(64)) == 64 and os.urandom(16) != os.urandom(16)
 
 
 CHECKS = (files, map_file, child, no_child, broken_pipe, all_threads_drop_root,
-          threads, thread_children, signals, database, file_locks,
-          growing_memory, cpu_clocks, cancelled_thread, nonblocking, long_pipe,
-          free_port, loopback, connection_ends, web_server, socket_pair,
-          wait_and_keep, event_loop, randomness)
+          exec_from_thread, threads, thread_probe, thread_children, signals,
+          database, file_locks, growing_memory, cpu_clocks, cancelled_thread,
+          nonblocking, long_pipe, free_port, loopback, connection_ends,
+          web_server, socket_pair, wait_and_keep, event_loop,
+          closed_by_another_thread, randomness)
 
 
 def main():

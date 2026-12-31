@@ -3204,8 +3204,19 @@ private noinline fn syscall_pipe_io(reader: borrow &mut SyscallExt2Reader, frame
     // sleeps.
     if (syscall_ext2_reader_take(reader)) { kernel_ext2_read_leave(); }
     let mut asked: SyscallBuffers = buffers;
-    let (answer, broken) = syscall_pipe_transfer(current, fd, &asked,
-        operation != SyscallSocketIo::Read, wait);
+    let mut answer: usize = LINUX_EBADF;
+    let mut broken: bool = false;
+    match syscall_fd_hold(current, fd) {
+        FdHeld::Missing => {}
+        FdHeld::Held(hold) => {
+            let mut file: UnifiedObjectHandle = unified_fd_hold_file(hold);
+            let (moved, unread) = syscall_pipe_transfer(current, file, &asked,
+                operation != SyscallSocketIo::Read, wait);
+            answer = moved;
+            broken = unread;
+            syscall_fd_hold_end(hold);
+        }
+    }
     if (broken && operation == SyscallSocketIo::Write) {
         kernel_process_current_signal(current, LINUX_SIGPIPE);
         if (kernel_process_current_signal_terminates(LINUX_SIGPIPE)) {
@@ -3223,15 +3234,14 @@ private noinline fn syscall_pipe_io(reader: borrow &mut SyscallExt2Reader, frame
 
 // The answer, and whether nobody reads the pipe that was written.
 private fn syscall_pipe_transfer(current: borrow ProcessCurrent[process, ProcessState::Running],
-        fd: usize, buffers: borrow &SyscallBuffers, write: bool, wait: SyscallIoWait) -> (usize, bool)
-        !{may_block} {
-    let UnifiedPipeResult::Found(found) =
-            unified_pipe_lookup(kernel_syscall_process_key(), fd, write) else {
+        file: UnifiedObjectHandle, buffers: borrow &SyscallBuffers, write: bool, wait: SyscallIoWait)
+        -> (usize, bool) !{may_block} {
+    let UnifiedPipeResult::Found(found) = unified_object_pipe(file, write) else {
         UnifiedPipeResult::Missing => { return (LINUX_EBADF, false); }
     };
     let (pipe_address, pipe_generation, read_end) = found;
     if (read_end == write) { return (LINUX_EBADF, false); }
-    let pair: bool = syscall_socket_pair_is_open(fd);
+    let pair: bool = unified_object_is_pair(file);
     let total: usize = match syscall_buffer_total(current, buffers) {
         SyscallBufferTotal::Errno(errno) => { return (errno, false); }
         SyscallBufferTotal::Total(sum) => { sum }
@@ -3297,6 +3307,17 @@ private fn syscall_pipe_transfer(current: borrow ProcessCurrent[process, Process
         if (done >= total) { return (done, false); }
     }
     return (done, false);
+}
+
+// GitHub issue #2600: the open file for a call that may sleep.
+private fn syscall_fd_hold(current: borrow ProcessCurrent[process, ProcessState::Running], fd: usize)
+        -> FdHeld {
+    return unified_fd_hold(kernel_syscall_process_key(), fd, kernel_process_current_has_threads(current));
+}
+
+private fn syscall_fd_hold_end(hold: sink FdHold[0]) {
+    // As close(2): a connection that this was the last to hold sends its FIN.
+    if (unified_fd_hold_end(hold)) { tcp_pump(); }
 }
 
 private fn syscall_partial_answer(done: usize, errno: usize) -> usize {
@@ -3426,8 +3447,20 @@ private noinline fn syscall_socket_io(reader: borrow &mut SyscallExt2Reader, fra
     // sleeps.
     if (syscall_ext2_reader_take(reader)) { kernel_ext2_read_leave(); }
     let mut asked: SyscallBuffers = buffers;
-    let (answer, broken) = syscall_socket_transfer(current, fd, &asked,
-        operation != SyscallSocketIo::Read, wait);
+    syscall_socket_io_count(fd, operation != SyscallSocketIo::Read);
+    let mut answer: usize = LINUX_EBADF;
+    let mut broken: bool = false;
+    match syscall_fd_hold(current, fd) {
+        FdHeld::Missing => {}
+        FdHeld::Held(hold) => {
+            let mut file: UnifiedObjectHandle = unified_fd_hold_file(hold);
+            let (moved, ended) = syscall_socket_transfer(current, file, &asked,
+                operation != SyscallSocketIo::Read, wait);
+            answer = moved;
+            broken = ended;
+            syscall_fd_hold_end(hold);
+        }
+    }
     if (broken && operation == SyscallSocketIo::Write) {
         kernel_process_current_signal(current, LINUX_SIGPIPE);
         if (kernel_process_current_signal_terminates(LINUX_SIGPIPE)) {
@@ -3451,10 +3484,9 @@ private fn syscall_socket_io_count(fd: usize, write: bool) {
 
 // The answer, and whether the socket that was written is broken.
 private fn syscall_socket_transfer(current: borrow ProcessCurrent[process, ProcessState::Running],
-        fd: usize, buffers: borrow &SyscallBuffers, write: bool, wait: SyscallIoWait) -> (usize, bool)
-        !{may_block} {
-    syscall_socket_io_count(fd, write);
-    let (address, generation) = kernel_socket_transport(fd);
+        file: UnifiedObjectHandle, buffers: borrow &SyscallBuffers, write: bool, wait: SyscallIoWait)
+        -> (usize, bool) !{may_block} {
+    let (address, generation) = unified_socket_transport(file);
     let total: usize = match syscall_buffer_total(current, buffers) {
         SyscallBufferTotal::Errno(errno) => { return (errno, false); }
         SyscallBufferTotal::Total(sum) => { sum }
@@ -7697,6 +7729,7 @@ private fn kernel_syscall_child_exec_enter(frame: sink FrameRef[process, Excepti
     // helper.
     unified_fd_close_exec_descriptors(kernel_syscall_process_key());
     tcp_pump();
+    let left_by_thread: bool = kernel_process_exec_end(current_authority);
     // Default-false debugger test switch: stop after the real prepare+commit
     // path without affecting ordinary exec or adding a userspace interface.
     if (kernel_process_trace_fail_after_exec_requested()) {
@@ -7727,6 +7760,11 @@ private fn kernel_syscall_child_exec_refused(frame: sink FrameRef[process, Excep
         errno: usize) {
     kernel_syscall_exec_clear();
     atomic_word_fetch_add(&kernel_syscall_exec_refused_count, 1);
+    // The thread that made the call has ended: there is nobody to answer.
+    if (kernel_process_exec_end(current_authority)) {
+        signal_return_exit(current_authority, frame, process_end_signaled(LINUX_SIGKILL));
+        return;
+    }
     el0_context_set_result(frame, errno);
     workload_profile_el0_enter();
     process_current_end(current_authority);
@@ -8553,8 +8591,8 @@ private noinline fn syscall_connect(reader: borrow &mut SyscallExt2Reader, frame
     tcp_pump();
     let answer: usize = match started {
         SyscallConnectStart::Errno(errno) => { errno }
-        SyscallConnectStart::Started => { syscall_connect_wait(fd, true) }
-        SyscallConnectStart::Already => { syscall_connect_wait(fd, false) }
+        SyscallConnectStart::Started => { syscall_connect_held(current, fd, true) }
+        SyscallConnectStart::Already => { syscall_connect_held(current, fd, false) }
     };
     let MaybeFrame::Frame(entry) = frame else {
         MaybeFrame::NoFrame => {
@@ -8684,11 +8722,21 @@ private fn syscall_connect_open(handle: UnifiedObjectHandle, peer: TcpName) -> S
 }
 
 // The outcome of a connection that connect asked for.
-private fn syscall_connect_wait(fd: usize, started: bool) -> usize !{may_block} {
-    let handle: UnifiedObjectHandle = match kernel_socket_handle(fd) {
-        UnifiedSocketResult::Missing => { return LINUX_EBADF; }
-        UnifiedSocketResult::Found(found) => { found }
-    };
+private fn syscall_connect_held(current: borrow ProcessCurrent[process, ProcessState::Running],
+                                fd: usize, started: bool) -> usize !{may_block} {
+    match syscall_fd_hold(current, fd) {
+        FdHeld::Missing => { return LINUX_EBADF; }
+        FdHeld::Held(hold) => {
+            let mut file: UnifiedObjectHandle = unified_fd_hold_file(hold);
+            let answer: usize = syscall_connect_wait(fd, file, started);
+            syscall_fd_hold_end(hold);
+            return answer;
+        }
+    }
+}
+
+private fn syscall_connect_wait(fd: usize, handle: UnifiedObjectHandle, started: bool) -> usize
+        !{may_block} {
     let (address, generation) = unified_socket_transport(handle);
     let ProcessTaskMutexWaiter::Task(original) = kernel_process_task_mutex_waiter() else {
         ProcessTaskMutexWaiter::NoTask => { return LINUX_EAGAIN; }
@@ -9082,22 +9130,18 @@ private noinline fn syscall_accept(reader: borrow &mut SyscallExt2Reader, frame:
         upeer_sockaddr: usize, upeer_addrlen: usize, flags: usize) -> SyscallAction
         !{may_block, changes_witness_ProcessCurrent} {
     if (syscall_ext2_reader_take(reader)) { kernel_ext2_read_leave(); }
-    let answer: usize = match syscall_accept_take(fd, flags) {
-        SyscallAccepted::Errno(errno) => { errno }
-        SyscallAccepted::Child(child) => {
-            let (address, generation) = child;
-            // Counted once per connection that accept hands out.
-            syscall_test_evidence_record_accept(kernel_socket_port(fd));
-            let accepted: usize = syscall_accept_deliver(current, fd, upeer_sockaddr, upeer_addrlen,
-                                                         flags, address, generation);
-            if (syscall_ppoll_errno(accepted)) {
-                // As Linux releases the new socket when this fails.
-                tcp_connection_close_ask(address, generation);
-                tcp_pump();
+    let refused: usize = syscall_socket_fd_errno(fd);
+    let mut answer: usize = refused;
+    if (refused == 0) {
+        match syscall_fd_hold(current, fd) {
+            FdHeld::Missing => { answer = LINUX_EBADF; }
+            FdHeld::Held(hold) => {
+                let mut file: UnifiedObjectHandle = unified_fd_hold_file(hold);
+                answer = syscall_accept_held(current, fd, file, upeer_sockaddr, upeer_addrlen, flags);
+                syscall_fd_hold_end(hold);
             }
-            accepted
         }
-    };
+    }
     let MaybeFrame::Frame(entry) = frame else {
         MaybeFrame::NoFrame => {
             return syscall_finish_current(MaybeFrame::NoFrame, SyscallAction::Resume(answer), current);
@@ -9106,14 +9150,32 @@ private noinline fn syscall_accept(reader: borrow &mut SyscallExt2Reader, frame:
     return syscall_finish_wait(current, entry, answer, 0);
 }
 
-private fn syscall_accept_take(fd: usize, flags: usize) -> SyscallAccepted !{may_block} {
-    let refused: usize = syscall_socket_fd_errno(fd);
-    if (refused != 0) { return SyscallAccepted::Errno(refused); }
+private fn syscall_accept_held(current: borrow ProcessCurrent[process, ProcessState::Running], fd: usize,
+        listener: UnifiedObjectHandle, upeer_sockaddr: usize, upeer_addrlen: usize, flags: usize)
+        -> usize !{may_block} {
+    let SyscallAccepted::Child(child) = syscall_accept_take(fd, listener, flags) else {
+        SyscallAccepted::Errno(errno) => { return errno; }
+    };
+    let (address, generation) = child;
+    // Counted once per connection that accept hands out.
+    syscall_test_evidence_record_accept(kernel_socket_port(fd));
+    let accepted: usize = syscall_accept_deliver(current, listener, upeer_sockaddr, upeer_addrlen,
+                                                 flags, address, generation);
+    if (syscall_ppoll_errno(accepted)) {
+        // As Linux releases the new socket when this fails.
+        tcp_connection_close_ask(address, generation);
+        tcp_pump();
+    }
+    return accepted;
+}
+
+private fn syscall_accept_take(fd: usize, listening: UnifiedObjectHandle, flags: usize)
+        -> SyscallAccepted !{may_block} {
     // accept4 takes SOCK_CLOEXEC (#1901) and SOCK_NONBLOCK (#2378), the values
     // of O_CLOEXEC and O_NONBLOCK. Any other bit is EINVAL. The new socket does
     // not take the listener's flag.
     if ((flags & ~LINUX_SOCK_FLAGS) != 0) { return SyscallAccepted::Errno(LINUX_EINVAL); }
-    let (address, generation) = kernel_socket_transport(fd);
+    let (address, generation) = unified_socket_transport(listening);
     let ProcessTaskMutexWaiter::Task(original) = kernel_process_task_mutex_waiter() else {
         ProcessTaskMutexWaiter::NoTask => { return SyscallAccepted::Errno(LINUX_EAGAIN); }
     };
@@ -9169,11 +9231,11 @@ private fn syscall_accept_take(fd: usize, flags: usize) -> SyscallAccepted !{may
 // the peer address, then a descriptor, whose number is the answer. On an errno
 // the connection is still the caller's.
 private fn syscall_accept_deliver(current_authority: borrow ProcessCurrent[current_process, ProcessState::Running],
-                                  listener_fd: usize, upeer_sockaddr: usize, upeer_addrlen: usize, flags: usize,
+                                  listening: UnifiedObjectHandle, upeer_sockaddr: usize, upeer_addrlen: usize, flags: usize,
                                   slot: usize, generation: usize) -> usize {
     // GitHub issue #2170: the new socket has the listener's family, port and
     // SO_REUSEADDR, and the address that the peer reached.
-    let listener: SocketView = match kernel_socket_view(listener_fd) {
+    let listener: SocketView = match unified_socket_view(listening) {
         SocketViewResult::Missing => { return LINUX_EBADF; }
         SocketViewResult::Found(found) => { found }
     };
@@ -10252,6 +10314,9 @@ private fn signal_deliver(current_authority: borrow ProcessCurrent[current_proce
                 ProcessSignalPendingResult::Missing => {}
                 ProcessSignalPendingResult::Pending(ending) => {
                     let signum: usize = taken_signal_delivered(ending);
+                    if (signum == LINUX_SIGKILL && syscall_exec_take(current_authority, here)) {
+                        return SignalDelivery::Resume(frame_syscall_restart_result(here));
+                    }
                     return SignalDelivery::Terminate(process_end_signaled(signum));
                 }
             }
@@ -14452,6 +14517,18 @@ fn kernel_syscall_dispatch_action(is_syscall: bool, call: borrow &SyscallCall, f
             let status: ProcessEnd = process_end_signaled(taken_signal_number(taken));
             unified_call_file_end(kernel_syscall_process_key(), file);
             if (syscall_ext2_reader_take(ext2_reader)) { kernel_ext2_read_leave(); }
+            if (taken_signal_number(taken) == LINUX_SIGKILL) {
+                match frame {
+                    MaybeFrame::NoFrame => {}
+                    MaybeFrame::Frame(entry) => {
+                        if (syscall_exec_take(current_authority, entry)) {
+                            process_current_end(current_authority);
+                            return syscall_action_delivered(taken,
+                                SyscallAction::Resume(frame_syscall_restart_result(entry)));
+                        }
+                    }
+                }
+            }
             match kernel_syscall_exit_current_process(current_authority, status) {
                 SyscallAction::WaitInterrupt => {
                     taken_signal_restore(taken);
@@ -15094,6 +15171,11 @@ fn kernel_syscall_dispatch_action(is_syscall: bool, call: borrow &SyscallCall, f
         match frame {
             MaybeFrame::Frame(entry) => {
                 if (syscall_ext2_reader_take(ext2_reader)) { kernel_ext2_read_leave(); }
+                // A leader that has ended still makes a thread's execve.
+                if (number == AARCH64_NR_EXIT && syscall_exec_take(current_authority, entry)) {
+                    process_current_end(current_authority);
+                    return SyscallAction::Resume(frame_syscall_restart_result(entry));
+                }
                 return kernel_syscall_exit_current_process(current_authority, status);
             }
             MaybeFrame::NoFrame => {
@@ -16960,13 +17042,14 @@ private noinline fn syscall_execve(ext2_reader: borrow &mut SyscallExt2Reader, f
         }
         MaybeFrame::Frame(found) => { found }
     };
-    // Current limitation: only the leader of a group of threads can exec (#2373).
-    if (kernel_process_current_is_thread(current_authority)) {
-        return syscall_finish_ext2_reader(ext2_reader, MaybeFrame::Frame(entry_frame),
-            SyscallAction::Resume(LINUX_EAGAIN), current_authority);
-    }
     match syscall_execve_current(ext2_reader, current_authority, number, x0, x1, x2, x3, x4) {
         SyscallExecveResult::Refused(errno) => {
+            // It was good when another thread, now gone, left it to this one.
+            if (kernel_process_exec_end(current_authority)) {
+                if (syscall_ext2_reader_take(ext2_reader)) { kernel_ext2_read_leave(); }
+                return kernel_syscall_exit_current_process(current_authority,
+                    process_end_signaled(LINUX_SIGKILL));
+            }
             return syscall_finish_ext2_reader(ext2_reader, MaybeFrame::Frame(entry_frame),
                 SyscallAction::Resume(errno), current_authority);
         }
@@ -16979,6 +17062,12 @@ private noinline fn syscall_execve(ext2_reader: borrow &mut SyscallExt2Reader, f
                 exec_args_free(args);
                 kernel_syscall_exec_clear();
                 if (syscall_ext2_reader_take(ext2_reader)) { kernel_ext2_read_leave(); }
+                if (kernel_process_current_is_thread(current_authority)) {
+                    syscall_exec_leave(current_authority, entry_frame);
+                    // Not seen: this thread ends on its way out.
+                    return syscall_finish_current(MaybeFrame::Frame(entry_frame),
+                        SyscallAction::Resume(LINUX_EAGAIN), current_authority);
+                }
                 if (kernel_process_exec_alone(current_authority)) {
                     return syscall_make_again(current_authority, MaybeFrame::Frame(entry_frame));
                 }
@@ -17002,6 +17091,26 @@ private noinline fn syscall_execve(ext2_reader: borrow &mut SyscallExt2Reader, f
             return SyscallAction::Unreachable;
         }
     }
+}
+
+private fn syscall_exec_leave(current: borrow ProcessCurrent[process, ProcessState::Running],
+                              frame: borrow FrameRef[frame_process, ExceptionLevel::El0]) {
+    let mut exec: ThreadGroupExec = { { 0, {0, 0, 0, 0, 0, 0} },
+        frame_return_address(frame), kernel_process_current_signal_mask() };
+    syscall_registers_save(frame, &exec.call);
+    kernel_process_exec_leave(current, &exec);
+}
+
+// The leader, at a way out of the kernel or before it ends: its frame makes
+// the execve that a thread has left, if one has.
+private fn syscall_exec_take(current: borrow ProcessCurrent[process, ProcessState::Running],
+                             frame: borrow FrameRef[frame_process, ExceptionLevel::El0]) -> bool {
+    let mut exec: ThreadGroupExec = { { 0, {0, 0, 0, 0, 0, 0} }, 0, 0 };
+    if (kernel_process_exec_take(current, &exec) == false) { return false; }
+    syscall_registers_restore(frame, &exec.call);
+    frame_return_address_set(frame, exec.after);
+    el0_context_retry_syscall(frame);
+    return true;
 }
 
 private inline fn syscall_execve_current_with(reader: borrow &SyscallExt2Reader, slot: borrow SyscallSlot[0],

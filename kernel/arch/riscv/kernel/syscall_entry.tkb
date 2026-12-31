@@ -112,6 +112,20 @@ inline fn frame_syscall_restart_result(frame: borrow FrameRef[process, level]) -
     return frame_general(frame, 10);
 }
 
+// The registers of a frame's call, and those of another call into a frame that
+// is to make it instead of its own.
+fn syscall_registers_save(frame: borrow FrameRef[process, level],
+                          registers: borrow &mut SyscallRegisters) {
+    registers.number = frame_syscall_number(frame);
+    for index: usize in 0..<6 { registers.arguments[index] = frame_general(frame, 10 + index); }
+}
+
+fn syscall_registers_restore(frame: borrow FrameRef[process, ExceptionLevel::El0],
+                             registers: borrow &SyscallRegisters) {
+    frame_general_set(frame, 17, registers.number);
+    for index: usize in 0..<6 { frame_general_set(frame, 10 + index, registers.arguments[index]); }
+}
+
 // The musl loader's PT_INTERP string, NUL included: soft float, as the
 // hardware has no F extension (DECISIONS.md D11).
 const EXEC_MUSL_INTERPRETER_LENGTH: usize = 29;

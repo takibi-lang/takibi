@@ -5,7 +5,7 @@ The image holds unmodified Alpine v3.24 aarch64 packages: python3 with its
 compiled files, pip, and every shared library they link against, beside the
 BusyBox the other images carry for /bin/sh.
 
-    cpython_canary_image.py --busybox FILE --out IMAGE --stage DIR
+    cpython_canary_image.py --busybox FILE --thread-probe FILE --out IMAGE --stage DIR
     cpython_canary_image.py --fetch-only
 
 The steps:
@@ -58,6 +58,7 @@ FETCH = SCRIPTS / "fetch_pinned.sh"
 
 CHECKS = SCRIPTS.parent / "kernel/tests/cpython/checks.py"
 CHECKS_PATH = "canary/checks.py"
+THREAD_PROBE_PATH = "canary/thread-probe"
 
 # The kernel starts /bin/busybox.static as PID 1, and init starts /bin/sh.
 BUSYBOX = "bin/busybox.static"
@@ -189,7 +190,7 @@ def links_of(symbolic: dict, tree: Tree) -> dict:
     return links
 
 
-def read_packages(paths, busybox: bytes) -> Tree:
+def read_packages(paths, busybox: bytes, thread_probe: bytes) -> Tree:
     tree = Tree()
     symbolic = {}
     for package in paths:
@@ -217,6 +218,7 @@ def read_packages(paths, busybox: bytes) -> Tree:
     for applet in APPLETS:
         tree.links[f"bin/{applet}"] = BUSYBOX
     tree.file(CHECKS_PATH, CHECKS.read_bytes())
+    tree.file(THREAD_PROBE_PATH, thread_probe, 0o755)
     for path, text in ETC.items():
         tree.file(path, text.encode("ascii"))
     for path in EMPTY_DIRECTORIES:
@@ -390,7 +392,7 @@ def fetch_packages() -> list[Path]:
 
 def build(args) -> None:
     packages = fetch_packages()
-    tree = read_packages(packages, args.busybox.read_bytes())
+    tree = read_packages(packages, args.busybox.read_bytes(), args.thread_probe.read_bytes())
     counts, problems = pyc_problems(tree)
     if problems or not any(counts.values()):
         raise ImageError(f"{sum(counts.values())} .pyc files match their source and "
@@ -423,13 +425,15 @@ def main() -> int:
                         help="only put the packages in the cache")
     parser.add_argument("--busybox", type=Path,
                         help="the pinned static aarch64 BusyBox (make's KERNEL_BUSYBOX_STATIC)")
+    parser.add_argument("--thread-probe", type=Path,
+                        help="the kernel's thread probe (make's KERNEL_THREAD_LINUX_ELF)")
     parser.add_argument("--out", type=Path, help="the image to write")
     parser.add_argument("--stage", type=Path,
                         help="the unpacked tree; an existing one is replaced")
     parser.add_argument("--size-mib", type=int, default=DEFAULT_SIZE_MIB)
     args = parser.parse_args()
-    if not args.fetch_only and None in (args.busybox, args.out, args.stage):
-        parser.error("--busybox, --out and --stage are needed")
+    if not args.fetch_only and None in (args.busybox, args.thread_probe, args.out, args.stage):
+        parser.error("--busybox, --thread-probe, --out and --stage are needed")
     try:
         if args.fetch_only:
             print(f"cpython canary image: {len(fetch_packages())} packages are in the cache")
