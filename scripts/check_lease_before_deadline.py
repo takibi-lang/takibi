@@ -20,6 +20,11 @@ own resource_lease_vcpu_acquire counts the queue wait as guest time: make
 kernelsh-qemu stamped QEMU_LAUNCH_NS before the lease, so "UART connected
 N ms after launch" and every boot-phase figure included the wait. Such a
 stamp must follow the acquire. Lexical, line order within the runner file.
+
+GitHub issue #2910: no shell script gives `date`'s nanoseconds a width
+(`%3N`). uutils date, the default on Ubuntu 26.04, drops the leading zeros
+before it applies one, so .007123456 reads as .712, and GNU date does not
+show it. resource_lease_now() and the like cut the nine digits in the shell.
 """
 
 import ast
@@ -106,6 +111,7 @@ def python_problems(name, text, runner_names):
     return []
 
 
+NANOSECOND_WIDTH = re.compile(r"\bdate\b[^|;)]*%[-_0^#]*[0-9]+N")
 STAMP = re.compile(r"\bdate \+%s|\$\{?(?:SECONDS|EPOCHSECONDS|EPOCHREALTIME)\b")
 
 
@@ -117,6 +123,10 @@ def shell_problems(name, text, runner_names):
         code = line.split("#", 1)[0]
         if "resource_lease_vcpu_acquire" in code:
             leased = True
+        if NANOSECOND_WIDTH.search(code):
+            found.append(f"{name}:{number}: a width on date's %N, which uutils date "
+                         f"applies after it has dropped the leading zeros; take "
+                         f"%N whole and cut it in the shell (#2910)")
         if runner and not leased and STAMP.search(code):
             found.append(f"{name}:{number}: a clock stamp before this runner's own "
                          f"vCPU lease counts the lease wait as guest time; stamp "
@@ -140,7 +150,10 @@ def main():
             or shell_problems("x.sh", 'resource_lease_vcpu_acquire 1\ntimeout 9 bash run_x_qemutest.sh\n', controls) \
             or len(shell_problems("run_x_qemutest.sh", 'T="$(date +%s%N)"\nresource_lease_vcpu_acquire 1\n', controls)) != 1 \
             or shell_problems("run_x_qemutest.sh", 'resource_lease_vcpu_acquire 1\nT="$(date +%s%N)"\n', controls) \
-            or shell_problems("other.sh", 'T=$SECONDS\n', controls):
+            or shell_problems("other.sh", 'T=$SECONDS\n', controls) \
+            or len(shell_problems("other.sh", 'T="$(date +%s.%3N)"\n', controls)) != 1 \
+            or len(shell_problems("other.sh", 'date -u "+%T.%06N" >f\n', controls)) != 1 \
+            or shell_problems("other.sh", 'T="$(date +%s.%N)"; printf "%3s\\n" x\n', controls):
         print("FAIL lease-before-deadline: the check's own controls no longer behave")
         return 1
     files = subprocess.run(["git", "ls-files", "scripts/*.py", "scripts/*.sh", "kernel/tests/*.py"],
@@ -160,7 +173,8 @@ def main():
         return 1
     report_pass("lease-before-deadline",
                 f"no driver spawns one of the {len(runner_names)} lease-taking QEMU runners "
-                f"without holding the lease first",
+                f"without holding the lease first, and no shell script gives date's "
+                f"%N a width",
                 runners=len(runner_names), files=len(files))
     return 0
 

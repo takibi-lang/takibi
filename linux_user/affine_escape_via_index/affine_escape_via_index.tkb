@@ -96,11 +96,11 @@ fn test_affine_escape_via_index() {
     zero_fill(&table);
     let mut proc: Process = { -1, -1 };
     open_two(&table, &proc);
-    uart_puts("opened: ");
+    uart_puts(bs"opened: ");
     uart_print(proc.fd_a);
-    uart_puts(" ");
+    uart_puts(bs" ");
     uart_print(proc.fd_b);
-    uart_puts("\r\n");
+    uart_puts(bs"\r\n");
 
     // if-narrowing tracks a plain local variable, not a repeated struct
     // field read (examples/common/fat12.tkb's fat_close has the same
@@ -110,9 +110,9 @@ fn test_affine_escape_via_index() {
         let idx = a as usize;
         let lease = slot_lease(idx);
         affine_slot_write(&table, lease, 99);
-        uart_puts("fd_a value: ");
+        uart_puts(bs"fd_a value: ");
         uart_print(affine_slot_read(&table, lease));
-        uart_puts("\r\n");
+        uart_puts(bs"\r\n");
         affine_slot_close(&table, lease);
         slot_unlease(lease);
     }
@@ -120,9 +120,9 @@ fn test_affine_escape_via_index() {
     if (b >= 0 && b < 4) {
         let idx = b as usize;
         let lease = slot_lease(idx);
-        uart_puts("fd_b value: ");
+        uart_puts(bs"fd_b value: ");
         uart_print(affine_slot_read(&table, lease));
-        uart_puts("\r\n");
+        uart_puts(bs"\r\n");
         affine_slot_close(&table, lease);
         slot_unlease(lease);
     }
@@ -130,11 +130,11 @@ fn test_affine_escape_via_index() {
     // A third acquisition after both closes should reuse a freed slot
     // (proves in_use is actually tracked, not just a decoration).
     let c: i32 = affine_slot_open(&table, 30);
-    uart_puts("reused slot: ");
+    uart_puts(bs"reused slot: ");
     uart_print(c);
-    uart_puts("\r\n");
+    uart_puts(bs"\r\n");
 
-    uart_puts("done\r\n");
+    uart_puts(bs"done\r\n");
 }
 
 fn app_main() {

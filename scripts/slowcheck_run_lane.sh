@@ -202,7 +202,8 @@ grep -q "waiting for 2 more of 2 vCPUs" "$work/racer.log" \
     && claim || { touch "$work/release"; fail "the racer never waited: $(cat "$work/racer.log")"; }
 [ ! -e "$timing/vcpu-lease.waits" ] \
     && claim || { touch "$work/release"; fail "the racer was granted while the holder held the budget"; }
-released="$(date +%s.%3N)"
+released="$(date +%s.%N)"
+released="${released%??????}"
 touch "$work/release"
 wait "$racer" && claim || fail "the waiting acquire failed"
 wait "$holder"

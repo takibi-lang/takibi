@@ -2,22 +2,22 @@
 // Verifies that the AArch64 call stack works correctly.
 
 fn print_c() {
-    uart_puts("C\r\n");
+    uart_puts(bs"C\r\n");
 }
 
 fn print_b() {
-    uart_puts("B\r\n");
+    uart_puts(bs"B\r\n");
     print_c();
 }
 
 fn print_a() {
-    uart_puts("A\r\n");
+    uart_puts(bs"A\r\n");
     print_b();
 }
 
 fn test_callstack() {
     print_a();
-    uart_puts("done\r\n");
+    uart_puts(bs"done\r\n");
 }
 
 fn app_main() {

@@ -67,13 +67,13 @@ fn table_reset(s: borrow Table_Live[b, o, 8, r]) -> Table_table_reset_Raw {
 fn table_reclaim(s: borrow Table_Live[b, o, 8, r]) {}
 fn ring_go(s: borrow Ring_Live[b, o, 1, r]) {}
 fn ring_kick(s: borrow Ring_Live[b, o, 1, r], bell: usize) {
-    uart_puts("bell ");
+    uart_puts(bs"bell ");
     uart_print(bell);
-    uart_puts(": index ");
+    uart_puts(bs": index ");
     uart_print(device_index());
-    uart_puts(", last job ");
+    uart_puts(bs", last job ");
     uart_print(device_job(device_index() + 3));
-    uart_puts("\n");
+    uart_puts(bs"\n");
 }
 fn ring_reset(s: borrow Ring_Live[b, o, 1, r]) -> Ring_ring_reset_Raw {
     return Ring_ring_reset_Raw::Idle;
@@ -95,18 +95,18 @@ fn table_run() {
     atomic_word_store(&table_seen, unsafe { dma_span_address(span) });
     let mut entry: Slot = { 77 };
     Table_Live_store(live, 3, entry);
-    uart_puts("slots 2, 3: ");
+    uart_puts(bs"slots 2, 3: ");
     uart_print(device_slot(2));
-    uart_puts(", ");
+    uart_puts(bs", ");
     uart_print(device_slot(3));
-    uart_puts("\n");
+    uart_puts(bs"\n");
     match Table_table_reset(live) {
         Table_table_reset_Outcome::Quiet(quiet) => {
             let again = Table_table_reclaim(live, quiet);
             let mut kept: Slot = Table_Ready_read(again, 3);
-            uart_puts("back: ");
+            uart_puts(bs"back: ");
             uart_print(kept.address);
-            uart_puts("\n");
+            uart_puts(bs"\n");
             region_release(Table_release(again));
         }
         Table_table_reset_Outcome::Busy => { table_run_lost(live); }
@@ -149,24 +149,24 @@ fn ring_run() {
     atomic_word_store(&ring_seen, unsafe { dma_span_address(span) });
     let one = push(live, 11);
     let two = push(one, 12);
-    uart_puts("pushed ");
+    uart_puts(bs"pushed ");
     uart_print(Ring_Live_pushed(two));
-    uart_puts(", index ");
+    uart_puts(bs", index ");
     uart_print(device_index());
-    uart_puts("\n");
+    uart_puts(bs"\n");
     let Ring_ring_kick_Result::Live(told) = Ring_ring_kick(two, 1) else {};
     let three = push(told, 13);
     let four = push(three, 14);
     let five = push(four, 15);
-    uart_puts("pushed ");
+    uart_puts(bs"pushed ");
     uart_print(Ring_Live_pushed(five));
-    uart_puts(", index ");
+    uart_puts(bs", index ");
     uart_print(device_index());
-    uart_puts("\n");
+    uart_puts(bs"\n");
     let Ring_ring_kick_Result::Live(last) = Ring_ring_kick(five, 2) else {};
-    uart_puts("job 0: ");
+    uart_puts(bs"job 0: ");
     uart_print(device_job(0));
-    uart_puts("\n");
+    uart_puts(bs"\n");
     ring_drain(last);
 }
 

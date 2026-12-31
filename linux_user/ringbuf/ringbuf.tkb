@@ -47,24 +47,24 @@ fn test_ringbuf() {
     rb_push(&rb, 3);
     rb_push(&rb, 4);
 
-    uart_puts("pop: ");
+    uart_puts(bs"pop: ");
     uart_print(rb_pop(&rb));
-    uart_puts(" ");
+    uart_puts(bs" ");
     uart_print(rb_pop(&rb));
-    uart_puts("\r\n");
+    uart_puts(bs"\r\n");
 
     rb_push(&rb, 5);
     rb_push(&rb, 6);
 
-    uart_puts("pop: ");
+    uart_puts(bs"pop: ");
     uart_print(rb_pop(&rb));
-    uart_puts(" ");
+    uart_puts(bs" ");
     uart_print(rb_pop(&rb));
-    uart_puts(" ");
+    uart_puts(bs" ");
     uart_print(rb_pop(&rb));
-    uart_puts(" ");
+    uart_puts(bs" ");
     uart_print(rb_pop(&rb));
-    uart_puts("\r\n");
+    uart_puts(bs"\r\n");
 }
 
 fn app_main() {

@@ -24,38 +24,38 @@ fn report(outcome: UsbInitOutcome) {
     let mut description: UsbInitDescription =
         usb_init_outcome_describe(outcome);
     if (description.failed) {
-        uart_puts("failed");
+        uart_puts(bs"failed");
     } else {
-        uart_puts("ok    ");
+        uart_puts(bs"ok    ");
     }
-    uart_puts(" stage=");
+    uart_puts(bs" stage=");
     for byte in usb_init_stage_name(description.stage) {
         uart_putc(byte);
     }
     if (description.has_code) {
-        uart_puts(" code=");
+        uart_puts(bs" code=");
         uart_print(description.code);
     }
     if (description.attempts > 0) {
-        uart_puts(" attempts=");
+        uart_puts(bs" attempts=");
         uart_print(description.attempts as u32);
-        uart_puts(" last=");
+        uart_puts(bs" last=");
         uart_print(description.last_code);
     }
-    uart_puts("\r\n");
+    uart_puts(bs"\r\n");
 }
 
-fn report_retry(label: *u8, record: UsbRetryRecord) {
+fn report_retry(label: []const u8, record: UsbRetryRecord) {
     uart_puts(label);
-    uart_puts(" succeeded=");
+    uart_puts(bs" succeeded=");
     uart_print(record.succeeded);
-    uart_puts(" attempts=");
+    uart_puts(bs" attempts=");
     uart_print(record.attempts as u32);
-    uart_puts(" first=");
+    uart_puts(bs" first=");
     uart_print(record.first_status);
-    uart_puts(" last=");
+    uart_puts(bs" last=");
     uart_print(record.last_status);
-    uart_puts("\r\n");
+    uart_puts(bs"\r\n");
 }
 
 fn app_main() {
@@ -83,12 +83,12 @@ fn app_main() {
     // read this as a failure, so it is reported as zero attempts rather than
     // as a status of zero.
     let mut untried: UsbRetryRecord = usb_retry_record_start();
-    report_retry("untried  ", untried);
+    report_retry(bs"untried  ", untried);
 
     // First try, first success: no failing status is ever recorded.
     let mut immediate: UsbRetryRecord = usb_retry_record_start();
     immediate = usb_retry_record_attempt(immediate, 0);
-    report_retry("immediate", immediate);
+    report_retry(bs"immediate", immediate);
 
     // The shape the issue is about. A real status arrives first, a duller
     // one second, and then the drive answers. Reporting only the last
@@ -97,7 +97,7 @@ fn app_main() {
     recovered = usb_retry_record_attempt(recovered, 5);
     recovered = usb_retry_record_attempt(recovered, 7);
     recovered = usb_retry_record_attempt(recovered, 0);
-    report_retry("recovered", recovered);
+    report_retry(bs"recovered", recovered);
 
     // The same first status survives a run that never succeeds, which is the
     // run whose report anyone will actually read.
@@ -106,6 +106,6 @@ fn app_main() {
     for i: usize in 0..<49 {
         exhausted = usb_retry_record_attempt(exhausted, 7);
     }
-    report_retry("exhausted", exhausted);
+    report_retry(bs"exhausted", exhausted);
     report(UsbInitOutcome::TestUnitReady(exhausted));
 }

@@ -53,7 +53,7 @@ fn kernel_syscall_private(
         match kernel_process_uart_record_parent_progress(current_authority) {
             ProcessUartProgressResult::Invalid => { return TestControlAnswer::Resume(LINUX_EINVAL); }
             ProcessUartProgressResult::Recorded => {
-                kernel_boot_log("concurrency: parent progressed while child uart-blocked\n");
+                kernel_boot_log(bs"concurrency: parent progressed while child uart-blocked\n");
                 return TestControlAnswer::Resume(0);
             }
         }

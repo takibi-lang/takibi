@@ -158,7 +158,7 @@ def main() -> int:
     CASES.note()
     clean, _ = check.check_frames({"control.tkb":
         '// let mut frame: FrameRef[p];\n'
-        'fn harmless() { uart_puts("let mut frame: FrameRef[p];"); }\n'})
+        'fn harmless() { uart_puts(bs"let mut frame: FrameRef[p];"); }\n'})
     if clean:
         failures.append(f"comments or strings counted as frame mints: {clean}")
     failures += frames(

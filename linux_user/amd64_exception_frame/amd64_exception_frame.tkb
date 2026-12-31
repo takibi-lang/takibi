@@ -73,14 +73,14 @@ fn resumed_address() -> usize { return unsafe { harness_resumed_address() }; }
 fn interrupted_address() -> usize { return unsafe { harness_interrupted_address() }; }
 fn other_stack_frame() -> usize { return unsafe { harness_other_frame() }; }
 
-fn expect(what: *u8, got: usize, want: usize) {
+fn expect(what: []const u8, got: usize, want: usize) {
     if (got != want) {
         unsafe { expected.failures = expected.failures + 1; }
-        uart_puts("FAIL ");
+        uart_puts(bs"FAIL ");
         uart_puts(what);
-        uart_puts(": got ");
+        uart_puts(bs": got ");
         uart_print(got);
-        uart_puts(", want ");
+        uart_puts(bs", want ");
         uart_println(want);
     }
 }
@@ -89,21 +89,21 @@ fn expect(what: *u8, got: usize, want: usize) {
 // program for the call.
 unsafe fn expect_interrupted_registers(f: *Frame) {
     unsafe {
-        expect("frame rax", f.rax, 0x1100);
-        expect("frame rbx", f.rbx, 0x1101);
-        expect("frame rcx", f.rcx, 0x1102);
-        expect("frame rdx", f.rdx, 0x1103);
-        expect("frame rsi", f.rsi, 0x1104);
-        expect("frame rdi", f.rdi, 0x1105);
-        expect("frame rbp", f.rbp, 0x1106);
-        expect("frame r8", f.r8, 0x1107);
-        expect("frame r9", f.r9, 0x1108);
-        expect("frame r10", f.r10, 0x1109);
-        expect("frame r11", f.r11, 0x110a);
-        expect("frame r12", f.r12, 0x110b);
-        expect("frame r13", f.r13, 0x110c);
-        expect("frame r14", f.r14, 0x110d);
-        expect("frame r15", f.r15, 0x110e);
+        expect(bs"frame rax", f.rax, 0x1100);
+        expect(bs"frame rbx", f.rbx, 0x1101);
+        expect(bs"frame rcx", f.rcx, 0x1102);
+        expect(bs"frame rdx", f.rdx, 0x1103);
+        expect(bs"frame rsi", f.rsi, 0x1104);
+        expect(bs"frame rdi", f.rdi, 0x1105);
+        expect(bs"frame rbp", f.rbp, 0x1106);
+        expect(bs"frame r8", f.r8, 0x1107);
+        expect(bs"frame r9", f.r9, 0x1108);
+        expect(bs"frame r10", f.r10, 0x1109);
+        expect(bs"frame r11", f.r11, 0x110a);
+        expect(bs"frame r12", f.r12, 0x110b);
+        expect(bs"frame r13", f.r13, 0x110c);
+        expect(bs"frame r14", f.r14, 0x110d);
+        expect(bs"frame r15", f.r15, 0x110e);
     }
 }
 
@@ -145,24 +145,24 @@ fn other_frame(cs: usize, ss: usize) -> usize {
 fn check_interrupted_frame(frame_sp: usize) {
     let f: *Frame = unsafe { frame_sp as *Frame };
     let cs: usize = unsafe { expected.cs };
-    expect("frame alignment", frame_sp % 16, 0);
-    expect("DF and AC in dispatch", read_rflags() & DF_AND_AC, 0);
-    expect("swapgs before dispatch", word(WORD_SWAPGS),
+    expect(bs"frame alignment", frame_sp % 16, 0);
+    expect(bs"DF and AC in dispatch", read_rflags() & DF_AND_AC, 0);
+    expect(bs"swapgs before dispatch", word(WORD_SWAPGS),
            unsafe { expected.swapgs_at_dispatch });
     unsafe { expect_interrupted_registers(f); }
-    expect("frame rip", unsafe { f.rip }, resumed_address());
-    expect("frame cs", unsafe { f.cs }, cs);
-    expect("frame ss", unsafe { f.ss }, USER_SS);
-    expect("frame rsp", unsafe { f.rsp }, interrupted_address());
-    expect("frame rflags", unsafe { f.rflags } & COMPARED_FLAGS,
+    expect(bs"frame rip", unsafe { f.rip }, resumed_address());
+    expect(bs"frame cs", unsafe { f.cs }, cs);
+    expect(bs"frame ss", unsafe { f.ss }, USER_SS);
+    expect(bs"frame rsp", unsafe { f.rsp }, interrupted_address());
+    expect(bs"frame rflags", unsafe { f.rflags } & COMPARED_FLAGS,
            INTERRUPTED_RFLAGS & COMPARED_FLAGS);
 }
 
 fn on_trap(frame_sp: usize) -> usize !{exception} {
     let f: *Frame = unsafe { frame_sp as *Frame };
     unsafe { expected.dispatched = expected.dispatched + 1; }
-    expect("vector", unsafe { f.vector }, unsafe { expected.vector });
-    expect("error_code", unsafe { f.error_code },
+    expect(bs"vector", unsafe { f.vector }, unsafe { expected.vector });
+    expect(bs"error_code", unsafe { f.error_code },
            unsafe { expected.error_code });
     let step: Step = unsafe { expected.step };
     match step {
@@ -216,20 +216,20 @@ exception_restore amd64_resume {
 fn expect_resumed(base: usize) {
     let mut i: usize = 0;
     while (i < 15) {
-        expect("resumed register", word(i), base + i);
+        expect(bs"resumed register", word(i), base + i);
         i = i + 1;
     }
-    expect("resumed flags", word(WORD_RFLAGS) & COMPARED_FLAGS,
+    expect(bs"resumed flags", word(WORD_RFLAGS) & COMPARED_FLAGS,
            RETURNED_RFLAGS & COMPARED_FLAGS);
 }
 
 fn expect_counts(cli: usize, swapgs: usize, iret: usize) {
-    expect("cli", word(WORD_CLI), cli);
-    expect("swapgs", word(WORD_SWAPGS), swapgs);
-    expect("iretq to ring 0", word(WORD_IRET), iret);
+    expect(bs"cli", word(WORD_CLI), cli);
+    expect(bs"swapgs", word(WORD_SWAPGS), swapgs);
+    expect(bs"iretq to ring 0", word(WORD_IRET), iret);
     if (iret != 0) {
-        expect("iretq cs", word(WORD_IRET_CS), KERNEL_CS);
-        expect("iretq ss", word(WORD_IRET_SS), KERNEL_SS);
+        expect(bs"iretq cs", word(WORD_IRET_CS), KERNEL_CS);
+        expect(bs"iretq ss", word(WORD_IRET_SS), KERNEL_SS);
     }
 }
 
@@ -253,14 +253,14 @@ fn trap(which: usize, vector: usize, cs: usize, has_error: usize,
         harness_trap(harness_entry(which) + vector * STUB_BYTES, cs, 0xbeef,
                      INTERRUPTED_RFLAGS, has_error);
     }
-    expect("dispatch ran", unsafe { expected.dispatched }, 1);
+    expect(bs"dispatch ran", unsafe { expected.dispatched }, 1);
 }
 
-fn report(what: *u8) {
+fn report(what: []const u8) {
     if (unsafe { expected.failures } == 0) {
-        uart_puts("ok ");
+        uart_puts(bs"ok ");
         uart_puts(what);
-        uart_puts("\r\n");
+        uart_puts(bs"\r\n");
     }
     unsafe { expected.failures = 0; }
 }
@@ -268,37 +268,37 @@ fn report(what: *u8) {
 fn test_returns() {
     trap(0, 32, USER_CS, 0, Step::ModifyUser);
     expect_resumed(0x2200);
-    expect("resumed rsp", word(WORD_RSP),
+    expect(bs"resumed rsp", word(WORD_RSP),
            interrupted_address());
     expect_counts(1, 2, 0);
-    report("user trap, no error code: the frame and the return to user");
+    report(bs"user trap, no error code: the frame and the return to user");
 
     trap(0, 14, KERNEL_CS, 1, Step::ModifyKernel);
     expect_resumed(0x2200);
-    expect("resumed rsp", word(WORD_RSP),
+    expect(bs"resumed rsp", word(WORD_RSP),
            interrupted_address() - 64);
     expect_counts(1, 0, 1);
-    report("kernel trap, error code: the frame and the return to the kernel");
+    report(bs"kernel trap, error code: the frame and the return to the kernel");
 
     trap(0, 13, KERNEL_CS, 1, Step::SwitchToUser);
     expect_resumed(0x3300);
     expect_counts(1, 1, 0);
-    report("kernel trap, another frame: swapgs on the return to user only");
+    report(bs"kernel trap, another frame: swapgs on the return to user only");
 
     trap(0, 3, USER_CS, 0, Step::SwitchToKernel);
     expect_resumed(0x3300);
     expect_counts(1, 1, 1);
-    report("user trap, another frame: swapgs on the entry only");
+    report(bs"user trap, another frame: swapgs on the entry only");
 }
 
 fn test_after_switch() {
     trap(1, 33, USER_CS, 0, Step::SwitchToUser);
     expect_resumed(0x3300);
-    expect("after_switch ran", unsafe { expected.hooked }, 1);
-    expect("after_switch frame", unsafe { expected.hook_frame },
+    expect(bs"after_switch ran", unsafe { expected.hooked }, 1);
+    expect(bs"after_switch frame", unsafe { expected.hook_frame },
            other_stack_frame());
     expect_counts(2, 2, 0);
-    report("after_switch: the hook gets the frame that dispatch returned");
+    report(bs"after_switch: the hook gets the frame that dispatch returned");
 }
 
 // The CPU's list, written here a second time: the stubs must push a zero
@@ -316,10 +316,10 @@ fn test_every_vector() {
     for vector: usize in 0..<256 {
         let has_error: usize = cpu_pushes_error_code(vector);
         trap(0, vector, USER_CS, has_error, Step::OnlyNumbers);
-        expect("resumed rax", word(0), 0x1100);
-        expect("resumed r15", word(14), 0x110e);
+        expect(bs"resumed rax", word(0), 0x1100);
+        expect(bs"resumed r15", word(14), 0x110e);
     }
-    report("all 256 stubs push their vector and an error code");
+    report(bs"all 256 stubs push their vector and an error code");
 }
 
 fn resume_built_frame(cs: usize, ss: usize) {
@@ -341,7 +341,7 @@ fn test_restore() {
     expect_counts(1, 1, 0);
     resume_built_frame(KERNEL_CS, KERNEL_SS);
     expect_counts(1, 0, 1);
-    report("exception_restore resumes a built frame in user and kernel mode");
+    report(bs"exception_restore resumes a built frame in user and kernel mode");
 }
 
 fn app_main() {

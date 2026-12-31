@@ -24,32 +24,32 @@ let fdt_riscv_plic_fixture: [u8; 4831] =
 // Values are printed as two 32-bit halves, like linux_user/fdt.
 fn println_hex64(value: usize) {
     uart_print_hex((value >> 32) as i32);
-    uart_puts(" ");
+    uart_puts(bs" ");
     uart_print_hex((value & 0xFFFFFFFF) as i32);
-    uart_puts("\n");
+    uart_puts(bs"\n");
 }
 
 // GitHub issue #1671: the riscv32 timer rate reader.
-fn report_timebase(label: *u8, result: FdtTimebaseResult) {
+fn report_timebase(label: []const u8, result: FdtTimebaseResult) {
     uart_puts(label);
     match result {
-        FdtTimebaseResult::Invalid => { uart_puts(" invalid\n"); }
-        FdtTimebaseResult::NotFound => { uart_puts(" not found\n"); }
+        FdtTimebaseResult::Invalid => { uart_puts(bs" invalid\n"); }
+        FdtTimebaseResult::NotFound => { uart_puts(bs" not found\n"); }
         FdtTimebaseResult::Found(hz) => {
-            uart_puts(" ");
+            uart_puts(bs" ");
             println_hex64(hz);
         }
     }
 }
 
 // GitHub issue #1671 slice d: the hart count from the /cpus children.
-fn report_harts(label: *u8, result: FdtHartCountResult) {
+fn report_harts(label: []const u8, result: FdtHartCountResult) {
     uart_puts(label);
     match result {
-        FdtHartCountResult::Invalid => { uart_puts(" invalid\n"); }
-        FdtHartCountResult::NotFound => { uart_puts(" not found\n"); }
+        FdtHartCountResult::Invalid => { uart_puts(bs" invalid\n"); }
+        FdtHartCountResult::NotFound => { uart_puts(bs" not found\n"); }
         FdtHartCountResult::Found(harts) => {
-            uart_puts(" ");
+            uart_puts(bs" ");
             println_hex64(harts);
         }
     }
@@ -57,13 +57,13 @@ fn report_harts(label: *u8, result: FdtHartCountResult) {
 
 // GitHub issue #1959: the PLIC S-mode context of a hart, read from
 // interrupts-extended.
-fn report_plic_context(label: *u8, result: FdtPlicContextResult) {
+fn report_plic_context(label: []const u8, result: FdtPlicContextResult) {
     uart_puts(label);
     match result {
-        FdtPlicContextResult::Invalid => { uart_puts(" invalid\n"); }
-        FdtPlicContextResult::NotFound => { uart_puts(" not found\n"); }
+        FdtPlicContextResult::Invalid => { uart_puts(bs" invalid\n"); }
+        FdtPlicContextResult::NotFound => { uart_puts(bs" not found\n"); }
         FdtPlicContextResult::Found(context) => {
-            uart_puts(" ");
+            uart_puts(bs" ");
             println_hex64(context);
         }
     }
@@ -91,26 +91,26 @@ fn app_main() {
         unsafe { fdt_blob_at((fdt_invalid_device_fixture_copy as *u8) as usize) };
     let mut missing_interrupt_blob: FdtBlob =
         unsafe { fdt_blob_at((fdt_missing_interrupt_fixture_copy as *u8) as usize) };
-    report_timebase("timebase default", fdt_find_timebase_frequency(blob));
-    report_timebase("timebase two cells",
+    report_timebase(bs"timebase default", fdt_find_timebase_frequency(blob));
+    report_timebase(bs"timebase two cells",
                     fdt_find_timebase_frequency(invalid_device_blob));
-    report_timebase("timebase missing",
+    report_timebase(bs"timebase missing",
                     fdt_find_timebase_frequency(missing_interrupt_blob));
-    report_harts("harts default", fdt_count_harts(blob));
-    report_harts("harts two cells timebase",
+    report_harts(bs"harts default", fdt_count_harts(blob));
+    report_harts(bs"harts two cells timebase",
                  fdt_count_harts(invalid_device_blob));
-    report_harts("harts missing", fdt_count_harts(missing_interrupt_blob));
+    report_harts(bs"harts missing", fdt_count_harts(missing_interrupt_blob));
     // The fixture's contexts are not QEMU virt's 2h + 1 (hart 0: 2, hart 1: 0).
     let mut riscv_plic_blob: FdtBlob =
         unsafe { fdt_blob_at((fdt_riscv_plic_fixture_copy as *u8) as usize) };
-    report_plic_context("plic s context hart 0",
+    report_plic_context(bs"plic s context hart 0",
                         fdt_find_plic_s_context(riscv_plic_blob, 0));
-    report_plic_context("plic s context hart 1",
+    report_plic_context(bs"plic s context hart 1",
                         fdt_find_plic_s_context(riscv_plic_blob, 1));
-    report_plic_context("plic s context two-cell intc",
+    report_plic_context(bs"plic s context two-cell intc",
                         fdt_find_plic_s_context(riscv_plic_blob, 2));
-    report_plic_context("plic s context no intc",
+    report_plic_context(bs"plic s context no intc",
                         fdt_find_plic_s_context(riscv_plic_blob, 3));
-    report_plic_context("plic s context no plic",
+    report_plic_context(bs"plic s context no plic",
                         fdt_find_plic_s_context(blob, 0));
 }

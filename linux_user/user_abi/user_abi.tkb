@@ -6,9 +6,9 @@ use "kernel/lib/user_abi_words.tkb";
 
 struct Buffer align(8) { bytes: [u8; 32]; }
 
-fn expect(label: *u8, ok: bool) {
+fn expect(label: []const u8, ok: bool) {
     uart_puts(label);
-    if (ok) { uart_puts("PASS\n"); } else { uart_puts("FAIL\n"); }
+    if (ok) { uart_puts(bs"PASS\n"); } else { uart_puts(bs"FAIL\n"); }
 }
 
 fn clear(buffer: borrow &mut Buffer) {
@@ -76,21 +76,21 @@ fn fd_set_is(abi: UserAbi, at_1: usize, at_32: usize, at_33: usize, at_65: usize
 }
 
 fn app_main() {
-    expect("descriptor sets are whole user words: ",
+    expect(bs"descriptor sets are whole user words: ",
            fd_set_is(UserAbi::Lp64, 8, 8, 8, 16) && fd_set_is(UserAbi::Ilp32, 4, 4, 8, 12));
     let mut buffer: Buffer;
     zero_fill(&buffer);
     let lp = UserAbi::Lp64;
     let ilp = UserAbi::Ilp32;
-    expect("word bytes: ", user_abi_word_bytes(lp) == 8 &&
+    expect(bs"word bytes: ", user_abi_word_bytes(lp) == 8 &&
                            user_abi_word_bytes(ilp) == 4);
-    expect("iovec layout: ",
+    expect(bs"iovec layout: ",
            user_abi_iovec_bytes(lp) == 16 && user_abi_iovec_bytes(ilp) == 8 &&
            user_abi_iovec_base_offset(lp) == 0 &&
            user_abi_iovec_base_offset(ilp) == 0 &&
            user_abi_iovec_length_offset(lp) == 8 &&
            user_abi_iovec_length_offset(ilp) == 4);
-    expect("timespec64 layout: ",
+    expect(bs"timespec64 layout: ",
            user_abi_timespec_bytes(lp) == 16 &&
            user_abi_timespec_bytes(ilp) == 16 &&
            user_abi_timespec_seconds_offset(ilp) == 0 &&
@@ -98,7 +98,7 @@ fn app_main() {
            user_abi_timespec_nanoseconds_offset(ilp) == 8 &&
            user_abi_timespec_nanoseconds_bytes(lp) == 8 &&
            user_abi_timespec_nanoseconds_bytes(ilp) == 4);
-    expect("sigaction layout: ",
+    expect(bs"sigaction layout: ",
            user_abi_sigaction_flags_offset(lp) == 8 &&
            user_abi_sigaction_flags_offset(ilp) == 4 &&
            user_abi_sigaction_mask_offset(lp) == 24 &&
@@ -109,12 +109,12 @@ fn app_main() {
            user_abi_sigaction_has_restorer(ilp) == false &&
            user_abi_sigaction_restorer_offset(lp) == 16);
 
-    expect("itimerval layout: ",
+    expect(bs"itimerval layout: ",
            user_abi_timeval_bytes(lp) == 16 && user_abi_timeval_bytes(ilp) == 8 &&
            user_abi_itimerval_bytes(lp) == 32 &&
            user_abi_itimerval_bytes(ilp) == 16);
 
-    expect("stack_t layout: ",
+    expect(bs"stack_t layout: ",
            user_abi_stack_flags_offset(lp) == 8 &&
            user_abi_stack_size_offset(lp) == 16 &&
            user_abi_stack_bytes(lp) == 24 &&
@@ -122,94 +122,94 @@ fn app_main() {
            user_abi_stack_size_offset(ilp) == 8 &&
            user_abi_stack_bytes(ilp) == 12);
 
-    expect("siginfo and rusage layouts: ",
+    expect(bs"siginfo and rusage layouts: ",
            user_abi_siginfo_pid_offset(lp) == 16 &&
            user_abi_siginfo_pid_offset(ilp) == 12 &&
            user_abi_rusage_bytes(lp) == 144 && user_abi_rusage_bytes(ilp) == 72);
-    expect("sysinfo and flock: ",
+    expect(bs"sysinfo and flock: ",
            user_abi_sysinfo_bytes(lp) == 112 && user_abi_sysinfo_bytes(ilp) == 64 &&
            user_abi_fcntl_locks(lp) && user_abi_fcntl_locks(ilp) == false);
     // struct statfs of lp64, struct statfs64 of rv32.
-    expect("statfs layouts: ",
+    expect(bs"statfs layouts: ",
            user_abi_statfs_bytes(lp) == 120 && user_abi_statfs_bytes(ilp) == 88 &&
            user_abi_statfs_counts_offset(lp) == 16 && user_abi_statfs_counts_offset(ilp) == 8 &&
            user_abi_statfs_name_offset(lp) == 64 && user_abi_statfs_name_offset(ilp) == 56);
     // Control: only ilp32 has a size to refuse.
-    expect("statfs arguments: ",
+    expect(bs"statfs arguments: ",
            statfs_buffer_is(user_abi_statfs_buffer(lp, 7, 88), 7) &&
            statfs_buffer_is(user_abi_statfs_buffer(ilp, 88, 7), 7) &&
            statfs_buffer_is(user_abi_statfs_buffer(ilp, 84, 7), 7) == false);
     // Control: only the ABI without fstat asks statx.
-    expect("statx where there is no fstat: ",
+    expect(bs"statx where there is no fstat: ",
            user_abi_stats_by_statx(ilp) && user_abi_stats_by_statx(lp) == false);
 
-    expect("AT_PHENT per ABI: ",
+    expect(bs"AT_PHENT per ABI: ",
            user_abi_elf_program_header_bytes(lp) == 56 &&
            user_abi_elf_program_header_bytes(ilp) == 32);
-    expect("64-bit argument: ",
+    expect(bs"64-bit argument: ",
            user_abi_u64_argument(lp, 0x123456789, 7) == 0x123456789 &&
            user_abi_u64_argument(ilp, 0x89ABCDEF, 0x12) == 0x1289ABCDEF &&
            user_abi_u64_argument(ilp, 5, 0) == 5);
     // Control: on ilp32 a nonzero high word is never dropped.
-    expect("ilp32 high word kept: ",
+    expect(bs"ilp32 high word kept: ",
            user_abi_u64_argument(ilp, 0, 1) != 0);
-    expect("lp64 lseek arguments: ",
+    expect(bs"lp64 lseek arguments: ",
            seek_is(user_abi_seek_arguments(lp, 5, 1, 99, 98), 5, 1, 0) &&
            user_abi_seek_writes_result(lp) == false);
     // llseek(fd, high, low, result, whence): x1 high, x2 low.
-    expect("ilp32 llseek arguments: ",
+    expect(bs"ilp32 llseek arguments: ",
            seek_is(user_abi_seek_arguments(ilp, 0, 7, 0x1000, 2), 7, 2, 0x1000) &&
            user_abi_seek_writes_result(ilp));
     // Control: -1 as high/low all ones is the kernel's ~0, not a huge offset.
-    expect("ilp32 llseek negative offset: ",
+    expect(bs"ilp32 llseek negative offset: ",
            seek_is(user_abi_seek_arguments(ilp, 0xFFFFFFFF, 0xFFFFFFFF, 8, 1),
                    ~(0 as usize), 1, 8));
     // mmap's offset: bytes on lp64, 4096-byte units on ilp32 (#1563).
-    expect("lp64 mmap offset: ",
+    expect(bs"lp64 mmap offset: ",
            offset_pages(user_abi_mmap_offset(lp, 0x3000), 3) &&
            offset_pages(user_abi_mmap_offset(lp, 0), 0));
     // Controls: a byte offset inside a page is refused, not rounded; the same
     // number on ilp32 is that many pages.
-    expect("lp64 mmap offset inside a page refused: ",
+    expect(bs"lp64 mmap offset inside a page refused: ",
            offset_pages(user_abi_mmap_offset(lp, 0x3001), 3) == false);
-    expect("ilp32 mmap2 offset: ",
+    expect(bs"ilp32 mmap2 offset: ",
            offset_pages(user_abi_mmap_offset(ilp, 0x3001), 0x3001));
 
     // pread64 and pwrite64: x3, or x3 low and x4 high. A negative one is refused.
-    expect("lp64 file position: ",
+    expect(bs"lp64 file position: ",
            position_is(user_abi_file_position(lp, 0x123456789, 7), 0x123456789) &&
            position_is(user_abi_file_position(lp, ~(0 as usize), 0), ~(0 as usize)));
-    expect("ilp32 file position: ",
+    expect(bs"ilp32 file position: ",
            position_is(user_abi_file_position(ilp, 0x89ABCDEF, 0x12), 0x1289ABCDEF) &&
            position_is(user_abi_file_position(ilp, 0, 0x80000000), ~(0 as usize)));
 
     // An ilp32 word is 4 little-endian bytes and touches nothing else.
     clear(&buffer);
     let ok = stored(user_abi_store_word(ilp, buffer.bytes as []u8, 1, 0x40001234));
-    expect("ilp32 store: ", ok && buffer.bytes[3] == 0xEE && buffer.bytes[4] == 0x34 &&
+    expect(bs"ilp32 store: ", ok && buffer.bytes[3] == 0xEE && buffer.bytes[4] == 0x34 &&
            buffer.bytes[5] == 0x12 && buffer.bytes[6] == 0x00 && buffer.bytes[7] == 0x40 &&
            buffer.bytes[8] == 0xEE);
-    expect("ilp32 load: ", loaded(user_abi_load_word(ilp, buffer.bytes as []u8, 1), 0x40001234));
+    expect(bs"ilp32 load: ", loaded(user_abi_load_word(ilp, buffer.bytes as []u8, 1), 0x40001234));
 
     clear(&buffer);
     let ok64 = stored(user_abi_store_word(lp, buffer.bytes as []u8, 1, 0x0102030405060708));
-    expect("lp64 store: ", ok64 && buffer.bytes[7] == 0xEE && buffer.bytes[8] == 0x08 &&
+    expect(bs"lp64 store: ", ok64 && buffer.bytes[7] == 0xEE && buffer.bytes[8] == 0x08 &&
            buffer.bytes[15] == 0x01 && buffer.bytes[16] == 0xEE);
-    expect("lp64 load: ", loaded(user_abi_load_word(lp, buffer.bytes as []u8, 1),
+    expect(bs"lp64 load: ", loaded(user_abi_load_word(lp, buffer.bytes as []u8, 1),
                                  0x0102030405060708));
 
     // Controls: a value wider than an ilp32 word, and words past the end.
     clear(&buffer);
-    expect("ilp32 wide value refused: ",
+    expect(bs"ilp32 wide value refused: ",
            stored(user_abi_store_word(ilp, buffer.bytes as []u8, 0, 0x100000000)) == false &&
            buffer.bytes[0] == 0xEE);
-    expect("ilp32 last word: ", stored(user_abi_store_word(ilp, buffer.bytes as []u8, 7, 1)));
-    expect("ilp32 past end refused: ",
+    expect(bs"ilp32 last word: ", stored(user_abi_store_word(ilp, buffer.bytes as []u8, 7, 1)));
+    expect(bs"ilp32 past end refused: ",
            stored(user_abi_store_word(ilp, buffer.bytes as []u8, 8, 1)) == false);
-    expect("lp64 past end refused: ",
+    expect(bs"lp64 past end refused: ",
            stored(user_abi_store_word(lp, buffer.bytes as []u8, 4, 1)) == false);
-    expect("lp64 load past end: ", missing(user_abi_load_word(lp, buffer.bytes as []u8, 4)));
+    expect(bs"lp64 load past end: ", missing(user_abi_load_word(lp, buffer.bytes as []u8, 4)));
     let short = buffer.bytes[0..<6];
-    expect("ilp32 partial word refused: ",
+    expect(bs"ilp32 partial word refused: ",
            missing(user_abi_load_word(ilp, short, 1)));
 }
