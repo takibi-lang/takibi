@@ -793,11 +793,13 @@ fn print_iommus(platform: &AcpiPlatform) {
 }
 
 // Seal the table of `length` bytes and read it on top of the facts there are.
-fn iommu_read(name: *u8, image: borrow [u8; IMAGE_BYTES..], length: usize,
-              hardware: &mut BootHardware, platform: &mut AcpiPlatform) {
+fn iommu_read(name: []const u8, image: borrow [u8; IMAGE_BYTES..],
+              length: usize, hardware: &mut BootHardware,
+              platform: &mut AcpiPlatform) {
     poke(image, IOMMU_AT + 4, length as u64, 4);
     seal(image, IOMMU_AT, length);
-    read_one(name, image, IOMMU_AT, length, hardware, platform);
+    uart_put_text(name);
+    read_one("", image, IOMMU_AT, length, hardware, platform);
     print_iommus(platform);
 }
 
@@ -812,16 +814,16 @@ fn iommu_cases(image: borrow [u8; IMAGE_BYTES..], hardware: &mut BootHardware,
     poke8(image, IOMMU_AT + 66, 24);
     poke(image, IOMMU_AT + 72, 0x7F000000, 8);
     dmar_unit(image, 88, 1, 0xFED92000);
-    iommu_read("dmar two units", image, 104, hardware, platform);
+    iommu_read(bs"dmar two units", image, 104, hardware, platform);
     want_case("want dmar", image, IOMMU_AT, ACPI_HEADER_BYTES);
-    iommu_read("dmar again", image, 104, hardware, platform);
+    iommu_read(bs"dmar again", image, 104, hardware, platform);
 
     // The reserved half of the size byte, and a unit at 0.
     acpi_platform_clear(platform);
     iommu_start(image, bs"DMAR");
     dmar_unit(image, 48, 0xF2, 0x100000000);
     dmar_unit(image, 64, 0, 0);
-    iommu_read("dmar size bits and a unit at 0", image, 80, hardware, platform);
+    iommu_read(bs"dmar size bits and a unit at 0", image, 80, hardware, platform);
 
     // One IOMMU in a block of each type, a memory block, and a second IOMMU.
     acpi_platform_clear(platform);
@@ -830,40 +832,40 @@ fn iommu_cases(image: borrow [u8; IMAGE_BYTES..], hardware: &mut BootHardware,
     ivrs_block(image, 72, 0x11, 40, 0xFD000000);
     ivrs_block(image, 112, 0x20, 32, 0x7F000000);
     ivrs_block(image, 144, 0x40, 24, 0xFD0C4000);
-    iommu_read("ivrs blocks of one iommu", image, 168, hardware, platform);
+    iommu_read(bs"ivrs blocks of one iommu", image, 168, hardware, platform);
     iommu_start(image, bs"DMAR");
     dmar_unit(image, 48, 0, 0xFED90000);
-    iommu_read("dmar after ivrs", image, 64, hardware, platform);
+    iommu_read(bs"dmar after ivrs", image, 64, hardware, platform);
 
     // A refused DMAR leaves what the IVRS gave, and a later good one is read.
     acpi_platform_clear(platform);
     iommu_start(image, bs"IVRS");
     ivrs_block(image, 48, 0x10, 24, 0xFD000000);
-    iommu_read("ivrs one", image, 72, hardware, platform);
+    iommu_read(bs"ivrs one", image, 72, hardware, platform);
     iommu_start(image, bs"DMAR");
     dmar_unit(image, 48, 0, 0xFED90000);
     poke8(image, IOMMU_AT + 66, 17);
-    iommu_read("dmar structure past the end", image, 80, hardware, platform);
+    iommu_read(bs"dmar structure past the end", image, 80, hardware, platform);
     iommu_start(image, bs"DMAR");
     dmar_unit(image, 48, 0, 0xFED91000);
-    iommu_read("dmar then good", image, 64, hardware, platform);
+    iommu_read(bs"dmar then good", image, 64, hardware, platform);
 
     acpi_platform_clear(platform);
     iommu_start(image, bs"DMAR");
-    iommu_read("dmar length 47", image, 47, hardware, platform);
-    iommu_read("dmar no structure", image, 48, hardware, platform);
+    iommu_read(bs"dmar length 47", image, 47, hardware, platform);
+    iommu_read(bs"dmar no structure", image, 48, hardware, platform);
     acpi_platform_clear(platform);
     iommu_start(image, bs"DMAR");
-    iommu_read("dmar half a head", image, 50, hardware, platform);
+    iommu_read(bs"dmar half a head", image, 50, hardware, platform);
     // A length of 0 would not advance.
-    iommu_read("dmar structure length 0", image, 64, hardware, platform);
+    iommu_read(bs"dmar structure length 0", image, 64, hardware, platform);
     poke8(image, IOMMU_AT + 50, 3);
-    iommu_read("dmar structure length 3", image, 64, hardware, platform);
+    iommu_read(bs"dmar structure length 3", image, 64, hardware, platform);
     poke8(image, IOMMU_AT + 50, 15);
-    iommu_read("dmar short unit", image, 63, hardware, platform);
+    iommu_read(bs"dmar short unit", image, 63, hardware, platform);
     iommu_start(image, bs"IVRS");
     ivrs_block(image, 48, 0x10, 15, 0xFD000000);
-    iommu_read("ivrs short block", image, 63, hardware, platform);
+    iommu_read(bs"ivrs short block", image, 63, hardware, platform);
 
     // 9 units and 8 IOMMUs: one more than is kept. With a damaged end the
     // IVRS takes its 8 back.
@@ -871,14 +873,14 @@ fn iommu_cases(image: borrow [u8; IMAGE_BYTES..], hardware: &mut BootHardware,
     for i: usize in 0..<9 {
         dmar_unit(image, 48 + i * 16, 0, 0x200000000 + (i as u64) * 0x1000);
     }
-    iommu_read("dmar nine units", image, 192, hardware, platform);
+    iommu_read(bs"dmar nine units", image, 192, hardware, platform);
     iommu_start(image, bs"IVRS");
     for i: usize in 0..<8 {
         ivrs_block(image, 48 + i * 24, 0x10, 24,
                    0x300000000 + (i as u64) * 0x80000);
     }
-    iommu_read("ivrs with a damaged end", image, 242, hardware, platform);
-    iommu_read("ivrs eight more", image, 240, hardware, platform);
+    iommu_read(bs"ivrs with a damaged end", image, 242, hardware, platform);
+    iommu_read(bs"ivrs eight more", image, 240, hardware, platform);
     image_reset(image);
 }
 
