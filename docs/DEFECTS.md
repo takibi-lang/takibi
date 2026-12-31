@@ -21,7 +21,7 @@ Each row records where it came from. The periods are not equally complete:
 
 | provenance | rows | dates | meaning |
 | --- | --- | --- | --- |
-| `audit` | 3241 | 2026-10-12 .. 2026-12-31 | a row of a session audit's defect table (complete from 2026-10-11) |
+| `audit` | 3251 | 2026-10-12 .. 2026-12-31 | a row of a session audit's defect table (complete from 2026-10-11) |
 | `issue+commit` | 485 | 2026-08-27 .. 2026-12-27 | reconstructed from a closed issue's Found-by and its closing commit only |
 | `intermittent` | 13 | 2026-09-29 .. 2026-12-09 | a live row of docs/KNOWN_INTERMITTENTS.md (cause not yet known) |
 | `wont-compile` | 11 | 2026-07-04 .. 2026-12-10 | a defect class of docs/wont-compile, enforced by the compiler |
@@ -69,7 +69,7 @@ every total and trend below leaves them out.
 
 | reason | rows |
 | --- | --- |
-| class `worker-slip` (a slip in a worker's own procedure) | 479 |
+| class `worker-slip` (a slip in a worker's own procedure) | 489 |
 | class `not-a-defect` (the row records no defect) | 84 |
 | `duplicate_of` set (a later copy of an earlier row) | 173 |
 
@@ -1324,3 +1324,13 @@ every total and trend below leaves them out.
 | D6688 | 2026-12-31 | worker-slip | the two slot-proof allowance entries were committed before the controls of that check ran; the controls build a tree without process.tkb and needed stand-ins | none | #2738 |
 | D6689 | 2026-12-31 | worker-slip | the gate script of the join ran the five cicheck suites in a worker worktree, where they are refused; no result was taken from them | none | #2738 |
 | D6690 | 2026-12-31 | kernel | the second lock that a test-only stack page reader takes made the test-only text 8 and 40 bytes larger than the ceilings once the branch was joined with one that had set them to its own size | build check | #2738 |
+| D7100 | 2026-12-31 | worker-slip | a throwaway revert compiler built the 678 case from both of its edits, one of which applies only to the armed overlay, and stopped at the missing anchor | none | #2868 |
+| D7101 | 2026-12-31 | worker-slip | the same driver compiled with the production flags without --facts and with repository-relative table paths from an overlay directory | none | #2868 |
+| D7102 | 2026-12-31 | worker-slip | a run of the new buildcheck in a copy of the tree was given the compiler by a path relative to the checkout and crashed | none | #2868 |
+| D7103 | 2026-12-31 | worker-slip | a throwaway script compiled control variants with the production flags plus --internal-allow-unused while --check-unused-file was still among them, and the compiler refused the flags instead of judging any variant | none | #2868 |
+| D7104 | 2026-12-31 | worker-slip | a throwaway variant driver removed --facts from the production compile command while --require-ir stayed, and all 16 variant compiles were refused on the flags and judged nothing | none | #2868 |
+| D7105 | 2026-12-31 | worker-slip | the classification of the reverted controls listed #609 as not refused by the build although check_stack_proof_states.py refuses its edit, and a view mechanism was written for it before the checks were run | none | #2868 |
+| D7106 | 2026-12-31 | worker-slip | the new weekly lane was given ports 18801 to 18808, above the range the per-session port blocks allow | none | #2868 |
+| D7107 | 2026-12-31 | worker-slip | the hand-edit script of the slice printers replaced text without checking that it was there, so after main changed linux_user/crc8 it left that program on raw pointers and reported nothing | none | #2137 |
+| D7108 | 2026-12-31 | worker-slip | a replayed branch kept the removed effect word unsafe on eight new signatures and one race-window anchor, in lines that merged without a conflict | none | #2868 |
+| D7109 | 2026-12-31 | worker-slip | the change that added the linear acquire functions taught the alloc-rollback caller check to look through an inline function, believing it has no frame, so point 6 kept its old caller chain; the debug image keeps the frame and the lane refused the caller | build check | #2868 |
