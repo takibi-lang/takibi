@@ -10150,12 +10150,11 @@ fn syscall_signal_frame_write(current_authority: borrow ProcessCurrent[current_p
     // The stack below SP may not be populated yet: EL0 grows it by
     // faulting, and this write is the kernel's. Ask the same growth path a
     // translation fault on the frame's lowest byte would, with interrupts
-    // masked as they are on that path. Memory already there answers false,
-    // and the range check below is what decides.
-    let irq_flags: usize = mutex_irq_save();
+    // open as on that path (the maps lock, GitHub issue #2738). Memory
+    // already there answers false, and the range check below is what
+    // decides.
     let grown: bool = process_image_handle_current_translation_abort(
         current_authority, UserFaultKind::MissingLeaf, base);
-    mutex_irq_restore(irq_flags);
     match user_range_check_write(current_authority, base,
                                  SIGFRAME_SIZE) {
         UserWriteRangeResult::Fault => { return (false, 0); }
@@ -10282,8 +10281,8 @@ private fn syscall_block_interrupt(
                     process_current_end(current_authority); return SyscallAction::Block;
                 }
                 ProcessSignalInterrupt::Interrupt(interruption) => {
-                    return syscall_signal_resume(current_authority, present,
-                        SignalEntry::Interrupted(interruption));
+                    return syscall_signal_resume_interrupted(current_authority, present,
+                        interruption);
                 }
             }
         }
@@ -10342,13 +10341,58 @@ private fn syscall_signal_resume(current_authority: ProcessCurrent[current_proce
     }
 }
 
+// GitHub issue #726: a caught, unmasked signal interrupted a Block. Under
+// SA_RESTART, unless the call never restarts, the frame is rewound to its
+// SVC with the registers the call is made with; otherwise the call answers
+// EINTR, with nanosleep's remaining time written first. Then the call returns
+// that value through signal_deliver. Only the system call path comes here
+// (GitHub issue #2738: the write of the remaining time takes the maps lock,
+// so it must not be an arm that the return to user can reach).
+private fn syscall_signal_resume_interrupted(
+        current_authority: ProcessCurrent[current_process, ProcessState::Running],
+        here: borrow FrameRef[process, ExceptionLevel::El0],
+        interruption: SignalInterruption) -> SyscallAction {
+    let mut value: usize = 0;
+    let mut call: SyscallCall;
+    syscall_call_from_frame(here, &call);
+    let number: usize = call.number;
+    if ((interruption.flags & LINUX_SA_RESTART) != 0 &&
+        syscall_never_restarts(number) == false &&
+        (number != AARCH64_NR_FUTEX || interruption.deadline == 0)) {
+        el0_context_retry_syscall(here);
+        value = frame_syscall_restart_result(here);
+    } else {
+        value = LINUX_EINTR;
+        let mut remaining: usize = 0;
+        if (number == AARCH64_NR_NANOSLEEP) {
+            remaining = call.arg1;
+        } else if (number == AARCH64_NR_CLOCK_NANOSLEEP && call.arg1 == 0) {
+            remaining = call.arg3;
+        } else if (number == AARCH64_NR_PPOLL &&
+                   interruption.deadline != 0) {
+            // GitHub issue #1957: an interrupted timed ppoll
+            // writes the time left back before EINTR
+            // (fs/select.c poll_select_finish, PT_TIMESPEC).
+            remaining = call.arg2;
+        }
+        // An unwritable ppoll timeout keeps EINTR (Linux's
+        // `sticky:` path); nanosleep's rem answers EFAULT.
+        if (remaining != 0 &&
+            syscall_sleep_remaining_write(current_authority,
+                remaining, interruption.deadline) == false &&
+            number != AARCH64_NR_PPOLL) {
+            value = LINUX_EFAULT;
+        }
+    }
+    return syscall_signal_resume(current_authority, here, SignalEntry::SyscallReturn(value));
+}
+
 // GitHub issue #1000: where a return to EL0 meets signal delivery. A
-// syscall's own return carries its result; a Block a caught signal
-// interrupted carries the interruption; every other return to EL0 (the
+// syscall's own return carries its result, an interrupted Block's included
+// (syscall_signal_resume_interrupted); every other return to EL0 (the
 // stack-switch hook's, kernel_signal_return_deliver) carries nothing.
 must_use variant SignalEntry {
     SyscallReturn(usize);
-    Interrupted(SignalInterruption);
     ReturnToUser;
 }
 
@@ -10369,7 +10413,7 @@ must_use variant SignalDelivery {
 // in exit_to_user_mode's do_signal: the pending check, the handler entry,
 // the ERESTART conversion and termination together. Its callers are the
 // syscall return (syscall_signal_resume, from syscall_signal_deliver_into
-// and syscall_block_interrupt) and the return-to-user hook
+// and syscall_signal_resume_interrupted) and the return-to-user hook
 // (kernel_signal_return_deliver). The restart rule is data:
 // syscall_never_restarts, SYSCALLS.md's "Interrupted system calls" table.
 private fn signal_deliver(current_authority: borrow ProcessCurrent[current_process, ProcessState::Running],
@@ -10379,44 +10423,6 @@ private fn signal_deliver(current_authority: borrow ProcessCurrent[current_proce
     let mut at_return: bool = false;
     match entry {
         SignalEntry::SyscallReturn(result) => { value = result; }
-        SignalEntry::Interrupted(interruption) => {
-            // GitHub issue #726: a caught, unmasked signal interrupted a
-            // Block. Under SA_RESTART, unless the call never restarts, the
-            // frame is rewound to its SVC with the registers the call is made
-            // with; otherwise the call answers EINTR, with nanosleep's
-            // remaining time written first.
-            let mut call: SyscallCall;
-            syscall_call_from_frame(here, &call);
-            let number: usize = call.number;
-            if ((interruption.flags & LINUX_SA_RESTART) != 0 &&
-                syscall_never_restarts(number) == false &&
-                (number != AARCH64_NR_FUTEX || interruption.deadline == 0)) {
-                el0_context_retry_syscall(here);
-                value = frame_syscall_restart_result(here);
-            } else {
-                value = LINUX_EINTR;
-                let mut remaining: usize = 0;
-                if (number == AARCH64_NR_NANOSLEEP) {
-                    remaining = call.arg1;
-                } else if (number == AARCH64_NR_CLOCK_NANOSLEEP && call.arg1 == 0) {
-                    remaining = call.arg3;
-                } else if (number == AARCH64_NR_PPOLL &&
-                           interruption.deadline != 0) {
-                    // GitHub issue #1957: an interrupted timed ppoll
-                    // writes the time left back before EINTR
-                    // (fs/select.c poll_select_finish, PT_TIMESPEC).
-                    remaining = call.arg2;
-                }
-                // An unwritable ppoll timeout keeps EINTR (Linux's
-                // `sticky:` path); nanosleep's rem answers EFAULT.
-                if (remaining != 0 &&
-                    syscall_sleep_remaining_write(current_authority,
-                        remaining, interruption.deadline) == false &&
-                    number != AARCH64_NR_PPOLL) {
-                    value = LINUX_EFAULT;
-                }
-            }
-        }
         SignalEntry::ReturnToUser => {
             at_return = true;
             value = frame_syscall_result(here);
@@ -10438,6 +10444,12 @@ private fn signal_deliver(current_authority: borrow ProcessCurrent[current_proce
             return SignalDelivery::Resume(value);
         }
         ProcessSignalPendingResult::Pending(taken) => {
+            // GitHub issue #2738: what follows reads and writes user memory,
+            // so it may wait for the address space's maps lock, whose holder
+            // may be flushing other CPUs' TLBs: not with IRQs masked. A
+            // system call's return arrives here open already. The return to
+            // user arrives masked; its hook masks again after delivery.
+            enable_irq();
             // At a return to user, a frame resuming at an SVC keeps the
             // signal for that syscall's own return (see
             // kernel_signal_return_deliver).
@@ -10520,7 +10532,10 @@ private fn signal_handler_enter(current_authority: borrow ProcessCurrent[current
 //
 // kernel_process_stack_switch_complete calls this last, on the stack of
 // the process `frame` belongs to, which it has just made this CPU's own,
-// with that process current, its root active and DAIF.I set. That hook
+// with that process current, its root active and DAIF.I set. A caught
+// signal unmasks IRQs for its delivery (signal_deliver), and the hook sets
+// DAIF.I again (GitHub issue #2738): an interrupt taken meanwhile is an EL1
+// one on this stack, as during the hook's TCP retransmit pass. That hook
 // ends every resume of a saved EL0 frame: the IRQ return (el0_irq_entry),
 // whether or not its tick switched processes, and el0_context_resume, which
 // every syscall return, switch and first start goes through. It is not the
@@ -10732,7 +10747,10 @@ fn kernel_net_retransmit_pass() !{may_block} {
 }
 
 // GitHub issue #846: el0_irq_entry's after_switch, and the only EL0
-// return that runs the retransmit pass. Everything
+// return that runs the retransmit pass. It is also a drain point for the
+// stacks of reaped processes (#2738), for the same reason as the pass: the
+// drain's flush needs interrupts unmasked, and it runs in the same span.
+// Everything
 // kernel_process_stack_switch_complete does for every EL0 return comes
 // first. A syscall return (el0_context_resume) does not run the pass, as
 // Linux runs softirqs at irq_exit and never on the way out of a syscall
@@ -10773,9 +10791,14 @@ unsafe fn kernel_irq_return_complete(frame_sp: usize) {
         }
         LeveledFrame::El0(user_frame) => {}
     }
-    if (tcp_retx_pass_due() == false) { return; }
+    // GitHub issue #2738: and the kernel stacks that reaps listed, which
+    // are unmapped and flushed only with interrupts open.
+    let drain: bool = kernel_process_retired_stacks_pending();
+    let retransmit: bool = tcp_retx_pass_due();
+    if (drain == false && retransmit == false) { return; }
     enable_irq();
-    kernel_net_retransmit_pass();
+    if (drain) { kernel_process_retired_stacks_drain(); }
+    if (retransmit) { kernel_net_retransmit_pass(); }
     irq_cpu_mask();
     // GitHub issue #920: and EL0 runs with the priority mask unmasked,
     // whatever the pass left in it (its locks save and restore it, so this
@@ -16453,7 +16476,7 @@ private fn syscall_finish_wait(current: sink ProcessCurrent[process, ProcessStat
             ProcessSignalInterrupt::Interrupt(interruption) => {
                 // futex_unqueue has dropped the record's deadline.
                 let mut ended: SignalInterruption = { interruption.signum, interruption.flags, deadline };
-                return syscall_signal_resume(current, entry, SignalEntry::Interrupted(ended));
+                return syscall_signal_resume_interrupted(current, entry, ended);
             }
         }
     }
