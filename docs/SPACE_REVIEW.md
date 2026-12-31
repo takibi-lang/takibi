@@ -4386,3 +4386,16 @@ class or retained page is added. The growth is the out-of-line empty function
 that ends the view and the branches of the three-way result. The bytes of both
 production images change, so their behaviour is not covered by the base's
 board runs. Adopted.
+
+## #2868 retries take evidence of their step (incremental, measured)
+
+The parked retry of a TCP connection lock takes the waiter publication, and
+the retry of a fatal exit takes evidence that the signal is pending again.
+The linked images of `9f32f7354` against those of `eaf2cd637` (the entry
+above) measure text 1010008 to 1010096 (QEMU) and 4484400 to 4484488 (RPi5)
+bytes on the test-root images, and 764996 to 765092 and 4238684 to 4238772
+bytes on the production images. Data, BSS, `usable_ram_start` and the name
+and size of every data and read-only data symbol are unchanged, and no pool,
+slot, header, allocation class or retained page is added. The growth is not
+attributed symbol by symbol. The bytes of the production images change, so
+the board runs of the base do not cover them. Adopted.
