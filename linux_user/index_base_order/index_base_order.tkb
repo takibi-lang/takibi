@@ -87,9 +87,9 @@ fn reset() {
     for i: usize in 0..<4 { a[i] = 7; b[i] = 4; }
 }
 
-fn show_read(name: *u8, v: u8) { uart_puts(name); uart_puts(" "); uart_println(v); }
-fn show_store(name: *u8) {
-    uart_puts(name); uart_puts(" ");
+fn show_read(name: []const u8, v: u8) { uart_puts(name); uart_puts(bs" "); uart_println(v); }
+fn show_store(name: []const u8) {
+    uart_puts(name); uart_puts(bs" ");
     let a = first();
     let b = second();
     uart_print(a[1]); uart_println(b[1]);
@@ -108,23 +108,23 @@ fn holder_reset(h: &mut Holder) { reset(); h.s = first(); }
 
 fn slices() {
     let mut holder: Holder = { first() };
-    holder_reset(&holder); show_read("slice field load", holder.s[field_index(&holder)]);
-    holder_reset(&holder); holder.s[field_index(&holder)] = 9; show_store("slice field store, index");
-    holder_reset(&holder); holder.s[1] = field_value(&holder); show_store("slice field store, value");
+    holder_reset(&holder); show_read(bs"slice field load", holder.s[field_index(&holder)]);
+    holder_reset(&holder); holder.s[field_index(&holder)] = 9; show_store(bs"slice field store, index");
+    holder_reset(&holder); holder.s[1] = field_value(&holder); show_store(bs"slice field store, value");
     // E3: `p += e` is `p = p + e`. The place on the left is evaluated first,
     // so the sum of the new base's 4 and 5 lands in the old one.
-    holder_reset(&holder); holder.s[field_index(&holder)] += 5; show_store("slice field compound");
+    holder_reset(&holder); holder.s[field_index(&holder)] += 5; show_store(bs"slice field compound");
 
     let mut s: [u8; 4..] = first();
-    reset(); show_read("local slice load", s[unsafe { local_index(&s) }]);
+    reset(); show_read(bs"local slice load", s[unsafe { local_index(&s) }]);
     s = first();
-    reset(); s[unsafe { local_index(&s) }] = 9; show_store("local slice store, index");
+    reset(); s[unsafe { local_index(&s) }] = 9; show_store(bs"local slice store, index");
     s = first();
-    reset(); s[1] = unsafe { local_value(&s) }; show_store("local slice store, value");
+    reset(); s[1] = unsafe { local_value(&s) }; show_store(bs"local slice store, value");
 
     holder_reset(&holder);
     let part = holder.s[field_index(&holder)..<4];
-    show_read("subslice", part[0]);
+    show_read(bs"subslice", part[0]);
 }
 
 // -- An element used as a place: `s[i].f`, `s[i].f = e`, `&s[i]`.
@@ -135,17 +135,17 @@ fn rows_reset(h: &mut Rows) {
 }
 fn rows_move(h: &mut Rows) -> {0..<1 as usize} { h.r = rows_b(); return 0; }
 fn row_set(r: &mut Row) { r.n = 9; }
-fn show_rows(name: *u8) {
-    uart_puts(name); uart_puts(" ");
+fn show_rows(name: []const u8) {
+    uart_puts(name); uart_puts(bs" ");
     let a = rows_a();
     let b = rows_b();
     uart_print(a[0].n); uart_println(b[0].n);
 }
 fn elements() {
     let mut h: Rows = { rows_a() };
-    rows_reset(&h); show_read("element field load", h.r[rows_move(&h)].n);
-    rows_reset(&h); h.r[rows_move(&h)].n = 9; show_rows("element field store");
-    rows_reset(&h); row_set(&h.r[rows_move(&h)]); show_rows("element address");
+    rows_reset(&h); show_read(bs"element field load", h.r[rows_move(&h)].n);
+    rows_reset(&h); h.r[rows_move(&h)].n = 9; show_rows(bs"element field store");
+    rows_reset(&h); row_set(&h.r[rows_move(&h)]); show_rows(bs"element address");
 }
 
 // -- The proof and the access use one slice, a copy of `s` that `q` cannot
@@ -158,16 +158,16 @@ fn min_length() {
     let mut s: []Row = rows_long();
     let q: *[]Row = &s;
     let load: []Row = s;
-    if (load.len >= 8) { show_read("min-length load", load[unsafe { shrink(q) }].n); }
+    if (load.len >= 8) { show_read(bs"min-length load", load[unsafe { shrink(q) }].n); }
     s = rows_long();
     let store: []Row = s;
     if (store.len >= 8) { store[unsafe { shrink(q) }].n = 9; }
-    show_read("min-length store", long[6].n);
+    show_read(bs"min-length store", long[6].n);
     s = rows_long();
     long[6].n = 7;
     let address: []Row = s;
     if (address.len >= 8) { row_set(&address[unsafe { shrink(q) }]); }
-    show_read("min-length address", long[6].n);
+    show_read(bs"min-length address", long[6].n);
 }
 
 // -- Storage behind an authority.
@@ -187,10 +187,10 @@ fn guard_value() -> u8 { guard_index(); return 9; }
 fn guarded_places() {
     let g = guard_take();
     reset(); guarded_ref(g, guarded.s) = first();
-    show_read("guarded_ref load", guarded_ref(g, guarded.s)[guard_index()]);
+    show_read(bs"guarded_ref load", guarded_ref(g, guarded.s)[guard_index()]);
     reset(); guarded_ref(g, guarded.s) = first();
     guarded_ref(g, guarded.s)[1] = guard_value();
-    show_store("guarded_ref store");
+    show_store(bs"guarded_ref store");
     guard_give(g);
 }
 
@@ -201,36 +201,36 @@ fn cpu_value(cpu: Cpu) -> u8 { cpu_index(cpu); return 9; }
 fn per_cpu_places() {
     preempt_off (cpu) {
         reset(); slots[cpu].s = first();
-        show_read("per-CPU load", slots[cpu].s[cpu_index(cpu)]);
+        show_read(bs"per-CPU load", slots[cpu].s[cpu_index(cpu)]);
         reset(); slots[cpu].s = first();
         slots[cpu].s[1] = cpu_value(cpu);
-        show_store("per-CPU store");
+        show_store(bs"per-CPU store");
     }
 }
 
 // -- The order of the calls themselves, on arrays: no base is loaded here.
-fn at_base() -> {0..<2 as usize} { uart_puts("B"); return 1; }
-fn at_cpu() -> {0..<1 as usize} { uart_puts("B"); return 0; }
-fn at_index() -> {0..<4 as usize} { uart_puts("I"); return 2; }
-fn at_value() -> u8 { uart_puts("V"); return 9; }
+fn at_base() -> {0..<2 as usize} { uart_puts(bs"B"); return 1; }
+fn at_cpu() -> {0..<1 as usize} { uart_puts(bs"B"); return 0; }
+fn at_index() -> {0..<4 as usize} { uart_puts(bs"I"); return 2; }
+fn at_value() -> u8 { uart_puts(bs"V"); return 9; }
 
 fn stopped_places(stopped: borrow MachineStopped[&world_stop]) {
-    uart_puts("stopped_store order ");
+    uart_puts(bs"stopped_store order ");
     stopped_store(stopped, slots[at_cpu()].bytes[at_index()], at_value());
-    uart_puts("\r\nstopped_read order ");
+    uart_puts(bs"\r\nstopped_read order ");
     let v: u8 = stopped_read(stopped, slots[at_cpu()].bytes[at_index()]);
-    uart_puts(" "); uart_println(v);
+    uart_puts(bs" "); uart_println(v);
 }
 fn stop_end(stopped: sink MachineStopped[&world_stop]) { let mask: usize = stopped.mask; }
 
 fn order() {
     let mut nested: [Inner; 2];
     zero_fill(&nested);
-    uart_puts("nested store order ");
+    uart_puts(bs"nested store order ");
     nested[at_base()].bytes[at_index()] = at_value();
-    uart_puts("\r\nnested load order ");
+    uart_puts(bs"\r\nnested load order ");
     let v: u8 = nested[at_base()].bytes[at_index()];
-    uart_puts(" "); uart_println(v);
+    uart_puts(bs" "); uart_println(v);
     // One thread runs, so the machine is stopped.
     let mut stopped: MachineStopped[&world_stop] = unsafe { { 0 } };
     stopped_places(stopped);

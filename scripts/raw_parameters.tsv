@@ -3,12 +3,6 @@
 # reference, a slice or a typed handle, or be an `unsafe fn`; a row here is a
 # reviewed exception. Tab-separated:
 # FILE	FUNCTION	PARAMETERS	REASON
-kernel/arch/arm64/kernel/exception_evidence.tkb	ddb_bt_stop	reason	text: a literal, which the compiler ends with a NUL; waits for the maintainer's choice about printers of text (#2137)
-kernel/arch/arm64/kernel/exception_evidence.tkb	ddb_guarded_fault_verdict	label	text: a literal, which the compiler ends with a NUL; waits for the maintainer's choice about printers of text (#2137)
-kernel/arch/arm64/kernel/exception_evidence.tkb	ddb_bt_test_stopped_check	label	text: a literal, which the compiler ends with a NUL; waits for the maintainer's choice about printers of text (#2137)
-kernel/arch/arm64/kernel/exception_evidence.tkb	ddb_render_blk_timeout	label	text: a literal, which the compiler ends with a NUL; waits for the maintainer's choice about printers of text (#2137)
-kernel/arch/arm64/kernel/exception_evidence.tkb	crash_snapshot_trace_render	prefix	text: a literal, which the compiler ends with a NUL; waits for the maintainer's choice about printers of text (#2137)
-kernel/arch/arm64/kernel/exception_evidence.tkb	crash_snapshot_put_page_owner	what	text: a literal, which the compiler ends with a NUL; waits for the maintainer's choice about printers of text (#2137)
 kernel/arch/arm64/kernel/nested_exec_probe.tkb	nested_run_fixed	path	an EL0 program: memory or text of its own, which no other program shares
 kernel/arch/arm64/kernel/user_payload.tkb	altstack_probe_set	base	an EL0 program: memory or text of its own, which no other program shares
 kernel/arch/arm64/kernel/user_payload.tkb	altstack_probe_expect_run	record_base	an EL0 program: memory or text of its own, which no other program shares
@@ -26,26 +20,6 @@ kernel/drivers/block/virtio_blk_dma.tkb	virtio_blk_data_fail_cpu	stale	the DMA h
 kernel/drivers/block/virtio_blk_dma.tkb	virtio_blk_data_fail_device	stale	the DMA handle itself, a linear or affine owner that the function consumes or settles; its bytes are reached only through the generated operations
 kernel/drivers/block/virtio_blk_dma.tkb	virtio_blk_receive_settle_used	device	the DMA handle itself, a linear or affine owner that the function consumes or settles; its bytes are reached only through the generated operations
 kernel/drivers/block/virtio_blk_dma.tkb	virtio_blk_receive_settle_reset	device	the DMA handle itself, a linear or affine owner that the function consumes or settles; its bytes are reached only through the generated operations
-kernel/init/pool_space.tkb	kernel_pool_space_row	name	text: a literal, which the compiler ends with a NUL; waits for the maintainer's choice about printers of text (#2137)
-kernel/init/pool_space.tkb	kernel_pool_space_report	phase	text: a literal, which the compiler ends with a NUL; waits for the maintainer's choice about printers of text (#2137)
-kernel/kernel/asid_contention_evidence.tkb	asid_contention_report	stage	text: a literal, which the compiler ends with a NUL; waits for the maintainer's choice about printers of text (#2137)
-kernel/kernel/ddb_output.tkb	ddb_puts	text	text: a literal, which the compiler ends with a NUL; waits for the maintainer's choice about printers of text (#2137)
-kernel/kernel/ext2_mutation_contention_evidence.tkb	ext2_mutation_probe_report	stage	text: a literal, which the compiler ends with a NUL; waits for the maintainer's choice about printers of text (#2137)
-kernel/kernel/fd_refcount_contention_evidence.tkb	fd_refcount_contention_report	stage	text: a literal, which the compiler ends with a NUL; waits for the maintainer's choice about printers of text (#2137)
-kernel/kernel/freelist_contention_evidence.tkb	freelist_contention_report	stage	text: a literal, which the compiler ends with a NUL; waits for the maintainer's choice about printers of text (#2137)
-kernel/kernel/init_once_contention_evidence.tkb	init_once_probe_abandon	stage	text: a literal, which the compiler ends with a NUL; waits for the maintainer's choice about printers of text (#2137)
-kernel/kernel/occupancy_drain_evidence.tkb	occupancy_drain_report	stage	text: a literal, which the compiler ends with a NUL; waits for the maintainer's choice about printers of text (#2137)
-kernel/kernel/page_contention_evidence.tkb	page_contention_report	stage	text: a literal, which the compiler ends with a NUL; waits for the maintainer's choice about printers of text (#2137)
-kernel/kernel/pid_contention_evidence.tkb	pid_contention_report	stage	text: a literal, which the compiler ends with a NUL; waits for the maintainer's choice about printers of text (#2137)
-kernel/kernel/pool_contention_evidence.tkb	contention_report	stage	text: a literal, which the compiler ends with a NUL; waits for the maintainer's choice about printers of text (#2137)
-kernel/kernel/pool_lock_wait.tkb	pool_lock_wait_log_one	label	text: a literal, which the compiler ends with a NUL; waits for the maintainer's choice about printers of text (#2137)
-kernel/kernel/pool_walk_contention_evidence.tkb	pool_walk_report	stage	text: a literal, which the compiler ends with a NUL; waits for the maintainer's choice about printers of text (#2137)
-kernel/kernel/process.tkb	kernel_process_trace_render	prefix	text: a literal, which the compiler ends with a NUL; waits for the maintainer's choice about printers of text (#2137)
-kernel/kernel/process.tkb	kernel_stack_guard_fail	reason	text: a literal, which the compiler ends with a NUL; waits for the maintainer's choice about printers of text (#2137)
-kernel/kernel/schedule_contention_evidence.tkb	schedule_contention_report	stage	text: a literal, which the compiler ends with a NUL; waits for the maintainer's choice about printers of text (#2137)
-kernel/kernel/syscall.tkb	syscall_system_stop	marker	text: a literal, which the compiler ends with a NUL; waits for the maintainer's choice about printers of text (#2137)
-kernel/kernel/syscall.tkb	syscall_system_stop_stopped	marker	text: a literal, which the compiler ends with a NUL; waits for the maintainer's choice about printers of text (#2137)
-kernel/kernel/tcp_fixture_claim_contention_evidence.tkb	tcp_claim_probe_abandon	stage	text: a literal, which the compiler ends with a NUL; waits for the maintainer's choice about printers of text (#2137)
 kernel/platform/rpi5/firmware_property_dma.tkb	firmware_property_fail_cpu	stale	the DMA handle itself, a linear or affine owner that the function consumes or settles; its bytes are reached only through the generated operations
 kernel/platform/rpi5/firmware_property_dma.tkb	firmware_property_fail_device	stale	the DMA handle itself, a linear or affine owner that the function consumes or settles; its bytes are reached only through the generated operations
 kernel/platform/rpi5/usb_xhci_dma.tkb	msc_csw_fail_cpu	stale	the DMA handle itself, a linear or affine owner that the function consumes or settles; its bytes are reached only through the generated operations
@@ -58,17 +32,10 @@ kernel/platform/rpi5/usb_xhci_dma.tkb	msc_cbw_fail_cpu	stale	the DMA handle itse
 kernel/platform/rpi5/usb_xhci_dma.tkb	msc_cbw_fail_device	stale	the DMA handle itself, a linear or affine owner that the function consumes or settles; its bytes are reached only through the generated operations
 kernel/platform/rpi5/usb_xhci_dma.tkb	msc_data_out_fail_cpu	stale	the DMA handle itself, a linear or affine owner that the function consumes or settles; its bytes are reached only through the generated operations
 kernel/platform/rpi5/usb_xhci_dma.tkb	msc_data_out_fail_device	stale	the DMA handle itself, a linear or affine owner that the function consumes or settles; its bytes are reached only through the generated operations
-kernel/printk/log.tkb	uart_puts	s	text: a literal, which the compiler ends with a NUL; waits for the maintainer's choice about printers of text (#2137)
-kernel/printk/log.tkb	kernel_boot_log	message	text: a literal, which the compiler ends with a NUL; waits for the maintainer's choice about printers of text (#2137)
-kernel/printk/log.tkb	kernel_boot_log_resource_exhausted	resource	text: a literal, which the compiler ends with a NUL; waits for the maintainer's choice about printers of text (#2137)
 kernel/tests/debug_return_abi/fixture.tkb	debug_abi_puts	text	text of a test kernel: a literal, which the compiler ends with a NUL
 kernel/tests/debug_return_abi/fixture.tkb	debug_abi_report	name,round	text of a test kernel: a literal, which the compiler ends with a NUL
 kernel/tests/debug_return_abi/fixture.tkb	debug_abi_round	round	text of a test kernel: a literal, which the compiler ends with a NUL
-kernel/tests/qemu/dma/virtio_blk_fixture.tkb	dma_fixture_print	text	text of a test kernel: a literal, which the compiler ends with a NUL
-kernel/tests/qemu/dma/virtio_blk_fixture.tkb	dma_fixture_require	reason	text of a test kernel: a literal, which the compiler ends with a NUL
 kernel/tests/riscv32_bare/range_words_test.tkb	range_slide	source	the source as a pointer: two slices of one buffer that may overlap are refused, and the test is about that overlap
-kernel/tests/riscv32_core/core_boot.tkb	stack_expect	what	text of a test kernel: a literal, which the compiler ends with a NUL
-kernel/tests/riscv32_core/core_boot.tkb	stack_round	name	text of a test kernel: a literal, which the compiler ends with a NUL
 kernel/tests/riscv32_core/program/calls.tkb	statfs	path	an EL0 program: memory or text of its own, which no other program shares
 kernel/tests/riscv32_core/program/calls.tkb	execveat	path	an EL0 program: memory or text of its own, which no other program shares
 kernel/tests/riscv32_core/program/calls.tkb	second_runs	path	an EL0 program: memory or text of its own, which no other program shares
@@ -94,108 +61,15 @@ kernel/tests/riscv32_core/program/user.tkb	file_open_at	path	an EL0 program: mem
 kernel/tests/riscv32_core/program/user.tkb	file_open	path	an EL0 program: memory or text of its own, which no other program shares
 kernel/tests/riscv32_core/program/viewer.tkb	stop	why	an EL0 program: memory or text of its own, which no other program shares
 kernel/tests/riscv32_core/program/viewer.tkb	program_main	stack	an EL0 program: memory or text of its own, which no other program shares
-kernel/tests/rpi5/gem_tx/fixture.tkb	gem_fixture_require	reason	text of a test kernel: a literal, which the compiler ends with a NUL
-linux_user/aggregate_align/aggregate_align.tkb	check	name	text: a literal, which the compiler ends with a NUL; waits for the maintainer's choice about printers of text (#2137)
-linux_user/aggregate_align/aggregate_align.tkb	check_place	name	text: a literal, which the compiler ends with a NUL; waits for the maintainer's choice about printers of text (#2137)
-linux_user/block_cache/block_cache.tkb	check	label	text: a literal, which the compiler ends with a NUL; waits for the maintainer's choice about printers of text (#2137)
-linux_user/block_store/block_store.tkb	check	label	text: a literal, which the compiler ends with a NUL; waits for the maintainer's choice about printers of text (#2137)
-linux_user/bump/bump.tkb	print_text	s	text: a literal, which the compiler ends with a NUL; waits for the maintainer's choice about printers of text (#2137)
-linux_user/cache_geometry/cache_geometry.tkb	check	label	text: a literal, which the compiler ends with a NUL; waits for the maintainer's choice about printers of text (#2137)
-linux_user/checked_usize/checked_usize.tkb	report	label	text: a literal, which the compiler ends with a NUL; waits for the maintainer's choice about printers of text (#2137)
-linux_user/common_linux/uart.tkb	uart_puts	s	text: a literal, which the compiler ends with a NUL; waits for the maintainer's choice about printers of text (#2137)
-linux_user/crc8/crc8.tkb	strlen	s	text: a literal, which the compiler ends with a NUL; waits for the maintainer's choice about printers of text (#2137)
-linux_user/djb2/djb2.tkb	djb2	s	text: a literal, which the compiler ends with a NUL; waits for the maintainer's choice about printers of text (#2137)
-linux_user/elf32_validate/elf32_validate.tkb	check	label	text: a literal, which the compiler ends with a NUL; waits for the maintainer's choice about printers of text (#2137)
-linux_user/elf32_validate/elf32_validate.tkb	check_first_page	label	text: a literal, which the compiler ends with a NUL; waits for the maintainer's choice about printers of text (#2137)
-linux_user/elf32_validate/elf32_validate.tkb	check_loader	label	text: a literal, which the compiler ends with a NUL; waits for the maintainer's choice about printers of text (#2137)
-linux_user/elf32_validate/elf32_validate.tkb	check_table	label	text: a literal, which the compiler ends with a NUL; waits for the maintainer's choice about printers of text (#2137)
-linux_user/elf64_validate/elf64_validate.tkb	print_result	label	text: a literal, which the compiler ends with a NUL; waits for the maintainer's choice about printers of text (#2137)
-linux_user/elf64_validate/elf64_validate.tkb	print_kernel_result	label	text: a literal, which the compiler ends with a NUL; waits for the maintainer's choice about printers of text (#2137)
-linux_user/elf64_validate/elf64_validate.tkb	check_place	label	text: a literal, which the compiler ends with a NUL; waits for the maintainer's choice about printers of text (#2137)
-linux_user/fdt/fdt.tkb	report_seed	name	text: a literal, which the compiler ends with a NUL; waits for the maintainer's choice about printers of text (#2137)
-linux_user/fdt/fdt.tkb	report_device	label	text: a literal, which the compiler ends with a NUL; waits for the maintainer's choice about printers of text (#2137)
-linux_user/fdt/fdt.tkb	report_interrupt	label	text: a literal, which the compiler ends with a NUL; waits for the maintainer's choice about printers of text (#2137)
-linux_user/fdt/fdt.tkb	report_gic	label	text: a literal, which the compiler ends with a NUL; waits for the maintainer's choice about printers of text (#2137)
-linux_user/fdt/fdt.tkb	report_rp1_gpio	label	text: a literal, which the compiler ends with a NUL; waits for the maintainer's choice about printers of text (#2137)
-linux_user/fdt/fdt.tkb	report_mip	label	text: a literal, which the compiler ends with a NUL; waits for the maintainer's choice about printers of text (#2137)
-linux_user/fdt/fdt.tkb	report_pcie_map	label	text: a literal, which the compiler ends with a NUL; waits for the maintainer's choice about printers of text (#2137)
-linux_user/fdt/fdt.tkb	report_transport	label	text: a literal, which the compiler ends with a NUL; waits for the maintainer's choice about printers of text (#2137)
-linux_user/fdt/fdt.tkb	report_psci	label	text: a literal, which the compiler ends with a NUL; waits for the maintainer's choice about printers of text (#2137)
 linux_user/field_lease/field_lease.tkb	release	t	a handle: a pointer to an opaque struct, which has no layout, so nothing reaches memory through it
 linux_user/field_lease/field_lease.tkb	inspect	t	a handle: a pointer to an opaque struct, which has no layout, so nothing reaches memory through it
-linux_user/gem_tx_wait/gem_tx_wait.tkb	check	label	text: a literal, which the compiler ends with a NUL; waits for the maintainer's choice about printers of text (#2137)
-linux_user/growable_pool/report_uart.tkb	uart_puts	s	text: a literal, which the compiler ends with a NUL; waits for the maintainer's choice about printers of text (#2137)
-linux_user/index_base_order/index_base_order.tkb	show_read	name	text: a literal, which the compiler ends with a NUL; waits for the maintainer's choice about printers of text (#2137)
-linux_user/index_base_order/index_base_order.tkb	show_store	name	text: a literal, which the compiler ends with a NUL; waits for the maintainer's choice about printers of text (#2137)
-linux_user/index_base_order/index_base_order.tkb	show_rows	name	text: a literal, which the compiler ends with a NUL; waits for the maintainer's choice about printers of text (#2137)
 linux_user/linear_obligation/linear_obligation.tkb	fulfill_a	t	a handle: a pointer to an opaque struct, which has no layout, so nothing reaches memory through it
 linux_user/linear_obligation/linear_obligation.tkb	fulfill_b	t	a handle: a pointer to an opaque struct, which has no layout, so nothing reaches memory through it
 linux_user/linear_obligation/linear_obligation.tkb	inspect	t	a handle: a pointer to an opaque struct, which has no layout, so nothing reaches memory through it
 linux_user/linear_obligation/linear_obligation.tkb	forward	t	a handle: a pointer to an opaque struct, which has no layout, so nothing reaches memory through it
-linux_user/lz4/lz4.tkb	expect_invalid	name	text: a literal, which the compiler ends with a NUL; waits for the maintainer's choice about printers of text (#2137)
-linux_user/pin_placement/pin_placement.tkb	report	name	text: a literal, which the compiler ends with a NUL; waits for the maintainer's choice about printers of text (#2137)
-linux_user/pl011_rx/pl011_rx.tkb	check	label	text: a literal, which the compiler ends with a NUL; waits for the maintainer's choice about printers of text (#2137)
 linux_user/pool_container/pool_container.tkb	node_lock	m	the address names the lock of one thread; nothing is read through it
 linux_user/pool_container/pool_container.tkb	node_unlock	m	the address names the lock of one thread; nothing is read through it
-linux_user/pool_space_replay/pool_space_replay.tkb	replay_row	name,phase	text: a literal, which the compiler ends with a NUL; waits for the maintainer's choice about printers of text (#2137)
-linux_user/pool_space_replay/pool_space_replay.tkb	replay_process_row	phase	text: a literal, which the compiler ends with a NUL; waits for the maintainer's choice about printers of text (#2137)
-linux_user/pool_space_replay/region_replay.tkb.in	replay_region_row	name,phase	text: a literal, which the compiler ends with a NUL; waits for the maintainer's choice about printers of text (#2137)
-linux_user/pool_space_replay/region_replay.tkb.in	replay_region	name	text: a literal, which the compiler ends with a NUL; waits for the maintainer's choice about printers of text (#2137)
-linux_user/publish/publish.tkb	report_line	label	text: a literal, which the compiler ends with a NUL; waits for the maintainer's choice about printers of text (#2137)
 linux_user/ref_type/ref_type.tkb	legacy_peek	p	the test is that a reference widens to a raw pointer at a call with no mark; every caller passes a reference
-linux_user/riscv_fdt/riscv_fdt.tkb	report_timebase	label	text: a literal, which the compiler ends with a NUL; waits for the maintainer's choice about printers of text (#2137)
-linux_user/riscv_fdt/riscv_fdt.tkb	report_harts	label	text: a literal, which the compiler ends with a NUL; waits for the maintainer's choice about printers of text (#2137)
-linux_user/riscv_fdt/riscv_fdt.tkb	report_plic_context	label	text: a literal, which the compiler ends with a NUL; waits for the maintainer's choice about printers of text (#2137)
-linux_user/slide_deck/slide_deck.tkb	say	name	text: a literal, which the compiler ends with a NUL; waits for the maintainer's choice about printers of text (#2137)
-linux_user/slide_deck/slide_deck.tkb	changed	name	text: a literal, which the compiler ends with a NUL; waits for the maintainer's choice about printers of text (#2137)
-linux_user/slide_deck/slide_deck.tkb	show_word	name	text: a literal, which the compiler ends with a NUL; waits for the maintainer's choice about printers of text (#2137)
-linux_user/slide_deck/slide_deck.tkb	show_line	name	text: a literal, which the compiler ends with a NUL; waits for the maintainer's choice about printers of text (#2137)
-linux_user/slide_deck/slide_deck.tkb	show_key	name	text: a literal, which the compiler ends with a NUL; waits for the maintainer's choice about printers of text (#2137)
-linux_user/struct_align/struct_align.tkb	print_aligned	label	text: a literal, which the compiler ends with a NUL; waits for the maintainer's choice about printers of text (#2137)
-linux_user/struct_align/struct_align.tkb	print_zero	label	text: a literal, which the compiler ends with a NUL; waits for the maintainer's choice about printers of text (#2137)
-linux_user/syscall_rv32/syscall_rv32.tkb	expect	label	text: a literal, which the compiler ends with a NUL; waits for the maintainer's choice about printers of text (#2137)
 linux_user/tcp_pool_shape/tcp_pool_shape.tkb	slot_lock	m	the address names the lock of one thread; nothing is read through it
 linux_user/tcp_pool_shape/tcp_pool_shape.tkb	slot_unlock	m	the address names the lock of one thread; nothing is read through it
-linux_user/tick_wheel/tick_wheel.tkb	fail	what	text: a literal, which the compiler ends with a NUL; waits for the maintainer's choice about printers of text (#2137)
 linux_user/tuple_pair/tuple_pair.tkb	fulfill	t	a handle: a pointer to an opaque struct, which has no layout, so nothing reaches memory through it
-linux_user/uart_rx_ring/uart_rx_ring.tkb	check	label	text: a literal, which the compiler ends with a NUL; waits for the maintainer's choice about printers of text (#2137)
-linux_user/usb_config/usb_config.tkb	report	label	text: a literal, which the compiler ends with a NUL; waits for the maintainer's choice about printers of text (#2137)
-linux_user/usb_init_report/usb_init_report.tkb	report_retry	label	text: a literal, which the compiler ends with a NUL; waits for the maintainer's choice about printers of text (#2137)
-linux_user/user_abi/user_abi.tkb	expect	label	text: a literal, which the compiler ends with a NUL; waits for the maintainer's choice about printers of text (#2137)
-linux_user/virtio_net_tx/support.tkb	kernel_boot_log	message	text: a literal, which the compiler ends with a NUL; waits for the maintainer's choice about printers of text (#2137)
-linux_user/virtio_net_tx/support.tkb	check	label	text: a literal, which the compiler ends with a NUL; waits for the maintainer's choice about printers of text (#2137)
-linux_user/wait_status/wait_status.tkb	compare	label	text: a literal, which the compiler ends with a NUL; waits for the maintainer's choice about printers of text (#2137)
-linux_user/xhci_event_match/xhci_event_match.tkb	say	name	text: a literal, which the compiler ends with a NUL; waits for the maintainer's choice about printers of text (#2137)
-linux_user/xhci_regs/xhci_regs.tkb	place	label	text: a literal, which the compiler ends with a NUL; waits for the maintainer's choice about printers of text (#2137)
-linux_user/xhci_regs/xhci_regs.tkb	params	label	text: a literal, which the compiler ends with a NUL; waits for the maintainer's choice about printers of text (#2137)
-linux_user/xhci_regs/xhci_regs.tkb	pair	label	text: a literal, which the compiler ends with a NUL; waits for the maintainer's choice about printers of text (#2137)
-linux_user/acpi/acpi.tkb	fadt_case	name	text: a literal, which the compiler ends with a NUL; waits for the maintainer's choice about printers of text (#2137)
-linux_user/acpi/acpi.tkb	hpet_case	name	text: a literal, which the compiler ends with a NUL; waits for the maintainer's choice about printers of text (#2137)
-linux_user/acpi/acpi.tkb	madt_case	name	text: a literal, which the compiler ends with a NUL; waits for the maintainer's choice about printers of text (#2137)
-linux_user/acpi/acpi.tkb	mcfg_case	name	text: a literal, which the compiler ends with a NUL; waits for the maintainer's choice about printers of text (#2137)
-linux_user/acpi/acpi.tkb	print_register	label	text: a literal, which the compiler ends with a NUL; waits for the maintainer's choice about printers of text (#2137)
-linux_user/acpi/acpi.tkb	read_fresh	name	text: a literal, which the compiler ends with a NUL; waits for the maintainer's choice about printers of text (#2137)
-linux_user/acpi/acpi.tkb	read_one	name	text: a literal, which the compiler ends with a NUL; waits for the maintainer's choice about printers of text (#2137)
-linux_user/acpi/acpi.tkb	root_case	name	text: a literal, which the compiler ends with a NUL; waits for the maintainer's choice about printers of text (#2137)
-linux_user/acpi/acpi.tkb	rsdp_case	name	text: a literal, which the compiler ends with a NUL; waits for the maintainer's choice about printers of text (#2137)
-linux_user/acpi/acpi.tkb	want_case	name	text: a literal, which the compiler ends with a NUL; waits for the maintainer's choice about printers of text (#2137)
-linux_user/amd64_exception_frame/amd64_exception_frame.tkb	expect	what	text: a literal, which the compiler ends with a NUL; waits for the maintainer's choice about printers of text (#2137)
-linux_user/amd64_exception_frame/amd64_exception_frame.tkb	report	what	text: a literal, which the compiler ends with a NUL; waits for the maintainer's choice about printers of text (#2137)
-linux_user/amd64_tables/amd64_tables.tkb	features_case	name	text: a literal, which the compiler ends with a NUL; waits for the maintainer's choice about printers of text (#2137)
-linux_user/amd64_tables/amd64_tables.tkb	print_map	name	text: a literal, which the compiler ends with a NUL; waits for the maintainer's choice about printers of text (#2137)
-linux_user/amd64_tables/amd64_tables.tkb	print_segment	name	text: a literal, which the compiler ends with a NUL; waits for the maintainer's choice about printers of text (#2137)
-linux_user/ioapic/ioapic.tkb	refused_case	name	text: a literal, which the compiler ends with a NUL; waits for the maintainer's choice about printers of text (#2137)
-linux_user/pci/pci.tkb	bar_case	name	text: a literal, which the compiler ends with a NUL; waits for the maintainer's choice about printers of text (#2137)
-linux_user/pci/pci.tkb	capability_case	name	text: a literal, which the compiler ends with a NUL; waits for the maintainer's choice about printers of text (#2137)
-linux_user/pci/pci.tkb	msi_case	name	text: a literal, which the compiler ends with a NUL; waits for the maintainer's choice about printers of text (#2137)
-linux_user/pci/pci.tkb	msix_case	name	text: a literal, which the compiler ends with a NUL; waits for the maintainer's choice about printers of text (#2137)
-linux_user/syscall_x86_64/syscall_x86_64.tkb	expect	label	text: a literal, which the compiler ends with a NUL; waits for the maintainer's choice about printers of text (#2137)
-linux_user/user_abi_linux/user_abi_linux.tkb	row	name	text: a literal, which the compiler ends with a NUL; waits for the maintainer's choice about printers of text (#2137)
-linux_user/virtio_pci/virtio_pci.tkb	attach_case	name	text: a literal, which the compiler ends with a NUL; waits for the maintainer's choice about printers of text (#2137)
-linux_user/virtio_pci/virtio_pci.tkb	input_open_case	name	text: a literal, which the compiler ends with a NUL; waits for the maintainer's choice about printers of text (#2137)
-linux_user/virtio_pci/virtio_pci.tkb	line	label	text: a literal, which the compiler ends with a NUL; waits for the maintainer's choice about printers of text (#2137)
-linux_user/virtio_pci/virtio_pci.tkb	message_case	name	text: a literal, which the compiler ends with a NUL; waits for the maintainer's choice about printers of text (#2137)
-linux_user/virtio_pci/virtio_pci.tkb	open_case	name	text: a literal, which the compiler ends with a NUL; waits for the maintainer's choice about printers of text (#2137)
-linux_user/virtio_pci/virtio_pci.tkb	print_input	label	text: a literal, which the compiler ends with a NUL; waits for the maintainer's choice about printers of text (#2137)
-linux_user/virtio_pci/virtio_pci.tkb	print_message	label	text: a literal, which the compiler ends with a NUL; waits for the maintainer's choice about printers of text (#2137)
-linux_user/virtio_pci/virtio_pci.tkb	yes	label	text: a literal, which the compiler ends with a NUL; waits for the maintainer's choice about printers of text (#2137)

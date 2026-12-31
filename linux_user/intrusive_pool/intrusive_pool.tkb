@@ -297,7 +297,7 @@ fn check_generation_exhaustion() -> bool {
 
 fn app_main() {
     page_allocator_init();
-    uart_puts("intrusive_pool\n");
+    uart_puts(bs"intrusive_pool\n");
     let mut inspection_pool: IntrusivePool(usize);
     intrusive_pool_init(&inspection_pool);
     // The lock-order backend is a tracking stand-in, so use the actual
@@ -305,18 +305,18 @@ fn app_main() {
     let inspection_flags: usize = mutex_acquire(&inspection_pool.lock);
     let refused: bool = intrusive_pool_inspection_busy(&inspection_pool);
     mutex_release(&inspection_pool.lock, inspection_flags);
-    uart_puts("inspection observes held metadata and unlock: ");
+    uart_puts(bs"inspection observes held metadata and unlock: ");
     uart_print(refused && intrusive_pool_inspection_busy(&inspection_pool) == false);
-    uart_puts("\n");
-    uart_puts("last generation issued once, then Exhausted with state unchanged: ");
+    uart_puts(bs"\n");
+    uart_puts(bs"last generation issued once, then Exhausted with state unchanged: ");
     uart_print(check_generation_exhaustion());
-    uart_puts("\n");
-    uart_puts("allocation proof transfer, unlock, foreign, stale and free: ");
+    uart_puts(bs"\n");
+    uart_puts(bs"allocation proof transfer, unlock, foreign, stale and free: ");
     match check_allocation_transfer() {
-        AllocationTransferTest::Unavailable => { uart_puts("allocation unavailable"); }
+        AllocationTransferTest::Unavailable => { uart_puts(bs"allocation unavailable"); }
         AllocationTransferTest::Checked(checked) => { uart_print(checked); }
     }
-    uart_puts("\n");
+    uart_puts(bs"\n");
 
     // GitHub issue #355: every phase below ends by asking its pool
     // whether its own bookkeeping is still coherent -- free-chain lengths
@@ -341,15 +341,15 @@ fn app_main() {
     // 165, a 1.50x density gain. (Not 2x: the payload itself does not
     // shrink, and `generation` is deliberately kept for the always-on
     // use-after-free check.)
-    uart_puts("slot stride for usize (8-byte payload + 1 bookkeeping word): ");
+    uart_puts(bs"slot stride for usize (8-byte payload + 1 bookkeeping word): ");
     uart_print(intrusive_pool_slot_stride(&pool_s));
-    uart_puts("\n");
-    uart_puts("slots per chunk, derived from sizeof(T) alone: ");
+    uart_puts(bs"\n");
+    uart_puts(bs"slots per chunk, derived from sizeof(T) alone: ");
     uart_print(intrusive_pool_slots_per_chunk(&pool_s));
-    uart_puts("\n");
-    uart_puts("same pool type, 1960-byte payload, same derivation: ");
+    uart_puts(bs"\n");
+    uart_puts(bs"same pool type, 1960-byte payload, same derivation: ");
     uart_print(intrusive_pool_slots_per_chunk(&pool_big));
-    uart_puts("\n");
+    uart_puts(bs"\n");
 
     // GitHub issue #350: the page-dividing-stride cliff is gone, and the
     // order is where it went.
@@ -372,25 +372,25 @@ fn app_main() {
     intrusive_pool_init(&pool_1k);
     let mut pool_2k: IntrusivePool(Stride2048);
     intrusive_pool_init(&pool_2k);
-    uart_puts("page-dividing strides no longer lose a slot to the header ");
-    uart_puts("(1024, 2048 -- slots, chunk pages): ");
+    uart_puts(bs"page-dividing strides no longer lose a slot to the header ");
+    uart_puts(bs"(1024, 2048 -- slots, chunk pages): ");
     uart_print(intrusive_pool_slots_per_chunk(&pool_1k));
-    uart_puts(" ");
+    uart_puts(bs" ");
     uart_print(intrusive_pool_chunk_pages(&pool_1k));
-    uart_puts(" ");
+    uart_puts(bs" ");
     uart_print(intrusive_pool_slots_per_chunk(&pool_2k));
-    uart_puts(" ");
+    uart_puts(bs" ");
     uart_print(intrusive_pool_chunk_pages(&pool_2k));
-    uart_puts("\n");
+    uart_puts(bs"\n");
     // GitHub issue #350's own acceptance: the order is observable, and it
     // differs between a small and a large T. A `usize` takes the smallest
     // chunk this pool builds; a 1960-byte payload does not.
-    uart_puts("the chosen order differs between a small and a large T ");
-    uart_puts("(usize pages, BigPayload pages): ");
+    uart_puts(bs"the chosen order differs between a small and a large T ");
+    uart_puts(bs"(usize pages, BigPayload pages): ");
     uart_print(intrusive_pool_chunk_pages(&pool_s));
-    uart_puts(" ");
+    uart_puts(bs" ");
     uart_print(intrusive_pool_chunk_pages(&pool_big));
-    uart_puts("\n");
+    uart_puts(bs"\n");
 
     // GitHub issue #350's headline: a T larger than one page. This did not
     // COMPILE before -- the ceiling was a static_assert, not a runtime
@@ -443,24 +443,24 @@ fn app_main() {
             }
         }
     }
-    uart_puts("a payload larger than a page pools, in a chunk of several ");
-    uart_puts("pages (slot bytes, chunk pages, slots, placed): ");
+    uart_puts(bs"a payload larger than a page pools, in a chunk of several ");
+    uart_puts(bs"pages (slot bytes, chunk pages, slots, placed): ");
     uart_print(intrusive_pool_slot_stride(&pool_huge));
-    uart_puts(" ");
+    uart_puts(bs" ");
     uart_print(intrusive_pool_chunk_pages(&pool_huge));
-    uart_puts(" ");
+    uart_puts(bs" ");
     uart_print(intrusive_pool_slots_per_chunk(&pool_huge));
-    uart_puts(" ");
+    uart_puts(bs" ");
     uart_print(huge_placed);
-    uart_puts("\n");
-    uart_puts("slots starting beyond the chunk's first page validate and ");
-    uart_puts("name the same chunk (beyond first page, base+valid, values): ");
+    uart_puts(bs"\n");
+    uart_puts(bs"slots starting beyond the chunk's first page validate and ");
+    uart_puts(bs"name the same chunk (beyond first page, base+valid, values): ");
     uart_print(huge_beyond_first_page);
-    uart_puts(" ");
+    uart_puts(bs" ");
     uart_print(huge_base_ok);
-    uart_puts(" ");
+    uart_puts(bs" ");
     uart_print(huge_values_ok);
-    uart_puts("\n");
+    uart_puts(bs"\n");
     // Reclaim returns the WHOLE chunk, not a page of it (issue #350's own
     // acceptance): the provider must be exactly back where it started.
     // Restart the walk after every free, exactly as the drain below does:
@@ -495,12 +495,12 @@ fn app_main() {
     let hgr = intrusive_pool_lock(&pool_huge);
     let huge_released: usize = intrusive_pool_reclaim(&pool_huge, hgr);
     intrusive_pool_unlock(&pool_huge, hgr);
-    uart_puts("reclaiming a multi-page chunk gives back every page of it ");
-    uart_puts("(chunks released, provider delta): ");
+    uart_puts(bs"reclaiming a multi-page chunk gives back every page of it ");
+    uart_puts(bs"(chunks released, provider delta): ");
     uart_print(huge_released);
-    uart_puts(" ");
+    uart_puts(bs" ");
     uart_print(page_allocator_live_count() - huge_pages_before);
-    uart_puts("\n");
+    uart_puts(bs"\n");
 
     // A GrowablePool able to hold the same 336 objects must pre-commit
     // FreelistCore(336)'s next_free plus its own occupant_generation --
@@ -520,19 +520,19 @@ fn app_main() {
     // a single number cannot answer it; eleven persistent pools in the
     // kernel means 88 bytes. This line is why the cost is a decision rather than a
     // side effect.
-    uart_puts("static bytes of bookkeeping for a 336-object pool -- growable: ");
+    uart_puts(bs"static bytes of bookkeeping for a 336-object pool -- growable: ");
     uart_print(sizeof(GrowablePool(usize, 168, 2, 336)));
-    uart_puts(", intrusive: ");
+    uart_puts(bs", intrusive: ");
     uart_print(sizeof(IntrusivePool(usize)));
-    uart_puts("\n");
-    uart_puts("intrusive pool size is the same for a 1960-byte payload: ");
+    uart_puts(bs"\n");
+    uart_puts(bs"intrusive pool size is the same for a 1960-byte payload: ");
     uart_print(
         sizeof(IntrusivePool(usize)) == sizeof(IntrusivePool(BigPayload)));
-    uart_puts("\n");
+    uart_puts(bs"\n");
 
-    uart_puts("pages consumed before the first insert: ");
+    uart_puts(bs"pages consumed before the first insert: ");
     uart_print(page_allocator_live_count());
-    uart_puts("\n");
+    uart_puts(bs"\n");
 
     // -- pool_a: the handle lifecycle.
     let mut pool_a: IntrusivePool(usize);
@@ -543,11 +543,11 @@ fn app_main() {
     let a0 = match r1 {
         IntrusivePoolInsertResult::Allocated(o) => { o }
         IntrusivePoolInsertResult::OutOfMemory => {
-            uart_puts("pool_a insert 0 failed\n");
+            uart_puts(bs"pool_a insert 0 failed\n");
             return;
         }
         IntrusivePoolInsertResult::Exhausted => {
-            uart_puts("pool_a insert 0 failed\n");
+            uart_puts(bs"pool_a insert 0 failed\n");
             return;
         }
     };
@@ -557,12 +557,12 @@ fn app_main() {
     let a1 = match r2 {
         IntrusivePoolInsertResult::Allocated(o) => { o }
         IntrusivePoolInsertResult::OutOfMemory => {
-            uart_puts("pool_a insert 1 failed\n");
+            uart_puts(bs"pool_a insert 1 failed\n");
             intrusive_owner_drop(a0);
             return;
         }
         IntrusivePoolInsertResult::Exhausted => {
-            uart_puts("pool_a insert 1 failed\n");
+            uart_puts(bs"pool_a insert 1 failed\n");
             intrusive_owner_drop(a0);
             return;
         }
@@ -571,32 +571,32 @@ fn app_main() {
         *intrusive_pool_ref(&pool_a, a0) = 111;
         *intrusive_pool_ref(&pool_a, a1) = 222;
     }
-    uart_puts("two live slots hold distinct values: ");
+    uart_puts(bs"two live slots hold distinct values: ");
     uart_print(unsafe { *intrusive_pool_ref(&pool_a, a0) } == 111 &&
                     unsafe { *intrusive_pool_ref(&pool_a, a1) } == 222);
-    uart_puts("\n");
-    uart_puts("one page backs both (live, chunks, pages): ");
+    uart_puts(bs"\n");
+    uart_puts(bs"one page backs both (live, chunks, pages): ");
     uart_print(intrusive_pool_live_count(&pool_a));
-    uart_puts(" ");
+    uart_puts(bs" ");
     uart_print(intrusive_pool_chunk_count(&pool_a));
-    uart_puts(" ");
+    uart_puts(bs" ");
     uart_print(page_allocator_live_count());
-    uart_puts("\n");
+    uart_puts(bs"\n");
 
     let mut a1_slot: IntrusiveSlotAddress = intrusive_owner_slot(a1);
     let a1_generation: usize = intrusive_owner_generation(a1);
-    uart_puts("live handle matches before free: ");
+    uart_puts(bs"live handle matches before free: ");
     uart_print(intrusive_pool_matches(&pool_a, a1_slot, a1_generation));
-    uart_puts("\n");
+    uart_puts(bs"\n");
     let g3 = intrusive_pool_lock(&pool_a);
     let removed1: bool =
         intrusive_remove_succeeded(intrusive_pool_remove(&pool_a, g3, a1));
-    if (removed1 == false) { uart_puts("remove refused\n"); }
+    if (removed1 == false) { uart_puts(bs"remove refused\n"); }
     intrusive_pool_unlock(&pool_a, g3);
-    uart_puts("same handle rejected immediately after free: ");
+    uart_puts(bs"same handle rejected immediately after free: ");
     uart_print(
         intrusive_pool_matches(&pool_a, a1_slot, a1_generation) == false);
-    uart_puts("\n");
+    uart_puts(bs"\n");
 
     // The freed slot is the head of the free chain, so this reinsert gets
     // the SAME address back -- which is exactly the case a bare
@@ -607,23 +607,23 @@ fn app_main() {
     let a1b = match r4 {
         IntrusivePoolInsertResult::Allocated(o) => { o }
         IntrusivePoolInsertResult::OutOfMemory => {
-            uart_puts("pool_a reinsert failed\n");
+            uart_puts(bs"pool_a reinsert failed\n");
             intrusive_owner_drop(a0);
             return;
         }
         IntrusivePoolInsertResult::Exhausted => {
-            uart_puts("pool_a reinsert failed\n");
+            uart_puts(bs"pool_a reinsert failed\n");
             intrusive_owner_drop(a0);
             return;
         }
     };
-    uart_puts("reinsert reused that exact slot address: ");
+    uart_puts(bs"reinsert reused that exact slot address: ");
     uart_print(intrusive_slot_address_equal(intrusive_owner_slot(a1b), a1_slot));
-    uart_puts("\n");
-    uart_puts("stale handle still rejected after the reuse: ");
+    uart_puts(bs"\n");
+    uart_puts(bs"stale handle still rejected after the reuse: ");
     uart_print(
         intrusive_pool_matches(&pool_a, a1_slot, a1_generation) == false);
-    uart_puts("\n");
+    uart_puts(bs"\n");
 
     // A genuine double free, through the one legal way to fabricate a
     // handle (the into_parts/new round trip kernel/net/tcp.tkb's own owner
@@ -635,7 +635,7 @@ fn app_main() {
     let g5 = intrusive_pool_lock(&pool_a);
     let removed2: bool =
         intrusive_remove_succeeded(intrusive_pool_remove(&pool_a, g5, first));
-    if (removed2 == false) { uart_puts("remove refused\n"); }
+    if (removed2 == false) { uart_puts(bs"remove refused\n"); }
     intrusive_pool_unlock(&pool_a, g5);
     let again =
         intrusive_owner_new(&pool_a, a1b_parts.address, a1b_parts.generation);
@@ -643,12 +643,12 @@ fn app_main() {
     let g6 = intrusive_pool_lock(&pool_a);
     let again_result = intrusive_pool_remove(&pool_a, g6, again);
     intrusive_pool_unlock(&pool_a, g6);
-    uart_puts("double free of an already-freed slot counted, not acted on: ");
+    uart_puts(bs"double free of an already-freed slot counted, not acted on: ");
     uart_print(
         removal_was_stale(again_result) &&
         intrusive_pool_double_remove_count(&pool_a) == doubles_before + 1 &&
         intrusive_pool_live_count(&pool_a) == 1);
-    uart_puts("\n");
+    uart_puts(bs"\n");
 
     // -- Cross-pool free is now a COMPILE error, not a runtime count:
     // `intrusive_pool_remove(&pool_b, a0)` does not compile at all, since
@@ -669,12 +669,12 @@ fn app_main() {
     let b0 = match r7 {
         IntrusivePoolInsertResult::Allocated(o) => { o }
         IntrusivePoolInsertResult::OutOfMemory => {
-            uart_puts("pool_b insert 0 failed\n");
+            uart_puts(bs"pool_b insert 0 failed\n");
             intrusive_owner_drop(a0);
             return;
         }
         IntrusivePoolInsertResult::Exhausted => {
-            uart_puts("pool_b insert 0 failed\n");
+            uart_puts(bs"pool_b insert 0 failed\n");
             intrusive_owner_drop(a0);
             return;
         }
@@ -685,23 +685,23 @@ fn app_main() {
     let g8 = intrusive_pool_lock(&pool_b);
     let forged_result = intrusive_pool_remove(&pool_b, g8, forged);
     intrusive_pool_unlock(&pool_b, g8);
-    uart_puts("an address from another pool, rebranded by hand, is still ");
-    uart_puts("rejected without dereferencing it: ");
+    uart_puts(bs"an address from another pool, rebranded by hand, is still ");
+    uart_puts(bs"rejected without dereferencing it: ");
     uart_print(removal_was_foreign(forged_result) &&
                     intrusive_pool_foreign_handle_count(&pool_b) == 1 &&
                     intrusive_pool_live_count(&pool_b) == 1 &&
                     intrusive_pool_matches(&pool_a, a0_slot, a0_generation) &&
                     unsafe { *intrusive_pool_ref(&pool_a, a0) } == 111);
-    uart_puts("\n");
+    uart_puts(bs"\n");
     let g9 = intrusive_pool_lock(&pool_a);
     let removed5: bool =
         intrusive_remove_succeeded(intrusive_pool_remove(&pool_a, g9, a0));
-    if (removed5 == false) { uart_puts("remove refused\n"); }
+    if (removed5 == false) { uart_puts(bs"remove refused\n"); }
     intrusive_pool_unlock(&pool_a, g9);
     let g10 = intrusive_pool_lock(&pool_b);
     let removed6: bool =
         intrusive_remove_succeeded(intrusive_pool_remove(&pool_b, g10, b0));
-    if (removed6 == false) { uart_puts("remove refused\n"); }
+    if (removed6 == false) { uart_puts(bs"remove refused\n"); }
     intrusive_pool_unlock(&pool_b, g10);
 
     if (intrusive_pool_probe(&pool_a) == false) { probes_ok = false; }
@@ -732,14 +732,14 @@ fn app_main() {
             IntrusivePoolInsertResult::Exhausted => { exhausted = true; }
         }
     }
-    uart_puts("200 live objects from a pool declared with no capacity ");
-    uart_puts("(live, chunks, pages used): ");
+    uart_puts(bs"200 live objects from a pool declared with no capacity ");
+    uart_puts(bs"(live, chunks, pages used): ");
     uart_print(intrusive_pool_live_count(&pool_g));
-    uart_puts(" ");
+    uart_puts(bs" ");
     uart_print(intrusive_pool_chunk_count(&pool_g));
-    uart_puts(" ");
+    uart_puts(bs" ");
     uart_print(page_allocator_live_count() - pages_before_growth);
-    uart_puts("\n");
+    uart_puts(bs"\n");
 
     // The scan a consumer does in place of `for i in 0..<N`: walk the
     // chunk list, skip slots with no payload, and check every live one.
@@ -770,12 +770,12 @@ fn app_main() {
         }
         cursor = intrusive_pool_next_slot(&pool_g, cursor);
     }
-    uart_puts("cursor walk found every live payload exactly once ");
-    uart_puts("(count, checksum): ");
+    uart_puts(bs"cursor walk found every live payload exactly once ");
+    uart_puts(bs"(count, checksum): ");
     uart_print(seen);
-    uart_puts(" ");
+    uart_puts(bs" ");
     uart_print(sum);
-    uart_puts("\n");
+    uart_puts(bs"\n");
 
     if (intrusive_pool_probe(&pool_g) == false) { probes_ok = false; }
     probes_run = probes_run + 1;
@@ -816,13 +816,13 @@ fn app_main() {
             IntrusivePoolInsertResult::Exhausted => { fill_failed = true; }
         }
     }
-    uart_puts("two chunks filled before the drain (live, chunks, pages): ");
+    uart_puts(bs"two chunks filled before the drain (live, chunks, pages): ");
     uart_print(intrusive_pool_live_count(&pool_r));
-    uart_puts(" ");
+    uart_puts(bs" ");
     uart_print(intrusive_pool_chunk_count(&pool_r));
-    uart_puts(" ");
+    uart_puts(bs" ");
     uart_print(page_allocator_live_count() - pages_before_reclaim);
-    uart_puts("\n");
+    uart_puts(bs"\n");
 
     // One slot address out of each of the two chunks, taken while both are
     // still live. After the drain exactly one chunk goes back to the
@@ -873,7 +873,7 @@ fn app_main() {
                     let g13 = intrusive_pool_lock(&pool_r);
                     let removed7: bool =
                         intrusive_remove_succeeded(intrusive_pool_remove(&pool_r, g13, victim));
-                    if (removed7 == false) { uart_puts("remove refused\n"); }
+                    if (removed7 == false) { uart_puts(bs"remove refused\n"); }
                     intrusive_pool_unlock(&pool_r, g13);
                     freed_one = true;
                 }
@@ -881,16 +881,16 @@ fn app_main() {
         }
         if (freed_one == false) { draining = false; }
     }
-    uart_puts("draining gave one chunk back and kept one empty chunk in ");
-    uart_puts("reserve (live, chunks, released, pages still held): ");
+    uart_puts(bs"draining gave one chunk back and kept one empty chunk in ");
+    uart_puts(bs"reserve (live, chunks, released, pages still held): ");
     uart_print(intrusive_pool_live_count(&pool_r));
-    uart_puts(" ");
+    uart_puts(bs" ");
     uart_print(intrusive_pool_chunk_count(&pool_r));
-    uart_puts(" ");
+    uart_puts(bs" ");
     uart_print(intrusive_pool_released_chunk_count(&pool_r));
-    uart_puts(" ");
+    uart_puts(bs" ");
     uart_print(page_allocator_live_count() - pages_before_reclaim);
-    uart_puts("\n");
+    uart_puts(bs"\n");
 
     // Both addresses validated before the drain; exactly one chunk went
     // back, so exactly one of them must validate now. A released page's
@@ -898,13 +898,13 @@ fn app_main() {
     // into a reclaimed chunk from ever being dereferenced.
     let r_a_valid: bool = intrusive_pool_slot_is_valid(&pool_r, r_a0);
     let r_b_valid: bool = intrusive_pool_slot_is_valid(&pool_r, r_b0);
-    uart_puts("the released chunk's addresses stop validating at once, and ");
-    uart_puts("the retained one's do not (both before, exactly one after): ");
+    uart_puts(bs"the released chunk's addresses stop validating at once, and ");
+    uart_puts(bs"the retained one's do not (both before, exactly one after): ");
     uart_print(r_both_valid_before);
-    uart_puts(" ");
+    uart_puts(bs" ");
     uart_print((r_a_valid && r_b_valid == false) ||
                     (r_a_valid == false && r_b_valid));
-    uart_puts("\n");
+    uart_puts(bs"\n");
 
     // The reserved chunk is the whole point of holding one back: this
     // allocation must not touch the page provider at all.
@@ -915,18 +915,18 @@ fn app_main() {
     match r14 {
         IntrusivePoolInsertResult::Allocated(o) => {
             intrusive_owner_drop(o);
-            uart_puts("reallocating after the drain reused the reserved ");
-            uart_puts("chunk without asking for a page: ");
+            uart_puts(bs"reallocating after the drain reused the reserved ");
+            uart_puts(bs"chunk without asking for a page: ");
             uart_print(page_allocator_live_count() == pages_before_reuse &&
                             intrusive_pool_chunk_count(&pool_r) == 1);
-            uart_puts("\n");
+            uart_puts(bs"\n");
         }
         IntrusivePoolInsertResult::OutOfMemory => {
-            uart_puts("pool_r reuse failed\n");
+            uart_puts(bs"pool_r reuse failed\n");
             return;
         }
         IntrusivePoolInsertResult::Exhausted => {
-            uart_puts("pool_r reuse failed\n");
+            uart_puts(bs"pool_r reuse failed\n");
             return;
         }
     }
@@ -957,7 +957,7 @@ fn app_main() {
                     let owner = intrusive_owner_new(&pool_r, address, g);
                     let removed8: bool =
                         intrusive_remove_succeeded(intrusive_pool_remove(&pool_r, g15, owner));
-                    if (removed8 == false) { uart_puts("remove refused\n"); }
+                    if (removed8 == false) { uart_puts(bs"remove refused\n"); }
                     intrusive_pool_unlock(&pool_r, g15);
                     freed = true;
                 }
@@ -971,16 +971,16 @@ fn app_main() {
     let r16 = intrusive_pool_reclaim(&pool_r, g16);
     intrusive_pool_unlock(&pool_r, g16);
     let reclaimed: usize = r16;
-    uart_puts("reclaim hands back the retained reserve too (held before, ");
-    uart_puts("pages returned, chunks left, provider delta): ");
+    uart_puts(bs"reclaim hands back the retained reserve too (held before, ");
+    uart_puts(bs"pages returned, chunks left, provider delta): ");
     uart_print(held_before);
-    uart_puts(" ");
+    uart_puts(bs" ");
     uart_print(reclaimed);
-    uart_puts(" ");
+    uart_puts(bs" ");
     uart_print(intrusive_pool_chunk_count(&pool_r));
-    uart_puts(" ");
+    uart_puts(bs" ");
     uart_print(pages_before_reclaim_call - page_allocator_live_count());
-    uart_puts("\n");
+    uart_puts(bs"\n");
 
     // A pool told to retain nothing gives a page back the moment its
     // chunk empties, with no reclaim call at all -- the same mechanism,
@@ -997,25 +997,25 @@ fn app_main() {
             let g18 = intrusive_pool_lock(&pool_z);
             let removed9: bool =
                 intrusive_remove_succeeded(intrusive_pool_remove(&pool_z, g18, o));
-            if (removed9 == false) { uart_puts("remove refused\n"); }
+            if (removed9 == false) { uart_puts(bs"remove refused\n"); }
             intrusive_pool_unlock(&pool_z, g18);
-            uart_puts("a pool retaining 0 returns its page as soon as the ");
-            uart_puts("chunk empties (grew, back to start, chunks, retained): ");
+            uart_puts(bs"a pool retaining 0 returns its page as soon as the ");
+            uart_puts(bs"chunk empties (grew, back to start, chunks, retained): ");
             uart_print(z_grew);
-            uart_puts(" ");
+            uart_puts(bs" ");
             uart_print(page_allocator_live_count() == pages_before_z);
-            uart_puts(" ");
+            uart_puts(bs" ");
             uart_print(intrusive_pool_chunk_count(&pool_z));
-            uart_puts(" ");
+            uart_puts(bs" ");
             uart_print(intrusive_pool_retained_chunks(&pool_z));
-            uart_puts("\n");
+            uart_puts(bs"\n");
         }
         IntrusivePoolInsertResult::OutOfMemory => {
-            uart_puts("pool_z insert failed\n");
+            uart_puts(bs"pool_z insert failed\n");
             return;
         }
         IntrusivePoolInsertResult::Exhausted => {
-            uart_puts("pool_z insert failed\n");
+            uart_puts(bs"pool_z insert failed\n");
             return;
         }
     }
@@ -1039,11 +1039,11 @@ fn app_main() {
     let c0 = match r19 {
         IntrusivePoolInsertResult::Allocated(o) => { o }
         IntrusivePoolInsertResult::OutOfMemory => {
-            uart_puts("pool_c insert 0 failed\n");
+            uart_puts(bs"pool_c insert 0 failed\n");
             return;
         }
         IntrusivePoolInsertResult::Exhausted => {
-            uart_puts("pool_c insert 0 failed\n");
+            uart_puts(bs"pool_c insert 0 failed\n");
             return;
         }
     };
@@ -1068,17 +1068,17 @@ fn app_main() {
     let c1 = match r20 {
         IntrusivePoolInsertResult::Allocated(o) => { o }
         IntrusivePoolInsertResult::OutOfMemory => {
-            uart_puts("pool_c insert 1 failed\n");
+            uart_puts(bs"pool_c insert 1 failed\n");
             return;
         }
         IntrusivePoolInsertResult::Exhausted => {
-            uart_puts("pool_c insert 1 failed\n");
+            uart_puts(bs"pool_c insert 1 failed\n");
             return;
         }
     };
-    uart_puts("the poisoned slot is itself still handed out normally: ");
+    uart_puts(bs"the poisoned slot is itself still handed out normally: ");
     uart_print(intrusive_slot_address_identity(intrusive_owner_slot(c1)) == c_slot1);
-    uart_puts("\n");
+    uart_puts(bs"\n");
     intrusive_owner_drop(c1);
 
     let corrupt_before: usize = intrusive_pool_corrupt_free_chain_count(&pool_c);
@@ -1095,14 +1095,14 @@ fn app_main() {
         IntrusivePoolInsertResult::OutOfMemory => { rejected = true; }
         IntrusivePoolInsertResult::Exhausted => { rejected = true; }
     }
-    uart_puts("a corrupted next_free is rejected, not returned ");
-    uart_puts("(rejected, handed back the poison, counted): ");
+    uart_puts(bs"a corrupted next_free is rejected, not returned ");
+    uart_puts(bs"(rejected, handed back the poison, counted): ");
     uart_print(rejected);
-    uart_puts(" ");
+    uart_puts(bs" ");
     uart_print(returned_poison);
-    uart_puts(" ");
+    uart_puts(bs" ");
     uart_print(intrusive_pool_corrupt_free_chain_count(&pool_c) - corrupt_before);
-    uart_puts("\n");
+    uart_puts(bs"\n");
 
     // Quarantine, not a dead pool: the poisoned chunk left the partial
     // list, so the next allocation comes from a fresh one.
@@ -1115,17 +1115,17 @@ fn app_main() {
         IntrusivePoolInsertResult::Allocated(o) => {
             let mut fresh: IntrusiveSlotAddress = intrusive_owner_slot(o);
             intrusive_owner_drop(o);
-            uart_puts("the pool keeps working from a fresh chunk instead: ");
+            uart_puts(bs"the pool keeps working from a fresh chunk instead: ");
             uart_print(page_allocator_live_count() == pages_before_recovery + 1 &&
                             intrusive_slot_address_chunk_base(&pool_c, fresh) != poisoned_base);
-            uart_puts("\n");
+            uart_puts(bs"\n");
         }
         IntrusivePoolInsertResult::OutOfMemory => {
-            uart_puts("pool_c recovery failed\n");
+            uart_puts(bs"pool_c recovery failed\n");
             return;
         }
         IntrusivePoolInsertResult::Exhausted => {
-            uart_puts("pool_c recovery failed\n");
+            uart_puts(bs"pool_c recovery failed\n");
             return;
         }
     }
@@ -1146,7 +1146,7 @@ fn app_main() {
             let owner = intrusive_owner_new(&pool_c, address, occupant);
             let removed10: bool =
                 intrusive_remove_succeeded(intrusive_pool_remove(&pool_c, g23, owner));
-            if (removed10 == false) { uart_puts("remove refused\n"); }
+            if (removed10 == false) { uart_puts(bs"remove refused\n"); }
             intrusive_pool_unlock(&pool_c, g23);
         }
     }
@@ -1161,7 +1161,7 @@ fn app_main() {
             let owner = intrusive_owner_new(&pool_c, address, occupant);
             let removed11: bool =
                 intrusive_remove_succeeded(intrusive_pool_remove(&pool_c, g24, owner));
-            if (removed11 == false) { uart_puts("remove refused\n"); }
+            if (removed11 == false) { uart_puts(bs"remove refused\n"); }
             intrusive_pool_unlock(&pool_c, g24);
         }
     }
@@ -1172,21 +1172,21 @@ fn app_main() {
         IntrusivePoolInsertResult::Allocated(o) => {
             let mut after: IntrusiveSlotAddress = intrusive_owner_slot(o);
             intrusive_owner_drop(o);
-            uart_puts("emptying it neither re-admits it nor returns its page ");
-            uart_puts("(allocated elsewhere, chunks, released): ");
+            uart_puts(bs"emptying it neither re-admits it nor returns its page ");
+            uart_puts(bs"(allocated elsewhere, chunks, released): ");
             uart_print(intrusive_slot_address_chunk_base(&pool_c, after) != poisoned_base);
-            uart_puts(" ");
+            uart_puts(bs" ");
             uart_print(intrusive_pool_chunk_count(&pool_c));
-            uart_puts(" ");
+            uart_puts(bs" ");
             uart_print(intrusive_pool_released_chunk_count(&pool_c));
-            uart_puts("\n");
+            uart_puts(bs"\n");
         }
         IntrusivePoolInsertResult::OutOfMemory => {
-            uart_puts("pool_c post-drain insert failed\n");
+            uart_puts(bs"pool_c post-drain insert failed\n");
             return;
         }
         IntrusivePoolInsertResult::Exhausted => {
-            uart_puts("pool_c post-drain insert failed\n");
+            uart_puts(bs"pool_c post-drain insert failed\n");
             return;
         }
     }
@@ -1214,10 +1214,10 @@ fn app_main() {
             intrusive_view_drop(slot_view);
         }
     }
-    uart_puts("the aliasing target really is a live slot in the fresh chunk: ");
+    uart_puts(bs"the aliasing target really is a live slot in the fresh chunk: ");
     uart_print(live_generation != 0 &&
                     intrusive_chunk_base_of(&pool_c, live_slot) != poisoned_base);
-    uart_puts("\n");
+    uart_puts(bs"\n");
     unsafe { *intrusive_slot_link_at(&pool_c, free_head) = live_slot; }
 
     let alias_before: usize = intrusive_pool_corrupt_free_chain_count(&pool_c);
@@ -1227,11 +1227,11 @@ fn app_main() {
     match r26 {
         IntrusivePoolInsertResult::Allocated(o) => { intrusive_owner_drop(o); }
         IntrusivePoolInsertResult::OutOfMemory => {
-            uart_puts("pool_c alias setup insert failed\n");
+            uart_puts(bs"pool_c alias setup insert failed\n");
             return;
         }
         IntrusivePoolInsertResult::Exhausted => {
-            uart_puts("pool_c alias setup insert failed\n");
+            uart_puts(bs"pool_c alias setup insert failed\n");
             return;
         }
     }
@@ -1248,16 +1248,16 @@ fn app_main() {
         IntrusivePoolInsertResult::OutOfMemory => { alias_rejected = true; }
         IntrusivePoolInsertResult::Exhausted => { alias_rejected = true; }
     }
-    uart_puts("a chain pointing at a LIVE slot is refused, and its existing ");
-    uart_puts("occupant is untouched (rejected, aliased, counted, occupant kept): ");
+    uart_puts(bs"a chain pointing at a LIVE slot is refused, and its existing ");
+    uart_puts(bs"occupant is untouched (rejected, aliased, counted, occupant kept): ");
     uart_print(alias_rejected);
-    uart_puts(" ");
+    uart_puts(bs" ");
     uart_print(aliased);
-    uart_puts(" ");
+    uart_puts(bs" ");
     uart_print(intrusive_pool_corrupt_free_chain_count(&pool_c) - alias_before);
-    uart_puts(" ");
+    uart_puts(bs" ");
     uart_print(intrusive_pool_matches(&pool_c, live_address, live_generation));
-    uart_puts("\n");
+    uart_puts(bs"\n");
 
     if (intrusive_pool_probe(&pool_c) == false) { probes_ok = false; }
     probes_run = probes_run + 1;
@@ -1276,17 +1276,17 @@ fn app_main() {
     let mut dump_cursor: usize = intrusive_pool_first_chunk(&pool_c);
     let mut dump_index: usize = 0;
     while (dump_cursor != 0) {
-        uart_puts("pool_c chunk ");
+        uart_puts(bs"pool_c chunk ");
         uart_print(dump_index);
-        uart_puts(": live ");
+        uart_puts(bs": live ");
         uart_print(intrusive_chunk_live_count(&pool_c, dump_cursor));
-        uart_puts(", free chain ");
+        uart_puts(bs", free chain ");
         uart_print(intrusive_chunk_free_chain_length(&pool_c, dump_cursor));
-        uart_puts(", on partial list ");
+        uart_puts(bs", on partial list ");
         uart_print(intrusive_chunk_on_partial(&pool_c, dump_cursor));
-        uart_puts(", quarantined ");
+        uart_puts(bs", quarantined ");
         uart_print(intrusive_chunk_is_quarantined(&pool_c, dump_cursor));
-        uart_puts("\n");
+        uart_puts(bs"\n");
         dump_index = dump_index + 1;
         dump_cursor = intrusive_pool_next_chunk(&pool_c, dump_cursor);
     }
@@ -1308,11 +1308,11 @@ fn app_main() {
     let u0 = match r28 {
         IntrusivePoolInsertResult::Allocated(o) => { o }
         IntrusivePoolInsertResult::OutOfMemory => {
-            uart_puts("pool_u insert failed\n");
+            uart_puts(bs"pool_u insert failed\n");
             return;
         }
         IntrusivePoolInsertResult::Exhausted => {
-            uart_puts("pool_u insert failed\n");
+            uart_puts(bs"pool_u insert failed\n");
             return;
         }
     };
@@ -1325,10 +1325,10 @@ fn app_main() {
     let first_a: usize = unsafe { intrusive_pool_ref(&pool_u, u0).a };
     let u_slot0: usize = intrusive_pool_first_slot(&pool_u);
     let u_slot1: usize = intrusive_pool_next_slot(&pool_u, u_slot0);
-    uart_puts("first use of a slot: the payload's first word is the chain ");
-    uart_puts("link it was carrying, not a blank: ");
+    uart_puts(bs"first use of a slot: the payload's first word is the chain ");
+    uart_puts(bs"link it was carrying, not a blank: ");
     uart_print(first_a == u_slot1 && first_a != 0);
-    uart_puts("\n");
+    uart_puts(bs"\n");
 
     let mut u0_slot: IntrusiveSlotAddress = intrusive_owner_slot(u0);
     unsafe {
@@ -1339,7 +1339,7 @@ fn app_main() {
     let g29 = intrusive_pool_lock(&pool_u);
     let removed12: bool =
         intrusive_remove_succeeded(intrusive_pool_remove(&pool_u, g29, u0));
-    if (removed12 == false) { uart_puts("remove refused\n"); }
+    if (removed12 == false) { uart_puts(bs"remove refused\n"); }
     intrusive_pool_unlock(&pool_u, g29);
     let g30 = intrusive_pool_lock(&pool_u);
     let r30 = intrusive_pool_insert(&pool_u, g30);
@@ -1347,22 +1347,22 @@ fn app_main() {
     let u1 = match r30 {
         IntrusivePoolInsertResult::Allocated(o) => { o }
         IntrusivePoolInsertResult::OutOfMemory => {
-            uart_puts("pool_u reinsert failed\n");
+            uart_puts(bs"pool_u reinsert failed\n");
             return;
         }
         IntrusivePoolInsertResult::Exhausted => {
-            uart_puts("pool_u reinsert failed\n");
+            uart_puts(bs"pool_u reinsert failed\n");
             return;
         }
     };
-    uart_puts("reuse of that same slot: previous occupant survives past the ");
-    uart_puts("link word (same slot, b == 2, c == 3): ");
+    uart_puts(bs"reuse of that same slot: previous occupant survives past the ");
+    uart_puts(bs"link word (same slot, b == 2, c == 3): ");
     uart_print(intrusive_slot_address_equal(intrusive_owner_slot(u1), u0_slot));
-    uart_puts(" ");
+    uart_puts(bs" ");
     uart_print(unsafe { intrusive_pool_ref(&pool_u, u1).b } == 2);
-    uart_puts(" ");
+    uart_puts(bs" ");
     uart_print(unsafe { intrusive_pool_ref(&pool_u, u1).c } == 3);
-    uart_puts("\n");
+    uart_puts(bs"\n");
     intrusive_owner_drop(u1);
 
     if (intrusive_pool_probe(&pool_u) == false) { probes_ok = false; }
@@ -1391,25 +1391,25 @@ fn app_main() {
         u_header.free_head = 1;
         u_header.live_count = 0xFFFF;
     }
-    uart_puts("a wrecked chunk header cannot widen what validates ");
-    uart_puts("(real slot yes, off-by-one no, past the chunk no): ");
+    uart_puts(bs"a wrecked chunk header cannot widen what validates ");
+    uart_puts(bs"(real slot yes, off-by-one no, past the chunk no): ");
     uart_print(intrusive_slot_address_is_valid(&pool_u, u0_slot));
-    uart_puts(" ");
+    uart_puts(bs" ");
     uart_print(intrusive_slot_address_offset_is_valid(&pool_u, u0_slot, 1) == false);
-    uart_puts(" ");
+    uart_puts(bs" ");
     uart_print(
         intrusive_pool_slot_is_valid(&pool_u, u_base + PAGE_SIZE) == false);
-    uart_puts("\n");
+    uart_puts(bs"\n");
 
     // GitHub issue #355: and the probe must SAY so, having survived
     // walking the wreckage. A diagnostic that faults on a damaged pool is
     // no diagnostic, since a damaged pool is the only reason to run one --
     // an earlier draft of the probe followed the corrupted next_chunk link
     // above straight into a null dereference.
-    uart_puts("the invariant probe reports the wrecked chunk and survives ");
-    uart_puts("walking it: ");
+    uart_puts(bs"the invariant probe reports the wrecked chunk and survives ");
+    uart_puts(bs"walking it: ");
     uart_print(intrusive_pool_probe(&pool_u) == false);
-    uart_puts("\n");
+    uart_puts(bs"\n");
 
     // -- pool_x: the last remaining ceiling is the page provider's.
     let mut pool_x: IntrusivePool(BigPayload);
@@ -1430,23 +1430,23 @@ fn app_main() {
             IntrusivePoolInsertResult::Exhausted => { hit_provider_limit = true; }
         }
     }
-    uart_puts("1960-byte objects placed before the PROVIDER ran out ");
-    uart_puts("(objects, chunks, pages left): ");
+    uart_puts(bs"1960-byte objects placed before the PROVIDER ran out ");
+    uart_puts(bs"(objects, chunks, pages left): ");
     uart_print(placed);
-    uart_puts(" ");
+    uart_puts(bs" ");
     uart_print(intrusive_pool_chunk_count(&pool_x));
-    uart_puts(" ");
+    uart_puts(bs" ");
     uart_print(PAGE_COUNT - page_allocator_live_count());
-    uart_puts("\n");
+    uart_puts(bs"\n");
 
     if (intrusive_pool_probe(&pool_x) == false) { probes_ok = false; }
     probes_run = probes_run + 1;
-    uart_puts("every phase left its pool's own bookkeeping coherent ");
-    uart_puts("(all passed, phases checked): ");
+    uart_puts(bs"every phase left its pool's own bookkeeping coherent ");
+    uart_puts(bs"(all passed, phases checked): ");
     uart_print(probes_ok);
-    uart_puts(" ");
+    uart_puts(bs" ");
     uart_print(probes_run);
-    uart_puts("\n");
+    uart_puts(bs"\n");
 
     // -- GitHub issue #365: what the guard type cannot see.
     //
@@ -1458,17 +1458,17 @@ fn app_main() {
     // Everything above ran through the same checker, so these counts
     // start from whatever the rest of this file did -- which is the first
     // thing worth asserting.
-    uart_puts("every lock above was balanced, singly held and consistently ");
-    uart_puts("ordered (reentrant, order violations, unbalanced, still ");
-    uart_puts("held): ");
+    uart_puts(bs"every lock above was balanced, singly held and consistently ");
+    uart_puts(bs"ordered (reentrant, order violations, unbalanced, still ");
+    uart_puts(bs"held): ");
     uart_print(pool_lock_reentrant_count());
-    uart_puts(" ");
+    uart_puts(bs" ");
     uart_print(pool_lock_order_violation_count());
-    uart_puts(" ");
+    uart_puts(bs" ");
     uart_print(pool_lock_unbalanced_count());
-    uart_puts(" ");
+    uart_puts(bs" ");
     uart_print(pool_lock_held_depth_now());
-    uart_puts("\n");
+    uart_puts(bs"\n");
     // GitHub issue #412: on its OWN line and as a sentence, because the
     // four numbers above mean nothing while this one is nonzero -- and
     // when it was, the line they share still read as a pass.
@@ -1482,9 +1482,9 @@ fn app_main() {
     let rb = intrusive_pool_lock(&pool_a);
     intrusive_pool_unlock(&pool_a, rb);
     intrusive_pool_unlock(&pool_a, ra);
-    uart_puts("taking one pool's guard twice on a path is caught: ");
+    uart_puts(bs"taking one pool's guard twice on a path is caught: ");
     uart_print(pool_lock_reentrant_count() == reentrant_before + 1);
-    uart_puts("\n");
+    uart_puts(bs"\n");
 
     // Lock ORDER. Neither site below is wrong on its own; the pair is.
     // First establish a-then-b as the order this program uses...
@@ -1506,14 +1506,14 @@ fn app_main() {
     let oa3 = intrusive_pool_lock(&pool_a);
     intrusive_pool_unlock(&pool_a, oa3);
     intrusive_pool_unlock(&pool_b, ob3);
-    uart_puts("the same two pools in a consistent order are not reported, ");
-    uart_puts("the reversed pair is (consistent quiet, reversal caught): ");
+    uart_puts(bs"the same two pools in a consistent order are not reported, ");
+    uart_puts(bs"the reversed pair is (consistent quiet, reversal caught): ");
     uart_print(consistent_ok);
-    uart_puts(" ");
+    uart_puts(bs" ");
     uart_print(pool_lock_order_violation_count() == order_before + 1);
-    uart_puts("\n");
+    uart_puts(bs"\n");
 
-    uart_puts("done\n");
+    uart_puts(bs"done\n");
 }
 
 // GitHub issue #351: the pool is usable from an interrupt handler, and

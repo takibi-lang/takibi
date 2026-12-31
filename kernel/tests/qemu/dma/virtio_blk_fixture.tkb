@@ -32,14 +32,14 @@ let mut dma_fixture_net_registers: IoHandle(DmaFixtureRegs);
 let mut dma_fixture_mode: AtomicWord;
 let mut dma_fixture_submissions: AtomicWord;
 
-fn dma_fixture_print(text: *u8) {
+fn dma_fixture_print(text: []const u8) {
     uart_puts(text);
 }
-fn dma_fixture_require(ok: bool, reason: *u8) {
+fn dma_fixture_require(ok: bool, reason: []const u8) {
     if (ok == false) {
-        dma_fixture_print("FAIL dma: ");
+        dma_fixture_print(bs"FAIL dma: ");
         dma_fixture_print(reason);
-        dma_fixture_print("\n");
+        dma_fixture_print(bs"\n");
         while (true) {}
     }
 }
@@ -104,7 +104,7 @@ fn dma_fixture_notify() {
         let offered: VirtioRingIndex = dma_fixture_ring_idx(dma_fixture_register_address(
             dma_fixture_registers.queue_driver_low, dma_fixture_registers.queue_driver_high));
         dma_fixture_require(offered == virtio_ring_index_next(index),
-                            "avail.idx behind the doorbell");
+                            bs"avail.idx behind the doorbell");
         dma_fixture_publish_used(used, index, written);
     }
 }
@@ -120,7 +120,7 @@ fn dma_fixture_authority(cpu_expected: bool) {
             virtio_blk_receive_put(VirtioBlkReceiveAuthority::Device(device));
         }
     }
-    dma_fixture_require(receive_cpu == cpu_expected, "receive authority");
+    dma_fixture_require(receive_cpu == cpu_expected, bs"receive authority");
     let mut request_cpu: bool = false;
     match virtio_blk_request_take() {
         VirtioBlkRequestTransmitAuthority::Cpu(cpu) => {
@@ -131,7 +131,7 @@ fn dma_fixture_authority(cpu_expected: bool) {
             virtio_blk_request_put(VirtioBlkRequestTransmitAuthority::Device(device));
         }
     }
-    dma_fixture_require(request_cpu == cpu_expected, "request authority");
+    dma_fixture_require(request_cpu == cpu_expected, bs"request authority");
     let mut data_cpu: bool = false;
     match virtio_blk_data_take() {
         VirtioBlkDataTransmitAuthority::Cpu(cpu) => {
@@ -142,23 +142,23 @@ fn dma_fixture_authority(cpu_expected: bool) {
             virtio_blk_data_put(VirtioBlkDataTransmitAuthority::Device(device));
         }
     }
-    dma_fixture_require(data_cpu == cpu_expected, "data authority");
+    dma_fixture_require(data_cpu == cpu_expected, bs"data authority");
 }
 
 fn dma_fixture_attach_registers(phase: borrow BootPhase[boot]) {
     let address: usize = (&dma_fixture_register_file[0]) as usize;
-    dma_fixture_require(address < 0x80000000, "register base domain");
+    dma_fixture_require(address < 0x80000000, bs"register base domain");
     match virtio_mmio_attach(phase, VirtioDevice::Block,
             unsafe { region_bytes_assume(address, DMA_FIXTURE_REGISTER_BYTES) },
             address as i32) {
         IoAttach::Attached => {}
-        IoAttach::TooSmall => { dma_fixture_require(false, "register window"); }
+        IoAttach::TooSmall => { dma_fixture_require(false, bs"register window"); }
     }
     let RegionBytes::Assumed(device) = unsafe { region_bytes_assume(
         address, DMA_FIXTURE_REGISTER_BYTES) } else {};
     match io_handle_attach(&dma_fixture_registers, device) {
         IoAttach::Attached => {}
-        IoAttach::TooSmall => { dma_fixture_require(false, "device window"); }
+        IoAttach::TooSmall => { dma_fixture_require(false, bs"device window"); }
     }
 }
 
@@ -167,21 +167,21 @@ fn dma_fixture_attach_network(phase: borrow BootPhase[boot]) {
     // The board's own windows.
     match unsafe { qemu_gic_attach(phase, 0x08000000, 0x10000, 0x08010000, 0x10000) } {
         QemuAttach::Attached => {}
-        QemuAttach::Refused => { dma_fixture_require(false, "GIC window"); }
+        QemuAttach::Refused => { dma_fixture_require(false, bs"GIC window"); }
     }
     let address: usize = (&dma_fixture_net_register_file[0]) as usize;
-    dma_fixture_require(address < 0x80000000, "net register base domain");
+    dma_fixture_require(address < 0x80000000, bs"net register base domain");
     match virtio_mmio_attach(phase, VirtioDevice::Net,
             unsafe { region_bytes_assume(address, DMA_FIXTURE_REGISTER_BYTES) },
             address as i32) {
         IoAttach::Attached => {}
-        IoAttach::TooSmall => { dma_fixture_require(false, "net register window"); }
+        IoAttach::TooSmall => { dma_fixture_require(false, bs"net register window"); }
     }
     let RegionBytes::Assumed(device) = unsafe { region_bytes_assume(
         address, DMA_FIXTURE_REGISTER_BYTES) } else {};
     match io_handle_attach(&dma_fixture_net_registers, device) {
         IoAttach::Attached => {}
-        IoAttach::TooSmall => { dma_fixture_require(false, "net device window"); }
+        IoAttach::TooSmall => { dma_fixture_require(false, bs"net device window"); }
     }
     virtio_net_irq_set(phase, irq_line_from_intid(48));
     dma_fixture_net_registers.version = 2;
@@ -194,7 +194,7 @@ fn dma_fixture_net_contention() {
     let ready = match net_init() {
         NetInitResult::Ready(cap) => { cap }
         NetInitResult::Failed => {
-            dma_fixture_require(false, "net init");
+            dma_fixture_require(false, bs"net init");
             return;
         }
     };
@@ -213,7 +213,7 @@ fn dma_fixture_net_contention() {
         NetRxAcquire::None(cap) => { cap }
         NetRxAcquire::Acquired(packet) => {
             let cap = net_rx_release(packet);
-            dma_fixture_require(false, "net progressed under held guard");
+            dma_fixture_require(false, bs"net progressed under held guard");
             cap
         }
     };
@@ -221,27 +221,27 @@ fn dma_fixture_net_contention() {
     dma_fixture_require(before.rx_used_seen == after.rx_used_seen &&
         before.tx_used_seen == after.tx_used_seen &&
         before.rx_avail_idx == after.rx_avail_idx &&
-        before.tx_avail_idx == after.tx_avail_idx, "Busy changed net shadows");
+        before.tx_avail_idx == after.tx_avail_idx, bs"Busy changed net shadows");
     for i: usize in 0..<8 {
-        dma_fixture_require(slots[i] == virtio_net_rx_slot(ready, i), "Busy changed net ownership");
+        dma_fixture_require(slots[i] == virtio_net_rx_slot(ready, i), bs"Busy changed net ownership");
     }
     dma_fixture_require(free_before == virtio_pkt_free_index() &&
-        out_before == virtio_pkt_out_count(), "Busy changed net pool");
+        out_before == virtio_pkt_out_count(), bs"Busy changed net pool");
     dma_fixture_require(atomic_word_load(&virtio_rx_irq_flag) == 1,
-                        "Busy lost pending RX indication");
+                        bs"Busy lost pending RX indication");
     // IRQs stay masked in this fixture; returning here requires the actual
     // pending-fastpath, not another device IRQ or a periodic tick.
     net_rx_wait();
     block_device_give(guard);
     let ready = match net_rx_acquire(ready) {
-        NetRxAcquire::None(cap) => { dma_fixture_require(false, "release did not drain net entry"); cap }
+        NetRxAcquire::None(cap) => { dma_fixture_require(false, bs"release did not drain net entry"); cap }
         NetRxAcquire::Acquired(packet) => { net_rx_release(packet) }
     };
     let mut drained: VirtioNetShadows = virtio_net_shadows(ready);
     dma_fixture_require(drained.rx_used_seen == virtio_ring_index_next(before.rx_used_seen),
-                        "net drained another entry");
+                        bs"net drained another entry");
     net_shutdown(ready);
-    dma_fixture_print("PASS dma: net Busy preserves pending ownership and release drains the same entry\n");
+    dma_fixture_print(bs"PASS dma: net Busy preserves pending ownership and release drains the same entry\n");
 }
 
 fn dma_fixture_run() {
@@ -263,48 +263,48 @@ fn dma_fixture_run() {
     dma_fixture_registers.queue_num_max = 8;
     atomic_word_store(&dma_fixture_mode, 0);
     dma_fixture_require(virtio_blk_write_block(guard, 0, buffer[0..<1024]) == false,
-                        "completed error accepted");
+                        bs"completed error accepted");
     dma_fixture_authority(true);
     dma_fixture_require(virtio_blk_completion_count() == 1 &&
-                        virtio_blk_timeout_count() == 0, "error completion evidence");
+                        virtio_blk_timeout_count() == 0, bs"error completion evidence");
     atomic_word_store(&dma_fixture_mode, 4);
     dma_fixture_require(virtio_blk_write_block(guard, 0, buffer[0..<1024]) == false,
-                        "short completion accepted");
+                        bs"short completion accepted");
     dma_fixture_authority(true);
     dma_fixture_require(virtio_blk_completion_count() == 2 &&
-                        virtio_blk_timeout_count() == 0, "short completion evidence");
-    dma_fixture_print("PASS dma: completed error returns all CPU authority\n");
+                        virtio_blk_timeout_count() == 0, bs"short completion evidence");
+    dma_fixture_print(bs"PASS dma: completed error returns all CPU authority\n");
 
     atomic_word_store(&dma_fixture_mode, 1);
     dma_fixture_require(virtio_blk_write_block(guard, 0, buffer[0..<1024]) == false,
-                        "timeout accepted");
+                        bs"timeout accepted");
     dma_fixture_authority(true);
     dma_fixture_require(virtio_blk_status(guard).ready == false &&
                         virtio_blk_status(guard).disabled == false &&
-                        virtio_blk_timeout_count() == 1, "confirmed reset state");
+                        virtio_blk_timeout_count() == 1, bs"confirmed reset state");
     atomic_word_store(&dma_fixture_mode, 3);
-    dma_fixture_require(virtio_blk_write_block(guard, 0, buffer[0..<1024]), "reset reuse");
+    dma_fixture_require(virtio_blk_write_block(guard, 0, buffer[0..<1024]), bs"reset reuse");
     dma_fixture_authority(true);
-    dma_fixture_require(virtio_blk_completion_count() == 3, "reuse completion");
-    dma_fixture_print("PASS dma: timeout and confirmed reset permit reuse\n");
+    dma_fixture_require(virtio_blk_completion_count() == 3, bs"reuse completion");
+    dma_fixture_print(bs"PASS dma: timeout and confirmed reset permit reuse\n");
 
     atomic_word_store(&dma_fixture_mode, 2);
     dma_fixture_require(virtio_blk_write_block(guard, 0, buffer[0..<1024]) == false,
-                        "failed reset accepted");
+                        bs"failed reset accepted");
     dma_fixture_authority(false);
     dma_fixture_require(virtio_blk_status(guard).disabled &&
                         virtio_blk_status(guard).ready == false &&
-                        virtio_blk_timeout_count() == 2, "failed reset state");
+                        virtio_blk_timeout_count() == 2, bs"failed reset state");
     let submitted: usize = atomic_word_load(&dma_fixture_submissions);
     dma_fixture_require(virtio_blk_write_block(guard, 0, buffer[0..<1024]) == false,
-                        "disabled driver reused");
+                        bs"disabled driver reused");
     dma_fixture_require(atomic_word_load(&dma_fixture_submissions) == submitted,
-                        "disabled driver submitted");
+                        bs"disabled driver submitted");
     dma_fixture_authority(false);
-    dma_fixture_print("PASS dma: failed reset retains all Device authority and refuses reuse\n");
+    dma_fixture_print(bs"PASS dma: failed reset retains all Device authority and refuses reuse\n");
     block_device_give(guard);
     block_slot_release(slot);
     dma_fixture_net_contention();
-    dma_fixture_print("PASS dma: fixture complete\n");
+    dma_fixture_print(bs"PASS dma: fixture complete\n");
     while (true) {}
 }

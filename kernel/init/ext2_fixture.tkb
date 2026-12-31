@@ -288,19 +288,19 @@ private fn ext2_exhaustion_fault_case(guard: borrow Ext2MutationGuard[&ext2_muta
 private fn ext2_exhaustion_run(guard: borrow Ext2MutationGuard[&ext2_mutation_lock], mount: borrow &Ext2Mount) -> bool !{logs} {
     match ext2_free_counts(mount) {
         Ext2FreeCountsResult::Invalid => {
-            kernel_boot_log("ext2 exhaustion: failed, free counts unreadable\n");
+            kernel_boot_log(bs"ext2 exhaustion: failed, free counts unreadable\n");
             return false;
         }
         Ext2FreeCountsResult::Counts(counts) => {
             let (blocks, inodes) = counts;
             if (ext2_write_exhaustion_check(guard, mount)) {
-                kernel_boot_log("ext2 exhaustion: indirect NoSpace rollback, EL0 fillers ready\n");
+                kernel_boot_log(bs"ext2 exhaustion: indirect NoSpace rollback, EL0 fillers ready\n");
                 return true;
             }
             if (ext2_exhaustion_restore(guard, mount, blocks, inodes)) {
-                kernel_boot_log("ext2 exhaustion: failed, fillers removed, mutable.txt intact\n");
+                kernel_boot_log(bs"ext2 exhaustion: failed, fillers removed, mutable.txt intact\n");
             } else {
-                kernel_boot_log("ext2 exhaustion: failed, fillers or mutable.txt not restored\n");
+                kernel_boot_log(bs"ext2 exhaustion: failed, fillers or mutable.txt not restored\n");
             }
             return false;
         }
@@ -1379,19 +1379,19 @@ fn ext2_release_failure_check(guard: borrow Ext2MutationGuard[&ext2_mutation_loc
 private fn ext2_log_virtio_timeout_snapshot(timeouts: usize) {
     if (timeouts == 0) { return; }
     let mut shot: VirtioBlkTimeoutSnapshot = virtio_blk_timeout_last_snapshot();
-    kernel_boot_log("ext2 io failure: virtio global-last avail=");
+    kernel_boot_log(bs"ext2 io failure: virtio global-last avail=");
     uart_put_udec(shot.avail);
-    kernel_boot_log(" used=");
+    kernel_boot_log(bs" used=");
     uart_put_udec(shot.used);
-    kernel_boot_log(" seen=");
+    kernel_boot_log(bs" seen=");
     uart_put_udec(shot.seen);
-    kernel_boot_log(" status=");
+    kernel_boot_log(bs" status=");
     uart_put_udec(shot.status);
-    kernel_boot_log(" isr=");
+    kernel_boot_log(bs" isr=");
     uart_put_udec(shot.interrupt);
-    kernel_boot_log(" used-at-reset=");
+    kernel_boot_log(bs" used-at-reset=");
     uart_put_udec(shot.used_at_reset);
-    kernel_boot_log("\n");
+    kernel_boot_log(bs"\n");
 }
 
 fn kernel_ext2_fixture_run(mount: borrow &Ext2Mount, phase: borrow TestDriverPhase[driver])
@@ -1402,9 +1402,9 @@ fn kernel_ext2_fixture_run(mount: borrow &Ext2Mount, phase: borrow TestDriverPha
     // reports EBADF for /etc/init.sh.
     kernel_syscall_ext2_configure(*mount);
     if (kernel_syscall_filesystem_configured_probe()) {
-        kernel_boot_log("filesystem context: configured root readable\n");
+        kernel_boot_log(bs"filesystem context: configured root readable\n");
     } else {
-        kernel_boot_log("filesystem context: configured failed\n");
+        kernel_boot_log(bs"filesystem context: configured failed\n");
     }
     // Which device the root is on, for each platform's storage
     // view to compare: the board's is the USB stick and QEMU's
@@ -1412,19 +1412,19 @@ fn kernel_ext2_fixture_run(mount: borrow &Ext2Mount, phase: borrow TestDriverPha
     // device fails that view by name.
     let mut root_device: KernelBlockDevice = ext2_mount_device(mount);
     if (block_device_is_usb(root_device)) {
-        kernel_boot_log("rootfs: ext2 on usb\n");
+        kernel_boot_log(bs"rootfs: ext2 on usb\n");
     } else if (block_device_is_virtio(root_device)) {
-        kernel_boot_log("rootfs: ext2 on virtio\n");
+        kernel_boot_log(bs"rootfs: ext2 on virtio\n");
     } else {
-        kernel_boot_log("rootfs: ext2 on an unnamed device\n");
+        kernel_boot_log(bs"rootfs: ext2 on an unnamed device\n");
     }
     if (ext2_fixture_geometry_is_expected(mount)) {
-        kernel_boot_log("ext2 mount: block=1024 inodes=1024 blocks=8192\n");
+        kernel_boot_log(bs"ext2 mount: block=1024 inodes=1024 blocks=8192\n");
     }
     if (ext2_bytes_boundary_probe()) {
-        kernel_boot_log("ext2 bytes: end accepted, past and crossing refused\n");
+        kernel_boot_log(bs"ext2 bytes: end accepted, past and crossing refused\n");
     } else {
-        kernel_boot_log("ext2 bytes: boundary check failed\n");
+        kernel_boot_log(bs"ext2 bytes: boundary check failed\n");
     }
     // GitHub issue #1159: the mutation checks hold the ext2 mutation lock,
     // as every mutating syscall does; the undo log and the fence's pending
@@ -1435,26 +1435,26 @@ fn kernel_ext2_fixture_run(mount: borrow &Ext2Mount, phase: borrow TestDriverPha
     let guard = ext2_mutation_take_before_handoff(phase);
     match ext2_bitmap_roundtrip_check(guard, mount) {
         Ext2BitmapProbeResult::Verified => {
-            kernel_boot_log("ext2 bitmap: block+inode counts ok\n");
+            kernel_boot_log(bs"ext2 bitmap: block+inode counts ok\n");
         }
         Ext2BitmapProbeResult::Invalid => {
-            kernel_boot_log("ext2 bitmap: failed\n");
+            kernel_boot_log(bs"ext2 bitmap: failed\n");
         }
     }
     match ext2_owner_roundtrip_check(guard, mount) {
         Ext2BitmapProbeResult::Verified => {
-            kernel_boot_log("ext2 owners: block+inode owners ok\n");
+            kernel_boot_log(bs"ext2 owners: block+inode owners ok\n");
         }
         Ext2BitmapProbeResult::Invalid => {
-            kernel_boot_log("ext2 owners: failed\n");
+            kernel_boot_log(bs"ext2 owners: failed\n");
         }
     }
     match ext2_write_allocations_roundtrip_check(guard, mount) {
         Ext2BitmapProbeResult::Verified => {
-            kernel_boot_log("ext2 write rollback: two blocks released\n");
+            kernel_boot_log(bs"ext2 write rollback: two blocks released\n");
         }
         Ext2BitmapProbeResult::Invalid => {
-            kernel_boot_log("ext2 write rollback: failed\n");
+            kernel_boot_log(bs"ext2 write rollback: failed\n");
         }
     }
     // GitHub issue #1801 S3: the create and create-in-directory round trips
@@ -1462,17 +1462,17 @@ fn kernel_ext2_fixture_run(mount: borrow &Ext2Mount, phase: borrow TestDriverPha
     // the production syscall path and on both kernels.
     match ext2_lookup_root(mount, bs"latest") {
         Ext2LookupResult::Invalid => {
-            kernel_boot_log("ext2 symlink: invalid lookup\n");
+            kernel_boot_log(bs"ext2 symlink: invalid lookup\n");
         }
         Ext2LookupResult::NotFound => {
-            kernel_boot_log("ext2 symlink: not found\n");
+            kernel_boot_log(bs"ext2 symlink: not found\n");
         }
         Ext2LookupResult::Found(link_inode) => {
             match ext2_read_fast_symlink(
                     mount, link_inode,
                     guarded_ref(guard, ext2_fixture_state.symlink) as []u8) {
                 Ext2SymlinkResult::Invalid => {
-                    kernel_boot_log("ext2 symlink: invalid\n");
+                    kernel_boot_log(bs"ext2 symlink: invalid\n");
                 }
                 Ext2SymlinkResult::Read(target_length) => {
                     if (target_length == 9 &&
@@ -1487,7 +1487,7 @@ fn kernel_ext2_fixture_run(mount: borrow &Ext2Mount, phase: borrow TestDriverPha
                             Ext2PathResult::Loop => { }
                             Ext2PathResult::TooLong => { }
                             Ext2PathResult::Found(_target_inode) => {
-                                kernel_boot_log("ext2 symlink: /latest -> hello.txt ok\n");
+                                kernel_boot_log(bs"ext2 symlink: /latest -> hello.txt ok\n");
                             }
                         }
                     }
@@ -1496,9 +1496,9 @@ fn kernel_ext2_fixture_run(mount: borrow &Ext2Mount, phase: borrow TestDriverPha
         }
     }
     if (ext2_write_indirect_check(guard, mount)) {
-        kernel_boot_log("ext2 write indirect: rollback+grow+zero+restore ok\n");
+        kernel_boot_log(bs"ext2 write indirect: rollback+grow+zero+restore ok\n");
     } else {
-        kernel_boot_log("ext2 write indirect: failed\n");
+        kernel_boot_log(bs"ext2 write indirect: failed\n");
     }
     // GitHub issue #595. Last, after every fixture that counts free blocks.
     let io_reads: usize = block_read_call_total();
@@ -1507,7 +1507,7 @@ fn kernel_ext2_fixture_run(mount: borrow &Ext2Mount, phase: borrow TestDriverPha
     let io_usb_timeouts: usize = disk_timeout_count();
     match ext2_io_failure_check(guard, mount) {
         Ext2IoFixtureResult::Passed => {
-            kernel_boot_log("ext2 io failure: every phase rolled back or committed, fence+recover ok\n");
+            kernel_boot_log(bs"ext2 io failure: every phase rolled back or committed, fence+recover ok\n");
         }
         Ext2IoFixtureResult::Failed(failed_phase) => {
             // Later fixtures require a consistent volume. Preserve the
@@ -1519,46 +1519,46 @@ fn kernel_ext2_fixture_run(mount: borrow &Ext2Mount, phase: borrow TestDriverPha
             let virtio_timeouts: usize = virtio_blk_timeout_count() - io_virtio_timeouts;
             let usb_timeouts: usize = disk_timeout_count() - io_usb_timeouts;
             kernel_ext2_mutation_give(guard);
-            kernel_boot_log("ext2 io failure: failed; phase=");
+            kernel_boot_log(bs"ext2 io failure: failed; phase=");
             match failed_phase {
-                Ext2IoFixturePhase::Baseline => { kernel_boot_log("baseline"); }
-                Ext2IoFixturePhase::SmallReference => { kernel_boot_log("small-reference"); }
-                Ext2IoFixturePhase::SmallRestore => { kernel_boot_log("small-restore"); }
-                Ext2IoFixturePhase::SmallWriteSweep => { kernel_boot_log("small-write-sweep"); }
-                Ext2IoFixturePhase::SmallReadSweep => { kernel_boot_log("small-read-sweep"); }
-                Ext2IoFixturePhase::SmallFence => { kernel_boot_log("small-fence"); }
-                Ext2IoFixturePhase::LargeReference => { kernel_boot_log("large-reference"); }
-                Ext2IoFixturePhase::LargeRestore => { kernel_boot_log("large-restore"); }
-                Ext2IoFixturePhase::LargeSweep => { kernel_boot_log("large-sweep"); }
+                Ext2IoFixturePhase::Baseline => { kernel_boot_log(bs"baseline"); }
+                Ext2IoFixturePhase::SmallReference => { kernel_boot_log(bs"small-reference"); }
+                Ext2IoFixturePhase::SmallRestore => { kernel_boot_log(bs"small-restore"); }
+                Ext2IoFixturePhase::SmallWriteSweep => { kernel_boot_log(bs"small-write-sweep"); }
+                Ext2IoFixturePhase::SmallReadSweep => { kernel_boot_log(bs"small-read-sweep"); }
+                Ext2IoFixturePhase::SmallFence => { kernel_boot_log(bs"small-fence"); }
+                Ext2IoFixturePhase::LargeReference => { kernel_boot_log(bs"large-reference"); }
+                Ext2IoFixturePhase::LargeRestore => { kernel_boot_log(bs"large-restore"); }
+                Ext2IoFixturePhase::LargeSweep => { kernel_boot_log(bs"large-sweep"); }
             }
-            kernel_boot_log(" reads=");
+            kernel_boot_log(bs" reads=");
             uart_put_udec(reads);
-            kernel_boot_log(" writes=");
+            kernel_boot_log(bs" writes=");
             uart_put_udec(writes);
-            kernel_boot_log(" virtio_timeouts=");
+            kernel_boot_log(bs" virtio_timeouts=");
             uart_put_udec(virtio_timeouts);
-            kernel_boot_log(" usb_timeouts=");
+            kernel_boot_log(bs" usb_timeouts=");
             uart_put_udec(usb_timeouts);
-            kernel_boot_log("; halting\n");
+            kernel_boot_log(bs"; halting\n");
             ext2_log_virtio_timeout_snapshot(virtio_timeouts);
             while (true) { }
             return;
         }
     }
     if (ext2_full_check(guard, mount)) {
-        kernel_boot_log("ext2 full: block+inode NoSpace for mkdir+create, rolled back, control ok\n");
+        kernel_boot_log(bs"ext2 full: block+inode NoSpace for mkdir+create, rolled back, control ok\n");
     } else {
-        kernel_boot_log("ext2 full: failed\n");
+        kernel_boot_log(bs"ext2 full: failed\n");
     }
     // GitHub issue #1088. After the full check, so its counts are untouched.
     if (ext2_release_failure_check(guard, mount)) {
-        kernel_boot_log("ext2 release failure: truncate+unlink+rename+rmdir+create+mkdir+move all or nothing, fence+recover ok\n");
+        kernel_boot_log(bs"ext2 release failure: truncate+unlink+rename+rmdir+create+mkdir+move all or nothing, fence+recover ok\n");
     } else {
-        kernel_boot_log("ext2 release failure: failed\n");
+        kernel_boot_log(bs"ext2 release failure: failed\n");
     }
     match ext2_exhaustion_mode(guard, mount) {
         Ext2ExhaustionMode::Invalid => {
-            kernel_boot_log("ext2 exhaustion: invalid inittab\n");
+            kernel_boot_log(bs"ext2 exhaustion: invalid inittab\n");
             kernel_ext2_mutation_give(guard);
             return;
         }
@@ -1569,9 +1569,9 @@ fn kernel_ext2_fixture_run(mount: borrow &Ext2Mount, phase: borrow TestDriverPha
         Ext2ExhaustionMode::Integration => { }
     }
     if (ext2_exhaustion_fault_case(guard, mount)) {
-        kernel_boot_log("ext2 exhaustion: write fault mid-check failed it, fillers removed, mutable.txt intact\n");
+        kernel_boot_log(bs"ext2 exhaustion: write fault mid-check failed it, fillers removed, mutable.txt intact\n");
     } else {
-        kernel_boot_log("ext2 exhaustion: write fault mid-check left state behind\n");
+        kernel_boot_log(bs"ext2 exhaustion: write fault mid-check left state behind\n");
     }
     let exhaustion_start: u64 = counter_read();
     let exhaustion_reads: usize = block_read_call_total();
@@ -1579,20 +1579,20 @@ fn kernel_ext2_fixture_run(mount: borrow &Ext2Mount, phase: borrow TestDriverPha
     let exhausted: bool = ext2_exhaustion_run(guard, mount);
     kernel_ext2_mutation_give(guard);
     let exhaustion_ticks: u64 = counter_read() - exhaustion_start;
-    kernel_boot_log("ext2 exhaustion cost: ticks=");
+    kernel_boot_log(bs"ext2 exhaustion cost: ticks=");
     uart_put_udec_u64(exhaustion_ticks);
-    kernel_boot_log(" frequency=");
+    kernel_boot_log(bs" frequency=");
     uart_put_udec_u64(counter_frequency());
-    kernel_boot_log(" reads=");
+    kernel_boot_log(bs" reads=");
     uart_put_udec(block_read_call_total() - exhaustion_reads);
-    kernel_boot_log(" writes=");
+    kernel_boot_log(bs" writes=");
     uart_put_udec(block_write_call_total() - exhaustion_writes);
-    kernel_boot_log("\n");
+    kernel_boot_log(bs"\n");
     // GitHub issue #1434: EL0 writes /mutable.txt until ENOSPC, so without
     // the fillers it would grow the file and fail later checks under other
     // names. Stop here, with the cause as the last line.
     if (exhausted == false) {
-        kernel_boot_log("ext2 exhaustion: EL0 ENOSPC fixture cannot run; halting\n");
+        kernel_boot_log(bs"ext2 exhaustion: EL0 ENOSPC fixture cannot run; halting\n");
         while (true) { }
     }
 
@@ -1606,10 +1606,10 @@ fn kernel_ext2_mount_and_run(device: KernelBlockDevice,
                              phase: borrow TestDriverPhase[driver]) !{logs} {
     match ext2_mount_driver(device, phase) {
         Ext2MountDriverResult::Busy => {
-            kernel_boot_log("ext2 mount: busy; fixture failed\n");
+            kernel_boot_log(bs"ext2 mount: busy; fixture failed\n");
         }
         Ext2MountDriverResult::Invalid => {
-            kernel_boot_log("ext2 mount: invalid\n");
+            kernel_boot_log(bs"ext2 mount: invalid\n");
         }
         Ext2MountDriverResult::Mounted(mut mount) => {
             kernel_ext2_fixture_run(&mount, phase);

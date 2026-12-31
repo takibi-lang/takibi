@@ -16,8 +16,6 @@
 // change; a limitation that goes stale is worse than none.
 // - NOT SERIALIZED. Two cores printing at once interleave bytes. Callers
 //   hold the crash report claim, a stopped world, or accept interleaving.
-// - ddb_puts trusts its pointer to name a NUL-terminated string; callers
-//   pass literals.
 // - ddb_put_hex always prints 16 digits, as kernel/printk/number.tkb's
 //   uart_put_hex_digits does; on a 32-bit usize the leading eight are zero
 //   (GitHub issue #1927).
@@ -26,23 +24,14 @@
 
 use "kernel/arch/@/kernel/debug_uart.tkb";
 
-// GitHub issue #1696 (D73 (c)): a table-picked name, as []const u8.
-fn ddb_write(text: []const u8) {
+fn ddb_puts(text: []const u8) {
     for index: usize in 0..<text.len {
         uart_debug_putc(text[index]);
     }
 }
 
-fn ddb_puts(text: *u8) {
-    // The callers pass string literals, which end in a NUL.
-    while (unsafe { *text } != 0) {
-        uart_debug_putc(unsafe { *text });
-        text = text + 1;
-    }
-}
-
 fn ddb_put_hex(value: usize) {
-    ddb_puts("0x");
+    ddb_puts(bs"0x");
     // GitHub issue #1927: the upper half is taken by two 16-bit shifts, so
     // no count reaches 32 and a 32-bit usize prints eight leading zeros
     // instead of its low word twice (the old fixed shift of 60 wrapped

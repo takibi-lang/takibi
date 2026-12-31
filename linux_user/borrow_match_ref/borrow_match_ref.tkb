@@ -44,28 +44,28 @@ fn discharge(resolved: Resolved) {
 fn app_main() {
     let mut single_image: Image = { storage[0..<4], 10 };
     let mut single: Resolved = Resolved::Single(single_image);
-    uart_puts("single (7 + 10): ");
+    uart_puts(bs"single (7 + 10): ");
     uart_print(describe(&single));
-    uart_puts("\n");
+    uart_puts(bs"\n");
     discharge(single);
 
     let mut primary: Image = { storage[0..<4], 1 };
     let mut interpreter: Image = { storage[4..<8], 2 };
     let mut pair: Pair = { primary, interpreter };
     let mut double: Resolved = Resolved::Double(pair);
-    uart_puts("double (7 * 100 + 3 + 2), twice: ");
+    uart_puts(bs"double (7 * 100 + 3 + 2), twice: ");
     uart_print(describe_twice(&double));
-    uart_puts("\n");
+    uart_puts(bs"\n");
     discharge(double);
 
     let mut code: Resolved = Resolved::Code(42);
     let mut missing: Resolved = Resolved::Missing;
-    uart_puts("code, missing: ");
+    uart_puts(bs"code, missing: ");
     uart_print(describe(&code));
-    uart_puts(" ");
+    uart_puts(bs" ");
     uart_print(describe(&missing));
-    uart_puts("\n");
+    uart_puts(bs"\n");
     discharge(code);
     discharge(missing);
-    uart_puts("done\n");
+    uart_puts(bs"done\n");
 }

@@ -68,20 +68,20 @@ fn test_narrow_store() {
     }
     for i: usize in 0..<4 {
         uart_print(bytes[i]);
-        uart_puts(" ");
+        uart_puts(bs" ");
     }
     for i: usize in 0..<4 {
         uart_print(plain[i]);
-        uart_puts(" ");
+        uart_puts(bs" ");
     }
-    uart_puts("\r\n");
+    uart_puts(bs"\r\n");
     uart_print(unsafe { get_i16(halves) } as i32);
-    uart_puts(" ");
+    uart_puts(bs" ");
     uart_print(halves[1] as i32);
-    uart_puts(" ");
+    uart_puts(bs" ");
     // small[1] is still in its type's range, so the division is defined.
     uart_print(100 / (small[1] as i32));
-    uart_puts("\r\n");
+    uart_puts(bs"\r\n");
 }
 
 fn test_align_ptr_proof() {
@@ -94,10 +94,10 @@ fn test_align_ptr_proof() {
 
     for i: isize in 0..<ALIGN_SLOT_COUNT {
         uart_print(unsafe { read_slot(bufs + i * ALIGN_SLOT_SIZE) });
-        uart_puts(" ");
+        uart_puts(bs" ");
     }
-    uart_puts("\r\n");
-    uart_puts("done\r\n");
+    uart_puts(bs"\r\n");
+    uart_puts(bs"done\r\n");
 }
 
 fn app_main() {

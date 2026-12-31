@@ -88,7 +88,7 @@ private fn console_probe_phase_run(phase: usize) -> bool {
     if (peer_tally_peers_reached(&console_probe_ready, sequence,
                                  PeerTickPolicy::Arrival) == false) {
         atomic_word_store(&console_probe_armed, 0);
-        kernel_boot_log("console contention stage: secondary-never-ready\n");
+        kernel_boot_log(bs"console contention stage: secondary-never-ready\n");
         return false;
     }
     let guard = console_lock();
@@ -109,9 +109,9 @@ private fn console_probe_phase_run(phase: usize) -> bool {
                                               PeerTickPolicy::Arrival);
     atomic_word_store(&console_probe_armed, 0);
     if (arrived == false) {
-        kernel_boot_log("console contention stage: secondary-never-arrived\n");
+        kernel_boot_log(bs"console contention stage: secondary-never-arrived\n");
     } else if (done == false) {
-        kernel_boot_log("console contention stage: secondary-never-finished\n");
+        kernel_boot_log(bs"console contention stage: secondary-never-finished\n");
     }
     return arrived && expected && done &&
         console_probe_every_peer(&console_probe_entered, 1);
@@ -207,13 +207,13 @@ fn console_ddb_hold_checkpoint() {
 // DDB (kernel/arch/arm64/kernel/exception_evidence.tkb) and the workload
 // evidence reach this probe only in a test image.
 fn kernel_ddb_console_probe_report() {
-    ddb_puts("ddb: console lock probe phase=");
+    ddb_puts(bs"ddb: console lock probe phase=");
     ddb_put_udec(console_ddb_probe_phase());
-    ddb_puts(" release=");
+    ddb_puts(bs" release=");
     ddb_put_udec(console_ddb_probe_release_reason());
-    ddb_puts(" entry-held=");
-    if (console_ddb_probe_entry_held()) { ddb_puts("yes\n"); }
-    else { ddb_puts("no\n"); }
+    ddb_puts(bs" entry-held=");
+    if (console_ddb_probe_entry_held()) { ddb_puts(bs"yes\n"); }
+    else { ddb_puts(bs"no\n"); }
 }
 
 fn kernel_ddb_console_probe_note_entry() {
