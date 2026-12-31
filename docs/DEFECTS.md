@@ -21,7 +21,7 @@ Each row records where it came from. The periods are not equally complete:
 
 | provenance | rows | dates | meaning |
 | --- | --- | --- | --- |
-| `audit` | 3275 | 2026-10-12 .. 2026-12-31 | a row of a session audit's defect table (complete from 2026-10-11) |
+| `audit` | 3300 | 2026-10-12 .. 2026-12-31 | a row of a session audit's defect table (complete from 2026-10-11) |
 | `issue+commit` | 485 | 2026-08-27 .. 2026-12-27 | reconstructed from a closed issue's Found-by and its closing commit only |
 | `intermittent` | 13 | 2026-09-29 .. 2026-12-09 | a live row of docs/KNOWN_INTERMITTENTS.md (cause not yet known) |
 | `wont-compile` | 11 | 2026-07-04 .. 2026-12-10 | a defect class of docs/wont-compile, enforced by the compiler |
@@ -80,11 +80,11 @@ every total and trend below leaves them out.
 | class | counted rows |
 | --- | --- |
 | compiler | 672 |
-| kernel | 826 |
+| kernel | 845 |
 | linux_user | 27 |
-| model | 55 |
-| test | 590 |
-| tooling | 699 |
+| model | 56 |
+| test | 594 |
+| tooling | 700 |
 | docs | 115 |
 | hardware | 14 |
 | other | 36 |
@@ -98,22 +98,22 @@ every total and trend below leaves them out.
 | type-error | 79 |
 | compiler-lint | 40 |
 | runtime-check | 11 |
-| test | 912 |
-| qemu | 71 |
+| test | 918 |
+| qemu | 77 |
 | hardware | 66 |
-| review | 1844 |
+| review | 1857 |
 | design | 11 |
 
 ### Prevention rung
 
 | rung | counted rows |
 | --- | --- |
-| type system | 574 |
+| type system | 575 |
 | compiler lint | 33 |
-| model check | 73 |
+| model check | 74 |
 | build check | 890 |
-| test | 782 |
-| none | 682 |
+| test | 797 |
+| none | 690 |
 
 ## Trends by month (counted rows)
 
@@ -126,7 +126,7 @@ every total and trend below leaves them out.
 | 2026-09 | 7 | 53 | 1 | 0 | 18 | 9 | 1 | 2 | 0 | 0 | 0 | 91 |
 | 2026-10 | 147 | 323 | 7 | 23 | 254 | 226 | 48 | 5 | 5 | 0 | 0 | 1038 |
 | 2026-11 | 89 | 165 | 10 | 20 | 127 | 138 | 26 | 0 | 20 | 0 | 0 | 595 |
-| 2026-12 | 419 | 277 | 9 | 12 | 189 | 325 | 39 | 6 | 11 | 0 | 0 | 1287 |
+| 2026-12 | 419 | 296 | 9 | 13 | 193 | 326 | 39 | 6 | 11 | 0 | 0 | 1312 |
 
 ### Found by
 
@@ -137,7 +137,7 @@ every total and trend below leaves them out.
 | 2026-09 | 0 | 2 | 0 | 21 | 10 | 9 | 48 | 1 | 91 |
 | 2026-10 | 31 | 11 | 7 | 367 | 31 | 26 | 560 | 5 | 1038 |
 | 2026-11 | 31 | 3 | 2 | 225 | 2 | 0 | 332 | 0 | 595 |
-| 2026-12 | 16 | 24 | 2 | 299 | 26 | 30 | 889 | 1 | 1287 |
+| 2026-12 | 16 | 24 | 2 | 305 | 32 | 30 | 902 | 1 | 1312 |
 
 ### Prevention rung
 
@@ -148,7 +148,7 @@ every total and trend below leaves them out.
 | 2026-09 | 12 | 1 | 6 | 20 | 14 | 38 | 91 |
 | 2026-10 | 157 | 7 | 33 | 355 | 280 | 206 | 1038 |
 | 2026-11 | 91 | 2 | 18 | 173 | 84 | 227 | 595 |
-| 2026-12 | 308 | 22 | 16 | 340 | 403 | 198 | 1287 |
+| 2026-12 | 309 | 22 | 17 | 340 | 418 | 206 | 1312 |
 
 ## Root cause (rows written from 2026-12-11)
 
@@ -1358,3 +1358,28 @@ every total and trend below leaves them out.
 | D7131 | 2026-12-31 | test | the thread probes ran on one core before dispatch opened, so a race inside a system call could not happen in them | test | #2621 |
 | D7132 | 2026-12-31 | not-a-defect | a pipe held one page (a performance limit) | none | #2320 |
 | D7133 | 2026-12-31 | kernel | a wake sent nothing to other cores, so an idle core saw a Ready process at its next tick, and the look before wfi was not masked | model check | #2321 |
+| D7134 | 2026-12-31 | kernel | a call that slept looked its descriptor up again, so a close in another thread ended it with EBADF or moved it to a new file (terminal reads still do) | type system | #2600 |
+| D7135 | 2026-12-31 | kernel | F_SETFL ignored O_APPEND, O_ASYNC, O_DIRECT and O_NOATIME, so a program that asked for O_APPEND wrote over its file | none | #2378 |
+| D7136 | 2026-12-31 | kernel | system call 21 (arm64 epoll_ctl) was answered as x86 access | test | - |
+| D7137 | 2026-12-31 | test | the end-of-run page balance did not count the empty chunk that the open-file pool keeps | test | - |
+| D7138 | 2026-12-31 | kernel | a taken signal's handler was read a second time on entry, and SIG_IGN set in between made the kernel jump to address 1 | none | - |
+| D7139 | 2026-12-31 | kernel | a fork child got the lowered RLIMIT_NOFILE before its descriptors, so fork was EAGAIN | test | - |
+| D7140 | 2026-12-31 | kernel | wait4 with WNOHANG and no child to wait for answered 0, also for the child waited for last | test | #2150 |
+| D7141 | 2026-12-31 | kernel | after each change ext2 recounted every block group between the inode's and the block's, bit by bit, so a create took over 160 ms on a large disk | none | - |
+| D7142 | 2026-12-31 | kernel | socket() answered EINVAL for an unsupported type and fcntl ENOSYS for an unknown command | test | - |
+| D7143 | 2026-12-31 | test | a linuxcheck case used the last address of 4-level page tables, which a 5-level host accepts | test | #2495 |
+| D7144 | 2026-12-31 | kernel | the byte ring gave a page back by its head alone while the wrapped tail used it (never on main) | test | - |
+| D7145 | 2026-12-31 | kernel | a send cut short by a reset consumed the error it did not report, so the next was EPIPE (never on main) | test | - |
+| D7146 | 2026-12-31 | kernel | accept stopped its walk when the page holding its place was freed, and slept beside a complete connection (never on main) | none | - |
+| D7147 | 2026-12-31 | model | the pump kept the old earliest time while it looked for the next one, and a resend timer was forgotten (never on main) | model check | - |
+| D7148 | 2026-12-31 | kernel | a socketpair write cut short by the other end's close raised SIGPIPE (never on main) | test | - |
+| D7149 | 2026-12-31 | kernel | a pipe's pollers were woken before its new state was published, so epoll could sleep until the tick (never on main) | none | - |
+| D7150 | 2026-12-31 | kernel | a pidfd held a pid number that another process could later get (never on main) | none | - |
+| D7151 | 2026-12-31 | kernel | sendmsg walked control data of any length (never on main) | test | - |
+| D7152 | 2026-12-31 | kernel | a read of a pty master longer than 256 bytes could lose bytes (never on main) | test | - |
+| D7153 | 2026-12-31 | kernel | a pty master that failed for memory gave another terminal's number away (never on main) | none | - |
+| D7154 | 2026-12-31 | kernel | a pty number was reused while an old slave was open (never on main) | test | - |
+| D7155 | 2026-12-31 | kernel | a core on its way to the idle wait did not hear the debugger's stop while it waited for the run lock (never on main) | none | - |
+| D7156 | 2026-12-31 | test | the starvation control relied on another process happening to make a worker wait, and with less work after #1957 none did | test | - |
+| D7157 | 2026-12-31 | test | the end-of-run page count saw the page of a TIME_WAIT connection on hosts that finished the boot within a minute | test | - |
+| D7158 | 2026-12-31 | tooling | a merge of main lost the lines of #2868 that end a race-window lane after its armed boot | test | - |
