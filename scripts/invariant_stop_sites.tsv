@@ -70,6 +70,10 @@ kernel/kernel/process.tkb	scheduled_process_record_current	ladder	1	-	#1289	the 
 kernel/kernel/process.tkb	scheduled_process_record_owned	ladder	1	-	#1289	an owner's record left the pool: reserved Running, exclusive Reapable and unpublished creating owners exclude any other remover; the audit is on #1289
 kernel/kernel/process.tkb	scheduled_process_exited_take	ladder	1	-	#652	a reap of a zombie whose stack a CPU still stands on (#609): StackOwnership.tla states the rule
 kernel/kernel/process.tkb	scheduled_process_start_stop	ladder	1	-	#652	a start on a stack another CPU owns (#609): StackOwnership.tla states the rule
+kernel/kernel/process.tkb	scheduled_process_slot_remove	unmodelled	3	-	#2738	a listed stack's host (#2738): a record that is already gone displaced a parked run, or the record pool refuses the slot freed in the same hold; a pool premise no type states
+kernel/kernel/process.tkb	scheduled_process_retired_stack_list	unmodelled	1	-	#2738	the new host record already holds a listed stack: the record was zeroed in the hold that allocated it
+kernel/kernel/process.tkb	scheduled_process_retired_stack_take	unmodelled	2	-	#2738	a host in the retired queue has no record or no stack: only the listing puts one there, under the run lock
+kernel/kernel/process.tkb	scheduled_process_adopt_stack_run	unmodelled	1	-	#2738	a record being made already holds a stack run: a second adoption, whose release would need a flush that this path cannot send
 kernel/kernel/process.tkb	kernel_process_root_authorities_check	frame	1	-	#1017	the root authorities disagree with TTBR0 at EL0 return: checked at the frame, the saved frame is the report
 kernel/kernel/process.tkb	kernel_process_current_required	unmodelled	1	-	#1321	the caller holds a witness or a fixture's script that a process runs here, and the CPU runs none
 kernel/kernel/process.tkb	kernel_process_stack_switch_claim	frame	3	-	#1017	the physical stack handoff called from assembly (through kernel_process_stack_switch_complete, split by level in #992): outgoing ownership, running current task, or incoming stack and frame are inconsistent
@@ -150,6 +154,7 @@ kernel/mm/address_space.tkb	address_space_install_here	ladder	1	-	#2373	The call
 kernel/mm/address_space.tkb	address_space_leaf_table_exec_slots_drain	ladder	1	-	#1513	Held slot identity must match its exec reservation chain during rollback or completion
 kernel/mm/address_space.tkb	address_space_leaf_table_head	ladder	1	-	#1513	The admitted root must still own a live backing before reading its sparse index
 kernel/mm/address_space.tkb	address_space_leaf_table_link	ladder	3	-	#1513	The same-root sorted index must have live links and no duplicate branch
+kernel/mm/address_space.tkb	address_space_release_left_mappings	ladder	2	-	#1513	as address_space_release_user_mappings: a linked L3 table without its record, or a record left over after the walk
 kernel/mm/address_space.tkb	address_space_leaf_table_return_detached	ladder	3	-	#1513	After matched batch flush the detached record and its actual owner must remain live
 kernel/mm/address_space.tkb	address_space_leaf_table_set_head	ladder	1	-	#1513	The admitted root must still own a live backing when its sparse index changes
 kernel/mm/address_space.tkb	address_space_leaf_table_slot_for_publication	ladder	1	-	#1513	The preflight must supply a live Held slot for every missing L3 of the admitted exec
