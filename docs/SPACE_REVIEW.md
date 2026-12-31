@@ -4447,3 +4447,10 @@ by 376 bytes. riscv32 and AMD64 image sizes were not measured.
 Adopted: the production growth is the slice printers and the #2868 views and
 claims, as in the entry above. The QEMU test image's 32 KiB step is an
 alignment boundary, not new storage.
+
+## #2910 test fixture reuse
+
+Issue #2910 declares `mmu_off` on the entry of
+`kernel/tests/debug_return_abi/fixture.tkb`, a QEMU test image of its own that
+is linked into no kernel. No kernel source, layout or allocation changes, so
+the #2738 measurement above is reused.
