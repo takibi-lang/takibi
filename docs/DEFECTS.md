@@ -21,7 +21,7 @@ Each row records where it came from. The periods are not equally complete:
 
 | provenance | rows | dates | meaning |
 | --- | --- | --- | --- |
-| `audit` | 3300 | 2026-10-12 .. 2026-12-31 | a row of a session audit's defect table (complete from 2026-10-11) |
+| `audit` | 3301 | 2026-10-12 .. 2026-12-31 | a row of a session audit's defect table (complete from 2026-10-11) |
 | `issue+commit` | 485 | 2026-08-27 .. 2026-12-27 | reconstructed from a closed issue's Found-by and its closing commit only |
 | `intermittent` | 13 | 2026-09-29 .. 2026-12-09 | a live row of docs/KNOWN_INTERMITTENTS.md (cause not yet known) |
 | `wont-compile` | 11 | 2026-07-04 .. 2026-12-10 | a defect class of docs/wont-compile, enforced by the compiler |
@@ -83,7 +83,7 @@ every total and trend below leaves them out.
 | kernel | 845 |
 | linux_user | 27 |
 | model | 56 |
-| test | 594 |
+| test | 595 |
 | tooling | 700 |
 | docs | 115 |
 | hardware | 14 |
@@ -100,7 +100,7 @@ every total and trend below leaves them out.
 | runtime-check | 11 |
 | test | 918 |
 | qemu | 77 |
-| hardware | 66 |
+| hardware | 67 |
 | review | 1857 |
 | design | 11 |
 
@@ -112,7 +112,7 @@ every total and trend below leaves them out.
 | compiler lint | 33 |
 | model check | 74 |
 | build check | 890 |
-| test | 797 |
+| test | 798 |
 | none | 690 |
 
 ## Trends by month (counted rows)
@@ -126,7 +126,7 @@ every total and trend below leaves them out.
 | 2026-09 | 7 | 53 | 1 | 0 | 18 | 9 | 1 | 2 | 0 | 0 | 0 | 91 |
 | 2026-10 | 147 | 323 | 7 | 23 | 254 | 226 | 48 | 5 | 5 | 0 | 0 | 1038 |
 | 2026-11 | 89 | 165 | 10 | 20 | 127 | 138 | 26 | 0 | 20 | 0 | 0 | 595 |
-| 2026-12 | 419 | 296 | 9 | 13 | 193 | 326 | 39 | 6 | 11 | 0 | 0 | 1312 |
+| 2026-12 | 419 | 296 | 9 | 13 | 194 | 326 | 39 | 6 | 11 | 0 | 0 | 1313 |
 
 ### Found by
 
@@ -137,7 +137,7 @@ every total and trend below leaves them out.
 | 2026-09 | 0 | 2 | 0 | 21 | 10 | 9 | 48 | 1 | 91 |
 | 2026-10 | 31 | 11 | 7 | 367 | 31 | 26 | 560 | 5 | 1038 |
 | 2026-11 | 31 | 3 | 2 | 225 | 2 | 0 | 332 | 0 | 595 |
-| 2026-12 | 16 | 24 | 2 | 305 | 32 | 30 | 902 | 1 | 1312 |
+| 2026-12 | 16 | 24 | 2 | 305 | 32 | 31 | 902 | 1 | 1313 |
 
 ### Prevention rung
 
@@ -148,7 +148,7 @@ every total and trend below leaves them out.
 | 2026-09 | 12 | 1 | 6 | 20 | 14 | 38 | 91 |
 | 2026-10 | 157 | 7 | 33 | 355 | 280 | 206 | 1038 |
 | 2026-11 | 91 | 2 | 18 | 173 | 84 | 227 | 595 |
-| 2026-12 | 309 | 22 | 17 | 340 | 418 | 206 | 1312 |
+| 2026-12 | 309 | 22 | 17 | 340 | 419 | 206 | 1313 |
 
 ## Root cause (rows written from 2026-12-11)
 
@@ -1383,3 +1383,4 @@ every total and trend below leaves them out.
 | D7156 | 2026-12-31 | test | the starvation control relied on another process happening to make a worker wait, and with less work after #1957 none did | test | - |
 | D7157 | 2026-12-31 | test | the end-of-run page count saw the page of a TIME_WAIT connection on hosts that finished the boot within a minute | test | - |
 | D7158 | 2026-12-31 | tooling | a merge of main lost the lines of #2868 that end a race-window lane after its armed boot | test | - |
+| D7159 | 2026-12-31 | test | the gem-tx fixtures assumed that no other code sends or holds the network capability at boot; with the idle cores running tcp_pump their send counts and TX descriptor position from boot were wrong (by reading: the extra frame was not captured), and their single non-waiting take could find the capability out | test | - |

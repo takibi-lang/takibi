@@ -316,6 +316,27 @@ fn gem_fixture_xhci_control_locked(guard: borrow BlockDeviceGuard[&block_device_
 """
 
 
+# Idle cores run tcp_pump, which holds the network capability for one bounded
+# pass at a time (kernel/net/tcp_pump.tkb), so one take can find the store empty.
+def take_capability(refusal, run):
+    return """fn kernel_test_platform_network(phase: borrow TestDriverPhase[driver]) {
+    let mut taken: bool = false;
+    let start: u64 = counter_read();
+    #[expect(wall_clock_hold, reason = "the idle cores' TCP pump returns the capability after each pass")]
+    while (taken == false && counter_read() - start < counter_frequency() * 10) {
+        match network_capability_take() {
+            NetworkCapabilityTakeResult::Empty => { }
+            NetworkCapabilityTakeResult::Ready(ready) => {
+                taken = true;
+RUN            }
+        }
+    }
+    if (taken == false) { REFUSAL }
+    while (true) { workload_profile_interrupt_wait(); }
+}
+""".replace("REFUSAL", refusal).replace("RUN", run)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("root", type=Path)
@@ -358,17 +379,11 @@ def main():
         text = init.read_text(encoding="ascii")
         start = text.index("fn kernel_test_platform_network(phase: borrow TestDriverPhase[driver]) {")
         end = text.index("\n}\n", start) + 3
-        body = """fn kernel_test_platform_network(phase: borrow TestDriverPhase[driver]) {
-    match network_capability_take() {
-        NetworkCapabilityTakeResult::Empty => { kernel_boot_log(bs"FAIL gem-probe: init\\n"); }
-        NetworkCapabilityTakeResult::Ready(ready) => {
-            kernel_boot_log(bs"gem-probe: mode MODE\\n");
-            gem_probe_run(ready, phase);
-        }
-    }
-    while (true) { workload_profile_interrupt_wait(); }
-}
-""".replace("MODE", args.mode)
+        body = take_capability(
+            'kernel_boot_log(bs"FAIL gem-probe: init\\n");',
+            """                kernel_boot_log(bs"gem-probe: mode MODE\\n");
+                gem_probe_run(ready, phase);
+""").replace("MODE", args.mode)
         init.write_text('use "kernel/tests/rpi5/gem_tx/irq_fixture.tkb";\n' +
                         text[:start] + body + text[end:], encoding="ascii")
         driver = kernel / "drivers/net/rp1_gem.tkb"
@@ -408,21 +423,13 @@ def main():
     end = text.index("\n}\n", start) + 3
     unconfirmed = str(int(args.mode.startswith("unconfirmed")))
     reply = str(int(args.mode.endswith("reply")))
-    body = """fn kernel_test_platform_network(phase: borrow TestDriverPhase[driver]) {
-    match network_capability_take() {
-        NetworkCapabilityTakeResult::Empty => {
-            gem_fixture_require(false, bs"physical GEM initialization");
-        }
-        NetworkCapabilityTakeResult::Ready(ready) => {
-            kernel_boot_log(bs"gem-tx fixture: mode MODE\\n");
-            atomic_word_store(&gem_fixture_hide_halt, UNCONFIRMED);
-            atomic_word_store(&gem_fixture_reply_path, REPLY);
-            gem_fixture_run(ready, phase);
-        }
-    }
-    while (true) { workload_profile_interrupt_wait(); }
-}
-""".replace("UNCONFIRMED", unconfirmed).replace("REPLY", reply).replace("MODE", args.mode)
+    body = take_capability(
+        'gem_fixture_require(false, bs"physical GEM initialization");',
+        """                kernel_boot_log(bs"gem-tx fixture: mode MODE\\n");
+                atomic_word_store(&gem_fixture_hide_halt, UNCONFIRMED);
+                atomic_word_store(&gem_fixture_reply_path, REPLY);
+                gem_fixture_run(ready, phase);
+""").replace("UNCONFIRMED", unconfirmed).replace("REPLY", reply).replace("MODE", args.mode)
     init.write_text('use "kernel/tests/rpi5/gem_tx/fixture.tkb";\n' +
                     text[:start] + body + text[end:], encoding="ascii")
 

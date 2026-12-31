@@ -1,7 +1,10 @@
 // Physical GEM branch fixture, included only by the test-only source overlay.
 // The maintained driver performs every submission, observation and authority
 // exchange. Masks hide evidence; they never fabricate a completion or halt.
-// This runs in the boot network step before another network client exists.
+// This runs in the boot network step. Idle cores already run tcp_pump, which
+// takes the network capability and may send before the fixture has it, so the
+// send counts and the TX descriptor are compared with their values on entry.
+// While the fixture holds the capability, nobody else can send.
 use "kernel/lib/atomic_word.tkb";
 use "kernel/lib/execution_model.tkb";
 use "kernel/kernel/test_driver_phase.tkb";
@@ -74,6 +77,8 @@ fn gem_fixture_reply(ready_in: sink NetRxCanAcquire[net], after_halt: bool)
 fn gem_fixture_run(ready_in: sink NetRxCanAcquire[net],
         phase: borrow TestDriverPhase[driver]) !{may_block} {
     let mut ready = ready_in;
+    let first_submissions: usize = atomic_word_load(&gem_fixture_submissions);
+    let first_slot: u8 = gem_fixture_tx_next(ready);
     let mut packet: [u8; 1514];
     for index: usize in 0..<1514 { packet[index] = 0; }
     for index: usize in 0..<6 { packet[index] = 0xFF; }
@@ -90,7 +95,8 @@ fn gem_fixture_run(ready_in: sink NetRxCanAcquire[net],
     gem_fixture_authority(true);
     ready = net_transmit_ready(ready, packet as [u8; 1514..], 64);
     gem_fixture_authority(true);
-    gem_fixture_require(atomic_word_load(&gem_fixture_submissions) == 2 && gem_fixture_tx_next(ready) == 0,
+    gem_fixture_require(atomic_word_load(&gem_fixture_submissions) - first_submissions == 2 &&
+                        gem_fixture_tx_next(ready) == first_slot,
                         bs"both descriptors completed");
     atomic_word_store(&gem_fixture_observed_used, 0);
     atomic_word_store(&gem_fixture_hide_completion, 1);
@@ -99,7 +105,8 @@ fn gem_fixture_run(ready_in: sink NetRxCanAcquire[net],
     else { ready = net_transmit_ready(ready, packet as [u8; 1514..], 64); }
     gem_fixture_require(atomic_word_load(&gem_fixture_observed_used) != 0,
                         bs"a real USED observation was hidden");
-    gem_fixture_require(atomic_word_load(&gem_fixture_submissions) == 3 && gem_fixture_tx_next(ready) == 1,
+    gem_fixture_require(atomic_word_load(&gem_fixture_submissions) - first_submissions == 3 &&
+                        gem_fixture_tx_next(ready) != first_slot,
                         bs"one unconfirmed submission");
     gem_fixture_authority(atomic_word_load(&gem_fixture_hide_halt) == 0);
     kernel_boot_log(bs"gem-tx fixture: halt tsr=");
@@ -116,7 +123,8 @@ fn gem_fixture_run(ready_in: sink NetRxCanAcquire[net],
     // after halt, without minting an RX owner or re-enabling the MAC.
     ready = net_transmit_ready(ready, packet as [u8; 1514..], 64);
     ready = gem_fixture_reply(ready, true);
-    gem_fixture_require(atomic_word_load(&gem_fixture_submissions) == 3 && gem_fixture_tx_next(ready) == 1,
+    gem_fixture_require(atomic_word_load(&gem_fixture_submissions) - first_submissions == 3 &&
+                        gem_fixture_tx_next(ready) != first_slot,
                         bs"later ready and reply sends were dropped");
     gem_fixture_authority(atomic_word_load(&gem_fixture_hide_halt) == 0);
     net_shutdown(ready);
