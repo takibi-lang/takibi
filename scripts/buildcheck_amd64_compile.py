@@ -49,6 +49,7 @@ layer by: a handle or a leaf written by hand, one level for another, a change
 that is not flushed or a flush of another page, and a copy loan held across a
 change. So must an MMU operation that states less than kernel/mm declares.
 """
+import contextlib
 import os
 import re
 import subprocess
@@ -524,8 +525,29 @@ def compile_arch(takibi, source, stubs, tree, probe=None):
             roots.append(os.path.join(tmp, "declared.tkb"))
             with open(roots[-1], "w") as f:
                 f.write(declarations())
-        return compile_one(takibi, source, stubs, tree, roots=roots,
-                           flags=flags)
+        with recorded_in_checkout() as env:
+            return compile_one(takibi, source, stubs, tree, roots=roots,
+                               flags=flags, env=env)
+
+
+@contextlib.contextmanager
+def recorded_in_checkout():
+    """A compile in a symlinked tree names files that are gone with the tree;
+    its source record (#1973) is written with the files behind the links."""
+    record = os.environ.get("TAKIBI_SOURCE_RECORD")
+    if not record:
+        yield None
+        return
+    with tempfile.TemporaryDirectory(prefix="amd64-record-") as tmp:
+        try:
+            yield dict(os.environ, TAKIBI_SOURCE_RECORD=tmp)
+        finally:
+            for name in os.listdir(tmp):
+                with open(os.path.join(tmp, name)) as f:
+                    paths = [os.path.realpath(p) for p in f.read().splitlines()]
+                os.makedirs(record, exist_ok=True)
+                with open(os.path.join(record, name), "w") as f:
+                    f.write("".join(p + "\n" for p in paths))
 
 
 def neutral_files(root="."):
@@ -552,7 +574,8 @@ def stub_source(names):
         STUBS[n][1] + "\n" for n in names)
 
 
-def compile_one(takibi, source, stubs, cwd=".", roots=(), flags=()):
+def compile_one(takibi, source, stubs, cwd=".", roots=(), flags=(),
+                env=None):
     """(exit status, first diagnostic line, why the object is wrong or None)."""
     with tempfile.TemporaryDirectory(prefix="amd64-compile-") as tmp:
         roots = [source, *roots]
@@ -565,7 +588,7 @@ def compile_one(takibi, source, stubs, cwd=".", roots=(), flags=()):
             [takibi] + roots + list(flags) + device_flags(cwd)
             + ["--target", TRIPLE, "--regions", "--internal-allow-unused",
                "-o", out],
-            capture_output=True, text=True, cwd=cwd)
+            capture_output=True, text=True, cwd=cwd, env=env)
         lines = (proc.stderr + proc.stdout).strip().splitlines()
         bad = None
         if proc.returncode == 0:
