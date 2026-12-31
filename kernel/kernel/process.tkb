@@ -4087,6 +4087,117 @@ fn scheduled_process_alloc_boot_thread() -> ScheduledPooledProcessAllocResult {
     }
 }
 
+// GitHub issue #2868: what scheduled_process_alloc_resources has taken and
+// still owes back. The address-space root, the image record and the fd context
+// are each a linear view from the acquisition until one of two things ends it:
+// the release below, or the publication of all three, which hands them to the
+// record for its abandon or reap to give back. So a failure arm that skips a
+// release does not compile. Publication takes all three, so an arm that holds
+// only some of them can end them only by releasing.
+//
+// Trusted: the acquisitions, releases and publication here (that each owes a
+// view exactly when it took something, and gives it back). The views are
+// private to this file, so any function of it can end one; only the functions
+// here do.
+private linear view ProcessRootOwed[process: usize];
+private linear view ProcessImageOwed[process: usize];
+private linear view ProcessFdOwed[process: usize];
+
+must_use variant ProcessRootAcquired[process: usize] {
+    OutOfMemory;
+    Owed(ProcessRootOwed[process]);
+}
+
+must_use variant ProcessImageAcquired[process: usize] {
+    OutOfMemory;
+    Owed(ProcessImageOwed[process]);
+}
+
+must_use variant ProcessFdAcquired[process: usize] {
+    OutOfMemory;
+    Owed(ProcessFdOwed[process]);
+}
+
+// The root, or nothing: a refusal gives back what it had taken.
+private inline fn process_root_acquire(creating: borrow ScheduledProcessOwner[process])
+        -> ProcessRootAcquired[process] {
+    match address_space_ensure_root_owned(creating) {
+        AddressSpaceEnsureResult::Ok => {
+            return ProcessRootAcquired::Owed(view ProcessRootOwed[process]);
+        }
+        AddressSpaceEnsureResult::InvalidRoot => {
+            address_space_backing_release(creating, scheduled_process_address_space_root_owned(creating));
+            return ProcessRootAcquired::OutOfMemory;
+        }
+        AddressSpaceEnsureResult::OutOfMemory => {
+            kernel_boot_log_resource_exhausted(
+                "physical page allocator",
+                page_allocator_total_count());
+            // GitHub issue #414: a backing RECORD exists by now even
+            // though the root does not -- address_space_ensure_root asks
+            // for the record before it asks the page allocator for the
+            // tables. Releasing it here is the difference between a
+            // refused allocation that costs nothing and one that costs a
+            // pool slot per attempt. It must come before the process
+            // record goes, because the handle naming it lives there.
+            address_space_backing_release(creating, scheduled_process_address_space_root_owned(creating));
+            return ProcessRootAcquired::OutOfMemory;
+        }
+    }
+}
+
+private inline fn process_root_release(creating: borrow ScheduledProcessOwner[process],
+                                       root: sink ProcessRootOwed[process]) {
+    address_space_release_allocating_root(creating);
+}
+
+// The image record's handle is in the root, so the root is held first.
+private inline fn process_image_acquire(creating: borrow ScheduledProcessOwner[process],
+                                        root: borrow ProcessRootOwed[process])
+        -> ProcessImageAcquired[process] {
+    match process_image_record_ensure(scheduled_process_address_space_root_owned(creating)) {
+        ProcessImageRecordReady::Ready(evidence) => {
+            return ProcessImageAcquired::Owed(view ProcessImageOwed[process]);
+        }
+        ProcessImageRecordReady::Missing => {
+            kernel_boot_log_resource_exhausted(
+                "physical page allocator",
+                page_allocator_total_count());
+            return ProcessImageAcquired::OutOfMemory;
+        }
+    }
+}
+
+private inline fn process_image_release(creating: borrow ScheduledProcessOwner[process],
+                                        image: sink ProcessImageOwed[process]) {
+    process_image_record_release(scheduled_process_address_space_root_owned(creating));
+}
+
+// GitHub issue #392: the fd context is a per-process resource like the stack
+// run and the address-space root, so it is acquired in the same rollback
+// chain rather than materialising on first use inside fd_table.tkb. A live
+// slot therefore always has one.
+private inline fn process_fd_acquire(creating: borrow ScheduledProcessOwner[process])
+        -> ProcessFdAcquired[process] {
+    let mut slot: ProcessSlot = scheduled_process_owner_slot(creating);
+    match unified_fd_context_ensure(process_slot_address(slot)) {
+        ProcessFdContextReady::Ready(evidence) => {
+            return ProcessFdAcquired::Owed(view ProcessFdOwed[process]);
+        }
+        ProcessFdContextReady::Missing => {
+            kernel_boot_log_resource_exhausted(
+                "physical page allocator",
+                page_allocator_total_count());
+            return ProcessFdAcquired::OutOfMemory;
+        }
+    }
+}
+
+// Hands all three to the record.
+private inline fn process_resources_publish(root: sink ProcessRootOwed[process],
+                                            image: sink ProcessImageOwed[process],
+                                            fd: sink ProcessFdOwed[process]) {}
+
 must_use variant ProcessResources { Ready; OutOfMemory; }
 
 // The address space and the descriptors of the record that `creating` owns.
@@ -4111,55 +4222,25 @@ private noinline fn scheduled_process_alloc_resources(creating: borrow Scheduled
             }
         }
     }
-    match address_space_ensure_root_owned(creating) {
-        AddressSpaceEnsureResult::Ok => {}
-        AddressSpaceEnsureResult::InvalidRoot => {
-            address_space_backing_release(creating, scheduled_process_address_space_root_owned(creating));
+    // From here the root, the image record and the fd context are owed: see
+    // above.
+    let ProcessRootAcquired::Owed(root) = process_root_acquire(creating) else {
+        ProcessRootAcquired::OutOfMemory => { return ProcessResources::OutOfMemory; }
+    };
+    let ProcessImageAcquired::Owed(image) = process_image_acquire(creating, root) else {
+        ProcessImageAcquired::OutOfMemory => {
+            process_root_release(creating, root);
             return ProcessResources::OutOfMemory;
         }
-        AddressSpaceEnsureResult::OutOfMemory => {
-            kernel_boot_log_resource_exhausted(
-                "physical page allocator",
-                page_allocator_total_count());
-            // GitHub issue #414: a backing RECORD exists by now even
-            // though the root does not -- address_space_ensure_root asks
-            // for the record before it asks the page allocator for the
-            // tables. Releasing it here is the difference between a
-            // refused allocation that costs nothing and one that costs a
-            // pool slot per attempt. It must come before the process
-            // record goes, because the handle naming it lives there.
-            address_space_backing_release(creating, scheduled_process_address_space_root_owned(creating));
+    };
+    let ProcessFdAcquired::Owed(fd) = process_fd_acquire(creating) else {
+        ProcessFdAcquired::OutOfMemory => {
+            process_image_release(creating, image);
+            process_root_release(creating, root);
             return ProcessResources::OutOfMemory;
         }
-    }
-    // GitHub issue #392: the fd context is a per-process resource like
-    // the stack run and the address-space root above, so it is acquired
-    // here, in the same rollback chain, rather than materialising on
-    // first use inside kernel/kernel/fd_table.tkb. A live slot therefore
-    // always has one, which is what lets every entry point there test
-    // "does this process have an fd table" instead of "is this index in
-    // range".
-    match process_image_record_ensure(scheduled_process_address_space_root_owned(creating)) {
-        ProcessImageRecordReady::Ready(evidence) => {}
-        ProcessImageRecordReady::Missing => {
-            kernel_boot_log_resource_exhausted(
-                "physical page allocator",
-                page_allocator_total_count());
-            address_space_release_allocating_root(creating);
-            return ProcessResources::OutOfMemory;
-        }
-    }
-    match unified_fd_context_ensure(process_slot_address(slot)) {
-        ProcessFdContextReady::Ready(evidence) => {}
-        ProcessFdContextReady::Missing => {
-            kernel_boot_log_resource_exhausted(
-                "physical page allocator",
-                page_allocator_total_count());
-            process_image_record_release(scheduled_process_address_space_root_owned(creating));
-            address_space_release_allocating_root(creating);
-            return ProcessResources::OutOfMemory;
-        }
-    }
+    };
+    process_resources_publish(root, image, fd);
     return ProcessResources::Ready;
 }
 
