@@ -15,7 +15,9 @@ So this builds one. gdb sets the debugger-owned
 `workload_busy_starve_injection_ticks` and detaches. The next-ready walks
 then pass over the first worker to begin a wait in the measured window, for
 that many ticks of the wait: the worker is Ready and allowed on its CPU, and
-the scheduler does not pick it. The verdict must say STARVED, and the waits
+the scheduler does not pick it. While the variable is set the kernel puts both
+workers on core 0, so a wait must begin, and it keeps the window open until
+the ticks are spent. The verdict must say STARVED, and the waits
 line must show the reason -- a wait past the tick bound. After the injection
 is spent the worker runs again and the boot finishes, so the boot's other
 fixtures still report.

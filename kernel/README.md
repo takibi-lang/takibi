@@ -1026,7 +1026,9 @@ excess ticks every time. The QEMU starvation control's unstarved worker
 reached 2 excess ticks. Both bounds are twice the largest value seen. The
 `workload: busy pair waits` line prints the measured values. The negative
 control `KERNEL_QEMU_AFFINITY_GDB_MODE=starve` has both next-ready walks pass
-over one worker for 64 ticks. That wait runs 61 or more ticks past its
+over one worker for 64 ticks. For that control alone the two workers share
+core 0, so one of them must wait, and the window stays open until the 64 ticks
+are spent. That wait runs 61 or more ticks past its
 competitors, and the verdict reads `STARVED`.
 
 Render a local revision-comparison chart from any saved artifacts without
