@@ -38,16 +38,16 @@ point, one more GDB stop in affinity-gdb), not to a lane of its own.
 | kernelcheck-ddb-qemu | 236 | integration | real PL011 BREAK enters DDB and `continue` resumes; the #1481 D1 refused registration after a landed park, armed and reverted (moved from the 761 lane, #1678) |
 | kernelcheck-stack-overflow-qemu | 175 | integration | exception-entry stack guard at a real IRQ entry (#377); the #1481 D1 refused registration on the first try, armed and reverted (moved from the 761 lane, #1678) |
 | kernelcheck-debug-return-abi-qemu | 2 | integration | debug sidecar variant return ABI, executed (#713) |
-| kernelcheck-profile-qemu | 47 | integration | PMU sampling session end to end (#497); two writers racing for a start or a stop leave one winner (#1320, #1339); periods outside the limits are refused and every core works on at the shortest (#2212, #1620); a load-then-store claim kernel must show two (#1339); the reverted #1194 EL0t-SPSR and no-PAN controls and #638 preempt-count control (moved from probe-ticks, #1678) |
-| kernelcheck-race-window-603-qemu | 388 | error-case | wait4 pending-block window, reverted; the combined armed boot of 603, 609, 678, 651, 1211 and 2181, each of which must report its hold ran (#1802) |
+| kernelcheck-profile-qemu | 47 | integration | PMU sampling session end to end (#497); two writers racing for a start or a stop leave one winner (#1320, #1339); periods outside the limits are refused and every core works on at the shortest (#2212, #1620); a load-then-store claim kernel must show two (#1339); the reverted #1194 EL0t-SPSR and no-PAN controls (moved from probe-ticks, #1678); #638's ignored preempt count is refused at compile time and booted weekly (#2868) |
+| kernelcheck-race-window-603-qemu | 388 | error-case | the combined armed boot of the windows 603, 609, 678, 651, 1211 and 2181, each of which must report its hold ran (#1802); 603's reverted fix is refused at compile time and booted weekly (#2868) |
 | kernelcheck-race-window-609-qemu | 350 | error-case | peer publishes Blocked in wait4 (#609), reverted (armed in the 603 lane's combined boot, #1802); an exiting child that reads its parent link without the run lock while its parent is reaped takes PID 1's exit (#2181, selected in the shared armed kernel) |
 | kernelcheck-race-window-633-qemu | 425 | error-case | child exit vs parent record (#633) |
 | kernelcheck-race-window-635-qemu | 164 | error-case | race window #635 reverted; #1211 RX-resume drain lost wake, reverted (#1216; armed in the 603 lane's combined boot, #1802) |
 | kernelcheck-race-window-678-qemu | 330 | error-case | race window #678, reverted (armed in the 603 lane's combined boot, #1802) |
 | kernelcheck-race-window-761-qemu | 100 | error-case | connected read reporting the wrong count must fail (#761); selected EL0 fatal reap parks on a peer-held connection and is woken, armed and reverted (#1481; measured locally about 340 s more) (#1481 D1 pairs moved to stack-overflow and ddb, #1678) |
 | kernelcheck-race-window-830-qemu | 136 | error-case | NIC fixture pinned to core 0 must fail (#830); a tick-wake one tick late must fail peer_sleep_mask (#905); removing ToIdle and never opening CPU 0 must be observed as failure (#705, merged here by #1802) |
-| kernelcheck-probe-ticks-qemu | 499 | error-case | console contention window #651 reverted (armed in the 603 lane's combined boot, #1802), probe refusals including admitted-peer drain (#1194 and #638 controls moved to the profile lane, #1678) |
-| kernelcheck-uart-wake-qemu | 405 | error-case | UART and NetRx publication windows held by GDB (#546, #547, #587) |
+| kernelcheck-probe-ticks-qemu | 499 | error-case | probe refusals including admitted-peer drain (#1194 and #638 controls moved to the profile lane, #1678); window #651 is armed in the 603 lane's combined boot (#1802) and its reverted fix is refused at compile time and booted weekly (#2868) |
+| kernelcheck-uart-wake-qemu | 405 | error-case | UART and NetRx publication windows held by GDB (#546, #547, #587); the pre-#829 tick wake by core 0 alone is refused at compile time and booted weekly (#2868) |
 | kernelcheck-affinity-gdb-qemu | 387 | error-case | migration gate (#9) and wait4 double walk (#571) under GDB |
 | kernelcheck-alloc-rollback-qemu | 270 | error-case | each process-alloc acquisition fails once and rolls back (#414) |
 | kernelcheck-rpi5 | 94 | integration (hardware) | the suite on the real board; outside the QEMU budget |
@@ -96,6 +96,7 @@ run stamps `<git common dir>/takibi-land/fullcheck-pass`; land.sh prints
 | riscv-tier-full | integration | `make riscv-tier RISCV_TIER=full` (docs/RISCV_TIERS.md) |
 | perf-weekly | measurement | the #1158 time/space record (docs/perf/) |
 | ir-interp-check | host | every linux_user program gives the same output in the reference interpreter of the common IR (docs/IR_INTERPRETER.md); `make linuxcheck` compares those that are not expensive |
+| kernelcheck-reverted-boots-qemu | error-case | four reverted kernels whose defect the compiler refuses on every land still fail at run time: #603's idle starvation report, #638's ignored preempt count, #651's probe entry hold and #829's NetRx wake by core 0 (#2868); `check_race_window_builds.py` holds the wiring on every land |
 
 ## Signal probe drain evidence
 

@@ -159,7 +159,10 @@ the change is reported as never woken.
   the scheduler. Its reverted kernel publishes the decision again, as one
   `wait_reason` field once did, and drops the clear in
   `kernel_syscall_block_return`; the shell is left Ready and refused on every
-  CPU: `sched: STARVED ... idled beside Ready`.
+  CPU: `sched: STARVED ... idled beside Ready`. The compiler refuses the
+  write that this needs on every land, so the reverted kernel boots only
+  weekly (`kernelcheck-reverted-boots-qemu` in `make fullcheck`, #2868), with
+  those of 651 and 638-no-consult and the #829 NetRx control.
 - Window 633 opens in wait4 between reaping a zombie and returning its
   pid, where a sibling exiting on another CPU used to write the parent's
   `last_child_pid`. Only concurrent siblings reach it, so this window runs

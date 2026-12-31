@@ -7,10 +7,19 @@ reverted kernel only for each name in KERNEL_QEMU_RACE_CONTROLS.
 KERNEL_QEMU_RACE_ARMED_ONLY builds fixtures that retain the checked policy.
 A lane names
 its window with KERNEL_QEMU_RACE_WINDOW=<name> (and skips the armed boot with
-KERNEL_QEMU_RACE_WINDOW_ARMED=skip), and a script can name a kernel file
+KERNEL_QEMU_RACE_WINDOW_ARMED=skip, or the reverted one with
+KERNEL_QEMU_RACE_WINDOW_REVERTED=skip), and a script can name a kernel file
 directly (kernel-race-<name>-<variant>.elf). A name missing from those lists
 used to surface only when its lane ran, as a missing ELF (#830's first
 negative-control run). This refuses it before any kernel is compiled.
+
+GitHub issue #2868: the reverted kernels of KERNEL_QEMU_RACE_WEEKLY are built
+and booted by one weekly lane of `make fullcheck`, not by a land. A weekly
+lane can rot unseen, so its wiring is judged here on every land: only its
+recipe boots them, it boots every one and the NetRx control, its public
+target builds those kernels, and FULLCHECK_LANES names it. Whether their
+overlays still compile and their boots still fail is seen only weekly; the
+overlay anchors are checked on every land (check_race_window_anchors.py).
 
 GitHub issue #1802 (slice 6): it is also a ratchet on how many race-window
 images a land builds. RACE_IMAGES records the overlay objects compiled and the
@@ -35,7 +44,7 @@ CONTROLS_LINE = re.compile(r"^KERNEL_QEMU_RACE_CONTROLS\s*:=.*$", re.MULTILINE)
 
 
 # objects compiled, kernels linked; lower these when the count falls.
-RACE_IMAGES = {"objects": 37, "kernels": 24}
+RACE_IMAGES = {"objects": 33, "kernels": 21}
 
 
 def image_counts(extra_kernel=""):
@@ -71,13 +80,58 @@ def make_list(makefile, variable):
     return match.group(1).split() if match else None
 
 
+WEEKLY_LANE = "kernelcheck-reverted-boots-qemu"
+NETRX_CONTROL = ("KERNEL_QEMU_UART_WAKE_MODE=peer-net-control "
+                 'KERNEL_QEMU_UART_WAKE_ELF="$(KERNEL_QEMU_NET_WAKE_CONTROL_ELF)"')
+
+
+def recipe(makefile, target):
+    """(header line, recipe lines) of TARGET's rule, or ("", "")."""
+    match = re.search(rf"^{re.escape(target)}:(?!=)[^\n]*\n((?:\t[^\n]*\n)*)",
+                      makefile, re.MULTILINE)
+    if not match:
+        return "", ""
+    return match.group(0).split("\n")[0], match.group(1)
+
+
+def weekly_errors(makefile, weekly):
+    """The weekly lane's wiring, and the Makefile without its boot lines."""
+    _, boots = recipe(makefile, "_" + WEEKLY_LANE)
+    _, public = recipe(makefile, WEEKLY_LANE)
+    errors = []
+    if not boots or not public:
+        return [f"Makefile: {WEEKLY_LANE} or its recipe is missing"], makefile
+    for name in weekly:
+        if not any(line.split().count(f"KERNEL_QEMU_RACE_WINDOW={name}") == 1
+                   and "KERNEL_QEMU_RACE_WINDOW_REVERTED=skip" not in line
+                   for line in boots.splitlines()):
+            errors.append(f"Makefile: {WEEKLY_LANE} never boots the reverted "
+                          f"kernel of the weekly window {name}")
+    for _, name, variant in uses({"weekly": boots}):
+        if variant != "reverted" or name not in weekly:
+            errors.append(f"Makefile: {WEEKLY_LANE} boots {name} {variant}, "
+                          "which it does not build; it boots the reverted "
+                          "kernels of KERNEL_QEMU_RACE_WEEKLY only")
+    if NETRX_CONTROL not in boots:
+        errors.append(f"Makefile: {WEEKLY_LANE} does not boot the NetRx control")
+    for built in ("$(KERNEL_QEMU_RACE_WEEKLY_ELFS)",
+                  "$(KERNEL_QEMU_NET_WAKE_CONTROL_ELF)"):
+        if built not in public:
+            errors.append(f"Makefile: {WEEKLY_LANE} does not build {built}")
+    if WEEKLY_LANE not in (make_list(makefile, "FULLCHECK_LANES") or []):
+        errors.append(f"Makefile: FULLCHECK_LANES does not run {WEEKLY_LANE}, "
+                      "so nothing boots the weekly kernels")
+    return errors, makefile.replace(boots, "")
+
+
 def uses(texts):
     """(source, window, variant) for every kernel a lane or script boots."""
     found = []
     for source, text in texts.items():
         for line in text.splitlines():
             for name in re.findall(r"KERNEL_QEMU_RACE_WINDOW=([A-Za-z0-9-]+)", line):
-                found.append((source, name, "reverted"))
+                if "KERNEL_QEMU_RACE_WINDOW_REVERTED=skip" not in line:
+                    found.append((source, name, "reverted"))
                 if "KERNEL_QEMU_RACE_WINDOW_ARMED=skip" not in line:
                     found.append((source, name, "armed"))
             for name, variant in re.findall(
@@ -93,12 +147,18 @@ def validate(makefile, scripts, windows):
     armed_only = make_list(makefile, "KERNEL_QEMU_RACE_ARMED_ONLY")
     compile_only = make_list(makefile, "KERNEL_QEMU_RACE_COMPILE_ONLY")
     shared = make_list(makefile, "KERNEL_QEMU_RACE_SHARED_ARMED")
-    if any(group is None for group in (armed_built, controls, armed_only, compile_only, shared)):
+    weekly = make_list(makefile, "KERNEL_QEMU_RACE_WEEKLY")
+    if any(group is None for group in (armed_built, controls, armed_only,
+                                       compile_only, shared, weekly)):
         return ["Makefile: a kernel race-window build list is missing"], 0
+    for name in sorted(set(weekly) & (set(controls) | set(armed_built))):
+        errors.append(f"Makefile: {name} is weekly and also built by a land")
+    wiring, land_makefile = weekly_errors(makefile, weekly)
+    errors += wiring
     # GitHub issue #1685: race-window-objects compiles every window, so each
     # one the builder defines is in some list.
     listed = (set(armed_built) | set(controls) | set(armed_only) | set(compile_only)
-              | set(shared))
+              | set(shared) | set(weekly))
     for name in sorted(set(windows) - listed):
         errors.append(f"Makefile: window {name} is in no race-window list, so "
                       "race-window-objects never compiles it; add it to "
@@ -107,11 +167,13 @@ def validate(makefile, scripts, windows):
     # kernel-race-shared-armed.elf with its word selected.
     built = {"armed": set(armed_built) | set(armed_only) | set(shared),
              "reverted": set(armed_built) | set(controls)}
-    for name in armed_built + controls + armed_only + compile_only + shared:
+    for name in armed_built + controls + armed_only + compile_only + shared + weekly:
         if name not in windows:
             errors.append(f"Makefile builds window {name}, which "
                           "scripts/build_qemu_race_window.py does not define")
-    texts = {"Makefile": makefile, **scripts}
+    # The weekly recipe's boots were judged above; every other boot is one a
+    # land runs.
+    texts = {"Makefile": land_makefile, **scripts}
     used = uses(texts)
     for source, name, variant in used:
         # GitHub issue #1802: a selected control boots kernel.elf with one
@@ -167,7 +229,35 @@ def control_errors(makefile, scripts, windows):
     armed = makefile.replace(skipped_armed(subject), f"KERNEL_QEMU_RACE_WINDOW={subject}")
     if not validate(armed, scripts, windows)[0]:
         errors.append(f"control: an armed boot of {subject} was accepted")
+    rebooted = makefile.replace(" KERNEL_QEMU_RACE_WINDOW_REVERTED=skip", "")
+    if rebooted != makefile and not validate(rebooted, scripts, windows)[0]:
+        errors.append("control: a land lane booting a weekly reverted kernel "
+                      "was accepted")
     return errors
+
+
+def weekly_control_errors(makefile, scripts, windows):
+    """Each way the weekly lane can stop doing its work must be refused."""
+    weekly = make_list(makefile, "KERNEL_QEMU_RACE_WEEKLY") or []
+    _, boots = recipe(makefile, "_" + WEEKLY_LANE)
+    if not weekly or not boots:
+        return ["control: no weekly window or weekly recipe to break"]
+    first = next((line for line in boots.splitlines()
+                  if f"KERNEL_QEMU_RACE_WINDOW={weekly[0]} " in line), "")
+    netrx = next((line for line in boots.splitlines() if NETRX_CONTROL in line), "")
+    broken = {
+        "dropping a weekly boot": makefile.replace(first + "\n", ""),
+        "dropping the NetRx control boot": makefile.replace(netrx + "\n", ""),
+        "not building the weekly kernels": makefile.replace(
+            " $(KERNEL_QEMU_RACE_WEEKLY_ELFS) $(KERNEL_QEMU_NET_WAKE_CONTROL_ELF)", ""),
+        "leaving the lane out of FULLCHECK_LANES": re.sub(
+            rf"^(FULLCHECK_LANES :=.*) {WEEKLY_LANE}", r"\1", makefile,
+            flags=re.MULTILINE),
+        "a weekly lane boot of an unbuilt kernel": makefile.replace(
+            first, first.replace("KERNEL_QEMU_RACE_WINDOW_ARMED=skip ", "")),
+    }
+    return [f"control: {what} was accepted" for what, text in broken.items()
+            if text == makefile or not validate(text, scripts, windows)[0]]
 
 
 def main():
@@ -182,6 +272,7 @@ def main():
     # Their subject must not depend on the list: a new entry leaves them
     # passing, and a list no lane boots leaves them with no subject (#1344).
     errors += control_errors(makefile, scripts, WINDOWS)
+    errors += weekly_control_errors(makefile, scripts, WINDOWS)
     appended = CONTROLS_LINE.sub(lambda line: line.group(0) + " 999-appended", makefile)
     for error in control_errors(appended, scripts, WINDOWS):
         errors.append(f"control: appending a control with no lane failed: {error}")
@@ -224,7 +315,9 @@ def main():
                 "reverted-only control, a reverted boot of an armed-only fixture"
                 ", an unknown window and one in no list (#1685) are refused; "
                 "the race images built equal the recorded ratchet, and one more "
-                "or an unrecorded fall is refused (#1802)",
+                "or an unrecorded fall is refused (#1802); the weekly lane "
+                "boots every weekly reverted kernel and the NetRx control, "
+                "builds them and is in FULLCHECK_LANES (#2868)",
                 kernels=count, objects_built=counts["objects"],
                 kernels_built=counts["kernels"])
     return 0

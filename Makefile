@@ -2684,13 +2684,18 @@ KERNEL_QEMU_NET_WAKE_CONTROL_ELF := $(KERNEL_QEMU_BUILD_DIR)/kernel-net-wake-con
 # check it exercises reverted. scripts/build_qemu_race_window.py names them.
 KERNEL_QEMU_RACE_WINDOWS := 1481-selected-busy 1481-selected-refused 1481-landed-refused
 # Controls only: a reverted kernel, and no armed one (the ordinary kernel is it).
-KERNEL_QEMU_RACE_CONTROLS := 609 603 633 678 651 1211 635 705 705-missed-arrival 651-no-peer 651-resume-old 761-unbounded 905-late-wake 1339-load-store 1194-el0-spsr 638-no-consult 1626-no-idle-reclaim
+KERNEL_QEMU_RACE_CONTROLS := 609 633 678 1211 635 705 705-missed-arrival 651-no-peer 651-resume-old 761-unbounded 905-late-wake 1339-load-store 1194-el0-spsr 1626-no-idle-reclaim
+# GitHub issue #2868: reverted kernels whose defect the compiler refuses on
+# every land (scripts/buildcheck_reverted_controls.py). A land neither builds
+# nor boots them; the weekly full set does (kernelcheck-reverted-boots-qemu).
+KERNEL_QEMU_RACE_WEEKLY := 603 651 638-no-consult
 KERNEL_QEMU_RACE_ARMED_ONLY :=
 # GitHub issue #1802 (slice 4): armed in one shared kernel, not one each.
 KERNEL_QEMU_RACE_SHARED_ARMED := 603 609 633 678 651 1211 1517-admitted-drain 2181
 # GitHub issue #1802 (slice 5): these shared windows are armed together in
 # one boot, kernelcheck-race-window-603-qemu's armed run, which must report
 # every one's hold ran; their own lanes run only their reverted controls.
+# The reverted kernels of 603 and 651 are built weekly (KERNEL_QEMU_RACE_WEEKLY).
 # 633's armed run is the churn and 1517's the probe-refusals runner, so
 # they stay separate.
 KERNEL_QEMU_RACE_COMBINED := 603,609,678,651,1211,2181
@@ -2702,8 +2707,9 @@ KERNEL_QEMU_RACE_COMBINED := 603,609,678,651,1211,2181
 # link and no QEMU.
 KERNEL_QEMU_RACE_COMPILE_ONLY := 638-zero-pid
 KERNEL_QEMU_RACE_ALL := $(sort $(KERNEL_QEMU_RACE_WINDOWS) $(KERNEL_QEMU_RACE_CONTROLS) $(KERNEL_QEMU_RACE_ARMED_ONLY) $(KERNEL_QEMU_RACE_COMPILE_ONLY) $(KERNEL_QEMU_RACE_SHARED_ARMED))
-KERNEL_QEMU_RACE_OBJECTS := $(foreach w,$(filter-out $(KERNEL_QEMU_RACE_SHARED_ARMED),$(KERNEL_QEMU_RACE_ALL)),$(KERNEL_QEMU_BUILD_DIR)/race-$(w)-armed-main.o) $(foreach w,$(filter-out $(KERNEL_QEMU_RACE_ARMED_ONLY) 1517-admitted-drain 2181,$(KERNEL_QEMU_RACE_ALL)),$(KERNEL_QEMU_BUILD_DIR)/race-$(w)-reverted-main.o) $(KERNEL_QEMU_BUILD_DIR)/race-shared-armed-main.o
+KERNEL_QEMU_RACE_OBJECTS := $(foreach w,$(filter-out $(KERNEL_QEMU_RACE_SHARED_ARMED),$(KERNEL_QEMU_RACE_ALL)),$(KERNEL_QEMU_BUILD_DIR)/race-$(w)-armed-main.o) $(foreach w,$(filter-out $(KERNEL_QEMU_RACE_ARMED_ONLY) 1517-admitted-drain 2181 $(KERNEL_QEMU_RACE_WEEKLY),$(KERNEL_QEMU_RACE_ALL)),$(KERNEL_QEMU_BUILD_DIR)/race-$(w)-reverted-main.o) $(KERNEL_QEMU_BUILD_DIR)/race-shared-armed-main.o
 KERNEL_QEMU_RACE_WINDOW_ELFS := $(foreach w,$(KERNEL_QEMU_RACE_WINDOWS),$(KERNEL_QEMU_BUILD_DIR)/kernel-race-$(w)-armed.elf $(KERNEL_QEMU_BUILD_DIR)/kernel-race-$(w)-reverted.elf) $(foreach w,$(KERNEL_QEMU_RACE_CONTROLS),$(KERNEL_QEMU_BUILD_DIR)/kernel-race-$(w)-reverted.elf) $(foreach w,$(KERNEL_QEMU_RACE_ARMED_ONLY),$(KERNEL_QEMU_BUILD_DIR)/kernel-race-$(w)-armed.elf) $(KERNEL_QEMU_BUILD_DIR)/kernel-race-shared-armed.elf
+KERNEL_QEMU_RACE_WEEKLY_ELFS := $(foreach w,$(KERNEL_QEMU_RACE_WEEKLY),$(KERNEL_QEMU_BUILD_DIR)/kernel-race-$(w)-reverted.elf)
 KERNEL_QEMU_LINK_LD      := $(KERNEL_DIR)/arch/arm64/boot/link_qemu.ld
 KERNEL_QEMU_ELF          := $(KERNEL_QEMU_BUILD_DIR)/kernel.elf
 KERNEL_QEMU_UART_TKB     := $(KERNEL_DIR)/platform/qemu/uart.tkb
@@ -3223,7 +3229,7 @@ worker-gates:
 # stay in _kernelbuild-check's recipe, so they still run once per lane run.
 .PHONY: _kernelbuild-images kernelbuild-images
 _kernelbuild-images: _kernelbuild _kernelbuild-qemu-debug _kernelbuild-rpi5-debug \
-	$(KERNEL_QEMU_NET_WAKE_CONTROL_ELF) $(KERNEL_QEMU_RACE_WINDOW_ELFS) \
+	$(KERNEL_QEMU_RACE_WINDOW_ELFS) \
 	$(KERNEL_QEMU_RACE_OBJECTS) \
 	_kernel-debug-layout-check \
 	$(KERNEL_CRASH_SNAPSHOT_LAYOUT)
@@ -3529,8 +3535,8 @@ _kernelcheck-stack-overflow-qemu:
 	@bash scripts/run_line_locked.sh "$(KERNEL_CHECK_OUTPUT_LOCK)" env KERNEL_QEMU_RACE_WINDOW=1481-selected-refused KERNEL_QEMU_RACE_WINDOW_REQUIRE_FAILURE=1 KERNEL_QEMU_RACE_WINDOW_SIGNATURE='^race-window 1481: refused registration consumed the fatal signal$$' KERNEL_QEMU_SERIAL_PORT=18545 KERNEL_QEMU_QMP_PORT=18546 KERNEL_QEMU_NETDEV_LOCAL_PORT=18547 KERNEL_QEMU_NETDEV_REMOTE_PORT=18548 bash scripts/run_kernel_race_window_qemutest.sh
 
 ## Issues #546/#547/#587: deterministic UART and NetRx publication windows.
-## GDB holds the guest at each cross-core race point; the peer suite also
-## reboots a generated lockless NetRx control sequentially on the same ports.
+## GDB holds the guest at each cross-core race point. The generated lockless
+## NetRx control boots weekly (kernelcheck-reverted-boots-qemu).
 ## GitHub issue #615: each named race window, widened by a source overlay so
 ## it is crossed on every run. Armed, the ordinary suite must pass; with the
 ## check the window exercises reverted, the boot must fail-stop with that
@@ -3554,7 +3560,7 @@ kernelcheck-race-window-603-qemu: kernelbuild-check
 	@bash scripts/run_lane.sh $@ $(MAKE) _kernelcheck-race-window-603-qemu
 
 _kernelcheck-race-window-603-qemu:
-	@bash scripts/run_line_locked.sh "$(KERNEL_CHECK_OUTPUT_LOCK)" env KERNEL_QEMU_RACE_WINDOW=603 KERNEL_QEMU_RACE_WINDOW_ARMED_WITH=$(KERNEL_QEMU_RACE_COMBINED) KERNEL_QEMU_RACE_WINDOW_SIGNATURE='^sched: STARVED cpu=[0-9]+ idled beside Ready pid=' KERNEL_QEMU_SERIAL_PORT=18676 KERNEL_QEMU_QMP_PORT=18681 KERNEL_QEMU_NETDEV_LOCAL_PORT=18682 KERNEL_QEMU_NETDEV_REMOTE_PORT=18700 bash scripts/run_kernel_race_window_qemutest.sh
+	@bash scripts/run_line_locked.sh "$(KERNEL_CHECK_OUTPUT_LOCK)" env KERNEL_QEMU_RACE_WINDOW=603 KERNEL_QEMU_RACE_WINDOW_ARMED_WITH=$(KERNEL_QEMU_RACE_COMBINED) KERNEL_QEMU_RACE_WINDOW_REVERTED=skip KERNEL_QEMU_SERIAL_PORT=18676 KERNEL_QEMU_QMP_PORT=18681 KERNEL_QEMU_NETDEV_LOCAL_PORT=18682 KERNEL_QEMU_NETDEV_REMOTE_PORT=18700 bash scripts/run_kernel_race_window_qemutest.sh
 
 kernelcheck-race-window-633-qemu: kernelbuild-check
 	@bash scripts/run_lane.sh $@ $(MAKE) _kernelcheck-race-window-633-qemu
@@ -3596,15 +3602,12 @@ _kernelcheck-profile-qemu:
 	@bash scripts/run_line_locked.sh "$(KERNEL_CHECK_OUTPUT_LOCK)" env KERNEL_QEMU_RACE_WINDOW=1194-el0-spsr KERNEL_QEMU_RACE_WINDOW_ARMED=skip KERNEL_QEMU_RACE_WINDOW_REQUIRE_FAILURE=1 KERNEL_QEMU_RACE_WINDOW_SIGNATURE='^oops: fail-stop .* ec=0x0000000000000020 ' KERNEL_QEMU_SERIAL_PORT=18521 KERNEL_QEMU_QMP_PORT=18522 KERNEL_QEMU_NETDEV_LOCAL_PORT=18523 KERNEL_QEMU_NETDEV_REMOTE_PORT=18524 bash scripts/run_kernel_race_window_qemutest.sh
 	@# And one without PAN must be refused by the probe rather than leave user pages open.
 	@bash scripts/run_line_locked.sh "$(KERNEL_CHECK_OUTPUT_LOCK)" env KERNEL_QEMU_RACE_WINDOW=1194-no-pan KERNEL_QEMU_RACE_WINDOW_ARMED=skip KERNEL_QEMU_RACE_WINDOW_REQUIRE_FAILURE=1 KERNEL_QEMU_RACE_WINDOW_SIGNATURE='^scheduler: failed' KERNEL_QEMU_SERIAL_PORT=18525 KERNEL_QEMU_QMP_PORT=18526 KERNEL_QEMU_NETDEV_LOCAL_PORT=18527 KERNEL_QEMU_NETDEV_REMOTE_PORT=18528 bash scripts/run_kernel_race_window_qemutest.sh
-	@# #638 stage 8: an IRQ return that ignores the preempt count must be seen.
-	@bash scripts/run_line_locked.sh "$(KERNEL_CHECK_OUTPUT_LOCK)" env KERNEL_QEMU_RACE_WINDOW=638-no-consult KERNEL_QEMU_RACE_WINDOW_ARMED=skip KERNEL_QEMU_RACE_WINDOW_REQUIRE_FAILURE=1 KERNEL_QEMU_RACE_WINDOW_SIGNATURE='^(protocol-trace: el1 preempt|oops:|scheduler: el1 preempt: failed)' KERNEL_QEMU_SERIAL_PORT=18529 KERNEL_QEMU_QMP_PORT=18530 KERNEL_QEMU_NETDEV_LOCAL_PORT=18531 KERNEL_QEMU_NETDEV_REMOTE_PORT=18532 bash scripts/run_kernel_race_window_qemutest.sh
 
 .PHONY: kernelcheck-probe-ticks-qemu _kernelcheck-probe-ticks-qemu
 kernelcheck-probe-ticks-qemu: kernelbuild-check
 	@bash scripts/run_lane.sh $@ $(MAKE) _kernelcheck-probe-ticks-qemu
 
 _kernelcheck-probe-ticks-qemu:
-	@bash scripts/run_line_locked.sh "$(KERNEL_CHECK_OUTPUT_LOCK)" env KERNEL_QEMU_RACE_WINDOW=651 KERNEL_QEMU_RACE_WINDOW_ARMED=combined KERNEL_QEMU_RACE_WINDOW_REQUIRE_FAILURE=1 KERNEL_QEMU_RACE_WINDOW_SIGNATURE='^console contention stage: secondary-never-ready$$' KERNEL_QEMU_SERIAL_PORT=18513 KERNEL_QEMU_QMP_PORT=18514 KERNEL_QEMU_NETDEV_LOCAL_PORT=18515 KERNEL_QEMU_NETDEV_REMOTE_PORT=18516 bash scripts/run_kernel_race_window_qemutest.sh
 	@bash scripts/run_line_locked.sh "$(KERNEL_CHECK_OUTPUT_LOCK)" bash scripts/run_kernel_probe_refusals_qemutest.sh
 	@bash scripts/run_line_locked.sh "$(KERNEL_CHECK_OUTPUT_LOCK)" env KERNEL_PROBE_REFUSALS_CONTROL=admitted-drain bash scripts/run_kernel_probe_refusals_qemutest.sh
 	@bash scripts/run_line_locked.sh "$(KERNEL_CHECK_OUTPUT_LOCK)" env KERNEL_PROBE_REFUSALS_CONTROL=old-baseline bash scripts/run_kernel_probe_refusals_qemutest.sh
@@ -3645,7 +3648,7 @@ kernelcheck-uart-wake-qemu: kernelbuild-check
 
 _kernelcheck-uart-wake-qemu:
 	@bash scripts/run_line_locked.sh "$(KERNEL_CHECK_OUTPUT_LOCK)" bash scripts/run_kernel_uart_wake_qemutest.sh
-	@bash scripts/run_line_locked.sh "$(KERNEL_CHECK_OUTPUT_LOCK)" env KERNEL_QEMU_UART_WAKE_MODE=peer-suite KERNEL_QEMU_UART_WAKE_CONTROL_ELF="$(KERNEL_QEMU_NET_WAKE_CONTROL_ELF)" KERNEL_QEMU_UART_WAKE_SERIAL_PORT=18713 KERNEL_QEMU_UART_WAKE_GDB_PORT=18714 KERNEL_QEMU_UART_WAKE_NETDEV_LOCAL_PORT=18715 KERNEL_QEMU_UART_WAKE_NETDEV_REMOTE_PORT=18716 KERNEL_QEMU_UART_WAKE_ARTIFACT_DIR="$(TAKIBI_LANE_ARTIFACT_ROOT)/kernel-uart-wake-qemu-peer-suite" bash scripts/run_kernel_uart_wake_qemutest.sh
+	@bash scripts/run_line_locked.sh "$(KERNEL_CHECK_OUTPUT_LOCK)" env KERNEL_QEMU_UART_WAKE_MODE=peer-suite KERNEL_QEMU_UART_WAKE_SERIAL_PORT=18713 KERNEL_QEMU_UART_WAKE_GDB_PORT=18714 KERNEL_QEMU_UART_WAKE_NETDEV_LOCAL_PORT=18715 KERNEL_QEMU_UART_WAKE_NETDEV_REMOTE_PORT=18716 KERNEL_QEMU_UART_WAKE_ARTIFACT_DIR="$(TAKIBI_LANE_ARTIFACT_ROOT)/kernel-uart-wake-qemu-peer-suite" bash scripts/run_kernel_uart_wake_qemutest.sh
 
 ## Two windows around /bin/affinity, watched with gdb rather than printed by
 ## the kernel. GitHub issue #9's migration gate: the probe pins itself to
@@ -4657,6 +4660,8 @@ _kernelbuild: _kernelbuild-test-production-delta
 ##   perf-weekly  the #1158 time/space record (docs/perf/).
 ##   ir-interp-check  every linux_user program in the reference interpreter
 ##       (#2134); every land compares the ones that are not expensive.
+##   kernelcheck-reverted-boots-qemu  reverted kernels the compiler refuses
+##       on every land (#2868).
 KERNEL_PRODUCTION_BOOT_TIMEOUT ?= 120
 # The production boots' artifact root; slowcheck_kernel_net_readiness.py points
 # it at a temporary directory so its planted runners leave _build alone (#1801).
@@ -4664,7 +4669,7 @@ KERNEL_PRODUCTION_ARTIFACT_ROOT ?= $(CURDIR)/_build
 # The runner is a variable so slowcheck_kernel_net_readiness.py can plant one
 # that never reaches the prompt and see the recipe fail (#1800, D51).
 KERNEL_PRODUCTION_BOOT_RUNNER ?= scripts/run_kernel_shell_qemu.sh
-FULLCHECK_LANES := riscv-tier-full perf-weekly ir-interp-check
+FULLCHECK_LANES := riscv-tier-full perf-weekly ir-interp-check kernelcheck-reverted-boots-qemu
 FULLCHECK_RECEIPT = $(shell git rev-parse --git-common-dir 2>/dev/null)/takibi-land/fullcheck-pass
 .PHONY: fullcheck kernelcheck-production-qemu _kernelcheck-production-qemu riscv-tier-full
 fullcheck:
@@ -4677,6 +4682,22 @@ fullcheck:
 	echo "PASS fullcheck: $(FULLCHECK_LANES)"
 riscv-tier-full:
 	@$(MAKE) --no-print-directory riscv-tier RISCV_TIER=full
+## GitHub issue #2868 (maintainer decision, 2026-12-31): reverted-kernel
+## boots that a land no longer runs, because the compiler refuses each defect
+## on every land (scripts/buildcheck_reverted_controls.py). They still show
+## that the runtime evidence notices the defect: #603's idle starvation
+## report, #638's preempt scenario, #651's probe entry hold and #829's NetRx
+## GDB stage. Weekly, by make fullcheck.
+## scripts/check_race_window_builds.py holds this wiring on every land.
+.PHONY: kernelcheck-reverted-boots-qemu _kernelcheck-reverted-boots-qemu
+kernelcheck-reverted-boots-qemu: kernelbuild-check
+	@$(KERNEL_BUILD_LOCK_RUN) $(MAKE) --no-print-directory $(KERNEL_QEMU_RACE_WEEKLY_ELFS) $(KERNEL_QEMU_NET_WAKE_CONTROL_ELF)
+	@bash scripts/run_lane.sh $@ $(MAKE) --no-print-directory _kernelcheck-reverted-boots-qemu
+_kernelcheck-reverted-boots-qemu:
+	@bash scripts/run_line_locked.sh "$(KERNEL_CHECK_OUTPUT_LOCK)" env KERNEL_QEMU_RACE_WINDOW=603 KERNEL_QEMU_RACE_WINDOW_ARMED=skip KERNEL_QEMU_RACE_WINDOW_SIGNATURE='^sched: STARVED cpu=[0-9]+ idled beside Ready pid=' KERNEL_QEMU_SERIAL_PORT=18570 KERNEL_QEMU_QMP_PORT=18571 KERNEL_QEMU_NETDEV_LOCAL_PORT=18572 KERNEL_QEMU_NETDEV_REMOTE_PORT=18573 bash scripts/run_kernel_race_window_qemutest.sh
+	@bash scripts/run_line_locked.sh "$(KERNEL_CHECK_OUTPUT_LOCK)" env KERNEL_QEMU_RACE_WINDOW=638-no-consult KERNEL_QEMU_RACE_WINDOW_ARMED=skip KERNEL_QEMU_RACE_WINDOW_REQUIRE_FAILURE=1 KERNEL_QEMU_RACE_WINDOW_SIGNATURE='^(protocol-trace: el1 preempt|oops:|scheduler: el1 preempt: failed)' KERNEL_QEMU_SERIAL_PORT=18529 KERNEL_QEMU_QMP_PORT=18530 KERNEL_QEMU_NETDEV_LOCAL_PORT=18531 KERNEL_QEMU_NETDEV_REMOTE_PORT=18532 bash scripts/run_kernel_race_window_qemutest.sh
+	@bash scripts/run_line_locked.sh "$(KERNEL_CHECK_OUTPUT_LOCK)" env KERNEL_QEMU_RACE_WINDOW=651 KERNEL_QEMU_RACE_WINDOW_ARMED=skip KERNEL_QEMU_RACE_WINDOW_REQUIRE_FAILURE=1 KERNEL_QEMU_RACE_WINDOW_SIGNATURE='^console contention stage: secondary-never-ready$$' KERNEL_QEMU_SERIAL_PORT=18513 KERNEL_QEMU_QMP_PORT=18514 KERNEL_QEMU_NETDEV_LOCAL_PORT=18515 KERNEL_QEMU_NETDEV_REMOTE_PORT=18516 bash scripts/run_kernel_race_window_qemutest.sh
+	@bash scripts/run_line_locked.sh "$(KERNEL_CHECK_OUTPUT_LOCK)" env KERNEL_QEMU_UART_WAKE_MODE=peer-net-control KERNEL_QEMU_UART_WAKE_ELF="$(KERNEL_QEMU_NET_WAKE_CONTROL_ELF)" KERNEL_QEMU_UART_WAKE_SERIAL_PORT=18574 KERNEL_QEMU_UART_WAKE_GDB_PORT=18575 KERNEL_QEMU_UART_WAKE_NETDEV_LOCAL_PORT=18576 KERNEL_QEMU_UART_WAKE_NETDEV_REMOTE_PORT=18577 KERNEL_QEMU_UART_WAKE_ARTIFACT_DIR="$(TAKIBI_LANE_ARTIFACT_ROOT)/kernel-reverted-boots-netrx" bash scripts/run_kernel_uart_wake_qemutest.sh
 # On demand, the production boot alone; every land runs it inside
 # kernelcheck-dma-qemu (#1800).
 kernelcheck-production-qemu: kernelbuild-production
