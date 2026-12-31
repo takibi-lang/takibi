@@ -50,12 +50,25 @@ state in this kernel is safe *because of* them:
   state #1048 relies on, which the flip must keep reachable.
 
 Process stack aliases share kernel-only L2/L3 tables across all roots.
-The spare-stack guard serializes their edits. A cache miss publishes the
-initialized leaf descriptors and, if needed, the parent link before a
+The stack arena lock (`kernel/kernel/stack_arena.tkb`), a rank-30
+`SpinLock` that masks nothing, serializes their edits. A cache miss publishes
+the initialized leaf descriptors and, if needed, the parent link before a
 stack becomes reachable through a process record. Eviction clears the
 leaf descriptors and detaches an empty L3 table, completes a broadcast
 inner-shareable invalidation, and only then returns either the table or
-the stack run. A cache hit edits neither table. Reaping first takes the
+the stack run. A cache hit edits neither table.
+
+A stack is not evicted where it is given up (#2738). The removal of a record
+runs under the run lock, which masks, and a flush that other CPUs serve in an
+interrupt cannot be sent or awaited there. The removal parks the run as the
+spare and lists the one that parking displaces, as a linear `RetiredStack`
+in a record made from the slot just freed, so listing never fails. A drain
+(`kernel_process_retired_stacks_drain`), with interrupts open, takes one off
+the list under the arena lock, unmaps it, flushes, and gives the pages back.
+The drain points are the idle loop, the return to EL0 from an interrupt and
+the allocation of a new stack. A drain that returns has given back every
+stack listed before it was called. `kernel/models/StackRetire.tla` is the
+model; that a listed stack is taken at all is its fairness and not a type. Reaping first takes the
 generation's exclusive Reapable state under the run lock after the
 hardware stack-owner record has reached Unowned. The physical handoff,
 on the incoming or IRQ stack, publishes that change. A stale local SP
@@ -1080,8 +1093,10 @@ too. No constant bounds a hold, only the pages of a range. So a waiter is not
 to have interrupts masked: an AMD64 holder also waits for every CPU to take
 its TLB flush, and a masked waiter never does
 (`kernel/models/TlbShootdown.tla`). The arm64 user fault runs with IRQs open
-for this (`.Ldata_abort`) and leaves as a syscall does. The places that still
-wait masked are the rows of `scripts/irq_wait_sites.tsv`.
+for this (`.Ldata_abort`) and leaves as a syscall does. A caught signal that a
+return hook delivers unmasks in `signal_deliver`, and the hook masks again
+before the restore. The places that still wait masked are the rows of
+`scripts/irq_wait_sites.tsv`.
 `kernel/models/SharedAddressSpace.tla` is the model.
 Not enforced: exec, exit and the boot probes change descriptors without the
 hold, because nobody else has the address space then, and the functions that
@@ -1647,8 +1662,15 @@ User L3 retirement keeps detached table pages in a bounded local batch.
 The parent descriptor stores complete before the batch's walk-cache-inclusive
 ASID invalidation, whose completion precedes allocator reuse. The reaper's
 lifecycle handoff excludes ordinary execution and current-root walks. The
-departing CPU installs the boot root before releasing stack ownership, and
+departing CPU installs another root before releasing stack ownership, and
 the reaper exclusively takes that generation from Exited to Reaping.
+A reap runs with interrupts masked, so it does not take that walk (#2738): a
+root that a reaping process left is loaded by no CPU, and
+`RootLeft` in `kernel/mm/address_space.tkb` says so by value. Its number is
+invalidated once, before anything is given back, and a port that flushes
+other CPUs by interrupting them has nothing to send for it. That no other CPU
+kept the root across its own handoff is trusted; `TlbShootdown.tla`'s
+`loadedroot` shows what breaks without it.
 A stopped crash walk runs under complete machine-stop authority. Image
 cleanup and allocating clone rollback retain their own execution or
 construction authority. The invalidation does not drain software readers,

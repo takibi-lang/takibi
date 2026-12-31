@@ -7,10 +7,10 @@
 (* rt_sigsuspend, which swaps the signal mask for the call), then computes *)
 (* without syscalls. The sender raises one signal, caught or terminating,  *)
 (* at any point. The kernel decides delivery in one function,             *)
-(* signal_deliver, entered from three places: the syscall's own return    *)
-(* (SyscallReturn), the Block return a caught signal interrupted          *)
-(* (Interrupted), and every other return to EL0, the stack-switch hook's  *)
-(* (ReturnToUser).                                                         *)
+(* signal_deliver, entered from two places: the syscall's own return      *)
+(* (SyscallReturn), which a Block return that a caught signal interrupted *)
+(* reaches through syscall_signal_resume_interrupted, and every other     *)
+(* return to EL0, the stack-switch hook's (ReturnToUser).                 *)
 (*                                                                         *)
 (* The four unfixed variants are the kernel before the fixes the one      *)
 (* function now holds together:                                            *)
@@ -97,8 +97,8 @@ Send ==
 
 \* The syscall: its entry ends the process for a terminating signal;
 \* otherwise its Block return either sleeps or, a caught signal pending,
-\* goes through signal_deliver(Interrupted): rewound under SA_RESTART,
-\* EINTR otherwise, the handler entered first either way.
+\* goes through syscall_signal_resume_interrupted: rewound under
+\* SA_RESTART, EINTR otherwise, the handler entered first either way.
 Call ==
     /\ pc \in {"call", "rerun"}
     /\ IF sig = "term"
