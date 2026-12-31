@@ -21,7 +21,7 @@ Each row records where it came from. The periods are not equally complete:
 
 | provenance | rows | dates | meaning |
 | --- | --- | --- | --- |
-| `audit` | 3273 | 2026-10-12 .. 2026-12-31 | a row of a session audit's defect table (complete from 2026-10-11) |
+| `audit` | 3274 | 2026-10-12 .. 2026-12-31 | a row of a session audit's defect table (complete from 2026-10-11) |
 | `issue+commit` | 485 | 2026-08-27 .. 2026-12-27 | reconstructed from a closed issue's Found-by and its closing commit only |
 | `intermittent` | 13 | 2026-09-29 .. 2026-12-09 | a live row of docs/KNOWN_INTERMITTENTS.md (cause not yet known) |
 | `wont-compile` | 11 | 2026-07-04 .. 2026-12-10 | a defect class of docs/wont-compile, enforced by the compiler |
@@ -70,7 +70,7 @@ every total and trend below leaves them out.
 | reason | rows |
 | --- | --- |
 | class `worker-slip` (a slip in a worker's own procedure) | 490 |
-| class `not-a-defect` (the row records no defect) | 86 |
+| class `not-a-defect` (the row records no defect) | 87 |
 | `duplicate_of` set (a later copy of an earlier row) | 173 |
 
 ## Totals
@@ -1356,3 +1356,4 @@ every total and trend below leaves them out.
 | D7129 | 2026-12-31 | not-a-defect | mremap was not served (a feature gap) | none | #2619 |
 | D7130 | 2026-12-31 | not-a-defect | the CPU-time clocks were not served (a feature gap) | none | #2603 |
 | D7131 | 2026-12-31 | test | the thread probes ran on one core before dispatch opened, so a race inside a system call could not happen in them | test | #2621 |
+| D7132 | 2026-12-31 | not-a-defect | a pipe held one page (a performance limit) | none | #2320 |

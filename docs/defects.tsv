@@ -3781,3 +3781,4 @@ D7128	2026-12-31	audit	qemu	kernel	signals 32 to 34 had no action, so setuid in 
 D7129	2026-12-31	audit	qemu	not-a-defect	mremap was not served (a feature gap)	not a defect	none	not a defect	#2619	63826c3d5	2026-12-31_pr-2931:13	reviewed	-	-
 D7130	2026-12-31	audit	qemu	not-a-defect	the CPU-time clocks were not served (a feature gap)	not a defect	none	not a defect	#2603	63826c3d5	2026-12-31_pr-2931:14	reviewed	-	-
 D7131	2026-12-31	audit	qemu	test	the thread probes ran on one core before dispatch opened, so a race inside a system call could not happen in them	a passing probe was taken as coverage	test	whether a probe can fail is a fact of a run	#2621	37287d923	2026-12-31_pr-2931:15	reviewed	-	-
+D7132	2026-12-31	audit	hardware	not-a-defect	a pipe held one page (a performance limit)	not a defect	none	not a defect	#2320	8807f6a9b	2026-12-31_pr-2931:16	reviewed	-	-
