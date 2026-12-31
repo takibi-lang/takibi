@@ -418,6 +418,28 @@ def check_owned_user_l3_retirement_controls():
     ]
     CASES.note()
     assert not checker.check_user_l3_retirement(code)
+
+    # A debug build calls the steps that the two walks share (#2738).
+    branch = "address_space_walk_branch"
+    drop = "address_space_walk_unlink"
+    stepped = [(pc, f"bl 0xc00 <{branch}>" if pc == 0x100 else
+                f"bl 0xd00 <{drop}>" if pc == 0x104 else text, fn)
+               for pc, text, fn in code] + [
+        (0xc00, "bl 0x500 <mmu_user_leaf_physical>", branch),
+        (0xc04, "ret", branch),
+        (0xd00, "bl 0xe00 <mmu_clear_user_table>", drop),
+        (0xd04, f"bl 0x200 <{unlink}>", drop),
+        (0xd08, "ret", drop),
+    ]
+    CASES.note()
+    assert not checker.check_user_l3_retirement(stepped)
+    for site, change in ((0xc00, "nop"), (0xd04, "nop"),
+                         (0xd00, "cbz x0, 0xd08 <address_space_walk_unlink+0x8>")):
+        CASES.note()
+        mutated = [(pc, change if pc == site else text, fn)
+                   for pc, text, fn in stepped]
+        findings = checker.check_user_l3_retirement(mutated)
+        assert any("missing lookup, unlink" in finding for finding in findings), (change, findings)
     debug = [(0x5fc, text, fn) if pc == 0x600 else (pc, text, fn)
              for pc, text, fn in code]
     debug.append((0x600, "str x0, [sp, #0x8]", flush))
@@ -705,6 +727,11 @@ def main():
          "el1_current_irq_entry"),
         (0x3000, "bl 0x3800 <kernel_signal_return_deliver>",
          "kernel_process_stack_switch_complete"),
+        (0x3004, "mov w0, wzr", "kernel_process_stack_switch_complete"),
+        (0x3008, "msr DAIFSet, #0x2",
+         "kernel_process_stack_switch_complete"),
+        (0x300C, "bl 0x3900 <kernel_activity_set>",
+         "kernel_process_stack_switch_complete"),
         (0x3400, "stp x29, x30, [sp, #-16]!", "kernel_irq_return_complete"),
         (0x3404, "bl 0x3000 <kernel_process_stack_switch_complete>",
          "kernel_irq_return_complete"),
@@ -748,6 +775,24 @@ def main():
     if len(failures) != 1 or "kernel_irq_return_complete must" not in failures[0]:
         print("FAIL kernel-asm-alignment control: a wrapper without the "
               "pass passed")
+        return 1
+
+    # GitHub issue #2738: a delivery may unmask, so its hook masks again.
+    CASES.note()
+    delivery_open = [item for item in handoff_ok if item[0] != 0x3008]
+    failures = checker.check_process_stack_handoff_hook(delivery_open)
+    if len(failures) != 1 or "#2738 regression" not in failures[0]:
+        print("FAIL kernel-asm-alignment control: a hook returning with the "
+              "delivery's unmask passed")
+        return 1
+
+    CASES.note()
+    delivery_inlined = [item for item in handoff_ok if item[0] != 0x3000]
+    failures = checker.check_process_stack_handoff_hook(delivery_inlined)
+    if not any("does not call kernel_signal_return_deliver" in failure
+               for failure in failures):
+        print("FAIL kernel-asm-alignment control: a hook with no delivery "
+              "call to read passed")
         return 1
 
     CASES.note()

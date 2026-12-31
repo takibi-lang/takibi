@@ -1035,6 +1035,9 @@ def concurrent_http_requests(sock: socket.socket, expected_body: bytes,
         reply = send_and_wait(sock, syn)
         if reply is None or len(reply) < 54:
             print("  no concurrent HTTP SYN-ACK on port %d" % client_port)
+            # GitHub issue #2030: show which processes wait where while the
+            # listener and the first connection's worker are still there.
+            request_postmortem("no concurrent HTTP SYN-ACK")
             return False
         src_port, dst_port, server_seq, acknowledgment, _doff_res, flags = \
             struct.unpack("!HHIIBB", reply[34:48])
