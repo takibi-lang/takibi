@@ -10,25 +10,25 @@ use "linux_user/common_linux/uart.tkb";
 fn for_max_i8() {
     let mut n: u32 = 0; let mut last: i8 = 0;
     for i: i8 in 120..<128 { n = n + 1; last = i; }
-    uart_print(n); uart_putc(' '); uart_print(last); uart_puts("\r\n");
+    uart_print(n); uart_putc(' '); uart_print(last); uart_puts(bs"\r\n");
 }
 
 fn for_max_u8() {
     let mut n: u32 = 0; let mut last: u8 = 0;
     for i: u8 in 250..<256 { if (i == 252) { continue; } n = n + 1; last = i; }
-    uart_print(n); uart_putc(' '); uart_print(last); uart_puts("\r\n");
+    uart_print(n); uart_putc(' '); uart_print(last); uart_puts(bs"\r\n");
 }
 
 fn for_max_i32() {
     let mut n: u32 = 0; let mut last: i32 = 0;
     for i: i32 in 2147483640..<2147483648 { n = n + 1; last = i; }
-    uart_print(n); uart_putc(' '); uart_print(last); uart_puts("\r\n");
+    uart_print(n); uart_putc(' '); uart_print(last); uart_puts(bs"\r\n");
 }
 
 fn for_max_u32() {
     let mut n: u32 = 0; let mut last: u32 = 0;
     for i: u32 in 4294967290..<4294967296 { n = n + 1; last = i; }
-    uart_print(n); uart_putc(' '); uart_print(last); uart_puts("\r\n");
+    uart_print(n); uart_putc(' '); uart_print(last); uart_puts(bs"\r\n");
 }
 
 fn app_main() {

@@ -171,31 +171,31 @@ fn print_hex32(value: u32) { uart_print_hex(value as i32); }
 
 fn print_open(result: IoApicsResult) {
     match result {
-        IoApicsResult::Ready => { uart_puts("ready"); }
-        IoApicsResult::Incomplete => { uart_puts("incomplete"); }
-        IoApicsResult::Refused => { uart_puts("refused"); }
-        IoApicsResult::Broken => { uart_puts("broken"); }
-        IoApicsResult::Overlap => { uart_puts("overlap"); }
+        IoApicsResult::Ready => { uart_puts(bs"ready"); }
+        IoApicsResult::Incomplete => { uart_puts(bs"incomplete"); }
+        IoApicsResult::Refused => { uart_puts(bs"refused"); }
+        IoApicsResult::Broken => { uart_puts(bs"broken"); }
+        IoApicsResult::Overlap => { uart_puts(bs"overlap"); }
     }
 }
 
 fn print_result(result: IoApicResult) {
     match result {
-        IoApicResult::NoController => { uart_puts("no controller"); }
-        IoApicResult::NotProgrammed => { uart_puts("not programmed"); }
-        IoApicResult::Done => { uart_puts("done"); }
+        IoApicResult::NoController => { uart_puts(bs"no controller"); }
+        IoApicResult::NotProgrammed => { uart_puts(bs"not programmed"); }
+        IoApicResult::Done => { uart_puts(bs"done"); }
     }
 }
 
 fn print_entry(controller: {0..<FAKE_CONTROLLERS as usize},
                entry: {0..<120 as usize}) {
-    uart_puts("; entry ");
+    uart_puts(bs"; entry ");
     print_dec(entry);
-    uart_puts(" ");
+    uart_puts(bs" ");
     print_hex32(fake_get(controller, 0x10 + entry * 2 + 1));
-    uart_puts(" ");
+    uart_puts(bs" ");
     print_hex32(fake_get(controller, 0x10 + entry * 2));
-    uart_puts("\n");
+    uart_puts(bs"\n");
 }
 
 fn print_masked(controller: {0..<FAKE_CONTROLLERS as usize}) {
@@ -205,11 +205,11 @@ fn print_masked(controller: {0..<FAKE_CONTROLLERS as usize}) {
             masked = masked + 1;
         }
     }
-    uart_puts("controller ");
+    uart_puts(bs"controller ");
     print_dec(controller);
-    uart_puts(": masked ");
+    uart_puts(bs": masked ");
     print_dec(masked);
-    uart_puts("\n");
+    uart_puts(bs"\n");
 }
 
 // ---- a PC ----
@@ -229,11 +229,11 @@ fn legacy_case(source: {0..<BOOT_LEGACY_LINES as usize},
                ioapics: &IoApics) {
     let mut legacy: IoApicLegacy = ioapic_legacy_line(hardware, source);
     let gsi: u32 = irq_input_gsi(legacy.line);
-    uart_puts("legacy ");
+    uart_puts(bs"legacy ");
     print_dec(source);
-    uart_puts(" is line ");
+    uart_puts(bs" is line ");
     print_dec(gsi as usize);
-    uart_puts(": ");
+    uart_puts(bs": ");
     let mut route: IoApicRoute = {
         vector, 0, legacy.active_low, legacy.level_triggered
     };
@@ -244,37 +244,37 @@ fn legacy_case(source: {0..<BOOT_LEGACY_LINES as usize},
 fn pc_cases(hardware: &mut BootHardware, ioapics: &mut IoApics) {
     pc_hardware(hardware);
     fake_controller(0, 0x00170020);
-    uart_puts("open: ");
+    uart_puts(bs"open: ");
     print_open(ioapics_open(hardware, ioapics));
-    uart_puts("\n");
+    uart_puts(bs"\n");
     print_masked(0);
     let mut timer: IrqInput = irq_input_from_gsi(2);
-    uart_puts("enable before programming: ");
+    uart_puts(bs"enable before programming: ");
     print_result(ioapic_line_enable(ioapics, timer));
-    uart_puts("; route: ");
+    uart_puts(bs"; route: ");
     print_result(ioapic_line_route(ioapics, timer, 1));
-    uart_puts("\n");
+    uart_puts(bs"\n");
     legacy_case(0, 0x30, hardware, ioapics);
     legacy_case(4, 0x34, hardware, ioapics);
     legacy_case(9, 0x39, hardware, ioapics);
     legacy_case(10, 0x3A, hardware, ioapics);
-    uart_puts("enable: ");
+    uart_puts(bs"enable: ");
     print_result(ioapic_line_enable(ioapics, timer));
     print_entry(0, 2);
-    uart_puts("route to apic 3: ");
+    uart_puts(bs"route to apic 3: ");
     print_result(ioapic_line_route(ioapics, timer, 3));
     print_entry(0, 2);
-    uart_puts("mask: ");
+    uart_puts(bs"mask: ");
     print_result(ioapic_line_mask(ioapics, timer));
     print_entry(0, 2);
-    uart_puts("route while masked: ");
+    uart_puts(bs"route while masked: ");
     print_result(ioapic_line_route(ioapics, timer, 254));
     print_entry(0, 2);
-    uart_puts("line 24: ");
+    uart_puts(bs"line 24: ");
     print_result(ioapic_line_enable(ioapics, irq_input_from_gsi(24)));
-    uart_puts("; line 2^32-1: ");
+    uart_puts(bs"; line 2^32-1: ");
     print_result(ioapic_line_mask(ioapics, irq_input_from_gsi(0xFFFFFFFF)));
-    uart_puts("\n");
+    uart_puts(bs"\n");
 }
 
 // ---- several controllers, and refused ones ----
@@ -284,31 +284,31 @@ fn two_cases(hardware: &mut BootHardware, ioapics: &mut IoApics) {
     boot_hardware_add_line_controller(hardware, 1, FAKE_BASE + 0x1000, 24);
     fake_controller(0, 0x00170020);
     fake_controller(1, 0x00770020);
-    uart_puts("two controllers: ");
+    uart_puts(bs"two controllers: ");
     print_open(ioapics_open(hardware, ioapics));
-    uart_puts("\n");
+    uart_puts(bs"\n");
     print_masked(1);
     let mut route: IoApicRoute = { 0x55, 7, false, true };
-    uart_puts("line 40: ");
+    uart_puts(bs"line 40: ");
     print_result(ioapic_line_program(ioapics, irq_input_from_gsi(40), &route));
     print_entry(1, 16);
-    uart_puts("line 143: ");
+    uart_puts(bs"line 143: ");
     print_result(ioapic_line_program(ioapics, irq_input_from_gsi(143), &route));
     print_entry(1, 119);
-    uart_puts("line 144: ");
+    uart_puts(bs"line 144: ");
     print_result(ioapic_line_program(ioapics, irq_input_from_gsi(144), &route));
-    uart_puts("\n");
+    uart_puts(bs"\n");
 }
 
 // Open what `hardware` lists, and try line 0 afterwards.
-fn refused_case(name: *u8, hardware: &BootHardware, ioapics: &mut IoApics) {
+fn refused_case(name: []const u8, hardware: &BootHardware, ioapics: &mut IoApics) {
     uart_puts(name);
-    uart_puts(": ");
+    uart_puts(bs": ");
     print_open(ioapics_open(hardware, ioapics));
-    uart_puts("; line 0: ");
+    uart_puts(bs"; line 0: ");
     let mut route: IoApicRoute = { 0x40, 0, false, false };
     print_result(ioapic_line_program(ioapics, irq_input_from_gsi(0), &route));
-    uart_puts("\n");
+    uart_puts(bs"\n");
 }
 
 fn lone(hardware: &mut BootHardware, base: u64, first_line: u32) {
@@ -318,43 +318,43 @@ fn lone(hardware: &mut BootHardware, base: u64, first_line: u32) {
 
 fn refused_cases(hardware: &mut BootHardware, ioapics: &mut IoApics) {
     boot_hardware_clear_interrupts(hardware);
-    refused_case("no controller", hardware, ioapics);
+    refused_case(bs"no controller", hardware, ioapics);
     lone(hardware, FAKE_BASE, 0);
     fake_controller(0, 0xFFFFFFFF);
-    refused_case("version all ones", hardware, ioapics);
+    refused_case(bs"version all ones", hardware, ioapics);
     fake_controller(0, 0x00780020);
-    refused_case("121 inputs", hardware, ioapics);
+    refused_case(bs"121 inputs", hardware, ioapics);
     fake_controller(0, 0x00170020);
     lone(hardware, 0x1000, 0);
-    refused_case("registers in RAM", hardware, ioapics);
+    refused_case(bs"registers in RAM", hardware, ioapics);
     lone(hardware, FAKE_BASE, 0xFFFFFFF0);
-    refused_case("lines past 2^32", hardware, ioapics);
+    refused_case(bs"lines past 2^32", hardware, ioapics);
     lone(hardware, FAKE_BASE, 0);
     boot_hardware_add_line_controller(hardware, 1, FAKE_BASE + 0x1000, 23);
     fake_controller(1, 0x00170020);
-    refused_case("overlapping lines", hardware, ioapics);
+    refused_case(bs"overlapping lines", hardware, ioapics);
     boot_hardware_clear_interrupts(hardware);
     for i: usize in 0..<FAKE_CONTROLLERS {
         fake_controller(i, 0x00070020);
         boot_hardware_add_line_controller(hardware, i as u32,
             FAKE_BASE + (i as u64) * 0x1000, (i as u32) * 8);
     }
-    refused_case("nine controllers", hardware, ioapics);
+    refused_case(bs"nine controllers", hardware, ioapics);
 }
 
 fn msi_case(apic: {0..<255 as u32}, vector: {32..<255 as u32}) {
     let mut message: PciMessage = x86_msi_message(apic, vector);
-    uart_puts("msi apic ");
+    uart_puts(bs"msi apic ");
     print_dec(apic as usize);
-    uart_puts(" vector ");
+    uart_puts(bs" vector ");
     print_dec(vector as usize);
-    uart_puts(": ");
+    uart_puts(bs": ");
     print_hex32((message.address >> 32) as u32);
-    uart_puts(" ");
+    uart_puts(bs" ");
     print_hex32((message.address & 0xFFFFFFFF) as u32);
-    uart_puts(" data ");
+    uart_puts(bs" data ");
     print_hex32(message.data);
-    uart_puts("\n");
+    uart_puts(bs"\n");
 }
 
 fn app_main() {
@@ -369,11 +369,11 @@ fn app_main() {
     msi_case(0, 32);
     msi_case(1, 0x41);
     msi_case(254, 254);
-    uart_puts("faults: stray ");
+    uart_puts(bs"faults: stray ");
     print_dec(atomic_word_load(&fake_stray_access));
-    uart_puts(" moved while unmasked ");
+    uart_puts(bs" moved while unmasked ");
     print_dec(atomic_word_load(&fake_moved_unmasked));
-    uart_puts(" past the inputs ");
+    uart_puts(bs" past the inputs ");
     print_dec(atomic_word_load(&fake_beyond_entries));
-    uart_puts("\ndone\n");
+    uart_puts(bs"\ndone\n");
 }

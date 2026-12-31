@@ -29,8 +29,8 @@ fn check_terminal_policy() {
         TerminalSettingsResult::Applied => { accepted = true; }
         TerminalSettingsResult::Unsupported => { }
     }
-    check("BusyBox init sane settings are all accepted", accepted);
-    check("an apply publishes STOP and START for the transmit path",
+    check(bs"BusyBox init sane settings are all accepted", accepted);
+    check(bs"an apply publishes STOP and START for the transmit path",
           terminal_flow_control_byte(true) == 19 && terminal_flow_control_byte(false) == 17);
     // CPython's line editor sets BRKINT; the setting is kept and does nothing.
     policy_word(settings as [u8; 36..], 0, 0x1502);
@@ -39,7 +39,7 @@ fn check_terminal_policy() {
         TerminalSettingsResult::Applied => { accepted = terminal_settings_byte(&policy_settings, 0) == 2; }
         TerminalSettingsResult::Unsupported => { }
     }
-    check("BRKINT is accepted and read back", accepted);
+    check(bs"BRKINT is accepted and read back", accepted);
     let mut rejected: bool = true;
     // Every flags word has at least one unsupported bit. Refuse the actual
     // setters, not just the validation helper, and check state preservation.
@@ -72,7 +72,7 @@ fn check_terminal_policy() {
             }
         }
     }
-    check("unsupported flags and timing fail without mutating settings", rejected);
+    check(bs"unsupported flags and timing fail without mutating settings", rejected);
     let mut controls: bool = true;
     match terminal_input_decode(&policy_settings, 13) {
         TerminalInput::EndLine(value) => { if (value != 10) { controls = false; } }
@@ -104,14 +104,14 @@ fn check_terminal_policy() {
     match terminal_input_decode(&policy_settings, 23) { TerminalInput::WordErase => { } _ => { controls = false; } }
     match terminal_input_decode(&policy_settings, 18) { TerminalInput::Reprint => { } _ => { controls = false; } }
     match terminal_input_decode(&policy_settings, 4) { TerminalInput::EndFile => { } _ => { controls = false; } }
-    check("ICRNL IXON ISIG and IEXTEN decode the real control characters", controls);
+    check(bs"ICRNL IXON ISIG and IEXTEN decode the real control characters", controls);
     terminal_input_flow_update(&policy_settings, 3072);
     let mut flow: bool = terminal_input_flow_requested();
     terminal_input_flow_update(&policy_settings, 2048);
     if (terminal_input_flow_requested() == false) { flow = false; }
     terminal_input_flow_update(&policy_settings, 1024);
     if (terminal_input_flow_requested()) { flow = false; }
-    check("IXOFF hysteresis requests stop at high water and releases at low water", flow);
+    check(bs"IXOFF hysteresis requests stop at high water and releases at low water", flow);
     // The producer can stop at 512 encoded bytes with downstream room
     // still available. Source counts must not be confused with wire counts.
     let mut input: [u8; 513];
@@ -133,7 +133,7 @@ fn check_terminal_policy() {
             }
         }
     }
-    check("ONLCR admits every plain byte up to room or the 512-byte staging bound", encoding);
+    check(bs"ONLCR admits every plain byte up to room or the 512-byte staging bound", encoding);
     for index: usize in 0..<513 { input[index] = 10; }
     for room: usize in 0..<514 {
         let mut capacity: usize = room;
@@ -169,7 +169,7 @@ fn check_terminal_policy() {
         TerminalEncodeResult::NoRoom => { }
         TerminalEncodeResult::Encoded(counts) => { encoding = false; }
     }
-    check("ONLCR never splits CRLF at odd room or staging boundaries", encoding);
+    check(bs"ONLCR never splits CRLF at odd room or staging boundaries", encoding);
     terminal_echo_state_reset(&policy_echo);
     let mut compact: bool = true;
     for index: usize in 0..<4094 {
@@ -196,7 +196,7 @@ fn check_terminal_policy() {
             TerminalEchoReadResult::Empty => { compact = false; }
         }
     }
-    check("a full canonical line and its tab-width kill fit as compact echo operations",
+    check(bs"a full canonical line and its tab-width kill fit as compact echo operations",
           compact && terminal_echo_pending() == false && terminal_echo_drop_count() == 0);
     let mut bounded: bool = true;
     for index: usize in 0..<4096 {
@@ -209,6 +209,6 @@ fn check_terminal_policy() {
         TerminalEchoPushResult::Queued => { bounded = false; }
         TerminalEchoPushResult::Full => { }
     }
-    check("an echo operation beyond capacity is counted and never blocks", bounded && terminal_echo_drop_count() == 1);
+    check(bs"an echo operation beyond capacity is counted and never blocks", bounded && terminal_echo_drop_count() == 1);
     terminal_echo_state_reset(&policy_echo);
 }

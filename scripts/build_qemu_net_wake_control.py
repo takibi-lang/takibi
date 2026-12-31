@@ -22,6 +22,28 @@ def replace_once(path: Path, before: str, after: str) -> None:
 # The source the control rewrites; every other input is a symlink.
 OVERLAID = {"kernel/tick.tkb"}
 
+# GitHub issue #829: the kernel before per-CPU tick-wake lists. A secondary's
+# tick wakes nothing, and core 0's tick wakes the due sleepers of every core
+# -- the old single walker, over the same lists. Since #932 every core's tick
+# runs the one timer_irq_handler body. buildcheck_reverted_controls.py
+# compiles the same edit without its #[expect] line (#2868).
+BEFORE = "    kernel_process_tick_wake_if_due();\n"
+AFTER = (
+    # Still referenced, so the unused-function check is not what fails.
+    "    if (KERNEL_STALL_PROBES == 2) { kernel_process_tick_wake_if_due(); }\n"
+    "    #[expect(fixed_core, reason = \"the control's pre-#829 single walker\")]\n"
+    "    if (cpu_id() == 0) {\n"
+    "        let guard = process_run_lock();\n"
+    "        for every_core: usize in 0..<KERNEL_MAX_CORES {\n"
+    "            if (every_core < KERNEL_MAX_CORES) {\n"
+    "                let walked: {0..<KERNEL_MAX_CORES as usize} = every_core;\n"
+    "                kernel_process_tick_wake_scan(guard, walked, counter_read());\n"
+    "            }\n"
+    "        }\n"
+    "        process_run_unlock(guard);\n"
+    "    }\n"
+)
+
 
 def main() -> None:
     if len(sys.argv) != 3:
@@ -59,27 +81,7 @@ def main() -> None:
             (source_kernel / relative).read_text(encoding="ascii"),
             encoding="ascii",
         )
-    # GitHub issue #829: the kernel before per-CPU tick-wake lists. A
-    # secondary's tick wakes nothing, and core 0's tick wakes the due
-    # sleepers of every core -- the old single walker, over the same lists.
-    # Since #932 every core's tick runs the one timer_irq_handler body.
-    replace_once(
-        overlay_kernel / "kernel/tick.tkb",
-        "    kernel_process_tick_wake_if_due();\n",
-        # Still referenced, so the unused-function check is not what fails.
-        "    if (KERNEL_STALL_PROBES == 2) { kernel_process_tick_wake_if_due(); }\n"
-        "    #[expect(fixed_core, reason = \"the control's pre-#829 single walker\")]\n"
-        "    if (cpu_id() == 0) {\n"
-        "        let guard = process_run_lock();\n"
-        "        for every_core: usize in 0..<KERNEL_MAX_CORES {\n"
-        "            if (every_core < KERNEL_MAX_CORES) {\n"
-        "                let walked: {0..<KERNEL_MAX_CORES as usize} = every_core;\n"
-        "                kernel_process_tick_wake_scan(guard, walked, counter_read());\n"
-        "            }\n"
-        "        }\n"
-        "        process_run_unlock(guard);\n"
-        "    }\n",
-    )
+    replace_once(overlay_kernel / "kernel/tick.tkb", BEFORE, AFTER)
 
 
 if __name__ == "__main__":

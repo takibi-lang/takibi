@@ -46,18 +46,18 @@ fn write_line(first: u8, len: usize, sequence: usize) {
     publish_commit(w, sequence);
 }
 
-fn report_line(label: *u8, taken: usize, line_copy: borrow &Line) {
+fn report_line(label: []const u8, taken: usize, line_copy: borrow &Line) {
     uart_puts(label);
-    uart_puts(" taken=");
+    uart_puts(bs" taken=");
     uart_put_udec(taken);
-    uart_puts(" len=");
+    uart_puts(bs" len=");
     uart_put_udec(line_copy.len);
-    uart_puts(" bytes=");
+    uart_puts(bs" bytes=");
     for i: usize in 0..<8 {
         uart_put_udec(line_copy.bytes[i] as usize);
-        if (i < 7) { uart_puts(","); }
+        if (i < 7) { uart_puts(bs","); }
     }
-    uart_puts("\r\n");
+    uart_puts(bs"\r\n");
 }
 
 fn write_event(cpu: usize, code: usize, detail: usize, sequence: usize) {
@@ -85,17 +85,17 @@ fn write_or_abandon(cpu: usize, code: usize, detail: usize, sequence: usize,
 }
 
 fn report(taken: usize, snapshot: borrow &Event) {
-    uart_puts(" taken=");
+    uart_puts(bs" taken=");
     uart_put_udec(taken);
-    uart_puts(" seq=");
+    uart_puts(bs" seq=");
     uart_put_udec(snapshot.seq);
-    uart_puts(" cpu=");
+    uart_puts(bs" cpu=");
     uart_put_udec(snapshot.cpu);
-    uart_puts(" code=");
+    uart_puts(bs" code=");
     uart_put_udec(snapshot.code);
-    uart_puts(" detail=");
+    uart_puts(bs" detail=");
     uart_put_udec(snapshot.detail);
-    uart_puts("\r\n");
+    uart_puts(bs"\r\n");
 }
 
 fn app_main() {
@@ -104,11 +104,11 @@ fn app_main() {
     let mut line_stage: Line = { 0, 0, { 0, 0, 0, 0, 0, 0, 0, 0 } };
     // Never written. 0 is the protocol's "nothing here", so the reader
     // refuses it and leaves the destination alone.
-    uart_puts("empty");
+    uart_puts(bs"empty");
     report(publish_copy(&slot, &snapshot), &snapshot);
 
     write_event(3, 77, 1000, 5);
-    uart_puts("committed");
+    uart_puts(bs"committed");
     report(publish_copy(&slot, &snapshot), &snapshot);
 
     // In flight: the payload is stored and the commit is not. A reader has
@@ -121,14 +121,14 @@ fn app_main() {
     w.cpu = 9;
     w.code = 99;
     w.detail = 9999;
-    uart_puts("in-flight");
+    uart_puts(bs"in-flight");
     report(publish_copy(&slot, &snapshot), &snapshot);
     publish_commit(w, 6);
-    uart_puts("after commit");
+    uart_puts(bs"after commit");
     report(publish_copy(&slot, &snapshot), &snapshot);
 
     write_or_abandon(4, 44, 444, 7, false);
-    uart_puts("abandoned");
+    uart_puts(bs"abandoned");
     report(publish_copy(&slot, &snapshot), &snapshot);
 
     // This used to leave `detail` unwritten. Before publish_begin scrubbed
@@ -140,7 +140,7 @@ fn app_main() {
     // requires every scalar payload field on every path to it, so the
     // writer above has to name `detail` and this line reports what it set.
     write_or_abandon(5, 55, 555, 8, true);
-    uart_puts("kept");
+    uart_puts(bs"kept");
     report(publish_copy(&slot, &snapshot), &snapshot);
 
     // One copy site is reused after success and refusal. Its private
@@ -148,25 +148,25 @@ fn app_main() {
     // previous snapshot intact.
     for i: usize in 0..<8 {
         write_or_abandon(i, i + 10, i + 20, i + 1, i % 2 == 0);
-        uart_puts("loop");
+        uart_puts(bs"loop");
         report(publish_copy(&slot, &snapshot), &snapshot);
     }
 
     // GitHub issue #534: the byte-array record, through the same states.
-    report_line("line empty", publish_copy(&line_slot, &line_copy, &line_stage), &line_copy);
+    report_line(bs"line empty", publish_copy(&line_slot, &line_copy, &line_stage), &line_copy);
     write_line(65, 8, 1);
-    report_line("line committed", publish_copy(&line_slot, &line_copy, &line_stage), &line_copy);
+    report_line(bs"line committed", publish_copy(&line_slot, &line_copy, &line_stage), &line_copy);
     // Nothing can read `line_stage` again: a copy leaves its staging record
     // without a value, and the compiler refuses the read (#2138).
     // Shorter than the last: the three bytes this write does not reach
     // read 0, because publish_begin scrubs an array field as it scrubs a
     // scalar one, rather than showing the previous line's tail.
     write_line(97, 5, 2);
-    report_line("line shorter", publish_copy(&line_slot, &line_copy, &line_stage), &line_copy);
+    report_line(bs"line shorter", publish_copy(&line_slot, &line_copy, &line_stage), &line_copy);
     let w = publish_begin(&line_slot);
     w.bytes[0] = 120;
     w.len = 1;
-    report_line("line in-flight", publish_copy(&line_slot, &line_copy, &line_stage), &line_copy);
+    report_line(bs"line in-flight", publish_copy(&line_slot, &line_copy, &line_stage), &line_copy);
     publish_commit(w, 3);
-    report_line("line after commit", publish_copy(&line_slot, &line_copy, &line_stage), &line_copy);
+    report_line(bs"line after commit", publish_copy(&line_slot, &line_copy, &line_stage), &line_copy);
 }

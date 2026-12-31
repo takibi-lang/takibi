@@ -1753,7 +1753,16 @@ generic_arg:
       t }
 
 static_arg:
-  | name = IDENT { StaticName name }
+  (* GitHub issue #2519: the name of a constant means its value, as in an
+     array size. The checker refuses the name of a constant declared later. *)
+  | name = IDENT
+    { match Const_env.find_exact name with
+      | Some value when not (Generic_scope.mem name) ->
+          Module_scope.note_const_ref name $symbolstartpos;
+          (match Const_env.static_value name value with
+           | Ok n -> StaticInt n
+           | Error why -> raise (Types.TypeError ($symbolstartpos, why)))
+      | Some _ | None -> StaticName name }
   | AMP name = IDENT { StaticGlobal (name, $symbolstartpos) }
   | n = INT { StaticInt (narrow_int64 $symbolstartpos "static integer" n) }
   | enum_name = IDENT COLONCOLON case_name = IDENT

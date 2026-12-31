@@ -130,6 +130,9 @@ jobs:
       # restored here; ci_apt_cache.py admits a file only when its SHA-256 is
       # the signed index's. The key never exists, so restore-keys picks the
       # newest set; the save after setup-ocaml names each set by its content.
+      # Only main saves (#2910): a pull request reads main's set and fetches
+      # what that lacks. Its own copy of about 330 MB served it alone, and 28
+      # such copies took the repository past its 10 GB cache limit.
       - name: Package cache
         uses: actions/cache/restore@v4
         with:
@@ -197,9 +200,13 @@ jobs:
           path: /home/runner/model-tools
           key: model-tools-${{ hashFiles('scripts/fetch_model_tools.sh') }}
 
+      # No pin of this package: the switch restored below replaces the state
+      # that records it, and `opam install --deps-only .` reads takibi.opam
+      # from the checkout without one.
       - uses: ocaml/setup-ocaml@v3
         with:
           ocaml-compiler: "5.4.0"
+          opam-pin: false
 
       # After setup-ocaml, whose own apt-get install is the larger half.
       - id: apt-debs
@@ -207,11 +214,32 @@ jobs:
         run: python3 scripts/ci_apt_cache.py collect /var/cache/apt/archives /home/runner/apt-debs
 
       - name: Save the package cache (new packages only)
-        if: steps.apt-debs.outputs.changed == 'true'
+        if: steps.apt-debs.outputs.changed == 'true' && github.ref == 'refs/heads/main'
         uses: actions/cache/save@v4
         with:
           path: /home/runner/apt-debs
           key: apt-debs-${{ steps.apt-debs.outputs.key }}
+
+      # GitHub issue #2910: setup-ocaml saves its cache when it creates the
+      # switch, before any dependency is installed, and not again after a
+      # hit, so every part of every run compiled them (91 to 154 s in run
+      # 52634363669). This entry is the switch with them, restored over
+      # setup-ocaml's. Its key names what they are built against; their
+      # versions stay those of the run that saved it until the key changes.
+      # Only main saves: a pull request reads main's entry, and a copy under
+      # its own ref would use the repository's cache space for no reader.
+      - id: opam-switch-key
+        name: OCaml switch cache key
+        run: |
+          . /etc/os-release
+          echo "key=opam-switch-$VERSION_ID-llvm$(llvm-config-20 --version)-ocaml5.4.0-$(sha256sum takibi.opam | cut -c1-32)" >> "$GITHUB_OUTPUT"
+
+      - id: opam-switch
+        name: OCaml switch cache
+        uses: actions/cache/restore@v4
+        with:
+          path: _opam
+          key: ${{ steps.opam-switch-key.outputs.key }}
 
       - name: OCaml dependencies
         run: |
@@ -219,6 +247,13 @@ jobs:
             # dune-project is the dependency source; Dune generates takibi.opam.
             opam install -y --deps-only --with-test .
           '
+
+      - name: Save the OCaml switch cache
+        if: steps.opam-switch.outputs.cache-hit != 'true' && github.ref == 'refs/heads/main'
+        uses: actions/cache/save@v4
+        with:
+          path: _opam
+          key: ${{ steps.opam-switch-key.outputs.key }}
 
       # GitHub issue #645: herd7 for the litmus tests in make modelcheck
       # (part of cicheck). Built once by scripts/build_herd7.sh, outside the

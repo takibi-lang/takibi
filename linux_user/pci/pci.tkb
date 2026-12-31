@@ -406,38 +406,38 @@ fn print_hex64(value: u64) {
     let high: u32 = (value >> 32) as u32;
     if (high != 0) {
         print_hex32(high);
-        uart_puts("_");
+        uart_puts(bs"_");
     }
     print_hex32((value & 0xFFFFFFFF) as u32);
 }
 
 fn print_function(function: &PciFunction) {
     print_dec(pci_function_bus(function));
-    uart_puts(":");
+    uart_puts(bs":");
     print_dec(pci_function_device(function));
-    uart_puts(".");
+    uart_puts(bs".");
     print_dec(pci_function_number(function));
-    uart_puts(" ");
+    uart_puts(bs" ");
     print_hex32(((pci_function_vendor(function) as u32) << 16) |
                 (pci_function_device_id(function) as u32));
-    uart_puts(" class ");
+    uart_puts(bs" class ");
     print_hex32(pci_function_class(function));
-    uart_puts(" rev ");
+    uart_puts(bs" rev ");
     print_dec(pci_function_revision(function) as usize);
     match pci_function_header(function) {
         PciHeader::Device => {}
-        PciHeader::Bridge => { uart_puts(" bridge"); }
-        PciHeader::CardBus => { uart_puts(" cardbus"); }
-        PciHeader::Unknown => { uart_puts(" unknown header"); }
+        PciHeader::Bridge => { uart_puts(bs" bridge"); }
+        PciHeader::CardBus => { uart_puts(bs" cardbus"); }
+        PciHeader::Unknown => { uart_puts(bs" unknown header"); }
     }
-    uart_puts("\n");
+    uart_puts(bs"\n");
 }
 
 fn print_range(range: &PciRange) {
     print_hex64(range.base);
-    uart_puts(" size ");
+    uart_puts(bs" size ");
     print_hex64(range.bytes);
-    if (range.prefetchable) { uart_puts(" prefetchable"); }
+    if (range.prefetchable) { uart_puts(bs" prefetchable"); }
 }
 
 // The BARs that the function implements, on one line each.
@@ -447,30 +447,30 @@ fn print_bars(device: &PciDevice) {
             PciBar::Absent => {}
             PciBar::UpperHalf => {}
             PciBar::Memory(mut range) => {
-                uart_puts("  bar ");
+                uart_puts(bs"  bar ");
                 print_dec(index);
-                uart_puts(" memory ");
+                uart_puts(bs" memory ");
                 print_range(&range);
-                uart_puts("\n");
+                uart_puts(bs"\n");
             }
             PciBar::Io(mut range) => {
-                uart_puts("  bar ");
+                uart_puts(bs"  bar ");
                 print_dec(index);
-                uart_puts(" io ");
+                uart_puts(bs" io ");
                 print_range(&range);
-                uart_puts("\n");
+                uart_puts(bs"\n");
             }
             PciBar::Unassigned(bytes) => {
-                uart_puts("  bar ");
+                uart_puts(bs"  bar ");
                 print_dec(index);
-                uart_puts(" unassigned size ");
+                uart_puts(bs" unassigned size ");
                 print_hex64(bytes);
-                uart_puts("\n");
+                uart_puts(bs"\n");
             }
             PciBar::Broken => {
-                uart_puts("  bar ");
+                uart_puts(bs"  bar ");
                 print_dec(index);
-                uart_puts(" broken\n");
+                uart_puts(bs" broken\n");
             }
         }
     }
@@ -479,26 +479,26 @@ fn print_bars(device: &PciDevice) {
 fn print_capabilities(device: &PciDevice) {
     let total: usize = pci_device_capability_count(device);
     if (total == 0) { return; }
-    uart_puts("  capabilities");
+    uart_puts(bs"  capabilities");
     for i: usize in 0..<PCI_CAPABILITIES_MAX {
         match pci_device_capability_at(device, i) {
             PciCapabilityResult::Missing => {}
             PciCapabilityResult::Found(capability) => {
-                uart_puts(" ");
+                uart_puts(bs" ");
                 print_dec(capability.id as usize);
-                uart_puts("@");
+                uart_puts(bs"@");
                 print_dec(capability.register * 4);
             }
         }
     }
-    uart_puts("\n");
+    uart_puts(bs"\n");
 }
 
 fn print_capabilities_result(result: PciCapabilitiesResult) {
     match result {
         PciCapabilitiesResult::Read => {}
         PciCapabilitiesResult::Broken => {
-            uart_puts("  capability list broken\n");
+            uart_puts(bs"  capability list broken\n");
         }
     }
 }
@@ -508,36 +508,36 @@ fn hardware_fill(hardware: &mut BootHardware, last_bus: u8) {
     match boot_hardware_add_pci_window(hardware, FAKE_WINDOW, 0, 0,
                                        last_bus) {
         BootPciWindowAddResult::Added => {}
-        BootPciWindowAddResult::Overlaps => { uart_puts("overlap\n"); }
+        BootPciWindowAddResult::Overlaps => { uart_puts(bs"overlap\n"); }
     }
 }
 
 fn scan(hardware: &BootHardware, functions: &mut PciFunctions) {
     match pci_scan(hardware, functions) {
         PciScanResult::Complete => {}
-        PciScanResult::Partial => { uart_puts("scan partial\n"); }
+        PciScanResult::Partial => { uart_puts(bs"scan partial\n"); }
     }
 }
 
 fn print_faults() {
-    uart_puts("faults: stray ");
+    uart_puts(bs"faults: stray ");
     print_dec(atomic_word_load(&fake_stray_access));
-    uart_puts(" sized while decoding ");
+    uart_puts(bs" sized while decoding ");
     print_dec(atomic_word_load(&fake_sized_while_decoding));
-    uart_puts(" unmasked early ");
+    uart_puts(bs" unmasked early ");
     print_dec(atomic_word_load(&fake_unmasked_early));
-    uart_puts(" wrong window ");
+    uart_puts(bs" wrong window ");
     print_dec(atomic_word_load(&fake_wrong_window));
-    uart_puts("\n");
+    uart_puts(bs"\n");
 }
 
 fn list_machine(hardware: &BootHardware, functions: &mut PciFunctions,
                 device: &mut PciDevice) {
     fake_machine();
     scan(hardware, functions);
-    uart_puts("functions ");
+    uart_puts(bs"functions ");
     print_dec(pci_functions_count(functions));
-    uart_puts("\n");
+    uart_puts(bs"\n");
     for i: usize in 0..<PCI_FUNCTIONS_MAX {
         match pci_functions_at(functions, i) {
             PciFunctionResult::OutOfRange => {}
@@ -550,13 +550,13 @@ fn list_machine(hardware: &BootHardware, functions: &mut PciFunctions,
         }
     }
     // What the reading left in configuration space.
-    uart_puts("command after ");
+    uart_puts(bs"command after ");
     print_hex32(fake_get(FAKE_NET, 1));
-    uart_puts(" bar4 after ");
+    uart_puts(bs" bar4 after ");
     print_hex32(fake_get(FAKE_NET, 8));
-    uart_puts(" ");
+    uart_puts(bs" ");
     print_hex32(fake_get(FAKE_NET, 9));
-    uart_puts("\n");
+    uart_puts(bs"\n");
 }
 
 // Room for more functions than the list keeps, and for a window that does
@@ -570,14 +570,14 @@ fn crowded(hardware: &mut BootHardware, functions: &mut PciFunctions) {
         atomic_word_store(&fake_flags[slot], FAKE_PRESENT | FAKE_ALIAS);
     }
     match pci_scan(hardware, functions) {
-        PciScanResult::Complete => { uart_puts("crowded: complete"); }
-        PciScanResult::Partial => { uart_puts("crowded: partial"); }
+        PciScanResult::Complete => { uart_puts(bs"crowded: complete"); }
+        PciScanResult::Partial => { uart_puts(bs"crowded: partial"); }
     }
-    uart_puts(" kept ");
+    uart_puts(bs" kept ");
     print_dec(pci_functions_count(functions));
-    uart_puts(" found ");
+    uart_puts(bs" found ");
     print_dec(pci_functions_found(functions));
-    uart_puts("\n");
+    uart_puts(bs"\n");
 }
 
 // ---- damaged BARs and capability lists ----
@@ -587,7 +587,7 @@ fn read_slot0(hardware: &BootHardware, functions: &mut PciFunctions,
               device: &mut PciDevice) {
     scan(hardware, functions);
     match pci_functions_at(functions, 0) {
-        PciFunctionResult::OutOfRange => { uart_puts("  gone\n"); }
+        PciFunctionResult::OutOfRange => { uart_puts(bs"  gone\n"); }
         PciFunctionResult::Found(mut function) => {
             print_capabilities_result(pci_device_read(&function, device));
         }
@@ -599,10 +599,10 @@ fn lone(header: u32) {
     fake_add(0, 0, 0, 0, 0x55551234, 0x01000000, header);
 }
 
-fn bar_case(name: *u8, hardware: &BootHardware,
+fn bar_case(name: []const u8, hardware: &BootHardware,
             functions: &mut PciFunctions, device: &mut PciDevice) {
     uart_puts(name);
-    uart_puts("\n");
+    uart_puts(bs"\n");
     read_slot0(hardware, functions, device);
     print_bars(device);
 }
@@ -611,46 +611,46 @@ fn bar_cases(hardware: &BootHardware, functions: &mut PciFunctions,
              device: &mut PciDevice) {
     lone(0);
     fake_set(0, 9, 0xFE000004, 0xFFFF0000);
-    bar_case("64-bit in the last register:", hardware, functions, device);
+    bar_case(bs"64-bit in the last register:", hardware, functions, device);
     lone(0);
     fake_set(0, 4, 0xFE000006, 0xFFFF0000);
-    bar_case("type 3:", hardware, functions, device);
+    bar_case(bs"type 3:", hardware, functions, device);
     lone(0);
     fake_set(0, 4, 0xFE001000, 0xFFFF0000);
     atomic_word_store(&fake_odd_register, 4);
     atomic_word_store(&fake_odd_answer, 0xFFFF0000);
-    bar_case("a base bit that the size does not have:", hardware, functions,
+    bar_case(bs"a base bit that the size does not have:", hardware, functions,
              device);
     atomic_word_store(&fake_odd_register, 0);
     lone(0);
     fake_set(0, 4, 0, 0xFFFFFFFF);
-    bar_case("every bit writable:", hardware, functions, device);
+    bar_case(bs"every bit writable:", hardware, functions, device);
     lone(0);
     fake_bar32(0, 0, 0, 0x4000);
-    bar_case("no address:", hardware, functions, device);
+    bar_case(bs"no address:", hardware, functions, device);
     lone(0);
     fake_bar32(0, 0, 0x80000000, 0x80000000);
-    bar_case("2 GiB at 2 GiB:", hardware, functions, device);
+    bar_case(bs"2 GiB at 2 GiB:", hardware, functions, device);
     lone(0);
     fake_bar64(0, 0, 0x800000000, 0x200000000);
-    bar_case("8 GiB above 4 GiB:", hardware, functions, device);
+    bar_case(bs"8 GiB above 4 GiB:", hardware, functions, device);
     lone(1);
     fake_bar32(0, 0, 0xFE000000, 0x1000);
     fake_bar32(0, 1, 0xFE001000, 0x1000);
     fake_bar32(0, 2, 0xFE002000, 0x1000);
-    bar_case("a bridge has two:", hardware, functions, device);
+    bar_case(bs"a bridge has two:", hardware, functions, device);
     lone(1);
     fake_set(0, 5, 0xFE000004, 0xFFFF0000);
-    bar_case("64-bit in a bridge's last:", hardware, functions, device);
+    bar_case(bs"64-bit in a bridge's last:", hardware, functions, device);
     lone(2);
     fake_bar32(0, 0, 0xFE000000, 0x1000);
-    bar_case("a CardBus bridge:", hardware, functions, device);
+    bar_case(bs"a CardBus bridge:", hardware, functions, device);
 }
 
-fn capability_case(name: *u8, hardware: &BootHardware,
+fn capability_case(name: []const u8, hardware: &BootHardware,
                    functions: &mut PciFunctions, device: &mut PciDevice) {
     uart_puts(name);
-    uart_puts("\n");
+    uart_puts(bs"\n");
     read_slot0(hardware, functions, device);
     print_capabilities(device);
 }
@@ -660,41 +660,41 @@ fn capability_cases(hardware: &BootHardware, functions: &mut PciFunctions,
     lone(0);
     fake_capability_list(0, 0x40);
     fake_set(0, 16, 0x09 | (0x40 << 8), 0);
-    capability_case("points at itself:", hardware, functions, device);
+    capability_case(bs"points at itself:", hardware, functions, device);
     fake_set(0, 16, 0x09 | (0x48 << 8), 0);
     fake_set(0, 18, 0x09 | (0x40 << 8), 0);
-    capability_case("two point at each other:", hardware, functions, device);
+    capability_case(bs"two point at each other:", hardware, functions, device);
     fake_set(0, 18, 0x09 | (0x3C << 8), 0);
-    capability_case("into the header:", hardware, functions, device);
+    capability_case(bs"into the header:", hardware, functions, device);
     fake_set(0, 18, 0xFF, 0);
-    capability_case("id 255:", hardware, functions, device);
+    capability_case(bs"id 255:", hardware, functions, device);
     fake_set(0, 18, 0x09 | (0x03 << 8), 0);
     fake_set(0, 13, 0x43, 0);
-    capability_case("low bits set in the pointers:", hardware, functions,
+    capability_case(bs"low bits set in the pointers:", hardware, functions,
                     device);
     fake_store(0, 1, 0x80000003);
-    capability_case("the status bit clear:", hardware, functions, device);
+    capability_case(bs"the status bit clear:", hardware, functions, device);
     lone(0);
     fake_capability_list(0, 0x40);
     for register: usize in 16..<64 {
         let next: u32 = (((register + 1) * 4) & 0xFF) as u32;
         fake_set(0, register, 0x09 | (next << 8), 0);
     }
-    uart_puts("48 capabilities:\n");
+    uart_puts(bs"48 capabilities:\n");
     read_slot0(hardware, functions, device);
-    uart_puts("  kept ");
+    uart_puts(bs"  kept ");
     print_dec(pci_device_capability_count(device));
-    uart_puts("\n");
+    uart_puts(bs"\n");
 }
 
 // ---- MSI and MSI-X ----
 
 fn print_msi_result(result: PciMsiResult) {
     match result {
-        PciMsiResult::Enabled => { uart_puts("enabled"); }
-        PciMsiResult::Missing => { uart_puts("missing"); }
-        PciMsiResult::Broken => { uart_puts("broken"); }
-        PciMsiResult::Unreachable => { uart_puts("unreachable"); }
+        PciMsiResult::Enabled => { uart_puts(bs"enabled"); }
+        PciMsiResult::Missing => { uart_puts(bs"missing"); }
+        PciMsiResult::Broken => { uart_puts(bs"broken"); }
+        PciMsiResult::Unreachable => { uart_puts(bs"unreachable"); }
     }
 }
 
@@ -702,27 +702,27 @@ fn print_words(slot: {0..<FAKE_SLOTS as usize},
                first: {0..<57 as usize}, words: {1..<7 as usize}) {
     for i: usize in 0..<6 {
         if (i < words) {
-            uart_puts(" ");
+            uart_puts(bs" ");
             print_hex32(fake_get(slot, first + i));
         }
     }
-    uart_puts("\n");
+    uart_puts(bs"\n");
 }
 
-fn msi_case(name: *u8, address: u64, data: u32, hardware: &BootHardware,
+fn msi_case(name: []const u8, address: u64, data: u32, hardware: &BootHardware,
             functions: &mut PciFunctions, device: &mut PciDevice) {
     uart_puts(name);
-    uart_puts(": ");
+    uart_puts(bs": ");
     scan(hardware, functions);
     match pci_functions_at(functions, 0) {
-        PciFunctionResult::OutOfRange => { uart_puts("gone\n"); }
+        PciFunctionResult::OutOfRange => { uart_puts(bs"gone\n"); }
         PciFunctionResult::Found(mut function) => {
             print_capabilities_result(pci_device_read(&function, device));
             let mut message: PciMessage = { address, data };
             print_msi_result(pci_msi_enable(device, &message));
-            uart_puts("; command ");
+            uart_puts(bs"; command ");
             print_hex32(fake_get(0, 1));
-            uart_puts("\n");
+            uart_puts(bs"\n");
         }
     }
 }
@@ -730,7 +730,7 @@ fn msi_case(name: *u8, address: u64, data: u32, hardware: &BootHardware,
 fn msi_cases(hardware: &BootHardware, functions: &mut PciFunctions,
              device: &mut PciDevice) {
     lone(0);
-    msi_case("msi without one", 0xFEE00000, 0x30, hardware, functions,
+    msi_case(bs"msi without one", 0xFEE00000, 0x30, hardware, functions,
              device);
     lone(0);
     fake_capability_list(0, 0x50);
@@ -738,113 +738,113 @@ fn msi_cases(hardware: &BootHardware, functions: &mut PciFunctions,
     // MSI-X beside it, left on.
     fake_msix(0, 28, 0, 1, 0, 0);
     fake_store(0, 28, fake_get(0, 28) | 0x80000000);
-    msi_case("msi 64-bit maskable", 0x1FEE01000, 0x45, hardware, functions,
+    msi_case(bs"msi 64-bit maskable", 0x1FEE01000, 0x45, hardware, functions,
              device);
     print_words(0, 20, 5);
-    uart_puts("  msix control ");
+    uart_puts(bs"  msix control ");
     print_hex32(fake_get(0, 28));
-    uart_puts("\n");
+    uart_puts(bs"\n");
     lone(0);
     fake_capability_list(0, 0x50);
     fake_msi(0, 20, 0, false, true);
-    msi_case("msi 32-bit maskable", 0xFEE02000, 0x46, hardware, functions,
+    msi_case(bs"msi 32-bit maskable", 0xFEE02000, 0x46, hardware, functions,
              device);
     print_words(0, 20, 4);
     lone(0);
     fake_capability_list(0, 0x50);
     fake_msi(0, 20, 0, false, false);
-    msi_case("msi 32-bit, address above 4 GiB", 0x1FEE00000, 0x46, hardware,
+    msi_case(bs"msi 32-bit, address above 4 GiB", 0x1FEE00000, 0x46, hardware,
              functions, device);
     print_words(0, 20, 3);
-    msi_case("msi data above 16 bits", 0xFEE00000, 0x10000, hardware,
+    msi_case(bs"msi data above 16 bits", 0xFEE00000, 0x10000, hardware,
              functions, device);
-    msi_case("msi address unaligned", 0xFEE00002, 0x46, hardware, functions,
+    msi_case(bs"msi address unaligned", 0xFEE00002, 0x46, hardware, functions,
              device);
     lone(0);
     fake_capability_list(0, 0xF8);
     fake_set(0, 62, 0x05, 0);
-    msi_case("msi at the end of the space", 0xFEE00000, 0x46, hardware,
+    msi_case(bs"msi at the end of the space", 0xFEE00000, 0x46, hardware,
              functions, device);
     lone(0);
     fake_capability_list(0, 0xF4);
     fake_msi(0, 61, 0, false, false);
-    msi_case("msi in the last three registers", 0xFEE00000, 0x47, hardware,
+    msi_case(bs"msi in the last three registers", 0xFEE00000, 0x47, hardware,
              functions, device);
 }
 
 fn print_msix_entry(result: PciMsixEntry) {
     match result {
-        PciMsixEntry::OutOfRange => { uart_puts("out of range"); }
-        PciMsixEntry::Done => { uart_puts("done"); }
+        PciMsixEntry::OutOfRange => { uart_puts(bs"out of range"); }
+        PciMsixEntry::Done => { uart_puts(bs"done"); }
     }
 }
 
 fn print_entry(first: usize, index: usize) {
-    uart_puts("  entry ");
+    uart_puts(bs"  entry ");
     print_dec(index);
-    uart_puts(":");
+    uart_puts(bs":");
     for i: usize in 0..<4 {
         let word: usize = first + index * 4 + i;
         if (word < FAKE_MEMORY_WORDS) {
-            uart_puts(" ");
+            uart_puts(bs" ");
             print_hex32(atomic_word_load(&fake_memory[word]) as u32);
         }
     }
-    uart_puts("\n");
+    uart_puts(bs"\n");
 }
 
 fn print_control() {
-    uart_puts("  command ");
+    uart_puts(bs"  command ");
     print_hex32(fake_get(0, 1));
-    uart_puts(" control ");
+    uart_puts(bs" control ");
     print_hex32(fake_get(0, 20));
-    uart_puts("\n");
+    uart_puts(bs"\n");
 }
 
 fn use_table(table: &PciMsixTable, first: usize) {
     let entries: usize = pci_msix_entries(table);
-    uart_puts("opened, entries ");
+    uart_puts(bs"opened, entries ");
     print_dec(entries);
-    uart_puts("\n");
+    uart_puts(bs"\n");
     let mut message: PciMessage = { 0x1FEE03000, 0x123456 };
-    uart_puts("  set 0 ");
+    uart_puts(bs"  set 0 ");
     print_msix_entry(pci_msix_set(table, 0, &message));
-    uart_puts(", unmask 0 ");
+    uart_puts(bs", unmask 0 ");
     print_msix_entry(pci_msix_unmask(table, 0));
-    uart_puts(", set last ");
+    uart_puts(bs", set last ");
     print_msix_entry(pci_msix_set(table, entries - 1, &message));
-    uart_puts("\n  set ");
+    uart_puts(bs"\n  set ");
     print_dec(entries);
-    uart_puts(" ");
+    uart_puts(bs" ");
     print_msix_entry(pci_msix_set(table, entries, &message));
-    uart_puts(", unmask 2^60 ");
+    uart_puts(bs", unmask 2^60 ");
     print_msix_entry(pci_msix_unmask(table, (1 as usize) << 60));
-    uart_puts(", mask entries ");
+    uart_puts(bs", mask entries ");
     print_msix_entry(pci_msix_mask(table, entries));
-    uart_puts("\n");
+    uart_puts(bs"\n");
     print_entry(first, 0);
     print_entry(first, entries - 1);
-    uart_puts("  mask 0 ");
+    uart_puts(bs"  mask 0 ");
     print_msix_entry(pci_msix_mask(table, 0));
-    uart_puts("\n");
+    uart_puts(bs"\n");
     print_entry(first, 0);
 }
 
 // Open the MSI-X table of the function in slot 0, whose table starts at
 // memory word `first`.
-fn msix_case(name: *u8, first: usize, hardware: &BootHardware,
+fn msix_case(name: []const u8, first: usize, hardware: &BootHardware,
              functions: &mut PciFunctions, device: &mut PciDevice) {
     uart_puts(name);
-    uart_puts(": ");
+    uart_puts(bs": ");
     scan(hardware, functions);
     match pci_functions_at(functions, 0) {
-        PciFunctionResult::OutOfRange => { uart_puts("gone\n"); }
+        PciFunctionResult::OutOfRange => { uart_puts(bs"gone\n"); }
         PciFunctionResult::Found(mut function) => {
             print_capabilities_result(pci_device_read(&function, device));
             match pci_msix_open(device) {
-                PciMsixOpen::Missing => { uart_puts("missing\n"); }
-                PciMsixOpen::Broken => { uart_puts("broken\n"); }
-                PciMsixOpen::Refused => { uart_puts("refused\n"); }
+                PciMsixOpen::Missing => { uart_puts(bs"missing\n"); }
+                PciMsixOpen::Broken => { uart_puts(bs"broken\n"); }
+                PciMsixOpen::Refused => { uart_puts(bs"refused\n"); }
                 PciMsixOpen::Opened(mut table) => { use_table(&table, first); }
             }
             print_control();
@@ -880,11 +880,11 @@ fn msix_watch(first: usize, entries: usize) {
 fn msix_cases(hardware: &BootHardware, functions: &mut PciFunctions,
               device: &mut PciDevice) {
     lone(0);
-    msix_case("msix without one", 0, hardware, functions, device);
+    msix_case(bs"msix without one", 0, hardware, functions, device);
     msix_lone(3, 0, 0x100);
     fake_bar64(0, 0, FAKE_HIGH, 0x4000);
     msix_watch(64, 3);
-    msix_case("msix above 4 GiB", 64, hardware, functions, device);
+    msix_case(bs"msix above 4 GiB", 64, hardware, functions, device);
     msix_lone(2, 2, 0x10);
     fake_bar32(0, 2, 0xF0000000, 0x1000);
     msix_watch(FAKE_HIGH_WORDS + 4, 2);
@@ -892,51 +892,51 @@ fn msix_cases(hardware: &BootHardware, functions: &mut PciFunctions,
     fake_msi(0, 28, 0, false, false);
     fake_set(0, 20, 0x11 | (0x70 << 8) | (1 << 16), 0xC0000000);
     fake_store(0, 28, fake_get(0, 28) | 0x00010000);
-    msix_case("msix above 2 GiB", FAKE_HIGH_WORDS + 4, hardware, functions,
+    msix_case(bs"msix above 2 GiB", FAKE_HIGH_WORDS + 4, hardware, functions,
               device);
-    uart_puts("  msi control ");
+    uart_puts(bs"  msi control ");
     print_hex32(fake_get(0, 28));
-    uart_puts("\n");
+    uart_puts(bs"\n");
     msix_lone(2048, 0, 0x2000);
     fake_bar64(0, 0, FAKE_HIGH, 0x10000);
     msix_watch(2048, 2048);
-    msix_case("msix of 2048 entries", 2048, hardware, functions, device);
+    msix_case(bs"msix of 2048 entries", 2048, hardware, functions, device);
     atomic_word_store(&fake_msix_entries, 0);
 
     msix_lone(4, 6, 0);
     fake_bar64(0, 0, FAKE_HIGH, 0x4000);
-    msix_case("msix in register 6", 0, hardware, functions, device);
+    msix_case(bs"msix in register 6", 0, hardware, functions, device);
     msix_lone(4, 1, 0);
     fake_bar64(0, 0, FAKE_HIGH, 0x4000);
-    msix_case("msix in an upper half", 0, hardware, functions, device);
+    msix_case(bs"msix in an upper half", 0, hardware, functions, device);
     msix_lone(4, 0, 0);
     fake_bar_io(0, 0, 0xC000, 0x100);
-    msix_case("msix in an I/O BAR", 0, hardware, functions, device);
+    msix_case(bs"msix in an I/O BAR", 0, hardware, functions, device);
     msix_lone(4, 0, 0);
-    msix_case("msix in no BAR", 0, hardware, functions, device);
+    msix_case(bs"msix in no BAR", 0, hardware, functions, device);
     msix_lone(4, 0, 0);
     fake_bar32(0, 0, 0, 0x1000);
-    msix_case("msix in a BAR with no address", 0, hardware, functions,
+    msix_case(bs"msix in a BAR with no address", 0, hardware, functions,
               device);
     msix_lone(4, 0, 0x4000);
     fake_bar64(0, 0, FAKE_HIGH, 0x4000);
-    msix_case("msix at the BAR's end", 0, hardware, functions, device);
+    msix_case(bs"msix at the BAR's end", 0, hardware, functions, device);
     msix_lone(4, 0, 0x3FF8);
     fake_bar64(0, 0, FAKE_HIGH, 0x4000);
-    msix_case("msix across the BAR's end", 0, hardware, functions, device);
+    msix_case(bs"msix across the BAR's end", 0, hardware, functions, device);
     msix_lone(4, 0, 0xFFFFFFF8);
     fake_bar64(0, 0, FAKE_HIGH, 0x4000);
-    msix_case("msix offset near 4 GiB", 0, hardware, functions, device);
+    msix_case(bs"msix offset near 4 GiB", 0, hardware, functions, device);
     msix_lone(4, 0, 0);
     fake_bar32(0, 0, 0x100000, 0x1000);
-    msix_case("msix in RAM", 0, hardware, functions, device);
+    msix_case(bs"msix in RAM", 0, hardware, functions, device);
     msix_lone(4, 0, 0);
     fake_bar64(0, 0, 0xFFFFFFFFFFFFC000, 0x4000);
-    msix_case("msix at the top of memory", 0, hardware, functions, device);
+    msix_case(bs"msix at the top of memory", 0, hardware, functions, device);
     lone(0);
     fake_capability_list(0, 0xF8);
     fake_set(0, 62, 0x11 | (3 << 16), 0xC0000000);
-    msix_case("msix at the end of the space", 0, hardware, functions, device);
+    msix_case(bs"msix at the end of the space", 0, hardware, functions, device);
 }
 
 // ---- the sweep ----
@@ -1041,19 +1041,19 @@ fn sweep(hardware: &BootHardware, functions: &mut PciFunctions,
             sweep_run(hardware, functions, device, &tally);
         }
     }
-    uart_puts("runs ");
+    uart_puts(bs"runs ");
     print_dec(tally.runs);
-    uart_puts(" found ");
+    uart_puts(bs" found ");
     print_dec(tally.found);
-    uart_puts(" broken lists ");
+    uart_puts(bs" broken lists ");
     print_dec(tally.broken_lists);
-    uart_puts(" tables opened ");
+    uart_puts(bs" tables opened ");
     print_dec(tally.opened);
-    uart_puts(" msi enabled ");
+    uart_puts(bs" msi enabled ");
     print_dec(tally.enabled);
-    uart_puts(" changed by reading ");
+    uart_puts(bs" changed by reading ");
     print_dec(tally.changed);
-    uart_puts("\n");
+    uart_puts(bs"\n");
 }
 
 fn app_main() {
@@ -1068,19 +1068,19 @@ fn app_main() {
     list_machine(&hardware, &functions, &device);
     print_faults();
     crowded(&hardware, &functions);
-    uart_puts("-- bars\n");
+    uart_puts(bs"-- bars\n");
     bar_cases(&hardware, &functions, &device);
-    uart_puts("-- capabilities\n");
+    uart_puts(bs"-- capabilities\n");
     capability_cases(&hardware, &functions, &device);
-    uart_puts("-- msi\n");
+    uart_puts(bs"-- msi\n");
     msi_cases(&hardware, &functions, &device);
-    uart_puts("-- msix\n");
+    uart_puts(bs"-- msix\n");
     msix_cases(&hardware, &functions, &device);
     print_faults();
-    uart_puts("-- sweep\n");
+    uart_puts(bs"-- sweep\n");
     // The function that is damaged is on bus 0.
     hardware_fill(&hardware, 0);
     sweep(&hardware, &functions, &device);
     print_faults();
-    uart_puts("done\n");
+    uart_puts(bs"done\n");
 }

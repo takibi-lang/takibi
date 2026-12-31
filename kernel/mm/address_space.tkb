@@ -357,7 +357,7 @@ private fn address_space_backing_retire_pinned(
         !{changes_witness_CowMappingLoan} {
     match pinned {
         RegionPinned(AddressSpaceBacking)::Stale => {
-            kernel_boot_log("address spaces: releasing a stale backing handle\n");
+            kernel_boot_log(bs"address spaces: releasing a stale backing handle\n");
         }
         RegionPinned(AddressSpaceBacking)::Pinned(pin) => {
             match region_retire(pin) {
@@ -2736,12 +2736,12 @@ fn process_address_space_probe() -> bool {
         address_space_asid(root_b_root) != 0 &&
         address_space_asid(root_a_root) != address_space_asid(root_b_root);
     if (backing_ok == false || page_allocator_live_count() != before + 4) {
-       if (backing_ok) { kernel_boot_log("1"); } else { kernel_boot_log("0"); }
-        kernel_boot_log(" before=");
+       if (backing_ok) { kernel_boot_log(bs"1"); } else { kernel_boot_log(bs"0"); }
+        kernel_boot_log(bs" before=");
         uart_put_udec(before);
-        kernel_boot_log(" now=");
+        kernel_boot_log(bs" now=");
         uart_put_udec(page_allocator_live_count());
-        kernel_boot_log("\n");
+        kernel_boot_log(bs"\n");
         address_space_release_root(root_b_root);
         address_space_release_root(root_a_root);
         scheduled_process_probe_root_release(owner_b, running_b);
@@ -2809,9 +2809,9 @@ fn process_address_space_probe() -> bool {
                                     before + 521 + 2 * (USER_LEAF_TABLE_RETIRE_BATCH - 1) +
                                         process_address_space_probe_leaf_table_metadata_pages();
                             if (mapped_ok == false) {
-                               if (filled_first_branch) { kernel_boot_log("1"); }
-                                else { kernel_boot_log("0"); }
-                                kernel_boot_log("\n");
+                               if (filled_first_branch) { kernel_boot_log(bs"1"); }
+                                else { kernel_boot_log(bs"0"); }
+                                kernel_boot_log(bs"\n");
                             }
                             if (mapped_ok) {
                                 let stores_ok: bool =
@@ -2854,13 +2854,13 @@ fn process_address_space_probe() -> bool {
                                 page_allocator_live_count() == before &&
                                 process_address_space_probe_leaf_table_metadata_pages() == before_leaf_table_metadata;
                             if (clean == false) {
-                               if (mapped_ok) { kernel_boot_log("1"); }
-                                else { kernel_boot_log("0"); }
-                                kernel_boot_log(" before=");
+                               if (mapped_ok) { kernel_boot_log(bs"1"); }
+                                else { kernel_boot_log(bs"0"); }
+                                kernel_boot_log(bs" before=");
                                 uart_put_udec(before);
-                                kernel_boot_log(" now=");
+                                kernel_boot_log(bs" now=");
                                 uart_put_udec(page_allocator_live_count());
-                                kernel_boot_log("\n");
+                                kernel_boot_log(bs"\n");
                             }
                             scheduled_process_probe_root_release(owner_b, running_b);
                             scheduled_process_probe_root_release(owner_a, running_a);

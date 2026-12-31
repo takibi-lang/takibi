@@ -45,35 +45,35 @@ unsafe fn test_memcmp(a: *u8, b: *u8) {
     let same: i32 = unsafe { memcmp(a, b, 1) };
     unsafe { b[0] = 'z'; }
     let differ: i32 = unsafe { memcmp(a, b, 1) };
-    uart_puts("memcmp: ");
+    uart_puts(bs"memcmp: ");
     uart_print(same);
-    uart_puts(" ");
+    uart_puts(bs" ");
     uart_print(differ);
-    uart_puts(" calls ");
+    uart_puts(bs" calls ");
     uart_print(atomic_word_load(&compares));
-    uart_puts("\r\n");
+    uart_puts(bs"\r\n");
 }
 
 fn test_mem() {
-    uart_puts("=== memset/memcpy test ===\r\n");
+    uart_puts(bs"=== memset/memcpy test ===\r\n");
 
     let mut buf_a: [u8; 5];
     let mut buf_b: [u8; 5];
 
     my_memset(buf_a as []u8, 'A', 5);
-    uart_puts("memset: ");
+    uart_puts(bs"memset: ");
     print_buf(buf_a as []const u8, 5);
-    uart_puts("\r\n");
+    uart_puts(bs"\r\n");
 
     my_memcpy(buf_b as []u8, buf_a as []const u8, 5);
-    uart_puts("memcpy: ");
+    uart_puts(bs"memcpy: ");
     print_buf(buf_b as []const u8, 5);
-    uart_puts("\r\n");
+    uart_puts(bs"\r\n");
 
     // Each is a local array of 5 bytes.
     unsafe { test_memcmp(buf_a, buf_b); }
 
-    uart_puts("done\r\n");
+    uart_puts(bs"done\r\n");
 }
 
 fn app_main() {

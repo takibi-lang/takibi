@@ -1,6 +1,6 @@
 // Concrete region replay body; specialized from the tracked workload table.
 private fn replay_region_row(T: type, guard: borrow RegionPoolGuard(T)[identity],
-                             name: *u8, count: usize, phase: *u8) {
+                             name: []const u8, count: usize, phase: []const u8) {
     let (chunks, capacity, live, bytes) = region_pool_space_stats(guard);
     replay_row(name, count, phase, sizeof(T), sizeof(RegionPool(T)),
                chunks, capacity, live, bytes);
@@ -71,42 +71,42 @@ private fn replay_region_allocate(T: type,
 private fn replay_region_free(T: type, guard: borrow RegionPoolGuard(T)[identity],
                              words: ReplayWords, pages: usize, retain: usize) {
     match region_take(guard, region_handle_from(guard, words.address, words.generation)) {
-        RegionTake(T)::Stale => { uart_puts("replay FAILED: stale handle\n"); }
+        RegionTake(T)::Stale => { uart_puts(bs"replay FAILED: stale handle\n"); }
         RegionTake(T)::Taken(slot) => { region_free(guard, slot); }
     }
     replay_region_trim(T, guard, pages, retain);
 }
 
 fn replay_region(T: type, pool: &RegionPool(T) @ identity,
-                        name: *u8, count: usize, pages: usize, retain: usize) {
+                        name: []const u8, count: usize, pages: usize, retain: usize) {
     let mut replay_words: [ReplayWords; REPLAY_MAX];
     zero_fill(&replay_words);
     let guard = region_pool_lock(pool);
-    replay_region_row(T, guard, name, count, "empty");
+    replay_region_row(T, guard, name, count, bs"empty");
     for index: usize in 0..<REPLAY_MAX {
         if (index < count) {
             match replay_region_allocate(T, guard, pages) {
-                ReplayAllocation::Failed => { uart_puts("replay FAILED: allocate\n"); }
+                ReplayAllocation::Failed => { uart_puts(bs"replay FAILED: allocate\n"); }
                 ReplayAllocation::Ready(words) => { replay_words[index] = words; }
             }
         }
     }
-    replay_region_row(T, guard, name, count, "full");
+    replay_region_row(T, guard, name, count, bs"full");
     for index: usize in 0..<REPLAY_MAX {
         if (index < count && index % 2 == 0) {
             replay_region_free(T, guard, replay_words[index], pages, retain);
         }
     }
-    replay_region_row(T, guard, name, count, "half");
+    replay_region_row(T, guard, name, count, bs"half");
     for index: usize in 0..<REPLAY_MAX {
         if (index < count && index % 2 == 0) {
             match replay_region_allocate(T, guard, pages) {
-                ReplayAllocation::Failed => { uart_puts("replay FAILED: refill\n"); }
+                ReplayAllocation::Failed => { uart_puts(bs"replay FAILED: refill\n"); }
                 ReplayAllocation::Ready(words) => { replay_words[index] = words; }
             }
         }
     }
-    replay_region_row(T, guard, name, count, "refill");
+    replay_region_row(T, guard, name, count, bs"refill");
     for step: usize in 0..<REPLAY_MAX {
         if (step < count) {
             let index: usize = count - 1 - step;
@@ -115,7 +115,7 @@ fn replay_region(T: type, pool: &RegionPool(T) @ identity,
             }
         }
     }
-    replay_region_row(T, guard, name, count, "free");
+    replay_region_row(T, guard, name, count, bs"free");
     // Teardown after the measured sequence, rather than a policy change.
     replay_region_trim(T, guard, pages, 0);
     region_pool_unlock(guard);

@@ -116,30 +116,30 @@ fn build_interface_first(descriptor: borrow &mut Descriptor) {
     descriptor.bytes[6] = 6;    descriptor.bytes[7] = 80;   descriptor.bytes[8] = 0;
 }
 
-fn report(label: *u8, result: UsbConfigParseResult) {
+fn report(label: []const u8, result: UsbConfigParseResult) {
     uart_puts(label);
     match result {
         UsbConfigParseResult::Malformed => {
-            uart_puts(" malformed\n");
+            uart_puts(bs" malformed\n");
         }
         UsbConfigParseResult::Parsed(found) => {
-            uart_puts(" parsed cfg=");
+            uart_puts(bs" parsed cfg=");
             uart_print(found.config_value);
-            uart_puts(" iface=");
+            uart_puts(bs" iface=");
             uart_print(found.interface_num);
-            uart_puts(" in=");
+            uart_puts(bs" in=");
             uart_print_hex(found.bulk_in_ep as i32);
-            uart_puts("/");
+            uart_puts(bs"/");
             uart_print(found.bulk_in_mps);
-            uart_puts("/");
+            uart_puts(bs"/");
             uart_print(found.bulk_in_burst);
-            uart_puts(" out=");
+            uart_puts(bs" out=");
             uart_print_hex(found.bulk_out_ep as i32);
-            uart_puts("/");
+            uart_puts(bs"/");
             uart_print(found.bulk_out_mps);
-            uart_puts("/");
+            uart_puts(bs"/");
             uart_print(found.bulk_out_burst);
-            uart_puts("\n");
+            uart_puts(bs"\n");
         }
     }
 }
@@ -148,31 +148,31 @@ fn app_main() {
     let mut descriptor: Descriptor;
     zero_fill(&descriptor);
     build_mass_storage(&descriptor);
-    report("exact-end",
+    report(bs"exact-end",
            usb_config_descriptor_parse(descriptor.bytes[0..<MSC_TOTAL]));
 
     // One byte past what the descriptors account for: too short to carry even
     // a bLength/bType pair, and the shape the regression accepted.
     descriptor.bytes[44] = 0;
-    report("trailing-fragment",
+    report(bs"trailing-fragment",
            usb_config_descriptor_parse(descriptor.bytes[0..<MSC_WITH_FRAGMENT]));
 
     build_overrun_length(&descriptor);
-    report("overrun-length",
+    report(bs"overrun-length",
            usb_config_descriptor_parse(descriptor.bytes[0..<OVERRUN_TOTAL]));
 
     build_no_mass_storage(&descriptor);
-    report("no-mass-storage",
+    report(bs"no-mass-storage",
            usb_config_descriptor_parse(descriptor.bytes[0..<PRINTER_TOTAL]));
 
-    report("empty",
+    report(bs"empty",
            usb_config_descriptor_parse(descriptor.bytes[0..<EMPTY_TOTAL]));
 
     build_mass_storage(&descriptor);
-    report("short-header",
+    report(bs"short-header",
            usb_config_descriptor_parse(descriptor.bytes[0..<SHORT_TOTAL]));
 
     build_interface_first(&descriptor);
-    report("interface-first",
+    report(bs"interface-first",
            usb_config_descriptor_parse(descriptor.bytes[0..<IFACE_FIRST_TOTAL]));
 }
