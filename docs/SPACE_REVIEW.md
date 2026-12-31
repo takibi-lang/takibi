@@ -5130,3 +5130,17 @@ tables to read are decided from the target's own. No code changes, so the
 figures of the two sections above stand.
 
 Assessment: adopted.
+
+## 2026-12-31 #51: the AMD64 join on main 8a7edc7b
+
+Measured again after the rebase, against main `8a7edc7b8` with
+`scripts/space_delta.py`. Both arm64 `kernel.elf` text sizes grow by 236 bytes.
+Production text grows 180 bytes on QEMU and on RPi5, and both production images
+differ byte for byte. Data, BSS, the end of the usable RAM reservation and
+every data and read-only data symbol are unchanged. The AMD64 boot object is
+still 82,566 bytes of text and 399,052 of BSS, its stack depth 3,104 bytes with
+368 left, and its largest frame 1,872 bytes. No workload was run, no image was
+booted for measurement and riscv32 image sizes were not measured.
+
+Assessment: adopted. No new record, pool, stack or allocation class in an
+arm64 image.
