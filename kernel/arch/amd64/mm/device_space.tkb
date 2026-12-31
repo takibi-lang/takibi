@@ -28,7 +28,9 @@
 // - Registers that a table which is not read names (a TPM's control area in
 //   TPM2, a serial port's in SPCR and DBG2, a watchdog's in WDAT, the error
 //   registers of APEI, the counters of LPIT) or that AML names are not known,
-//   and the firmware's flash, which no table names, is not reserved.
+//   and the firmware's flash, which no table names, is not reserved. Which
+//   further tables to read is decided from the tables of the Chromebook that
+//   is the target (#2836, open).
 // - A table that was refused names nothing, and only the first HPET table is
 //   read.
 // - The HPET's registers are given to nobody: a driver will need an opening
