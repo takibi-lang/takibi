@@ -67,25 +67,25 @@ def publisher_body(schema):
 
 # Reviewed success-before-read adapters; changes require explicit policy review.
 CLOSED_ADAPTERS = {
-    'crash_snapshot_render_every_core': '{letmutrendered:usize=0;letmutprevious:usize=0;forround:usizein0..<KERNEL_MAX_CORES{letmutbest_core:usize=KERNEL_MAX_CORES;letmutbest_order:usize=0;forcore:usizein0..<KERNEL_MAX_CORES{matchcrash_snapshot_copy_published(core,scratch){CrashSnapshotReadResult::Unpublished=>{continue;}CrashSnapshotReadResult::Ready=>{}}letorder:usize=scratch.observed.fault_order;if(order<=previous){continue;}if(best_core==KERNEL_MAX_CORES||order<best_order){best_core=core;best_order=order;}}letchosen:usize=best_core;if(chosen<KERNEL_MAX_CORES){previous=best_order;if(crash_snapshot_render_core(chosen,scratch)){rendered=rendered+1;}}else{break;}}ddb_puts();ddb_put_udec(rendered);ddb_puts();ddb_put_udec(atomic_word_load(&crash_fault_order));ddb_puts();ddb_put_udec(atomic_word_load(&crash_report_contended));ddb_puts();ddb_put_udec(atomic_word_load(&crash_report_abandoned));ddb_puts();}',
+    'crash_snapshot_render_every_core': '{letmutrendered:usize=0;letmutprevious:usize=0;forround:usizein0..<KERNEL_MAX_CORES{letmutbest_core:usize=KERNEL_MAX_CORES;letmutbest_order:usize=0;forcore:usizein0..<KERNEL_MAX_CORES{matchcrash_snapshot_copy_published(core,scratch){CrashSnapshotReadResult::Unpublished=>{continue;}CrashSnapshotReadResult::Ready=>{}}letorder:usize=scratch.observed.fault_order;if(order<=previous){continue;}if(best_core==KERNEL_MAX_CORES||order<best_order){best_core=core;best_order=order;}}letchosen:usize=best_core;if(chosen<KERNEL_MAX_CORES){previous=best_order;if(crash_snapshot_render_core(chosen,scratch)){rendered=rendered+1;}}else{break;}}ddb_puts(bs);ddb_put_udec(rendered);ddb_puts(bs);ddb_put_udec(atomic_word_load(&crash_fault_order));ddb_puts(bs);ddb_put_udec(atomic_word_load(&crash_report_contended));ddb_puts(bs);ddb_put_udec(atomic_word_load(&crash_report_abandoned));ddb_puts(bs);}',
     'crash_snapshot_copy_published': '{lettaken:usize=publish_copy(&crash_snapshot_published[core],&scratch.observed,&scratch.staging)'
         ';if(taken==0){returnCrashSnapshotReadResult::Unpublished;}returnCrashSnapshotReadResult::Ready;}',
     'crash_snapshot_render': '{letcell:&ClaimCell(CrashReadScratch)=' + CLAIMS +
         '}ClaimTake::Taken(reader)=>{crash_snapshot_render_core(cpu_here_index(cpu),claim_cell_record(reader,cell));claim_cell_give(cell,reader);}}}',
     'crash_snapshot_render_cached': '{letcell:&ClaimCell(CrashReadScratch)=' + CLAIMS +
-        'ddb_puts();}ClaimTake::Taken(reader)=>{crash_snapshot_render_every_core(claim_cell_record(reader,cell));claim_cell_give(cell,reader);}}}',
+        'ddb_puts(bs);}ClaimTake::Taken(reader)=>{crash_snapshot_render_every_core(claim_cell_record(reader,cell));claim_cell_give(cell,reader);}}}',
     'crash_snapshot_render_core': '{matchcrash_snapshot_copy_published(core,scratch){CrashSnapshotReadResult::Unpublished=>{returnfalse;}CrashSnapshotReadResult::Ready=>{crash_snapshot_render_from(&scratch.observed,scratch.observed.root_slot);returntrue;}}}',
 }
 
 # Exactly one publication in each disjoint stop-result arm.
-CLOSED_ADAPTERS['crash_world_stop_report'] = '{matchworld_stop_debug_begin(DDB_WORLD_STOP_SPINS){MachineStopResult::Busy=>{crash_report_claim();ddb_puts();ddb_puts();crash_report_release();crash_snapshot_publish(cpu);if(crash_console_claim()){crash_console_run(cpu);}}MachineStopResult::Partial(partial)=>{letmask:usize=machine_stop_partial_mask(partial);machine_stop_partial_release(partial,&kernel_world_stop);crash_report_claim();ddb_puts();ddb_puts();ddb_put_hex(mask);ddb_puts();crash_report_release();crash_snapshot_publish(cpu);if(crash_console_claim()){crash_console_run(cpu);}}MachineStopResult::Complete(stopped)=>{letmask:usize=machine_stopped_mask(stopped);crash_report_claim();ddb_puts();ddb_puts();ddb_put_hex(mask);ddb_puts();crash_report_release();if(origin==1&&frame_sp!=0&&kernel_process_crash_frame_usable(stopped,cpu,frame_sp)){crash_snapshot_capture_frame(cpu,unsafe{frame_ref_from_entry(frame_sp,kernel_process_stopped_entry_generation(cpu))});crash_snapshot_per_core[cpu].capture.saved_frame_available=1;}crash_snapshot_shared_stopped(cpu,stopped);crash_snapshot_publish(cpu);if(crash_console_claim()){crash_console_run_stopped(cpu,stopped);}machine_stop_keep_forever(stopped);}}}'
+CLOSED_ADAPTERS['crash_world_stop_report'] = '{matchworld_stop_debug_begin(DDB_WORLD_STOP_SPINS){MachineStopResult::Busy=>{crash_report_claim();ddb_puts(bs);ddb_puts(bs);crash_report_release();crash_snapshot_publish(cpu);if(crash_console_claim()){crash_console_run(cpu);}}MachineStopResult::Partial(partial)=>{letmask:usize=machine_stop_partial_mask(partial);machine_stop_partial_release(partial,&kernel_world_stop);crash_report_claim();ddb_puts(bs);ddb_puts(bs);ddb_put_hex(mask);ddb_puts(bs);crash_report_release();crash_snapshot_publish(cpu);if(crash_console_claim()){crash_console_run(cpu);}}MachineStopResult::Complete(stopped)=>{letmask:usize=machine_stopped_mask(stopped);crash_report_claim();ddb_puts(bs);ddb_puts(bs);ddb_put_hex(mask);ddb_puts(bs);crash_report_release();if(origin==1&&frame_sp!=0&&kernel_process_crash_frame_usable(stopped,cpu,frame_sp)){crash_snapshot_capture_frame(cpu,unsafe{frame_ref_from_entry(frame_sp,kernel_process_stopped_entry_generation(cpu))});crash_snapshot_per_core[cpu].capture.saved_frame_available=1;}crash_snapshot_shared_stopped(cpu,stopped);crash_snapshot_publish(cpu);if(crash_console_claim()){crash_console_run_stopped(cpu,stopped);}machine_stop_keep_forever(stopped);}}}'
 
 
 CAPTURE_PREFIX = re.sub(r'\s+', '', """{
     let mut cpu:CpuHere=unsafe{exception_cpu_here()};
     kernel_log_enter_emergency();
     if(crash_snapshot_capturing_per_core[cpu].active){
-        ddb_puts();while(true){interrupt_wait();}
+        ddb_puts(bs);while(true){interrupt_wait();}
     }
     crash_snapshot_capturing_per_core[cpu].active=true;
 """)

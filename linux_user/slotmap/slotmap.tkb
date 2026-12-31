@@ -18,18 +18,18 @@ fn app_main() {
     slotmap_init(&pool);
 
     let a = match slotmap_insert(&pool) {
-        FreelistPopResult::Empty => { uart_puts("a insert failed\n"); return; }
-        FreelistPopResult::Exhausted => { uart_puts("a insert failed\n"); return; }
+        FreelistPopResult::Empty => { uart_puts(bs"a insert failed\n"); return; }
+        FreelistPopResult::Exhausted => { uart_puts(bs"a insert failed\n"); return; }
         FreelistPopResult::Popped(o) => { o }
     };
     let b = match slotmap_insert(&pool) {
         FreelistPopResult::Empty => {
-            uart_puts("b insert failed\n");
+            uart_puts(bs"b insert failed\n");
             slotmap_remove(&pool, a);
             return;
         }
         FreelistPopResult::Exhausted => {
-            uart_puts("b insert failed\n");
+            uart_puts(bs"b insert failed\n");
             slotmap_remove(&pool, a);
             return;
         }
@@ -37,50 +37,50 @@ fn app_main() {
     };
     let c = match slotmap_insert(&pool) {
         FreelistPopResult::Empty => {
-            uart_puts("c insert failed\n");
+            uart_puts(bs"c insert failed\n");
             slotmap_remove(&pool, a);
             slotmap_remove(&pool, b);
             return;
         }
         FreelistPopResult::Exhausted => {
-            uart_puts("c insert failed\n");
+            uart_puts(bs"c insert failed\n");
             slotmap_remove(&pool, a);
             slotmap_remove(&pool, b);
             return;
         }
         FreelistPopResult::Popped(o) => { o }
     };
-    uart_puts("indices: ");
+    uart_puts(bs"indices: ");
     uart_print(freelist_owner_index(a));
-    uart_puts(" ");
+    uart_puts(bs" ");
     uart_print(freelist_owner_index(b));
-    uart_puts(" ");
+    uart_puts(bs" ");
     uart_print(freelist_owner_index(c));
-    uart_puts("\n");
+    uart_puts(bs"\n");
 
-    uart_puts("live count after 3 inserts: ");
+    uart_puts(bs"live count after 3 inserts: ");
     uart_print(slotmap_live_count(&pool));
-    uart_puts("\n");
+    uart_puts(bs"\n");
 
     let a_index: usize = freelist_owner_index(a);
     let a_generation: usize = freelist_owner_generation(a);
-    uart_puts("a matches before remove: ");
+    uart_puts(bs"a matches before remove: ");
     uart_print(slotmap_matches(&pool, a_index, a_generation));
-    uart_puts("\n");
-    uart_puts("a matches wrong generation: ");
+    uart_puts(bs"\n");
+    uart_puts(bs"a matches wrong generation: ");
     uart_print(slotmap_matches(&pool, a_index, a_generation + 1));
-    uart_puts("\n");
-    uart_puts("out-of-range index matches: ");
+    uart_puts(bs"\n");
+    uart_puts(bs"out-of-range index matches: ");
     uart_print(slotmap_matches(&pool, POOL_N, 1));
-    uart_puts("\n");
+    uart_puts(bs"\n");
 
     slotmap_remove(&pool, a);
-    uart_puts("a matches after remove: ");
+    uart_puts(bs"a matches after remove: ");
     uart_print(slotmap_matches(&pool, a_index, a_generation));
-    uart_puts("\n");
-    uart_puts("live count after 1 remove: ");
+    uart_puts(bs"\n");
+    uart_puts(bs"live count after 1 remove: ");
     uart_print(slotmap_live_count(&pool));
-    uart_puts("\n");
+    uart_puts(bs"\n");
 
     // Double-remove detection (issue #207's actual bug shape): a slot
     // still tracked as free must NOT be pushed onto the chain a second
@@ -101,12 +101,12 @@ fn app_main() {
     let before: usize = slotmap_double_remove_count(&pool);
     // A second owner of the same slot, to see the pool refuse it.
     slotmap_remove(&pool, unsafe { freelist_owner_new(a_index, a_generation) });
-    uart_puts("double remove detected: ");
+    uart_puts(bs"double remove detected: ");
     uart_print(slotmap_double_remove_count(&pool) == before + 1);
-    uart_puts("\n");
-    uart_puts("live count unchanged by double remove: ");
+    uart_puts(bs"\n");
+    uart_puts(bs"live count unchanged by double remove: ");
     uart_print(slotmap_live_count(&pool));
-    uart_puts("\n");
+    uart_puts(bs"\n");
 
     // LIFO reuse: the just-freed slot (a's index) comes back first, with a
     // NEW generation -- this is the exact property issue #207's page.tkb
@@ -115,58 +115,58 @@ fn app_main() {
     // empty one for a real chain).
     let d = match slotmap_insert(&pool) {
         FreelistPopResult::Empty => {
-            uart_puts("d insert failed\n");
+            uart_puts(bs"d insert failed\n");
             slotmap_remove(&pool, b);
             slotmap_remove(&pool, c);
             return;
         }
         FreelistPopResult::Exhausted => {
-            uart_puts("d insert failed\n");
+            uart_puts(bs"d insert failed\n");
             slotmap_remove(&pool, b);
             slotmap_remove(&pool, c);
             return;
         }
         FreelistPopResult::Popped(o) => { o }
     };
-    uart_puts("reused index == a's old index: ");
+    uart_puts(bs"reused index == a's old index: ");
     uart_print(freelist_owner_index(d) == a_index);
-    uart_puts("\n");
-    uart_puts("reused generation != a's old generation: ");
+    uart_puts(bs"\n");
+    uart_puts(bs"reused generation != a's old generation: ");
     uart_print(freelist_owner_generation(d) != a_generation);
-    uart_puts("\n");
+    uart_puts(bs"\n");
 
-    uart_puts("occupant generation for b: ");
+    uart_puts(bs"occupant generation for b: ");
     uart_print(slotmap_occupant_generation(&pool, freelist_owner_index(b)));
-    uart_puts(" == ");
+    uart_puts(bs" == ");
     uart_print(freelist_owner_generation(b));
-    uart_puts("\n");
+    uart_puts(bs"\n");
 
     slotmap_remove(&pool, b);
     slotmap_remove(&pool, c);
     slotmap_remove(&pool, d);
-    uart_puts("live count after full drain: ");
+    uart_puts(bs"live count after full drain: ");
     uart_print(slotmap_live_count(&pool));
-    uart_puts("\n");
+    uart_puts(bs"\n");
 
     // GitHub issue #1241: Exhausted passes through, leaving no occupant.
     if (freelist_core_set_next_generation_for_test(&pool.core, 0xFFFFFFFFFFFFFFFF)) {
         match slotmap_insert(&pool) {
-            FreelistPopResult::Empty => { uart_puts("last slotmap generation: empty\n"); }
-            FreelistPopResult::Exhausted => { uart_puts("last slotmap generation: refused\n"); }
+            FreelistPopResult::Empty => { uart_puts(bs"last slotmap generation: empty\n"); }
+            FreelistPopResult::Exhausted => { uart_puts(bs"last slotmap generation: refused\n"); }
             FreelistPopResult::Popped(o) => { slotmap_remove(&pool, o); }
         }
         match slotmap_insert(&pool) {
-            FreelistPopResult::Empty => { uart_puts("slotmap after last: empty\n"); }
+            FreelistPopResult::Empty => { uart_puts(bs"slotmap after last: empty\n"); }
             FreelistPopResult::Exhausted => {
-                uart_puts("slotmap after last: exhausted, live ");
+                uart_puts(bs"slotmap after last: exhausted, live ");
                 uart_print(slotmap_live_count(&pool));
-                uart_puts("\n");
+                uart_puts(bs"\n");
             }
             FreelistPopResult::Popped(o) => {
-                uart_puts("slotmap after last: issued again\n");
+                uart_puts(bs"slotmap after last: issued again\n");
                 slotmap_remove(&pool, o);
             }
         }
     }
-    uart_puts("done\n");
+    uart_puts(bs"done\n");
 }

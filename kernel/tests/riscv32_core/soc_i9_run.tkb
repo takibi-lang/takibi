@@ -33,7 +33,7 @@ fn soc_i9_start(dtb: FdtBlob) {
     boot_phase_end(phase);
     kernel_process_execution_reset();
     if (attached == false) {
-        kernel_boot_log("FAIL riscv32 core: no framebuffer\n");
+        kernel_boot_log(bs"FAIL riscv32 core: no framebuffer\n");
     }
     uart_set_rx_handler(kernel_uart_rx_isr);
     irq_uart_rx_unmask();

@@ -12,14 +12,14 @@ private region let mut retire_arena: [Rec; 1];
 
 fn test_retire() {
     let RegionTableOf(Rec)::Taken(table) = region_table_of(retire_arena) else {
-        RegionTableOf(Rec)::Gone => { uart_puts("FAIL table gone\n"); return; }
+        RegionTableOf(Rec)::Gone => { uart_puts(bs"FAIL table gone\n"); return; }
     };
     let mut handles: [RegionHandle(Rec); 3];
     let mut round: usize = 0;
     while (round < 3) {
         match region_alloc(table) {
             RegionAlloc(Rec)::Full => {
-                uart_puts("FAIL full before the last generation\n");
+                uart_puts(bs"FAIL full before the last generation\n");
                 region_table_keep(table);
                 return;
             }
@@ -28,18 +28,18 @@ fn test_retire() {
                 let mut h: RegionHandle(Rec) = region_give(table, slot);
                 handles[round] = h;
                 match region_take(table, h) {
-                    RegionTake(Rec)::Stale => { uart_puts("FAIL fresh handle stale\n"); }
+                    RegionTake(Rec)::Stale => { uart_puts(bs"FAIL fresh handle stale\n"); }
                     RegionTake(Rec)::Taken(out) => { region_free(table, out); }
                 }
             }
         }
         round = round + 1;
     }
-    uart_puts("retire: three generations handed out\n");
+    uart_puts(bs"retire: three generations handed out\n");
     match region_alloc(table) {
-        RegionAlloc(Rec)::Full => { uart_puts("retire: the slot is retired\n"); }
+        RegionAlloc(Rec)::Full => { uart_puts(bs"retire: the slot is retired\n"); }
         RegionAlloc(Rec)::Allocated(again) => {
-            uart_puts("FAIL a retired slot was handed out again\n");
+            uart_puts(bs"FAIL a retired slot was handed out again\n");
             region_free(table, again);
         }
     }
@@ -52,9 +52,9 @@ fn test_retire() {
         }
         i = i + 1;
     }
-    uart_puts("retire: stale handles ");
+    uart_puts(bs"retire: stale handles ");
     uart_print(stale);
-    uart_puts("\n");
+    uart_puts(bs"\n");
     region_table_keep(table);
 }
 

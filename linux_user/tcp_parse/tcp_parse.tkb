@@ -34,36 +34,36 @@ use "linux_user/common/netutil.tkb";
 fn print_tcp_flags(flags: u8) {
     let mut first: i32 = 1;
     if ((flags & 0x02) != 0) {
-        uart_puts("SYN");
+        uart_puts(bs"SYN");
         first = 0;
     }
     if ((flags & 0x10) != 0) {
-        if (first == 0) { uart_puts(","); }
-        uart_puts("ACK");
+        if (first == 0) { uart_puts(bs","); }
+        uart_puts(bs"ACK");
         first = 0;
     }
     if ((flags & 0x08) != 0) {
-        if (first == 0) { uart_puts(","); }
-        uart_puts("PSH");
+        if (first == 0) { uart_puts(bs","); }
+        uart_puts(bs"PSH");
         first = 0;
     }
     if ((flags & 0x01) != 0) {
-        if (first == 0) { uart_puts(","); }
-        uart_puts("FIN");
+        if (first == 0) { uart_puts(bs","); }
+        uart_puts(bs"FIN");
         first = 0;
     }
     if ((flags & 0x04) != 0) {
-        if (first == 0) { uart_puts(","); }
-        uart_puts("RST");
+        if (first == 0) { uart_puts(bs","); }
+        uart_puts(bs"RST");
         first = 0;
     }
     if ((flags & 0x20) != 0) {
-        if (first == 0) { uart_puts(","); }
-        uart_puts("URG");
+        if (first == 0) { uart_puts(bs","); }
+        uart_puts(bs"URG");
         first = 0;
     }
     if (first == 1) {
-        uart_puts("(none)");
+        uart_puts(bs"(none)");
     }
 }
 
@@ -98,17 +98,17 @@ fn parse_tcp(ip: borrow [u8; 40..], ihl: {20..<21 as u16}) {
     // (u16) for the comparison/subtraction below to type-check.
     let ip_total_len: u16 = read_u16be(ip[2..<4]) as u16;
 
-    uart_puts("TCP segment:\r\n");
-    uart_puts("  src_port:    "); uart_println(src_port);
-    uart_puts("  dst_port:    "); uart_println(dst_port);
-    uart_puts("  seq:         "); uart_println_hex(seq as i32);
-    uart_puts("  ack:         "); uart_println_hex(ack as i32);
-    uart_puts("  data_offset: "); uart_println(data_offset);
-    uart_puts("  flags:       "); print_tcp_flags(flags); uart_puts("\r\n");
-    uart_puts("  window:      "); uart_println(window);
-    uart_puts("  src_ip:      "); print_ip(ip[12..<16]); uart_puts("\r\n");
-    uart_puts("  dst_ip:      "); print_ip(ip[16..<20]); uart_puts("\r\n");
-    uart_puts("  checksum:    ");
+    uart_puts(bs"TCP segment:\r\n");
+    uart_puts(bs"  src_port:    "); uart_println(src_port);
+    uart_puts(bs"  dst_port:    "); uart_println(dst_port);
+    uart_puts(bs"  seq:         "); uart_println_hex(seq as i32);
+    uart_puts(bs"  ack:         "); uart_println_hex(ack as i32);
+    uart_puts(bs"  data_offset: "); uart_println(data_offset);
+    uart_puts(bs"  flags:       "); print_tcp_flags(flags); uart_puts(bs"\r\n");
+    uart_puts(bs"  window:      "); uart_println(window);
+    uart_puts(bs"  src_ip:      "); print_ip(ip[12..<16]); uart_puts(bs"\r\n");
+    uart_puts(bs"  dst_ip:      "); print_ip(ip[16..<20]); uart_puts(bs"\r\n");
+    uart_puts(bs"  checksum:    ");
 
     // ip_total_len is a raw wire value: a real parser must not trust it
     // blindly (a genuinely malformed/corrupted packet can claim any
@@ -138,12 +138,12 @@ fn parse_tcp(ip: borrow [u8; 40..], ihl: {20..<21 as u16}) {
         let checksum: i32 = checksum_fold(checksum_add(ip[ihl_idx..<ihl_idx + tcp_len_idx], sum));
 
         if (checksum == 0) {
-            uart_puts("OK\r\n");
+            uart_puts(bs"OK\r\n");
         } else {
-            uart_puts("BAD\r\n");
+            uart_puts(bs"BAD\r\n");
         }
     } else {
-        uart_puts("MALFORMED (total_len out of range)\r\n");
+        uart_puts(bs"MALFORMED (total_len out of range)\r\n");
     }
 }
 
@@ -165,14 +165,14 @@ fn test_tcp_parse() {
     pkt[32] = 0x50 as u8; pkt[33] = 0x02 as u8; pkt[34] = 0xff as u8; pkt[35] = 0xff as u8;
     pkt[36] = 0x53 as u8; pkt[37] = 0x40 as u8; pkt[38] = 0x00 as u8; pkt[39] = 0x00 as u8;
 
-    uart_puts("=== valid SYN packet ===\r\n");
+    uart_puts(bs"=== valid SYN packet ===\r\n");
     parse_tcp(pkt as []u8, 20);
 
     // Corrupt the TCP checksum field itself so it no longer matches --
     // demonstrates detecting a corrupted/tampered segment.
     pkt[36] = 0x00 as u8;
     pkt[37] = 0x00 as u8;
-    uart_puts("=== corrupted packet (TCP checksum zeroed) ===\r\n");
+    uart_puts(bs"=== corrupted packet (TCP checksum zeroed) ===\r\n");
     parse_tcp(pkt as []u8, 20);
 }
 

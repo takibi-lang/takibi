@@ -430,19 +430,19 @@ WINDOWS["651-no-peer"] = {
   ' {\n'
   '    atomic_word_fetch_add(&signal_round_control, 1);\n'),
  ('init/contention_probes.tkb',
-  '        kernel_boot_log("world stop from a peer: failed\\n");\n    }\n}\n',
-  '        kernel_boot_log("world stop from a peer: failed\\n");\n'
+  '        kernel_boot_log(bs"world stop from a peer: failed\\n");\n    }\n}\n',
+  '        kernel_boot_log(bs"world stop from a peer: failed\\n");\n'
   '    }\n'
   '    atomic_word_store(&world_stop_resume_control, 1);\n'
   '    if (world_stop_probe() == false) {\n'
-  '        kernel_boot_log("world stop resume control: refused\\n");\n'
+  '        kernel_boot_log(bs"world stop resume control: refused\\n");\n'
   '    } else {\n'
-  '        kernel_boot_log("world stop resume control: admitted\\n");\n'
+  '        kernel_boot_log(bs"world stop resume control: admitted\\n");\n'
   '    }\n'
-  '    kernel_boot_log("signal phase control attempts: ");\n'
+  '    kernel_boot_log(bs"signal phase control attempts: ");\n'
   '    uart_put_udec(atomic_word_load(&signal_round_control));\n'
-  '    kernel_boot_log("\\n");\n'
-  '    kernel_boot_log("probe-ticks: missing-peer controls complete\\n");\n'
+  '    kernel_boot_log(bs"\\n");\n'
+  '    kernel_boot_log(bs"probe-ticks: missing-peer controls complete\\n");\n'
   '    while (true) { cpu_wait_for_interrupt(); }\n'
   '}\n')],
 }
@@ -456,7 +456,7 @@ WINDOWS["1517-admitted-drain"] = {
          "    let bit: u64 = signal_probe_peer_bit(cpu);\n",
          "    #[expect(fixed_core, reason = \"an injected race window runs on a named core\")]\n"
          "    if (cpu == 1) {\n"
-         "        kernel_boot_log(\"signal drain fixture: peer admitted\\n\");\n"
+         "        kernel_boot_log(bs\"signal drain fixture: peer admitted\\n\");\n"
          "    }\n"
          "    let bit: u64 = signal_probe_peer_bit(cpu);\n"),
         (SIGNAL_DRAIN_FILE,
@@ -472,18 +472,18 @@ WINDOWS["1517-admitted-drain"] = {
          "    #[expect(fixed_core, reason = \"an injected race window runs on a named core\")]\n"
          "    if (cpu == 1) {\n"
          "        if ((atomic_word_load(&signal_probe_gate) & SIGNAL_PROBE_GATE_STATE) == 3) {\n"
-         "            kernel_boot_log(\"signal drain fixture: peer left abandoned record\\n\");\n"
+         "            kernel_boot_log(bs\"signal drain fixture: peer left abandoned record\\n\");\n"
          "        } else {\n"
-         "            kernel_boot_log(\"signal drain fixture: departure did not preserve abandonment\\n\");\n"
+         "            kernel_boot_log(bs\"signal drain fixture: departure did not preserve abandonment\\n\");\n"
          "        }\n"
          "    }\n"),
         (SIGNAL_DRAIN_FILE,
          "    atomic_word_store(&signal_probe_gate, SIGNAL_PROBE_OPEN);\n",
-         "    kernel_boot_log(\"signal drain fixture: opened\\n\");\n"
+         "    kernel_boot_log(bs\"signal drain fixture: opened\\n\");\n"
          "    atomic_word_store(&signal_probe_gate, SIGNAL_PROBE_OPEN);\n"),
         (SIGNAL_DRAIN_FILE,
          "    signal_probe_reset(drained);\n",
-         "    kernel_boot_log(\"signal drain fixture: reset\\n\");\n"
+         "    kernel_boot_log(bs\"signal drain fixture: reset\\n\");\n"
          "    signal_probe_reset(drained);\n"),
     ],
 }
@@ -735,7 +735,7 @@ fn race_1481_secondary_run(cpu: usize) {
             while (atomic_word_load(&race_1481_resumed) == 0 &&
                    counter_read() - released < (counter_frequency() << 1)) {}
             if (atomic_word_load(&race_1481_resumed) == 0) {
-                kernel_boot_log("race-window 1481: no same-task wake after the release\\n");
+                kernel_boot_log(bs"race-window 1481: no same-task wake after the release\\n");
                 kernel_invariant_stop();
             }
         }
@@ -760,13 +760,13 @@ fn race_1481_hold(slot: usize, generation: usize) {
 fn race_1481_report() {
     if (atomic_word_load(&race_1481_state) != 3) { return; }
     atomic_word_store(&race_1481_state, 5);
-    kernel_boot_log("race-window 1481: selected fatal reap busy=");
+    kernel_boot_log(bs"race-window 1481: selected fatal reap busy=");
     uart_put_udec(atomic_word_load(&race_1481_busy));
-    kernel_boot_log(" resumed=");
+    kernel_boot_log(bs" resumed=");
     uart_put_udec(atomic_word_load(&race_1481_resumed));
-    kernel_boot_log(" released=");
+    kernel_boot_log(bs" released=");
     uart_put_udec(atomic_word_load(&race_1481_released));
-    kernel_boot_log(" landed same task\\n");
+    kernel_boot_log(bs" landed same task\\n");
 }
 
 """
@@ -937,14 +937,14 @@ fn race_1481_refused_observe() {
         UnifiedSocketResult::Found(handle) => { attached = 1; }
     }
     if (pending != 9) {
-        kernel_boot_log("race-window 1481: refused registration consumed the fatal signal\\n");
+        kernel_boot_log(bs"race-window 1481: refused registration consumed the fatal signal\\n");
         kernel_invariant_stop();
     }
-    kernel_boot_log("race-window 1481: refused registration left signal ");
+    kernel_boot_log(bs"race-window 1481: refused registration left signal ");
     uart_put_udec(pending);
-    kernel_boot_log(" pending, fd attached=");
+    kernel_boot_log(bs" pending, fd attached=");
     uart_put_udec(attached);
-    kernel_boot_log("\\n");
+    kernel_boot_log(bs"\\n");
 }
 
 """
@@ -1222,9 +1222,9 @@ def held_report(names, selected: str) -> str:
         out += (
             f"    if ({selected.format(bit=bit)}) {{\n"
             f"        if (atomic_word_load(&race_window_held_{bit}) != 0) {{\n"
-            f"            kernel_boot_log(\"{HELD_LINE.format(name=name)}\\n\");\n"
+            f"            kernel_boot_log(bs\"{HELD_LINE.format(name=name)}\\n\");\n"
             "        } else {\n"
-            f"            kernel_boot_log(\"{NEVER_LINE.format(name=name)}\\n\");\n"
+            f"            kernel_boot_log(bs\"{NEVER_LINE.format(name=name)}\\n\");\n"
             "        }\n"
             "    }\n")
     return out

@@ -48,7 +48,7 @@ fn kernel_platform_boot_start(phase: borrow BootPhase[boot]) !{logs} {
     kernel_boot_prologue(phase);
     soc_i9_boot_memory_apply();
     if (platform_irq_init(phase, boot_dtb()) == false) {
-        kernel_boot_log("devices: no PLIC or UART source in the boot DTB; halting\n");
+        kernel_boot_log(bs"devices: no PLIC or UART source in the boot DTB; halting\n");
         while (true) {}
     }
 }
@@ -70,7 +70,7 @@ fn kernel_secondary_boot_cpu_on(start: CpuStart[&kernel_world_stop])
 fn kernel_platform_root_device() -> KernelBlockDeviceResult {
     match virtio_block_device_ext2() {
         KernelBlockDeviceResult::Invalid => {
-            kernel_boot_log("block device: none, no root filesystem\n");
+            kernel_boot_log(bs"block device: none, no root filesystem\n");
             return KernelBlockDeviceResult::Invalid;
         }
         KernelBlockDeviceResult::Ready(device) => {

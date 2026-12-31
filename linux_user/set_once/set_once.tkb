@@ -22,7 +22,7 @@ let mut cell_never: SetOnce(usize);
 
 // The kernel's stops the CPU (kernel/init/boot_prologue.tkb).
 fn set_once_unset_stop() {
-    uart_puts("refused\r\n");
+    uart_puts(bs"refused\r\n");
     linux_exit(0);
 }
 

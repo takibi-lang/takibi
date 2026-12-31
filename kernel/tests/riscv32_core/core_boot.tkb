@@ -41,11 +41,11 @@ let mut core_keys_seen: AtomicWord;
 fn core_log_line_queued() {
     let sent: usize = kernel_log_tx_byte_total();
     let waited: usize = kernel_log_tx_spun_total();
-    kernel_boot_log("core: first key\n");
+    kernel_boot_log(bs"core: first key\n");
     if (kernel_log_tx_byte_total() - sent >= 16 && kernel_log_tx_spun_total() == waited) {
-        kernel_boot_log("PASS riscv32 core: a log line does not wait for the UART\n");
+        kernel_boot_log(bs"PASS riscv32 core: a log line does not wait for the UART\n");
     } else {
-        kernel_boot_log("FAIL riscv32 core: a log line waited for the UART\n");
+        kernel_boot_log(bs"FAIL riscv32 core: a log line waited for the UART\n");
     }
     core_echo_queue();
     let guard = console_lock();
@@ -80,12 +80,12 @@ fn kernel_idle_test_probes(core_id: {0..<KERNEL_MAX_CORES as usize}) {
     }
     if (seen != 2) { return; }
     if (uart_terminal_output_pending()) {
-        kernel_boot_log("FAIL riscv32 core: the UART's interrupt did not send the echo\n");
+        kernel_boot_log(bs"FAIL riscv32 core: the UART's interrupt did not send the echo\n");
     }
     if (atomic_word_load(&core_passes) < CORE_SLEEP_PASSES) {
-        kernel_boot_log("PASS riscv32 core: a key wakes the sleeping hart\n");
+        kernel_boot_log(bs"PASS riscv32 core: a key wakes the sleeping hart\n");
     } else {
-        kernel_boot_log("FAIL riscv32 core: the idle hart did not sleep\n");
+        kernel_boot_log(bs"FAIL riscv32 core: the idle hart did not sleep\n");
     }
 }
 
@@ -123,15 +123,15 @@ fn soc_dtb_check() {
         FdtHartCountResult::Invalid => {}
     }
     if (uart_source == 1 && context == 1 && harts == 1) {
-        kernel_boot_log("PASS riscv32 core: the SoC's DTB is read from the flash window\n");
+        kernel_boot_log(bs"PASS riscv32 core: the SoC's DTB is read from the flash window\n");
         return;
     }
     kernel_log_begin_fragment();
-    uart_puts("FAIL riscv32 core: the SoC's DTB is misread: source ");
+    uart_puts(bs"FAIL riscv32 core: the SoC's DTB is misread: source ");
     uart_put_udec(uart_source);
-    uart_puts(" context "); uart_put_udec(context);
-    uart_puts(" harts "); uart_put_udec(harts);
-    uart_puts("\n");
+    uart_puts(bs" context "); uart_put_udec(context);
+    uart_puts(bs" harts "); uart_put_udec(harts);
+    uart_puts(bs"\n");
     kernel_log_end_fragment();
 }
 
@@ -169,7 +169,7 @@ fn stack_overflow_asked() {
             }
         }
     }
-    kernel_boot_log("FAIL riscv32 core: a stack overflow wrote through the guard page\n");
+    kernel_boot_log(bs"FAIL riscv32 core: a stack overflow wrote through the guard page\n");
     while (true) {}
 }
 
@@ -208,12 +208,12 @@ enum RoundEnd { Pages; Slots; }
 const STACK_PAGES: usize = 7;
 const FEW_SLOTS: usize = 16;
 
-fn stack_expect(ok: bool, what: *u8) -> bool {
+fn stack_expect(ok: bool, what: []const u8) -> bool {
     if (ok == false) {
         kernel_log_begin_fragment();
-        uart_puts("FAIL riscv32 core: ");
+        uart_puts(bs"FAIL riscv32 core: ");
         uart_puts(what);
-        uart_puts("\n");
+        uart_puts(bs"\n");
         kernel_log_end_fragment();
     }
     return ok;
@@ -227,7 +227,7 @@ fn stack_expect(ok: bool, what: *u8) -> bool {
 // pages and 7 records each, that the process record pool keeps, and 7 are the
 // parked stack.
 #[test_only]
-fn stack_round(name: *u8, end: RoundEnd, settled: bool) -> bool {
+fn stack_round(name: []const u8, end: RoundEnd, settled: bool) -> bool {
     let total: usize = page_allocator_total_count();
     let live: usize = page_allocator_live_count();
     let (open, taken) = stack_window_counts();
@@ -240,39 +240,39 @@ fn stack_round(name: *u8, end: RoundEnd, settled: bool) -> bool {
     let after: usize = page_allocator_live_count();
     let (after_open, after_taken) = stack_window_counts();
     kernel_log_begin_fragment();
-    uart_puts("round ");
+    uart_puts(bs"round ");
     uart_puts(name);
-    uart_puts(": processes "); uart_put_udec(made);
-    uart_puts(" pages "); uart_put_udec(live);
-    uart_puts(" "); uart_put_udec(full_live);
-    uart_puts(" "); uart_put_udec(after);
-    uart_puts(" of "); uart_put_udec(total);
-    uart_puts(" slots "); uart_put_udec(taken);
-    uart_puts(" "); uart_put_udec(full_taken);
-    uart_puts(" "); uart_put_udec(after_taken);
-    uart_puts(" of "); uart_put_udec(open);
-    uart_puts("\n");
+    uart_puts(bs": processes "); uart_put_udec(made);
+    uart_puts(bs" pages "); uart_put_udec(live);
+    uart_puts(bs" "); uart_put_udec(full_live);
+    uart_puts(bs" "); uart_put_udec(after);
+    uart_puts(bs" of "); uart_put_udec(total);
+    uart_puts(bs" slots "); uart_put_udec(taken);
+    uart_puts(bs" "); uart_put_udec(full_taken);
+    uart_puts(bs" "); uart_put_udec(after_taken);
+    uart_puts(bs" of "); uart_put_udec(open);
+    uart_puts(bs"\n");
     kernel_log_end_fragment();
     // The process that is refused may have got its stack before the pages ran out.
     let mut ok: bool = stack_expect(made != 0 && (full_taken == made || full_taken == made + 1),
-        "a process has no stack slot of its own");
+        bs"a process has no stack slot of its own");
     ok = stack_expect(full_records == made + 1 && after_records == 1,
-        "the table's walk missed a process") && ok;
-    ok = stack_expect(after_taken == 1, "the reset kept a stack slot") && ok;
+        bs"the table's walk missed a process") && ok;
+    ok = stack_expect(after_taken == 1, bs"the reset kept a stack slot") && ok;
     ok = stack_expect(settled == false || after == live,
-        "the reset did not give every page back") && ok;
+        bs"the reset did not give every page back") && ok;
     ok = stack_expect(page_allocator_double_free_count() == 0,
-        "a page was freed twice") && ok;
+        bs"a page was freed twice") && ok;
     match end {
         RoundEnd::Pages => {
             ok = stack_expect(total - full_live < STACK_PAGES && made < open,
-                "the pages did not run out first") && ok;
+                bs"the pages did not run out first") && ok;
         }
         RoundEnd::Slots => {
             // The parked stack's slot may be one past the few left open.
             ok = stack_expect(total - full_live >= STACK_PAGES &&
                               (made == FEW_SLOTS || made == FEW_SLOTS + 1),
-                "the slots did not run out first") && ok;
+                bs"the slots did not run out first") && ok;
         }
     }
     return ok;
@@ -285,22 +285,22 @@ fn main(hartid: usize, dtb: usize) {
     // No report of this root reads the sampler.
     irqsoff_standing_stop();
     if (fb_standin_attach(phase) == false || fbdev_attach(phase) == false) {
-        kernel_boot_log("FAIL riscv32 core: no framebuffer\n");
+        kernel_boot_log(bs"FAIL riscv32 core: no framebuffer\n");
     }
     boot_phase_end(phase);
     kernel_process_execution_reset();
-    kernel_boot_log("core: boot thread ready\n");
+    kernel_boot_log(bs"core: boot thread ready\n");
     soc_dtb_check();
     stack_overflow_asked();
-    let mut ok: bool = stack_round("first", RoundEnd::Pages, false);
-    ok = stack_round("pages", RoundEnd::Pages, true) && ok;
+    let mut ok: bool = stack_round(bs"first", RoundEnd::Pages, false);
+    ok = stack_round(bs"pages", RoundEnd::Pages, true) && ok;
     let (open, taken) = stack_window_counts();
     stack_window_open(FEW_SLOTS);
-    ok = stack_round("slots", RoundEnd::Slots, true) && ok;
+    ok = stack_round(bs"slots", RoundEnd::Slots, true) && ok;
     stack_window_open(open);
-    ok = stack_round("pages again", RoundEnd::Pages, true) && ok;
+    ok = stack_round(bs"pages again", RoundEnd::Pages, true) && ok;
     if (ok) {
-        kernel_boot_log("PASS riscv32 core: stacks run out and come back\n");
+        kernel_boot_log(bs"PASS riscv32 core: stacks run out and come back\n");
     }
     uart_set_rx_handler(core_key);
     irq_uart_rx_unmask();

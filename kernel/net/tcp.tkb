@@ -828,7 +828,7 @@ fn tcp_frame_release_link(link: Place(exists p: addr. exists k: usize. RegionSlo
             let guard = tcp_frame_pool_lock(&tcp_frame_pool);
             match region_slot_adopt(guard, parked) {
                 RegionAdopt(NetFrame)::Foreign(stray) => {
-                    kernel_boot_log("tcp frames: a parked frame is not this pool's\n");
+                    kernel_boot_log(bs"tcp frames: a parked frame is not this pool's\n");
                     region_slot_abandon(stray);
                 }
                 RegionAdopt(NetFrame)::Adopted(frame) => {
@@ -888,7 +888,7 @@ fn tcp_frame_take() -> (Place(exists p: addr. exists k: usize. RegionSlot(NetFra
     }
     tcp_frame_pool_unlock(guard);
     kernel_boot_log_resource_exhausted(
-        "TCP frame pool (out of pages)", 0);
+        bs"TCP frame pool (out of pages)", 0);
     return (Place::Empty, false);
 }
 
@@ -945,7 +945,7 @@ fn tcp_frame_release_displaced(link: Place(exists p: addr. exists k: usize. Regi
     match link {
         Place::Empty => {}
         Place::Full(stale) => {
-            kernel_boot_log("tcp frames: acquire displaced a live frame\n");
+            kernel_boot_log(bs"tcp frames: acquire displaced a live frame\n");
             tcp_frame_release_link(Place::Full(stale));
         }
     }
@@ -1180,7 +1180,7 @@ private fn tcp_retained_rx_read(
 // tcp_connection_alloc until it is freed, so this is a nested hold or a
 // bug. The caller gives up on the operation rather than touching anything.
 fn tcp_frame_missing() {
-    kernel_boot_log("tcp frames: frame missing\n");
+    kernel_boot_log(bs"tcp frames: frame missing\n");
     tcp_absent_fallback_note();
 }
 
@@ -1228,7 +1228,7 @@ private fn tcp_connection_slot_free(slot: sink RegionSlot(TcpRecord)[p, k]) {
     let guard = tcp_connection_pool_lock(&tcp_connection_pool);
     match region_slot_adopt(guard, slot) {
         RegionAdopt(TcpRecord)::Foreign(stray) => {
-            kernel_boot_log("tcp: a freed connection is not this pool's\n");
+            kernel_boot_log(bs"tcp: a freed connection is not this pool's\n");
             region_slot_abandon(stray);
         }
         RegionAdopt(TcpRecord)::Adopted(mine) => {
@@ -1243,7 +1243,7 @@ private fn tcp_connection_slot_free(slot: sink RegionReleaseSlot(TcpRecord)[p, k
     let guard = tcp_connection_pool_lock(&tcp_connection_pool);
     match region_slot_adopt(guard, slot) {
         RegionReleaseAdopt(TcpRecord)::Foreign(stray) => {
-            kernel_boot_log("tcp: a freed connection is not this pool's\n");
+            kernel_boot_log(bs"tcp: a freed connection is not this pool's\n");
             region_slot_abandon(stray);
         }
         RegionReleaseAdopt(TcpRecord)::Adopted(mine) => {
@@ -1591,7 +1591,7 @@ fn tcp_connection_alloc() -> TcpConnectionAllocResult {
     }
     tcp_connection_pool_unlock(guard);
     kernel_boot_log_resource_exhausted(
-        "TCP connection pool (out of pages)", 0);
+        bs"TCP connection pool (out of pages)", 0);
     return TcpConnectionAllocResult::Full;
 }
 
@@ -1620,7 +1620,7 @@ private fn tcp_connection_open_slot(pool: &RegionPool(TcpRecord) @ conns,
     tcp_connection_pool_unlock(opening);
     let RegionPinned(TcpRecord)::Pinned(pin) = pinned else {
         RegionPinned(TcpRecord)::Stale => {
-            kernel_boot_log("tcp: a new connection could not be pinned\n");
+            kernel_boot_log(bs"tcp: a new connection could not be pinned\n");
             return TcpConnectionAllocResult::Full;
         }
     };
@@ -1893,13 +1893,13 @@ fn tcp_pool_lock_wait_cost_log() !{acquires_lock_40_tcp_connection_pool, single_
         if (sample == 0 || s1 - s0 < plain) { plain = s1 - s0; }
         if (sample == 0 || s2 - s1 < counted) { counted = s2 - s1; }
     }
-    kernel_boot_log("RECORDED pool lock wait cost: pairs=4096 plain=");
+    kernel_boot_log(bs"RECORDED pool lock wait cost: pairs=4096 plain=");
     uart_put_udec(plain as usize);
-    kernel_boot_log(" counted=");
+    kernel_boot_log(bs" counted=");
     uart_put_udec(counted as usize);
-    kernel_boot_log(" freq=");
+    kernel_boot_log(bs" freq=");
     uart_put_udec_u64(counter_frequency());
-    kernel_boot_log("\n");
+    kernel_boot_log(bs"\n");
 }
 
 // Empty critical-section cost, separate from handle and object-lock work.
@@ -2334,14 +2334,14 @@ fn retx_entry_release(parked: sink RegionSlot(RetxEntry)[p, k]) {
     match retx_entry_take_next(entry) {
         Place::Empty => {}
         Place::Full(stray) => {
-            kernel_boot_log("tcp retx: a freed entry still had a link\n");
+            kernel_boot_log(bs"tcp retx: a freed entry still had a link\n");
             region_slot_abandon(stray);
         }
     }
     let guard = tcp_retx_pool_lock(&tcp_retx_pool);
     match region_slot_adopt(guard, parked) {
         RegionAdopt(RetxEntry)::Foreign(foreign) => {
-            kernel_boot_log("tcp retx: a chained entry is not this pool's\n");
+            kernel_boot_log(bs"tcp retx: a chained entry is not this pool's\n");
             region_slot_abandon(foreign);
         }
         RegionAdopt(RetxEntry)::Adopted(mine) => {
@@ -2466,7 +2466,7 @@ fn retx_chain_reverse(link_in: Place(exists p: addr. exists k: usize. RegionSlot
                 let entry: &mut RetxEntry = region_slot_record(parked);
                 let following: Place(exists p: addr. exists k: usize. RegionSlot(RetxEntry)[p, k]) = retx_entry_take_next(entry);
                 if (retx_entry_put_next(entry, reversed) == false) {
-                    kernel_boot_log("tcp retx: chain link was not empty\n");
+                    kernel_boot_log(bs"tcp retx: chain link was not empty\n");
                 }
                 reversed = Place::Full(parked);
                 link = following;
@@ -2500,7 +2500,7 @@ fn pending_tcp_reset_all(ready: borrow NetRxCanAcquire[net], conn: borrow &mut T
                     retx_entry_release(parked);
                 } else {
                     if (retx_entry_put_next(entry, kept) == false) {
-                        kernel_boot_log("tcp retx: chain link was not empty\n");
+                        kernel_boot_log(bs"tcp retx: chain link was not empty\n");
                     }
                     kept = Place::Full(parked);
                 }
@@ -2513,7 +2513,7 @@ fn pending_tcp_reset_all(ready: borrow NetRxCanAcquire[net], conn: borrow &mut T
         Place::Full(leftover) => { retx_entry_release(leftover); }
     }
     if (retx_chain_put(retx_chain_turn(ready), retx_chain_reverse(kept)) == false) {
-        kernel_boot_log("tcp retx: queue was not empty on reinstall\n");
+        kernel_boot_log(bs"tcp retx: queue was not empty on reinstall\n");
     }
     conn.retx_count = 0;
     conn.data_segment_counter = 0;
@@ -2550,7 +2550,7 @@ fn pending_tcp_record(ready: borrow NetRxCanAcquire[net], connection_owner: borr
             // resource, which is what an operator reading a boot log
             // needs.
             kernel_boot_log_resource_exhausted(
-                "TCP retransmit queue (out of pages)", 0);
+                bs"TCP retransmit queue (out of pages)", 0);
             retx_kept_free(kept_slot);
             return 0;
         }
@@ -2592,11 +2592,11 @@ fn pending_tcp_record(ready: borrow NetRxCanAcquire[net], connection_owner: borr
             // order that then matches what the fixed slots gave.
             let reversed: Place(exists p: addr. exists k: usize. RegionSlot(RetxEntry)[p, k]) = retx_chain_reverse(retx_chain_take(retx_chain_turn(ready)));
             if (retx_entry_put_next(entry, reversed) == false) {
-                kernel_boot_log("tcp retx: fresh entry had a link\n");
+                kernel_boot_log(bs"tcp retx: fresh entry had a link\n");
             }
             if (retx_chain_put(retx_chain_turn(ready),
                     retx_chain_reverse(Place::Full(owner))) == false) {
-                kernel_boot_log("tcp retx: queue was not empty on reinstall\n");
+                kernel_boot_log(bs"tcp retx: queue was not empty on reinstall\n");
             }
             conn.retx_count =
                 conn.retx_count + 1;
@@ -2831,7 +2831,7 @@ fn pending_tcp_ack_frame(held: borrow NetPacket[pb, po, net], conn: borrow &mut 
                         retx_count_after_release(conn);
                 } else {
                     if (retx_entry_put_next(entry, kept) == false) {
-                        kernel_boot_log("tcp retx: chain link was not empty\n");
+                        kernel_boot_log(bs"tcp retx: chain link was not empty\n");
                     }
                     kept = Place::Full(parked);
                 }
@@ -2844,7 +2844,7 @@ fn pending_tcp_ack_frame(held: borrow NetPacket[pb, po, net], conn: borrow &mut 
         Place::Full(leftover) => { retx_entry_release(leftover); }
     }
     if (retx_chain_put(retx_chain_turn_rx(held), retx_chain_reverse(kept)) == false) {
-        kernel_boot_log("tcp retx: queue was not empty on reinstall\n");
+        kernel_boot_log(bs"tcp retx: queue was not empty on reinstall\n");
     }
 }
 
@@ -2969,7 +2969,7 @@ fn pending_tcp_retransmit_due(conn: borrow &mut TcpConnection,
         Place::Full(leftover) => { retx_entry_release(leftover); }
     }
     if (retx_chain_put(retx_chain_turn(ready), retx_chain_reverse(kept)) == false) {
-        kernel_boot_log("tcp retx: queue was not empty on reinstall\n");
+        kernel_boot_log(bs"tcp retx: queue was not empty on reinstall\n");
     }
     return ready;
 }
@@ -2981,7 +2981,7 @@ private fn retx_chain_keep(kept: Place(exists p: addr. exists k: usize. RegionSl
         -> Place(exists p: addr. exists k: usize. RegionSlot(RetxEntry)[p, k]) {
     let entry: &mut RetxEntry = region_slot_record(parked);
     if (retx_entry_put_next(entry, kept) == false) {
-        kernel_boot_log("tcp retx: chain link was not empty\n");
+        kernel_boot_log(bs"tcp retx: chain link was not empty\n");
     }
     return Place::Full(parked);
 }
@@ -3147,7 +3147,7 @@ fn tcp_retx_service_all(ready_in: sink NetRxCanAcquire[net])
         Place::Full(leftover) => { retx_entry_release(leftover); }
     }
     if (retx_chain_put(retx_chain_turn(ready), retx_chain_reverse(kept)) == false) {
-        kernel_boot_log("tcp retx: queue was not empty on reinstall\n");
+        kernel_boot_log(bs"tcp retx: queue was not empty on reinstall\n");
     }
     tcp_retx_due_set(ready, next_due);
     return ready;
@@ -3218,7 +3218,7 @@ fn pending_tcp_service_once(conn: borrow &mut TcpConnection,
 fn retx_count_after_release(conn: borrow &mut TcpConnection) -> usize {
     let current: usize = conn.retx_count;
     if (current == 0) {
-        kernel_boot_log("tcp retx: released an entry with an empty count\n");
+        kernel_boot_log(bs"tcp retx: released an entry with an empty count\n");
         return 0;
     }
     return current - 1;

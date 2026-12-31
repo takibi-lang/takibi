@@ -21,7 +21,7 @@ fn print_arr(s: borrow []i32) {
             uart_putc(' ');
         }
     }
-    uart_puts("\r\n");
+    uart_puts(bs"\r\n");
 }
 
 fn bubble_sort(s: borrow []i32) {
@@ -50,12 +50,12 @@ fn bubble_sort(s: borrow []i32) {
 fn test_bubblesort() {
     let mut buf: [i32; 8] = {5, 3, 8, 1, 9, 2, 7, 4};
 
-    uart_puts("before: ");
+    uart_puts(bs"before: ");
     print_arr(buf as []i32);
 
     bubble_sort(buf as []i32);
 
-    uart_puts("after:  ");
+    uart_puts(bs"after:  ");
     print_arr(buf as []i32);
 }
 

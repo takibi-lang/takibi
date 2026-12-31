@@ -26,14 +26,14 @@ private fn rx_getc(ring: borrow &mut Ring) -> u8 {
     }
 }
 
-fn check(label: *u8, ok: bool) {
+fn check(label: []const u8, ok: bool) {
     if (ok) {
-        uart_puts("ok     ");
+        uart_puts(bs"ok     ");
     } else {
-        uart_puts("FAILED ");
+        uart_puts(bs"FAILED ");
     }
     uart_puts(label);
-    uart_puts("\r\n");
+    uart_puts(bs"\r\n");
 }
 
 // The numbers below are the requirement, written out, not the kernel's
@@ -51,8 +51,8 @@ fn app_main() {
             UartRxPushResult::Dropped => { }
         }
     }
-    check("a ring of 4096 holds 4095 bytes", stored == 4095);
-    check("the byte that did not fit was counted, not lost silently",
+    check(bs"a ring of 4096 holds 4095 bytes", stored == 4095);
+    check(bs"the byte that did not fit was counted, not lost silently",
           kernel_uart_rx_dropped_count() == 1);
 
     let mut in_order: bool = true;
@@ -63,9 +63,9 @@ fn app_main() {
             taken = taken + 1;
         }
     }
-    check("the bytes came out in the order they went in",
+    check(bs"the bytes came out in the order they went in",
           in_order && taken == 4095);
-    check("an emptied ring has nothing pending",
+    check(bs"an emptied ring has nothing pending",
           kernel_uart_rx_pending(&ring.state) == false);
 
     // Head and tail both sit at the last slot now, so these ten cross the
@@ -84,7 +84,7 @@ fn app_main() {
             wrapped = false;
         }
     }
-    check("ten bytes cross the end of the ring and come back in order",
+    check(bs"ten bytes cross the end of the ring and come back in order",
           wrapped && kernel_uart_rx_pending(&ring.state) == false);
 
     // The line that stalled the lanes, and a reset between: the ring
@@ -97,7 +97,7 @@ fn app_main() {
             UartRxPushResult::Dropped => { whole = false; }
         }
     }
-    check("a 68-byte line fits whole, and a reset keeps the drop total",
+    check(bs"a 68-byte line fits whole, and a reset keeps the drop total",
           whole && kernel_uart_rx_dropped_count() == 1);
     check_terminal_ring(&ring);
     check_terminal_policy();
@@ -123,7 +123,7 @@ private fn check_terminal_readable(ring: borrow &mut Ring) {
     kernel_uart_rx_canonical_set(&ring.state, ring.buf as [u8; 4096..], ring.marks as [u8; 4096..], ring.columns as [u8; 4096..], false);
     if (kernel_uart_rx_readable(&ring.state, ring.marks as [u8; 4096..]) != 3) { counted = false; }
     kernel_uart_rx_canonical_set(&ring.state, ring.buf as [u8; 4096..], ring.marks as [u8; 4096..], ring.columns as [u8; 4096..], true);
-    check("FIONREAD counts committed lines, not an EOF or an unfinished line", counted);
+    check(bs"FIONREAD counts committed lines, not an EOF or an unfinished line", counted);
 }
 
 // Canonical framing is byte policy, so exercise its capacity and editing
@@ -165,7 +165,7 @@ private fn check_terminal_ring(ring: borrow &mut Ring) {
         UartRxReadResult::Byte(pair) => { framing = false; }
         UartRxReadResult::EndFile => { }
     }
-    check("quoted newline stays uncommitted and EOF copies no NUL", framing);
+    check(bs"quoted newline stays uncommitted and EOF copies no NUL", framing);
     check_terminal_readable(ring);
     kernel_uart_rx_ring_reset(&ring.state);
     let mut capacity: usize = 0;
@@ -180,7 +180,7 @@ private fn check_terminal_ring(ring: borrow &mut Ring) {
         UartRxPushResult::Stored => { committed = true; }
         UartRxPushResult::Dropped => { }
     }
-    check("a full canonical line reserves its committing delimiter",
+    check(bs"a full canonical line reserves its committing delimiter",
           capacity == 4094 && committed && kernel_uart_rx_pending(&ring.state));
     let mut prefix: bool = true;
     for index: usize in 0..<4094 {
@@ -191,7 +191,7 @@ private fn check_terminal_ring(ring: borrow &mut Ring) {
         UartRxEditResult::Erased(pair) => { prefix = false; }
     }
     if (rx_getc(ring) != 10) { prefix = false; }
-    check("partial reads keep the delimiter and editing cannot cross it", prefix);
+    check(bs"partial reads keep the delimiter and editing cannot cross it", prefix);
     kernel_uart_rx_ring_reset(&ring.state);
     match kernel_uart_rx_terminal_push(&ring.state, ring.buf as [u8; 4096..], ring.marks as [u8; 4096..], ring.columns as [u8; 4096..], 65, 0, 1) {
         UartRxPushResult::Stored => { }
@@ -206,7 +206,7 @@ private fn check_terminal_ring(ring: borrow &mut Ring) {
         UartRxPushResult::Dropped => { }
     }
     kernel_uart_rx_canonical_set(&ring.state, ring.buf as [u8; 4096..], ring.marks as [u8; 4096..], ring.columns as [u8; 4096..], false);
-    check("switching to raw removes EOF metadata without losing bytes",
+    check(bs"switching to raw removes EOF metadata without losing bytes",
           kernel_uart_rx_queued_hint() == 2 &&
           kernel_uart_rx_queued(&ring.state) == 2 && rx_getc(ring) == 65 &&
           rx_getc(ring) == 66 && kernel_uart_rx_pending(&ring.state) == false);

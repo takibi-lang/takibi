@@ -17,33 +17,33 @@ fn kernel_test_platform_network(phase: borrow TestDriverPhase[driver]) {
             // exchange, not at link-up: the host peers and the dmesg
             // interval gate on this line, and link-up now precedes the
             // secondary boot by seconds.
-            kernel_boot_log("rp1 gem: link ready mac=02:00:20:00:00:02\n");
+            kernel_boot_log(bs"rp1 gem: link ready mac=02:00:20:00:00:02\n");
             match kernel_arp_reply_once(link_ready) {
                 KernelArpResult::TimedOut(arp_ready) => {
-                    kernel_boot_log("rp1 gem: arp timeout\n");
+                    kernel_boot_log(bs"rp1 gem: arp timeout\n");
                     kernel_platform_net_capability_return(arp_ready);
                 }
                 KernelArpResult::Replied(arp_ready) => {
-                    kernel_boot_log("rp1 gem: arp reply ok ip=192.168.20.2\n");
+                    kernel_boot_log(bs"rp1 gem: arp reply ok ip=192.168.20.2\n");
                     match kernel_icmp_reply_once(arp_ready) {
                         KernelIcmpResult::TimedOut(icmp_ready) => {
-                            kernel_boot_log("rp1 gem: icmp timeout\n");
+                            kernel_boot_log(bs"rp1 gem: icmp timeout\n");
                             kernel_platform_net_capability_return(icmp_ready);
                         }
                         KernelIcmpResult::Replied(icmp_ready) => {
-                            kernel_boot_log("rp1 gem: icmp echo reply ok ip=192.168.20.2\n");
+                            kernel_boot_log(bs"rp1 gem: icmp echo reply ok ip=192.168.20.2\n");
                             nic_irq_evidence_pin_end();
                             match kernel_tcp_echo_check(icmp_ready) {
                                 KernelTcpResult::TimedOut(tcp_ready) => {
-                                    kernel_boot_log("rp1 gem: tcp timeout\n");
+                                    kernel_boot_log(bs"rp1 gem: tcp timeout\n");
                                     kernel_platform_net_capability_return(tcp_ready);
                                 }
                                 KernelTcpResult::Verified(tcp_ready) => {
-                                    kernel_boot_log("rp1 gem: tcp handshake echo close reconnect ok\n");
+                                    kernel_boot_log(bs"rp1 gem: tcp handshake echo close reconnect ok\n");
                                     nic_irq_evidence_rotation_report();
                                     match network_capability_install(tcp_ready) {
                                         NetworkCapabilityInstallResult::Installed => {
-                                            kernel_boot_log("rp1 gem: rx capability stored for sockets\n");
+                                            kernel_boot_log(bs"rp1 gem: rx capability stored for sockets\n");
                                         }
                                         NetworkCapabilityInstallResult::AlreadyInstalled(incoming) => {
                                             net_shutdown(incoming);

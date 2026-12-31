@@ -12,13 +12,13 @@ use "kernel/lib/user_abi_words.tkb";
 use "linux_user/common_linux/print.tkb";
 use "linux_user/common_linux/uart.tkb";
 
-fn row(abi: UserAbi, name: *u8, value: usize) {
+fn row(abi: UserAbi, name: []const u8, value: usize) {
     match abi {
-        UserAbi::Lp64 => { uart_puts("lp64 "); }
-        UserAbi::Ilp32 => { uart_puts("ilp32 "); }
+        UserAbi::Lp64 => { uart_puts(bs"lp64 "); }
+        UserAbi::Ilp32 => { uart_puts(bs"ilp32 "); }
     }
     uart_puts(name);
-    uart_puts(" ");
+    uart_puts(bs" ");
     uart_println(value as u64);
 }
 
@@ -28,44 +28,44 @@ fn flag(value: bool) -> usize {
 }
 
 fn layouts(abi: UserAbi) {
-    row(abi, "word_bytes", user_abi_word_bytes(abi));
-    row(abi, "timespec_bytes", user_abi_timespec_bytes(abi));
-    row(abi, "timespec_seconds_offset", user_abi_timespec_seconds_offset(abi));
-    row(abi, "timespec_nanoseconds_offset", user_abi_timespec_nanoseconds_offset(abi));
-    row(abi, "timespec_nanoseconds_bytes", user_abi_timespec_nanoseconds_bytes(abi));
-    row(abi, "sigaction_flags_offset", user_abi_sigaction_flags_offset(abi));
-    row(abi, "sigaction_mask_offset", user_abi_sigaction_mask_offset(abi));
-    row(abi, "sigaction_bytes", user_abi_sigaction_bytes(abi));
-    row(abi, "sigaction_has_restorer", flag(user_abi_sigaction_has_restorer(abi)));
+    row(abi, bs"word_bytes", user_abi_word_bytes(abi));
+    row(abi, bs"timespec_bytes", user_abi_timespec_bytes(abi));
+    row(abi, bs"timespec_seconds_offset", user_abi_timespec_seconds_offset(abi));
+    row(abi, bs"timespec_nanoseconds_offset", user_abi_timespec_nanoseconds_offset(abi));
+    row(abi, bs"timespec_nanoseconds_bytes", user_abi_timespec_nanoseconds_bytes(abi));
+    row(abi, bs"sigaction_flags_offset", user_abi_sigaction_flags_offset(abi));
+    row(abi, bs"sigaction_mask_offset", user_abi_sigaction_mask_offset(abi));
+    row(abi, bs"sigaction_bytes", user_abi_sigaction_bytes(abi));
+    row(abi, bs"sigaction_has_restorer", flag(user_abi_sigaction_has_restorer(abi)));
     if (user_abi_sigaction_has_restorer(abi)) {
-        row(abi, "sigaction_restorer_offset", user_abi_sigaction_restorer_offset(abi));
+        row(abi, bs"sigaction_restorer_offset", user_abi_sigaction_restorer_offset(abi));
     }
-    row(abi, "timeval_bytes", user_abi_timeval_bytes(abi));
-    row(abi, "itimerval_bytes", user_abi_itimerval_bytes(abi));
-    row(abi, "stack_flags_offset", user_abi_stack_flags_offset(abi));
-    row(abi, "stack_size_offset", user_abi_stack_size_offset(abi));
-    row(abi, "stack_bytes", user_abi_stack_bytes(abi));
-    row(abi, "siginfo_pid_offset", user_abi_siginfo_pid_offset(abi));
-    row(abi, "rusage_bytes", user_abi_rusage_bytes(abi));
-    row(abi, "sysinfo_bytes", user_abi_sysinfo_bytes(abi));
-    row(abi, "statfs_bytes", user_abi_statfs_bytes(abi));
-    row(abi, "statfs_counts_offset", user_abi_statfs_counts_offset(abi));
-    row(abi, "statfs_name_offset", user_abi_statfs_name_offset(abi));
-    row(abi, "fcntl_locks", flag(user_abi_fcntl_locks(abi)));
-    row(abi, "elf_program_header_bytes", user_abi_elf_program_header_bytes(abi));
-    row(abi, "iovec_bytes", user_abi_iovec_bytes(abi));
-    row(abi, "iovec_base_offset", user_abi_iovec_base_offset(abi));
-    row(abi, "iovec_length_offset", user_abi_iovec_length_offset(abi));
-    row(abi, "statx_bytes", sizeof(LinuxStatx));
-    row(abi, "statx_mask_offset", offsetof(LinuxStatx, mask));
-    row(abi, "statx_block_size_offset", offsetof(LinuxStatx, block_size));
-    row(abi, "statx_links_offset", offsetof(LinuxStatx, links));
-    row(abi, "statx_mode_offset", offsetof(LinuxStatx, mode));
-    row(abi, "statx_inode_offset", offsetof(LinuxStatx, inode));
-    row(abi, "statx_size_offset", offsetof(LinuxStatx, size));
-    row(abi, "statx_sectors_offset", offsetof(LinuxStatx, sectors));
-    row(abi, "statx_rdev_major_offset", offsetof(LinuxStatx, rdev_major));
-    row(abi, "statx_rdev_minor_offset", offsetof(LinuxStatx, rdev_minor));
+    row(abi, bs"timeval_bytes", user_abi_timeval_bytes(abi));
+    row(abi, bs"itimerval_bytes", user_abi_itimerval_bytes(abi));
+    row(abi, bs"stack_flags_offset", user_abi_stack_flags_offset(abi));
+    row(abi, bs"stack_size_offset", user_abi_stack_size_offset(abi));
+    row(abi, bs"stack_bytes", user_abi_stack_bytes(abi));
+    row(abi, bs"siginfo_pid_offset", user_abi_siginfo_pid_offset(abi));
+    row(abi, bs"rusage_bytes", user_abi_rusage_bytes(abi));
+    row(abi, bs"sysinfo_bytes", user_abi_sysinfo_bytes(abi));
+    row(abi, bs"statfs_bytes", user_abi_statfs_bytes(abi));
+    row(abi, bs"statfs_counts_offset", user_abi_statfs_counts_offset(abi));
+    row(abi, bs"statfs_name_offset", user_abi_statfs_name_offset(abi));
+    row(abi, bs"fcntl_locks", flag(user_abi_fcntl_locks(abi)));
+    row(abi, bs"elf_program_header_bytes", user_abi_elf_program_header_bytes(abi));
+    row(abi, bs"iovec_bytes", user_abi_iovec_bytes(abi));
+    row(abi, bs"iovec_base_offset", user_abi_iovec_base_offset(abi));
+    row(abi, bs"iovec_length_offset", user_abi_iovec_length_offset(abi));
+    row(abi, bs"statx_bytes", sizeof(LinuxStatx));
+    row(abi, bs"statx_mask_offset", offsetof(LinuxStatx, mask));
+    row(abi, bs"statx_block_size_offset", offsetof(LinuxStatx, block_size));
+    row(abi, bs"statx_links_offset", offsetof(LinuxStatx, links));
+    row(abi, bs"statx_mode_offset", offsetof(LinuxStatx, mode));
+    row(abi, bs"statx_inode_offset", offsetof(LinuxStatx, inode));
+    row(abi, bs"statx_size_offset", offsetof(LinuxStatx, size));
+    row(abi, bs"statx_sectors_offset", offsetof(LinuxStatx, sectors));
+    row(abi, bs"statx_rdev_major_offset", offsetof(LinuxStatx, rdev_major));
+    row(abi, bs"statx_rdev_minor_offset", offsetof(LinuxStatx, rdev_minor));
 }
 
 fn app_main() {
