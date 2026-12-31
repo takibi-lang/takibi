@@ -35,7 +35,7 @@ from source_scan import code_only, kernel_tree
 KERNEL = pathlib.Path("kernel")
 PREFIX = "process invariant: "
 # GitHub issue #1697: the line is found by its text, in any string literal
-# (kernel_boot_log("..."), kernel_boot_log_text(bs"..."), a table entry),
+# (kernel_boot_log(bs"..."), a table entry),
 # never by the call that prints it. Keyed on one call, a rename of that call
 # (#1696) left this check passing with "no line emitted" while three were.
 EMIT_RE = re.compile(r'"(' + re.escape(PREFIX) + r'(?:\\.|[^"\\])*)"')
@@ -70,8 +70,7 @@ def emitted_lines():
 def controls():
     """Planted sources: each emit form is read, and a prefix the scanner
     cannot read fails instead of passing as 'no line emitted'."""
-    for form in ('kernel_boot_log("process invariant: X count=");',
-                 'kernel_boot_log_text(bs"process invariant: X count=");',
+    for form in ('kernel_boot_log(bs"process invariant: X count=");',
                  'print_any("process invariant: X count=");'):
         if emitted_in(form) != ([(1, "process invariant: X count=")], []):
             return f"the emit form {form!r} was not read"

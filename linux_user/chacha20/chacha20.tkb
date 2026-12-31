@@ -17,7 +17,7 @@ fn report_differs(key: ChaCha20Key, counter: u64, nonce: u64,
     for i: usize in 0..<CHACHA20_BLOCK_BYTES {
         if (block[i] != vector[i]) { same = false; }
     }
-    if (same) { uart_puts("same\n"); } else { uart_puts("differs\n"); }
+    if (same) { uart_puts(bs"same\n"); } else { uart_puts(bs"differs\n"); }
 }
 
 fn app_main() {
@@ -37,7 +37,7 @@ fn app_main() {
             value = value | ((vector[word * 4 + byte] as u32) << ((byte * 8) as u32));
         }
         uart_print_hex(value as i32);
-        if (word % 4 == 3) { uart_puts("\n"); } else { uart_puts(" "); }
+        if (word % 4 == 3) { uart_puts(bs"\n"); } else { uart_puts(bs" "); }
     }
     let mut other: ChaCha20Key = key;
     other.word3 = other.word3 ^ 1;

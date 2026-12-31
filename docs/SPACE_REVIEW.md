@@ -4362,3 +4362,95 @@ until the next drain: the idle loop, a return to EL0 from an interrupt, or
 the making of a process. A process is made only after a drain, so listed
 stacks do not cost it its own stack pages. No workload was run for this
 measurement and no stack watermark was read. Adopted.
+
+## #2868 reverted fixes refused at compile time (incremental, reuse)
+
+GitHub issue #2868 adds `scripts/buildcheck_reverted_controls.py` to
+`kernelbuild-check`: four compiles of the kernel with a fixed defect put back,
+each of which the build refuses. It changes the `Makefile` and host scripts
+only. No kernel or compiler source, link script or image flag changes, so no
+production image, global, pool, slot, header, allocation class or retained
+page changes, and the measured figures of the entry above stand. The host
+cost, about 10 CPU seconds per `kernelbuild-check`, is not a figure of this
+page's images. Adopted.
+
+## #2868 the owed reader wake of a settings change (incremental, measured)
+
+`terminal_settings_install` now returns the reader wake it owes as an erased
+linear view. `scripts/space_delta.py` against `origin/main` at `367b3a637`
+measures, on the test-root images, text 1009912 to 1010008 (QEMU) and 4484336
+to 4484400 (RPi5) bytes, and on the production images 764908 to 764996 and
+4238620 to 4238684 bytes. Data, BSS, `usable_ram_start` and every data and
+read-only data symbol are unchanged, and no pool, slot, header, allocation
+class or retained page is added. The growth is the out-of-line empty function
+that ends the view and the branches of the three-way result. The bytes of both
+production images change, so their behaviour is not covered by the base's
+board runs. Adopted.
+
+## #2868 retries take evidence of their step (incremental, measured)
+
+The parked retry of a TCP connection lock takes the waiter publication, and
+the retry of a fatal exit takes evidence that the signal is pending again.
+The linked images of `9f32f7354` against those of `eaf2cd637` (the entry
+above) measure text 1010008 to 1010096 (QEMU) and 4484400 to 4484488 (RPi5)
+bytes on the test-root images, and 764996 to 765092 and 4238684 to 4238772
+bytes on the production images. Data, BSS, `usable_ram_start` and the name
+and size of every data and read-only data symbol are unchanged, and no pool,
+slot, header, allocation class or retained page is added. The growth is not
+attributed symbol by symbol. The bytes of the production images change, so
+the board runs of the base do not cover them. Adopted.
+
+## 2026-12-31 run 1: #2868 and #2137 C1 on main 76cae8aaf (linked images)
+
+The #2868 refusals, evidence views and allocation claims, #2519 and the #2137
+C1 printer slices, measured together against `origin/main` at `76cae8aaf` with
+`scripts/space_delta.py`. Production text: QEMU 771,648 to 775,248 bytes
+(+3,600) and RPi5 4,245,648 to 4,249,760 (+4,112). Test text: QEMU 1,018,220
+to 1,027,008 (+8,788) and RPi5 4,492,980 to 4,502,096 (+9,116). The bytes of
+both production images differ. Data and production BSS are unchanged, and so
+is `usable_ram_start`. The RPi5 test image's BSS span is 12,288 bytes shorter
+with no data or BSS symbol changing size, so it is read here as padding before
+an aligned object; that was not checked address by address. No read-only data
+symbol changes size and the kernel memory map check passes. No pool, slot,
+header, allocation class or retained page is added. The deepest static stack
+path of the test kernel is 7,184 bytes on QEMU and 7,088 on RPi5, 80 bytes
+within its budget on each, as on main. The fixture image keeps 132 free blocks
+over a floor of 128. The test-only text of the test image grew, and its
+ceilings in `scripts/test_production_delta.tsv` are raised by 3,584 bytes on
+QEMU and 3,508 on RPi5. Production growth is not attributed change by change;
+DECISIONS.md records 3,316 and 3,852 bytes for C1 alone on an earlier base.
+Not run on a board; riscv32 and AMD64 image sizes were not measured.
+
+Adopted: most of the production growth is the slice printers, whose price the
+maintainer adopted with #2137 C1; the rest is the #2868 views and claims.
+
+## 2026-12-31 run 1 rebased on main 8a7edc7b: #2868 and #2137 C1 (linked images)
+
+The run 1 entry above, measured again after a rebase that brought in #2738 and
+#2030, with `scripts/space_delta.py` against `origin/main` at `8a7edc7b8`.
+Production text: QEMU 777,316 to 780,916 bytes (+3,600) and RPi5 4,252,772 to
+4,256,948 (+4,176). Test text: QEMU 1,025,352 to 1,034,140 (+8,788) and RPi5
+4,501,600 to 4,510,724 (+9,124). The bytes of both production images differ.
+Data is unchanged, and so is QEMU's BSS; RPi5's BSS span is shorter by 4,096
+bytes in production and 8,192 in the test image with no data or BSS symbol
+changing size. `usable_ram_start` is unchanged on both production images and
+the RPi5 test image. On the QEMU test image it moves 32,768 bytes up, from
+0x412a8000 to 0x412b0000: the stack section starts on a 32 KiB boundary, main's
+BSS ended exactly on one, and the added text pushes it past. No pool, slot,
+header, allocation class or retained page is added. The deepest static stack
+path is 7,200 bytes on QEMU (64 left) and 7,088 on RPi5 (80 left), as on main,
+and the fixture image keeps main's 131 free blocks over a floor of 128. The
+test-only text ceilings are raised over main's by 4,360 bytes on QEMU and 4,300
+on RPi5 with no symbol added: 113 and 112 test-only functions grow, the largest
+by 376 bytes. riscv32 and AMD64 image sizes were not measured.
+
+Adopted: the production growth is the slice printers and the #2868 views and
+claims, as in the entry above. The QEMU test image's 32 KiB step is an
+alignment boundary, not new storage.
+
+## #2910 test fixture reuse
+
+Issue #2910 declares `mmu_off` on the entry of
+`kernel/tests/debug_return_abi/fixture.tkb`, a QEMU test image of its own that
+is linked into no kernel. No kernel source, layout or allocation changes, so
+the #2738 measurement above is reused.

@@ -151,24 +151,24 @@ private fn pid_probe_any_active(online: usize) -> bool {
     return false;
 }
 
-private fn pid_contention_report(stage: *u8, online: usize, advanced: usize,
+private fn pid_contention_report(stage: []const u8, online: usize, advanced: usize,
                                   calls: usize) {
-    kernel_boot_log("pid contention stage: ");
+    kernel_boot_log(bs"pid contention stage: ");
     kernel_boot_log(stage);
-    kernel_boot_log("\n");
-    kernel_boot_log("pid contention counts: cores=");
+    kernel_boot_log(bs"\n");
+    kernel_boot_log(bs"pid contention counts: cores=");
     uart_put_udec(online);
-    kernel_boot_log(" primary=");
+    kernel_boot_log(bs" primary=");
     uart_put_udec(atomic_word_load(&pid_probe_done[0]));
-    kernel_boot_log(" peers-least=");
+    kernel_boot_log(bs" peers-least=");
     uart_put_udec(pid_probe_peer_done_min(online));
-    kernel_boot_log(" calls=");
+    kernel_boot_log(bs" calls=");
     uart_put_udec(calls);
-    kernel_boot_log(" advanced=");
+    kernel_boot_log(bs" advanced=");
     uart_put_udec(advanced);
-    kernel_boot_log(" overlap=");
+    kernel_boot_log(bs" overlap=");
     uart_put_udec(atomic_word_load(&pid_probe_overlap));
-    kernel_boot_log("\n");
+    kernel_boot_log(bs"\n");
 }
 
 // A timeout must leave the monotonically advanced counter alone; restoring
@@ -212,7 +212,7 @@ private fn pid_contention_phase(locked: bool) -> bool {
                                                  PeerTickPolicy::Entry);
     if (entered == false) {
         atomic_word_store(&pid_probe_armed, 0);
-        pid_contention_report("secondary-never-entered", online, 0, 0);
+        pid_contention_report(bs"secondary-never-entered", online, 0, 0);
         return false;
     }
 
@@ -246,14 +246,14 @@ private fn pid_contention_phase(locked: bool) -> bool {
     let advanced: usize = scheduled_process_pid_counter() - next_before;
     let calls: usize = pid_probe_calls(online);
     if (quiesced == false) {
-        pid_contention_report("secondary-never-quiesced", online,
+        pid_contention_report(bs"secondary-never-quiesced", online,
                               advanced, calls);
         return false;
     }
     if (finished == false) {
-        let mut stage: *u8 = "secondary-never-finished";
+        let mut stage: []const u8 = bs"secondary-never-finished";
         if (rendezvous_failed) {
-            stage = "rendezvous-timeout";
+            stage = bs"rendezvous-timeout";
         }
         scheduled_process_pid_counter_restore(next_before);
         pid_contention_report(stage, online, advanced, calls);
@@ -263,10 +263,10 @@ private fn pid_contention_phase(locked: bool) -> bool {
     // not also leave the counter moved.
     scheduled_process_pid_counter_restore(next_before);
     if (locked) {
-        pid_contention_report("locked", online, advanced, calls);
+        pid_contention_report(bs"locked", online, advanced, calls);
         return calls == PID_CONTENTION_ROUNDS * online && advanced == calls;
     }
-    pid_contention_report("unlocked", online, advanced, calls);
+    pid_contention_report(bs"unlocked", online, advanced, calls);
     return calls == PID_CONTENTION_ROUNDS * online &&
            advanced == PID_CONTENTION_ROUNDS;
 }

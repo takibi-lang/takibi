@@ -1545,11 +1545,16 @@ fn slot_unlease(lease: sink SlotLease[n]) {}
 - `Name[n]` has the declared struct fields at runtime. Its static arguments
   do not add fields or ABI words. Unbound static names in function signatures
   are implicitly universally quantified and instantiated freshly per call.
-- The name of a constant is refused as a static name (GitHub issue #2519), in
-  a signature, its `where` clause, in `exists`, as a declared static parameter
-  and as a name in a `protocol` (whose region count alone reads a constant).
-  `T[SIZE]` would bind a new name and accept every index, not only the
-  constant's value. Write the number.
+- The name of a constant in a static argument means the constant's value, as in
+  an array size (GitHub issue #2519): with `const SIZE: usize = 8;` the types
+  `T[SIZE]` and `T[8]` are the same, and so are `usize @ SIZE` and `usize @ 8`,
+  `T[k + SIZE]` and `T[k + 8]`, and the two sides of a `where` clause. The
+  `const` comes earlier in the source; the name of one declared later is
+  refused. The value must fit the sort of the static parameter. When an index
+  does not match, the message names the constant beside the number.
+- The name of a constant is refused where a declaration binds a static name: a
+  declared static parameter, `exists`, and every name in a `protocol`, whose
+  region count alone reads a constant.
 - Integer literals have their literal static identity. Reusing one immutable
   runtime variable preserves one hidden rigid identity; two independent
   unknown runtime expressions receive distinct identities. Slice 1 does not

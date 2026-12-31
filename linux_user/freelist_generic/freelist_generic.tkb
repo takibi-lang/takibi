@@ -128,30 +128,30 @@ fn app_main() {
     zero_fill(&parts_pool);
     freelist_core_init(&parts_pool);
     let probe = match freelist_core_insert(&parts_pool) {
-        FreelistPopResult::Empty => { uart_puts("parts probe alloc failed\n"); return; }
-        FreelistPopResult::Exhausted => { uart_puts("parts probe alloc failed\n"); return; }
+        FreelistPopResult::Empty => { uart_puts(bs"parts probe alloc failed\n"); return; }
+        FreelistPopResult::Exhausted => { uart_puts(bs"parts probe alloc failed\n"); return; }
         FreelistPopResult::Popped(o) => { o }
     };
     let probe_index_before: usize = freelist_owner_index(probe);
     let probe_generation_before: usize = freelist_owner_generation(probe);
     let (probe_index, probe_generation) = freelist_owner_into_parts(probe);
-    uart_puts("into_parts preserves index: ");
+    uart_puts(bs"into_parts preserves index: ");
     uart_print(probe_index == probe_index_before);
-    uart_puts("\n");
-    uart_puts("into_parts preserves generation: ");
+    uart_puts(bs"\n");
+    uart_puts(bs"into_parts preserves generation: ");
     uart_print(probe_generation == probe_generation_before);
-    uart_puts("\n");
+    uart_puts(bs"\n");
     // The slot is NOT back on the free list yet -- into_parts only
     // unwraps the linear proof, it does not release (see that function's
     // own doc comment: the paired reconstruction is freelist_owner_new,
     // used here exactly as kernel/mm/page.tkb's page_alloc() does with
     // its own PageOwner).
-    uart_puts("pool still full after into_parts (no release): ");
+    uart_puts(bs"pool still full after into_parts (no release): ");
     match freelist_core_insert(&parts_pool) {
-        FreelistPopResult::Empty => { uart_puts("true\n"); }
-        FreelistPopResult::Exhausted => { uart_puts("false (out of generations)\n"); }
+        FreelistPopResult::Empty => { uart_puts(bs"true\n"); }
+        FreelistPopResult::Exhausted => { uart_puts(bs"false (out of generations)\n"); }
         FreelistPopResult::Popped(o) => {
-            uart_puts("false (wrongly had room)\n");
+            uart_puts(bs"false (wrongly had room)\n");
             freelist_core_remove(&parts_pool, o);
         }
     }
@@ -160,12 +160,12 @@ fn app_main() {
     freelist_core_remove(&parts_pool,
                          // The owner was taken apart into these two above.
                          unsafe { freelist_owner_new(probe_index, probe_generation) });
-    uart_puts("pool free again after releasing the reconstructed owner: ");
+    uart_puts(bs"pool free again after releasing the reconstructed owner: ");
     match freelist_core_insert(&parts_pool) {
-        FreelistPopResult::Empty => { uart_puts("false (wrongly still full)\n"); }
-        FreelistPopResult::Exhausted => { uart_puts("false (wrongly still full)\n"); }
+        FreelistPopResult::Empty => { uart_puts(bs"false (wrongly still full)\n"); }
+        FreelistPopResult::Exhausted => { uart_puts(bs"false (wrongly still full)\n"); }
         FreelistPopResult::Popped(o) => {
-            uart_puts("true\n");
+            uart_puts(bs"true\n");
             freelist_core_remove(&parts_pool, o);
         }
     }
@@ -173,18 +173,18 @@ fn app_main() {
     freelist_init(usize_pool, usize_data);
 
     let a = match freelist_insert(usize_pool) {
-        FreelistPopResult::Empty => { uart_puts("alloc a failed\n"); return; }
-        FreelistPopResult::Exhausted => { uart_puts("alloc a failed\n"); return; }
+        FreelistPopResult::Empty => { uart_puts(bs"alloc a failed\n"); return; }
+        FreelistPopResult::Exhausted => { uart_puts(bs"alloc a failed\n"); return; }
         FreelistPopResult::Popped(o) => { o }
     };
     let b = match freelist_insert(usize_pool) {
         FreelistPopResult::Empty => {
-            uart_puts("alloc b failed\n");
+            uart_puts(bs"alloc b failed\n");
             freelist_remove(usize_pool, a);
             return;
         }
         FreelistPopResult::Exhausted => {
-            uart_puts("alloc b failed\n");
+            uart_puts(bs"alloc b failed\n");
             freelist_remove(usize_pool, a);
             return;
         }
@@ -192,13 +192,13 @@ fn app_main() {
     };
     let c = match freelist_insert(usize_pool) {
         FreelistPopResult::Empty => {
-            uart_puts("alloc c failed\n");
+            uart_puts(bs"alloc c failed\n");
             freelist_remove(usize_pool, a);
             freelist_remove(usize_pool, b);
             return;
         }
         FreelistPopResult::Exhausted => {
-            uart_puts("alloc c failed\n");
+            uart_puts(bs"alloc c failed\n");
             freelist_remove(usize_pool, a);
             freelist_remove(usize_pool, b);
             return;
@@ -206,13 +206,13 @@ fn app_main() {
         FreelistPopResult::Popped(o) => { o }
     };
 
-    uart_puts("usize allocated: ");
+    uart_puts(bs"usize allocated: ");
     uart_print(freelist_owner_index(a));
-    uart_puts(" ");
+    uart_puts(bs" ");
     uart_print(freelist_owner_index(b));
-    uart_puts(" ");
+    uart_puts(bs" ");
     uart_print(freelist_owner_index(c));
-    uart_puts("\n");
+    uart_puts(bs"\n");
 
     // Raw writes (#2158): a reference is written while its slot is allocated to
     // this test.
@@ -227,12 +227,12 @@ fn app_main() {
 
     let r1 = match freelist_insert(usize_pool) {
         FreelistPopResult::Empty => {
-            uart_puts("reuse 1 failed\n");
+            uart_puts(bs"reuse 1 failed\n");
             freelist_remove(usize_pool, c);
             return;
         }
         FreelistPopResult::Exhausted => {
-            uart_puts("reuse 1 failed\n");
+            uart_puts(bs"reuse 1 failed\n");
             freelist_remove(usize_pool, c);
             return;
         }
@@ -240,13 +240,13 @@ fn app_main() {
     };
     let r2 = match freelist_insert(usize_pool) {
         FreelistPopResult::Empty => {
-            uart_puts("reuse 2 failed\n");
+            uart_puts(bs"reuse 2 failed\n");
             freelist_remove(usize_pool, r1);
             freelist_remove(usize_pool, c);
             return;
         }
         FreelistPopResult::Exhausted => {
-            uart_puts("reuse 2 failed\n");
+            uart_puts(bs"reuse 2 failed\n");
             freelist_remove(usize_pool, r1);
             freelist_remove(usize_pool, c);
             return;
@@ -254,34 +254,34 @@ fn app_main() {
         FreelistPopResult::Popped(o) => { o }
     };
 
-    uart_puts("reused (LIFO: b's slot, then a's slot): ");
+    uart_puts(bs"reused (LIFO: b's slot, then a's slot): ");
     uart_print(freelist_owner_index(r1));
-    uart_puts(" ");
+    uart_puts(bs" ");
     uart_print(freelist_owner_index(r2));
-    uart_puts("\n");
+    uart_puts(bs"\n");
 
-    uart_puts("stale before reset (r1 sees b's old 20, r2 sees a's old 10): ");
+    uart_puts(bs"stale before reset (r1 sees b's old 20, r2 sees a's old 10): ");
     // A live owner keeps its slot allocated, here and below.
     uart_print(unsafe { *freelist_ref(usize_pool, r1) });
-    uart_puts(" ");
+    uart_puts(bs" ");
     uart_print(unsafe { *freelist_ref(usize_pool, r2) });
-    uart_puts("\n");
+    uart_puts(bs"\n");
 
     unsafe {
         *freelist_ref(usize_pool, r1) = 100;
         *freelist_ref(usize_pool, r2) = 200;
     }
-    uart_puts("after reset: ");
+    uart_puts(bs"after reset: ");
     uart_print(unsafe { *freelist_ref(usize_pool, r1) });
-    uart_puts(" ");
+    uart_puts(bs" ");
     uart_print(unsafe { *freelist_ref(usize_pool, r2) });
-    uart_puts("\n");
+    uart_puts(bs"\n");
 
     match freelist_insert(usize_pool) {
-        FreelistPopResult::Empty => { uart_puts("usize pool exhausted as expected\n"); }
-        FreelistPopResult::Exhausted => { uart_puts("usize pool out of generations\n"); }
+        FreelistPopResult::Empty => { uart_puts(bs"usize pool exhausted as expected\n"); }
+        FreelistPopResult::Exhausted => { uart_puts(bs"usize pool out of generations\n"); }
         FreelistPopResult::Popped(o) => {
-            uart_puts("unexpected extra usize allocation\n");
+            uart_puts(bs"unexpected extra usize allocation\n");
             freelist_remove(usize_pool, o);
         }
     }
@@ -298,18 +298,18 @@ fn app_main() {
     freelist_init(point_pool, point_data);
 
     let p1 = match freelist_insert(point_pool) {
-        FreelistPopResult::Empty => { uart_puts("alloc p1 failed\n"); return; }
-        FreelistPopResult::Exhausted => { uart_puts("alloc p1 failed\n"); return; }
+        FreelistPopResult::Empty => { uart_puts(bs"alloc p1 failed\n"); return; }
+        FreelistPopResult::Exhausted => { uart_puts(bs"alloc p1 failed\n"); return; }
         FreelistPopResult::Popped(o) => { o }
     };
     let p2 = match freelist_insert(point_pool) {
         FreelistPopResult::Empty => {
-            uart_puts("alloc p2 failed\n");
+            uart_puts(bs"alloc p2 failed\n");
             freelist_remove(point_pool, p1);
             return;
         }
         FreelistPopResult::Exhausted => {
-            uart_puts("alloc p2 failed\n");
+            uart_puts(bs"alloc p2 failed\n");
             freelist_remove(point_pool, p1);
             return;
         }
@@ -323,21 +323,21 @@ fn app_main() {
         freelist_ref(point_pool, p2).y = 4;
     }
 
-    uart_puts("points: ");
+    uart_puts(bs"points: ");
     uart_print(unsafe { freelist_ref(point_pool, p1).x });
-    uart_puts(",");
+    uart_puts(bs",");
     uart_print(unsafe { freelist_ref(point_pool, p1).y });
-    uart_puts(" ");
+    uart_puts(bs" ");
     uart_print(unsafe { freelist_ref(point_pool, p2).x });
-    uart_puts(",");
+    uart_puts(bs",");
     uart_print(unsafe { freelist_ref(point_pool, p2).y });
-    uart_puts("\n");
+    uart_puts(bs"\n");
 
     match freelist_insert(point_pool) {
-        FreelistPopResult::Empty => { uart_puts("point pool exhausted as expected\n"); }
-        FreelistPopResult::Exhausted => { uart_puts("point pool out of generations\n"); }
+        FreelistPopResult::Empty => { uart_puts(bs"point pool exhausted as expected\n"); }
+        FreelistPopResult::Exhausted => { uart_puts(bs"point pool out of generations\n"); }
         FreelistPopResult::Popped(o) => {
-            uart_puts("unexpected extra point allocation\n");
+            uart_puts(bs"unexpected extra point allocation\n");
             freelist_remove(point_pool, o);
         }
     }
@@ -345,5 +345,5 @@ fn app_main() {
     freelist_remove(point_pool, p1);
     freelist_remove(point_pool, p2);
 
-    uart_puts("done\n");
+    uart_puts(bs"done\n");
 }

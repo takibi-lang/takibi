@@ -232,7 +232,7 @@ private fn ext2_slot_pool_probe() -> bool {
     let before: usize = slot_pool_wait_count(SlotPoolWaitPool::Ext2);
     if (ext2_slot_pool_probe_fill() != KERNEL_MAX_CORES) {
         ext2_slot_pool_probe_empty();
-        kernel_boot_log("ext2 slot pool wait: a slot was already held\n");
+        kernel_boot_log(bs"ext2 slot pool wait: a slot was already held\n");
         return false;
     }
     let sequence: usize = ext2_mutation_probe_arm(7);
@@ -251,12 +251,12 @@ private fn ext2_slot_pool_probe() -> bool {
     ext2_slot_pool_probe_empty();
     let finished: bool = ext2_mutation_probe_finish(sequence);
     let waited: usize = slot_pool_wait_count(SlotPoolWaitPool::Ext2) - before;
-    kernel_boot_log("ext2 slot pool wait: full-pool acquires by peers ");
+    kernel_boot_log(bs"ext2 slot pool wait: full-pool acquires by peers ");
     if (finished && waited == peers) {
-        kernel_boot_log("waited and ended ok\n");
+        kernel_boot_log(bs"waited and ended ok\n");
         return true;
     }
-    kernel_boot_log("failed\n");
+    kernel_boot_log(bs"failed\n");
     return false;
 }
 
@@ -368,30 +368,30 @@ private fn ext2_mutation_probe_run_phase(phase: usize) -> bool {
 private fn ext2_mutation_probe_put_peers(count: usize) {
     let peers: usize = peer_tally_peers(&ext2_mutation_probe_done);
     if (count == peers) {
-        kernel_boot_log("every-peer");
+        kernel_boot_log(bs"every-peer");
     } else {
         uart_put_udec(count);
-        kernel_boot_log(" of ");
+        kernel_boot_log(bs" of ");
         uart_put_udec(peers);
     }
 }
 
-private fn ext2_mutation_probe_report(stage: *u8, clear: usize, held: usize) {
-    kernel_boot_log("ext2 mutation contention stage: ");
+private fn ext2_mutation_probe_report(stage: []const u8, clear: usize, held: usize) {
+    kernel_boot_log(bs"ext2 mutation contention stage: ");
     kernel_boot_log(stage);
-    kernel_boot_log("\n");
-    kernel_boot_log("ext2 mutation contention counts: asked=");
+    kernel_boot_log(bs"\n");
+    kernel_boot_log(bs"ext2 mutation contention counts: asked=");
     let asked: usize = atomic_word_load(&ext2_mutation_probe_asked);
     if (asked == 2 * peer_tally_peers(&ext2_mutation_probe_done)) {
-        kernel_boot_log("every-peer-twice");
+        kernel_boot_log(bs"every-peer-twice");
     } else {
         uart_put_udec(asked);
     }
-    kernel_boot_log(" clear=");
+    kernel_boot_log(bs" clear=");
     ext2_mutation_probe_put_peers(clear);
-    kernel_boot_log(" held=");
+    kernel_boot_log(bs" held=");
     ext2_mutation_probe_put_peers(held);
-    kernel_boot_log("\n");
+    kernel_boot_log(bs"\n");
 }
 
 fn ext2_mutation_contention_probe() -> bool {
@@ -409,7 +409,7 @@ fn ext2_mutation_contention_probe() -> bool {
     let clear_phase: bool = ext2_mutation_probe_run_phase(1);
     let clear: usize = peer_tally_peers_sum(&ext2_mutation_probe_seen);
     if (clear_phase == false) {
-        ext2_mutation_probe_report("peer-never-asked-unheld", clear, 0);
+        ext2_mutation_probe_report(bs"peer-never-asked-unheld", clear, 0);
         return false;
     }
 
@@ -419,7 +419,7 @@ fn ext2_mutation_contention_probe() -> bool {
     // release below is checked on every path out of this function.
     let guard = match ext2_mutation_probe_take() {
         Ext2ProbeTake::Retry => {
-            ext2_mutation_probe_report("held-take-refused", clear, 0);
+            ext2_mutation_probe_report(bs"held-take-refused", clear, 0);
             return false;
         }
         Ext2ProbeTake::Taken(taken) => { taken }
@@ -428,7 +428,7 @@ fn ext2_mutation_contention_probe() -> bool {
     kernel_ext2_mutation_give(guard);
     let held: usize = peer_tally_peers_sum(&ext2_mutation_probe_seen);
     if (held_phase == false) {
-        ext2_mutation_probe_report("peer-never-asked-held", clear, held);
+        ext2_mutation_probe_report(bs"peer-never-asked-held", clear, held);
         return false;
     }
 
@@ -440,22 +440,22 @@ fn ext2_mutation_contention_probe() -> bool {
     let waited: usize = ext2_mutation_probe_overlap(3);
     let reader_refused: bool =
         atomic_word_load(&ext2_mutation_probe_refused) != refused_before_reader;
-    kernel_boot_log("ext2 mutation contention reader: control-overlap=");
+    kernel_boot_log(bs"ext2 mutation contention reader: control-overlap=");
     ext2_mutation_probe_put_peers(control);
-    kernel_boot_log(" waited-overlap=");
+    kernel_boot_log(bs" waited-overlap=");
     uart_put_udec(waited);
-    kernel_boot_log("\n");
-    kernel_boot_log("ext2 mutation contention reader: drain-refused=");
-    if (reader_refused) { kernel_boot_log("yes\n"); } else { kernel_boot_log("no\n"); }
+    kernel_boot_log(bs"\n");
+    kernel_boot_log(bs"ext2 mutation contention reader: drain-refused=");
+    if (reader_refused) { kernel_boot_log(bs"yes\n"); } else { kernel_boot_log(bs"no\n"); }
     if (control != peers || waited != 0 || reader_refused == false) {
-        ext2_mutation_probe_report("reader-wait-not-shown", clear, held);
+        ext2_mutation_probe_report(bs"reader-wait-not-shown", clear, held);
         return false;
     }
 
     // GitHub issue #597: the mirror, with core 0 as the reader and every
     // peer a mutator. Control first again.
     if (ext2_slot_pool_probe() == false) {
-        ext2_mutation_probe_report("slot-pool-wait-not-shown", clear, held);
+        ext2_mutation_probe_report(bs"slot-pool-wait-not-shown", clear, held);
         return false;
     }
     let core0_control: usize = ext2_mutation_probe_core0_reader(5);
@@ -463,20 +463,20 @@ fn ext2_mutation_contention_probe() -> bool {
     let core0_waited: usize = ext2_mutation_probe_core0_reader(6);
     let core0_refused: bool =
         atomic_word_load(&ext2_mutation_probe_refused) != refused_before_core0;
-    kernel_boot_log("ext2 mutation contention core0 reader: control-overlap=");
+    kernel_boot_log(bs"ext2 mutation contention core0 reader: control-overlap=");
     uart_put_udec(core0_control);
-    kernel_boot_log(" waited-overlap=");
+    kernel_boot_log(bs" waited-overlap=");
     uart_put_udec(core0_waited);
-    kernel_boot_log("\n");
-    kernel_boot_log("ext2 mutation contention core0 reader: drain-refused=");
-    if (core0_refused) { kernel_boot_log("yes\n"); } else { kernel_boot_log("no\n"); }
+    kernel_boot_log(bs"\n");
+    kernel_boot_log(bs"ext2 mutation contention core0 reader: drain-refused=");
+    if (core0_refused) { kernel_boot_log(bs"yes\n"); } else { kernel_boot_log(bs"no\n"); }
     if (core0_control != 1 || core0_waited != 0 || core0_refused == false) {
-        ext2_mutation_probe_report("core0-reader-wait-not-shown", clear,
+        ext2_mutation_probe_report(bs"core0-reader-wait-not-shown", clear,
                                    held);
         return false;
     }
 
-    ext2_mutation_probe_report("complete", clear, held);
+    ext2_mutation_probe_report(bs"complete", clear, held);
     // asked == 2 per peer is the term that is FALSE when the probe did no
     // work: one ask per phase, counted by each peer. The observations are
     // what it found, and a probe that never looked must not report what it

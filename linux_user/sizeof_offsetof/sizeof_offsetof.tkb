@@ -32,39 +32,39 @@ struct packed PackedOffsetHdr {
 }
 
 fn test_sizeof_offsetof() {
-    uart_puts("sizeof(i32)         = ");
+    uart_puts(bs"sizeof(i32)         = ");
     uart_print(sizeof(i32));
-    uart_puts("\r\n");
+    uart_puts(bs"\r\n");
 
-    uart_puts("sizeof(Hdr)         = ");
+    uart_puts(bs"sizeof(Hdr)         = ");
     uart_print(sizeof(Hdr));
-    uart_puts("\r\n");
+    uart_puts(bs"\r\n");
 
-    uart_puts("sizeof(PackedHdr)   = ");
+    uart_puts(bs"sizeof(PackedHdr)   = ");
     uart_print(sizeof(PackedHdr));
-    uart_puts("\r\n");
+    uart_puts(bs"\r\n");
 
-    uart_puts("sizeof(Aligned16)   = ");
+    uart_puts(bs"sizeof(Aligned16)   = ");
     uart_print(sizeof(Aligned16));
-    uart_puts("\r\n");
+    uart_puts(bs"\r\n");
 
-    uart_puts("offsetof(OffsetHdr, value)       = ");
+    uart_puts(bs"offsetof(OffsetHdr, value)       = ");
     uart_print(offsetof(OffsetHdr, value));
-    uart_puts("\r\n");
+    uart_puts(bs"\r\n");
 
-    uart_puts("offsetof(PackedOffsetHdr, value) = ");
+    uart_puts(bs"offsetof(PackedOffsetHdr, value) = ");
     uart_print(offsetof(PackedOffsetHdr, value));
-    uart_puts("\r\n");
+    uart_puts(bs"\r\n");
 
     // A realistic usage: guarding a length check before parsing a header.
     let len: usize = 6;
     if (len >= sizeof(PackedHdr)) {
-        uart_puts("buffer holds a full PackedHdr\r\n");
+        uart_puts(bs"buffer holds a full PackedHdr\r\n");
     } else {
-        uart_puts("buffer too small\r\n");
+        uart_puts(bs"buffer too small\r\n");
     }
 
-    uart_puts("done\r\n");
+    uart_puts(bs"done\r\n");
 }
 
 fn app_main() {

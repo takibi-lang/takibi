@@ -31,26 +31,26 @@ let g: Point = {10, 20};
 
 fn test_struct() {
     let mut copy: Point = g;
-    uart_puts("global sum: ");
+    uart_puts(bs"global sum: ");
     uart_print(point_sum(&copy));
-    uart_puts("\r\n");
+    uart_puts(bs"\r\n");
 
     let mut p: Point = {3, 4};
-    uart_puts("local sum: ");
+    uart_puts(bs"local sum: ");
     uart_print(point_sum(&p));
-    uart_puts("\r\n");
+    uart_puts(bs"\r\n");
 
     point_swap(&p);
-    uart_puts("after swap x: ");
+    uart_puts(bs"after swap x: ");
     uart_print(p.x);
-    uart_puts(" y: ");
+    uart_puts(bs" y: ");
     uart_print(p.y);
-    uart_puts("\r\n");
+    uart_puts(bs"\r\n");
 
     let mut r: Rect = {0, 1, 5, 6};
-    uart_puts("rect area: ");
+    uart_puts(bs"rect area: ");
     uart_print(rect_area(&r));
-    uart_puts("\r\n");
+    uart_puts(bs"\r\n");
 
     let mut points: [Point; 2] = { { 0, 0 }, { 0, 0 } };
     points[0].x = 7;
@@ -58,11 +58,11 @@ fn test_struct() {
     points[1].x = 10;
     points[1].y = 5;
     points[1].x += 5;
-    uart_puts("indexed sums: ");
+    uart_puts(bs"indexed sums: ");
     uart_print(points[0].x + points[0].y);
-    uart_puts(" ");
+    uart_puts(bs" ");
     uart_print(points[1].x + points[1].y);
-    uart_puts("\r\n");
+    uart_puts(bs"\r\n");
 }
 
 fn app_main() {

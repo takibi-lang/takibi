@@ -1,5 +1,5 @@
 // CRC-8/SMBUS calculation demo (polynomial 0x07).
-// The CRC-8 of "123456789" is 0xF4. Uses pointer scan, ^ XOR, and << shift.
+// The CRC-8 of "123456789" is 0xF4. Uses a slice, ^ XOR, and << shift.
 
 fn uart_print_hex8(n: i32) {
     let hi: i32 = (n >> 4) & 0xf;
@@ -16,21 +16,10 @@ fn uart_print_hex8(n: i32) {
     }
 }
 
-fn strlen(s: *u8) isize {
-    let mut n: isize = 0;
-    // The callers pass text that ends in a NUL.
-    while (unsafe { *s } != 0) {
-        n = n + 1;
-        s = s + 1;
-    }
-    return n;
-}
-
-// Unsafe: the caller shows that `data` is the first of `len` readable bytes.
-unsafe fn crc8(data: *u8, len: isize) u8 {
+fn crc8(data: []const u8) u8 {
     let mut crc: u8 = 0;
-    for i in 0..<len {
-        crc = crc ^ unsafe { *(data + i) };
+    for i: usize in 0..<data.len {
+        crc = crc ^ data[i];
         for bit: i32 in 0..<8 {
             if ((crc & 0x80) != 0) {
                 crc = (crc << 1) ^ 0x07;
@@ -43,12 +32,10 @@ unsafe fn crc8(data: *u8, len: isize) u8 {
 }
 
 fn test_crc8() {
-    let s: *u8 = "123456789";
-    // strlen counted the bytes of this literal.
-    let result: i32 = unsafe { crc8(s, strlen(s)) } as i32;
-    uart_puts("CRC-8: 0x");
+    let result: i32 = crc8(bs"123456789") as i32;
+    uart_puts(bs"CRC-8: 0x");
     uart_print_hex8(result);
-    uart_puts("\r\n");
+    uart_puts(bs"\r\n");
 }
 
 fn app_main() {

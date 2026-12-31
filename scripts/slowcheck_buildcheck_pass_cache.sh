@@ -83,6 +83,6 @@ n=$(grep -c 'export TAKIBI_LANE_TIMING_DIR="$(LANE_TIMING_DIR)" TAKIBI_PASS_CACH
 [ "$n" = 2 ] || fail "allcheck and cicheck must turn the pass cache off ($n recipes do)"
 cases=$((cases + 1))
 n=$(grep -c "overlay_pass_cache.py buildcheck-" Makefile)
-[ "$n" = 4 ] || fail "expected the four overlay buildchecks behind the cache, found $n"
+[ "$n" = 5 ] || fail "expected the five overlay buildchecks behind the cache, found $n"
 cases=$((cases + 1))
 echo "PASS buildcheck-pass-cache: $cases cases (identical inputs reuse; source, generated file, script, compiler, flag and mode edits rerun; failures and mid-run changes record nothing; off outside worker makes)"

@@ -863,7 +863,7 @@ private fn process_image_record_release_words(words: ProcessPoolHandleWords) {
     if (words.address == 0) { return; }
     match process_image_record_pin_words(&process_image_pool, words) {
         RegionPinned(ProcessImageRecord)::Stale => {
-            kernel_boot_log("process image: releasing a stale root record handle\n");
+            kernel_boot_log(bs"process image: releasing a stale root record handle\n");
         }
         RegionPinned(ProcessImageRecord)::Pinned(pin) => {
             // GitHub issue #1151: the root's mmap table goes with it.

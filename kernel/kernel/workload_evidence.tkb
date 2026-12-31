@@ -498,22 +498,22 @@ private fn workload_busy_waits_bounded() -> bool {
 }
 
 private fn workload_busy_waits_report() {
-    kernel_boot_log("workload: busy pair waits");
+    kernel_boot_log(bs"workload: busy pair waits");
     for worker: usize in 0..<2 {
-        if (worker == 0) { kernel_boot_log(" a:"); }
-        else { kernel_boot_log(" b:"); }
-        kernel_boot_log(" waits=");
+        if (worker == 0) { kernel_boot_log(bs" a:"); }
+        else { kernel_boot_log(bs" b:"); }
+        kernel_boot_log(bs" waits=");
         uart_put_udec(atomic_word_load(&workload_busy_waits[worker].waits));
-        kernel_boot_log(" max_ticks=");
+        kernel_boot_log(bs" max_ticks=");
         uart_put_udec(atomic_word_load(&workload_busy_waits[worker].max_ticks));
-        kernel_boot_log(" max_excess=");
+        kernel_boot_log(bs" max_excess=");
         uart_put_udec(atomic_word_load(&workload_busy_waits[worker].max_excess));
-        kernel_boot_log(" max_picks=");
+        kernel_boot_log(bs" max_picks=");
         uart_put_udec(atomic_word_load(&workload_busy_waits[worker].max_picks));
-        kernel_boot_log(" untracked=");
+        kernel_boot_log(bs" untracked=");
         uart_put_udec(atomic_word_load(&workload_busy_waits[worker].untracked));
     }
-    kernel_boot_log("\n");
+    kernel_boot_log(bs"\n");
 }
 
 // GitHub issue #1159: the peer fixtures' words are one linear record in a
@@ -833,7 +833,7 @@ private fn workload_busy_record_progress_locked(
         if (atomic_word_load(&workload_busy_pair.migration_reported) == 0 &&
             migration_goal_met && cpu_id() != 0) {
             kernel_boot_log(
-                "\nworkload: busy pair migrated across both cpus with stack handoff intact\n");
+                bs"\nworkload: busy pair migrated across both cpus with stack handoff intact\n");
             atomic_word_store(&workload_busy_pair.migration_reported, 1);
             atomic_word_store(&workload_busy_pair.peer_exit_pid, kernel_process_current_pid());
             atomic_word_store(&workload_busy_pair.peer_exit_tag, tag);
@@ -1043,7 +1043,7 @@ fn workload_busy_peer_exit_reaped(pid: usize, parent_pid: usize,
         // Init reaps on whichever core it runs on since GitHub issue #775
         // stopped pinning PID 1 to core 0.
         kernel_boot_log(
-        "workload: peer exit stack released before init collected it\n");
+        bs"workload: peer exit stack released before init collected it\n");
         atomic_word_store(&workload_busy_pair.peer_exit_reported, 1);
     }
 }
@@ -1081,7 +1081,7 @@ fn workload_peer_read_progress(bytes: usize, checksum: usize) -> usize {
     }
     atomic_word_store(&workload_busy_pair.peer_read_reported, 1);
     kernel_boot_log(
-        "workload: peer read 98304 pattern bytes; block device mutex contended on both cpus\n");
+        bs"workload: peer read 98304 pattern bytes; block device mutex contended on both cpus\n");
     process_run_unlock(guard);
     return 2;
 }
@@ -1101,24 +1101,24 @@ fn workload_peer_read_reaped(pid: usize) {
         atomic_word_load(&workload_busy_pair.peer_read_failed) == 0) {
         atomic_word_store(&workload_busy_pair.peer_read_failed, 1);
         kernel_boot_log(
-            "workload: peer read FAILED: /bin/peer-read exited before it registered\n");
+            bs"workload: peer read FAILED: /bin/peer-read exited before it registered\n");
     }
     if (pid != 0 && pid == atomic_word_load(&workload_busy_pair.peer_read_pid) &&
         atomic_word_load(&workload_busy_pair.peer_read_reported) == 0 &&
         atomic_word_load(&workload_busy_pair.peer_read_failed) == 0) {
         atomic_word_store(&workload_busy_pair.peer_read_failed, 1);
         kernel_boot_log(
-            "workload: peer read FAILED: /bin/peer-read exited without an accepted report, block reads on cpu 1=");
+            bs"workload: peer read FAILED: /bin/peer-read exited without an accepted report, block reads on cpu 1=");
         uart_put_udec(block_read_call_count(SECONDARY_CORE_ID));
-        kernel_boot_log(" device waits cpu 0=");
+        kernel_boot_log(bs" device waits cpu 0=");
         uart_put_udec(block_device_wait_count(0));
-        kernel_boot_log(" cpu 1=");
+        kernel_boot_log(bs" cpu 1=");
         uart_put_udec(block_device_wait_count(SECONDARY_CORE_ID));
-        kernel_boot_log(" ready core=");
+        kernel_boot_log(bs" ready core=");
         if ((atomic_word_load(&workload_busy_pair.peer_read_core_ready) != 0)) { uart_put_udec(1); } else { uart_put_udec(0); }
-        kernel_boot_log(" peer=");
+        kernel_boot_log(bs" peer=");
         if ((atomic_word_load(&workload_busy_pair.peer_read_peer_ready) != 0)) { uart_put_udec(1); } else { uart_put_udec(0); }
-        kernel_boot_log("\n");
+        kernel_boot_log(bs"\n");
     }
     process_run_unlock(guard);
 }
@@ -1249,7 +1249,7 @@ fn workload_peer_console_progress(first: usize, total: usize) -> usize {
                 if (atomic_word_load(&workload_busy_pair.peer_console_abandoned) == 0) {
                     atomic_word_store(&workload_busy_pair.peer_console_abandoned, 1);
                     kernel_boot_log(
-                        "workload: peer console FAILED: its turn follows the filesystem reader's report, which never came\n");
+                        bs"workload: peer console FAILED: its turn follows the filesystem reader's report, which never came\n");
                 }
                 process_run_unlock(guard);
                 return PEER_CONSOLE_ABANDONED;
@@ -1322,7 +1322,7 @@ fn workload_peer_console_progress(first: usize, total: usize) -> usize {
         }
         atomic_word_store(&workload_busy_pair.peer_console_initial_reported, 1);
         kernel_boot_log(
-            "workload: peer console accepted all 1071 bytes through the shared queue after ordered writes on both CPUs\n");
+            bs"workload: peer console accepted all 1071 bytes through the shared queue after ordered writes on both CPUs\n");
         // GitHub issue #640: the boot's last stretch, so a number any earlier
         // stage reached is in the table by now.
         syscall_unimplemented_report();
@@ -1428,9 +1428,9 @@ fn workload_peer_tty_progress(count: usize, checksum: usize) -> usize {
         }
         atomic_word_store(&workload_busy_pair.peer_tty_reading, 1);
         kernel_boot_log(
-            "workload: peer tty answered every peer-safe per-process call on the secondary cpu, reads and writes, each checked for content\n");
+            bs"workload: peer tty answered every peer-safe per-process call on the secondary cpu, reads and writes, each checked for content\n");
         kernel_boot_log(
-            "workload: peer tty reading the terminal on the secondary cpu\n");
+            bs"workload: peer tty reading the terminal on the secondary cpu\n");
         process_run_unlock(guard);
         return 1;
     }
@@ -1441,7 +1441,7 @@ fn workload_peer_tty_progress(count: usize, checksum: usize) -> usize {
     }
     atomic_word_store(&workload_busy_pair.peer_tty_reported, 1);
     kernel_boot_log(
-        "workload: peer tty read its 17-byte line on the secondary cpu, none lost, repeated or reordered\n");
+        bs"workload: peer tty read its 17-byte line on the secondary cpu, none lost, repeated or reordered\n");
     process_run_unlock(guard);
     return 2;
 }
@@ -1565,13 +1565,13 @@ private fn workload_settings_wake_report_failure_stage(
         guard: borrow ProcessRunGuard[&scheduled_process_run_lock]) {
     let stage: usize = atomic_word_load(&workload_settings_wake.diagnostic_stage);
     if (stage == SETTINGS_WAKE_DIAGNOSTIC_DONE) { return; }
-    kernel_boot_log("workload: settings wake stage=");
-    if (stage == SETTINGS_WAKE_COMMITTED_EMPTY) { kernel_boot_log("committed-empty\n"); }
-    else if (stage == SETTINGS_WAKE_COMMITTED_PENDING) { kernel_boot_log("committed-pending\n"); }
-    else if (stage == SETTINGS_WAKE_READER_READY) { kernel_boot_log("reader-ready\n"); }
-    else if (stage == SETTINGS_WAKE_READER_RUNNING) { kernel_boot_log("reader-running\n"); }
-    else if (stage == SETTINGS_WAKE_READER_REBLOCKED) { kernel_boot_log("reader-reblocked\n"); }
-    else { kernel_boot_log("before-commit\n"); }
+    kernel_boot_log(bs"workload: settings wake stage=");
+    if (stage == SETTINGS_WAKE_COMMITTED_EMPTY) { kernel_boot_log(bs"committed-empty\n"); }
+    else if (stage == SETTINGS_WAKE_COMMITTED_PENDING) { kernel_boot_log(bs"committed-pending\n"); }
+    else if (stage == SETTINGS_WAKE_READER_READY) { kernel_boot_log(bs"reader-ready\n"); }
+    else if (stage == SETTINGS_WAKE_READER_RUNNING) { kernel_boot_log(bs"reader-running\n"); }
+    else if (stage == SETTINGS_WAKE_READER_REBLOCKED) { kernel_boot_log(bs"reader-reblocked\n"); }
+    else { kernel_boot_log(bs"before-commit\n"); }
     atomic_word_store(&workload_settings_wake.diagnostic_stage, SETTINGS_WAKE_DIAGNOSTIC_DONE);
 }
 
@@ -1622,14 +1622,14 @@ fn workload_settings_wake_progress(operation: usize, count: usize,
                 atomic_word_store(&workload_settings_wake.reader_pid, pid);
                 if (KERNEL_STALL_PROBES != 0) { stall_probe_watch_pid(1, pid); }
                 kernel_boot_log(
-                    "workload: settings wake reader's TCGETS and TCSETSW completed on the secondary cpu\n");
+                    bs"workload: settings wake reader's TCGETS and TCSETSW completed on the secondary cpu\n");
                 kernel_boot_log(
-                    "workload: settings wake reader waiting in a canonical read on the secondary cpu\n");
+                    bs"workload: settings wake reader waiting in a canonical read on the secondary cpu\n");
                 answer = 1;
             } else {
                 atomic_word_store(&workload_settings_wake.read_bad, 1);
                 kernel_boot_log(
-                    "workload: settings wake FAILED: the reader's TCGETS and TCSETSW did not both complete on the secondary cpu\n");
+                    bs"workload: settings wake FAILED: the reader's TCGETS and TCSETSW did not both complete on the secondary cpu\n");
             }
         }
     } else if (operation == 2) {
@@ -1642,7 +1642,7 @@ fn workload_settings_wake_progress(operation: usize, count: usize,
             if (atomic_word_load(&workload_settings_wake.asleep_reported) == 0) {
                 atomic_word_store(&workload_settings_wake.asleep_reported, 1);
                 kernel_boot_log(
-                    "workload: settings wake reader asleep with 3 uncommitted bytes queued\n");
+                    bs"workload: settings wake reader asleep with 3 uncommitted bytes queued\n");
             }
             answer = 1;
         }
@@ -1668,15 +1668,15 @@ fn workload_settings_wake_progress(operation: usize, count: usize,
                            SETTINGS_WAKE_GIVE_UP_TICKS) {
                 atomic_word_store(&workload_settings_wake.read_bad, 1);
                 kernel_boot_log(
-                    "workload: settings wake FAILED: the reader is still asleep after the change to raw mode, so the change did not wake it\n");
+                    bs"workload: settings wake FAILED: the reader is still asleep after the change to raw mode, so the change did not wake it\n");
                 kernel_process_pid_log_wait(guard, atomic_word_load(&workload_settings_wake.reader_pid));
-                kernel_boot_log("workload: settings wake queued=");
+                kernel_boot_log(bs"workload: settings wake queued=");
                 uart_put_udec(terminal_rx_queued(guard));
-                kernel_boot_log(" pending=");
+                kernel_boot_log(bs" pending=");
                 uart_put_udec(terminal_rx_pending(guard) as usize);
-                kernel_boot_log(" canonical=");
+                kernel_boot_log(bs" canonical=");
                 uart_put_udec(terminal_is_canonical(guard) as usize);
-                kernel_boot_log("\n");
+                kernel_boot_log(bs"\n");
                 workload_settings_wake_report_failure_stage(guard);
                 answer = 3;
             } else if (secondary_tick_value() -
@@ -1687,7 +1687,7 @@ fn workload_settings_wake_progress(operation: usize, count: usize,
                 // into DDB with no line naming the fixture.
                 atomic_word_store(&workload_settings_wake.read_bad, 1);
                 kernel_boot_log(
-                    "workload: settings wake FAILED: the reader left its read without reporting what it read\n");
+                    bs"workload: settings wake FAILED: the reader left its read without reporting what it read\n");
                 workload_settings_wake_report_failure_stage(guard);
                 answer = 3;
             }
@@ -1709,12 +1709,12 @@ fn workload_settings_wake_progress(operation: usize, count: usize,
                 atomic_word_store(&workload_settings_wake.read_ok, 1);
                 atomic_word_store(&workload_settings_wake.diagnostic_stage, SETTINGS_WAKE_DIAGNOSTIC_DONE);
                 kernel_boot_log(
-                    "workload: settings change woke the blocked peer reader, which read its queued bytes in order\n");
+                    bs"workload: settings change woke the blocked peer reader, which read its queued bytes in order\n");
                 answer = 1;
             } else {
                 atomic_word_store(&workload_settings_wake.read_bad, 1);
                 kernel_boot_log(
-                    "workload: settings wake FAILED: the woken reader did not read the queued bytes in order\n");
+                    bs"workload: settings wake FAILED: the woken reader did not read the queued bytes in order\n");
                 workload_settings_wake_report_failure_stage(guard);
             }
         }
@@ -1747,12 +1747,12 @@ fn workload_peer_socket_served(is_write: bool) {
         (atomic_word_load(&workload_busy_pair.peer_socket_write) != 0)) {
         atomic_word_store(&workload_busy_pair.peer_socket_reported, 1);
         kernel_boot_log(
-            "workload: pinned httpd read and wrote a connected socket on the secondary cpu\n");
+            bs"workload: pinned httpd read and wrote a connected socket on the secondary cpu\n");
         // GitHub issue #592: the handler reaches the secondary only because
         // core 0 can idle; say so where the line cannot interleave.
         if (kernel_process_core0_idle_was_seen(guard)) {
             kernel_boot_log(
-                "smp: core 0 handed away a process its affinity excludes and idled\n");
+                bs"smp: core 0 handed away a process its affinity excludes and idled\n");
         }
     }
     process_run_unlock(guard);
@@ -1776,7 +1776,7 @@ fn workload_peer_socket_teardown(is_shutdown: bool) {
         (atomic_word_load(&workload_busy_pair.peer_socket_shut_down) != 0)) {
         atomic_word_store(&workload_busy_pair.peer_socket_teardown_reported, 1);
         kernel_boot_log(
-            "workload: pinned httpd closed and shut down a connected socket on the secondary cpu\n");
+            bs"workload: pinned httpd closed and shut down a connected socket on the secondary cpu\n");
     }
     process_run_unlock(guard);
 }
@@ -1791,7 +1791,7 @@ fn workload_peer_daemon_handoff() {
     if (atomic_word_load(&workload_busy_pair.peer_daemon_handoff_reported) == 0) {
         atomic_word_store(&workload_busy_pair.peer_daemon_handoff_reported, 1);
         kernel_boot_log(
-            "workload: pinned httpd exec'd BusyBox Extras on the secondary cpu\n");
+            bs"workload: pinned httpd exec'd BusyBox Extras on the secondary cpu\n");
     }
     process_run_unlock(guard);
 }
@@ -1825,17 +1825,17 @@ private fn workload_busy_start_profile(pid: usize, input_steps: usize) {
                 atomic_word_store(&workload_busy_pair.profile_cpu, cpu_id());
                 workload_profile_start(
                     stopped, start_guard, atomic_u64_cell_load(&workload_busy_pair.start_ticks), pid);
-                kernel_boot_log("profile: begin name=busy-pair input_steps=");
+                kernel_boot_log(bs"profile: begin name=busy-pair input_steps=");
                 uart_put_udec(input_steps);
-                kernel_boot_log(" cpu_count=");
+                kernel_boot_log(bs" cpu_count=");
                 uart_put_udec(kernel_online_core_count());
-                kernel_boot_log(" iterations_goal=");
+                kernel_boot_log(bs" iterations_goal=");
                 uart_put_udec(WORKLOAD_BUSY_ROUNDS * 2);
-                kernel_boot_log(" pid_a=");
+                kernel_boot_log(bs" pid_a=");
                 uart_put_udec(atomic_word_load(&workload_busy_pair.a_pid));
-                kernel_boot_log(" pid_b=");
+                kernel_boot_log(bs" pid_b=");
                 uart_put_udec(atomic_word_load(&workload_busy_pair.b_pid));
-                kernel_boot_log("\n");
+                kernel_boot_log(bs"\n");
             }
             process_run_unlock(start_guard);
             machine_stop_release(stopped, &kernel_world_stop);
@@ -1942,7 +1942,7 @@ fn workload_peer_wait_report() -> usize {
     process_run_unlock(guard);
     if (complete == false) { return 0; }
     kernel_boot_log(
-        "workload: wait4 blocked on a peer until its child exited elsewhere, and reaped there\n");
+        bs"workload: wait4 blocked on a peer until its child exited elsewhere, and reaped there\n");
     return 1;
 }
 
@@ -1984,7 +1984,7 @@ fn workload_peer_exec_report() -> usize {
     process_run_unlock(guard);
     if (answer == 1) {
         kernel_boot_log(
-            "workload: execve committed on a peer and its new image ran there, after one on core 0 was told apart\n");
+            bs"workload: execve committed on a peer and its new image ran there, after one on core 0 was told apart\n");
     }
     return answer;
 }
@@ -2027,7 +2027,7 @@ fn workload_peer_fork_report() -> usize {
     process_run_unlock(guard);
     if (answer == 1) {
         kernel_boot_log(
-            "workload: fork ran on a peer, its child ran and exited there and was reaped, after one on core 0 was told apart\n");
+            bs"workload: fork ran on a peer, its child ran and exited there and was reaped, after one on core 0 was told apart\n");
     }
     return answer;
 }
@@ -2045,7 +2045,7 @@ fn workload_peer_mutation_report() -> usize {
     process_run_unlock(guard);
     if (complete == false) { return 0; }
     kernel_boot_log(
-        "workload: ext2 mkdirat, renameat, unlinkat and a file write completed on a peer, each under the mutation guard\n");
+        bs"workload: ext2 mkdirat, renameat, unlinkat and a file write completed on a peer, each under the mutation guard\n");
     return 1;
 }
 
@@ -2119,28 +2119,28 @@ private fn workload_move_cost_report() -> usize {
     process_run_unlock(guard);
     for index: usize in 0..<MOVE_COST_MAX {
         if (index < stored) {
-            kernel_boot_log("profile: move-cost name=move-cost round=");
+            kernel_boot_log(bs"profile: move-cost name=move-cost round=");
             uart_put_udec(atomic_word_load(&move_cost_records[index].round));
             if (atomic_word_load(&move_cost_records[index].cold) != 0) {
-                kernel_boot_log(" kind=cold cpu=");
+                kernel_boot_log(bs" kind=cold cpu=");
             } else {
-                kernel_boot_log(" kind=warm cpu=");
+                kernel_boot_log(bs" kind=warm cpu=");
             }
             uart_put_udec(atomic_word_load(&move_cost_records[index].cpu));
-            kernel_boot_log(" ticks=");
+            kernel_boot_log(bs" ticks=");
             uart_put_udec(atomic_word_load(&move_cost_records[index].ticks));
-            kernel_boot_log(" cycles=");
+            kernel_boot_log(bs" cycles=");
             uart_put_udec(atomic_word_load(&move_cost_records[index].cycles));
-            kernel_boot_log(" instructions=");
+            kernel_boot_log(bs" instructions=");
             uart_put_udec(atomic_word_load(&move_cost_records[index].instructions));
-            kernel_boot_log("\n");
+            kernel_boot_log(bs"\n");
         }
     }
-    kernel_boot_log("profile: move-cost-summary name=move-cost stored=");
+    kernel_boot_log(bs"profile: move-cost-summary name=move-cost stored=");
     uart_put_udec(stored);
-    kernel_boot_log(" lost=");
+    kernel_boot_log(bs" lost=");
     uart_put_udec(lost);
-    kernel_boot_log("\n");
+    kernel_boot_log(bs"\n");
     return 1;
 }
 
@@ -2265,28 +2265,28 @@ private fn workload_busy_report_restart(guard: borrow ProcessRunGuard[lock]) {
         atomic_word_load(&workload_busy_pair.b_rounds) >
             atomic_word_load(&workload_busy_pair.restart_b_rounds_before)) {
         kernel_boot_log(
-            "workload: busy pair init restarted a only, b kept its pid and its counter\n");
+            bs"workload: busy pair init restarted a only, b kept its pid and its counter\n");
     } else {
-        kernel_boot_log("workload: busy pair RESTART a=");
+        kernel_boot_log(bs"workload: busy pair RESTART a=");
         uart_put_udec(atomic_word_load(&workload_busy_pair.a_restarts));
-        kernel_boot_log(" b=");
+        kernel_boot_log(bs" b=");
         uart_put_udec(atomic_word_load(&workload_busy_pair.b_restarts));
-        kernel_boot_log(" b_pid_moved=");
+        kernel_boot_log(bs" b_pid_moved=");
         if (atomic_word_load(&workload_busy_pair.b_pid) !=
                 atomic_word_load(&workload_busy_pair.restart_b_pid_before)) {
-            kernel_boot_log("yes");
+            kernel_boot_log(bs"yes");
         } else {
-            kernel_boot_log("no");
+            kernel_boot_log(bs"no");
         }
-        kernel_boot_log(" b_rounds=");
+        kernel_boot_log(bs" b_rounds=");
         uart_put_udec(atomic_word_load(&workload_busy_pair.b_rounds) -
                       atomic_word_load(&workload_busy_pair.restart_b_rounds_before));
-        kernel_boot_log("\n");
+        kernel_boot_log(bs"\n");
     }
     // The host starts its interactive workload at this marker. That supplies
     // the third runnable context which lets the two currently Running busy
     // processes become Ready in turn and exchange CPUs.
-    kernel_boot_log("workload: busy pair done\n");
+    kernel_boot_log(bs"workload: busy pair done\n");
     atomic_enum_store(restart_state_cell, WorkloadRestartReportState::Reported);
 }
 
@@ -2300,104 +2300,104 @@ private fn workload_busy_report_restart(guard: borrow ProcessRunGuard[lock]) {
 private fn workload_busy_pair_report(stopped: borrow MachineStopped[&kernel_world_stop]) {
     let online: usize = kernel_online_core_count();
     if (atomic_word_load(&workload_busy_pair.a_pid) != atomic_word_load(&workload_busy_pair.b_pid)) {
-        kernel_boot_log("workload: busy pair two pids under init, ");
+        kernel_boot_log(bs"workload: busy pair two pids under init, ");
         uart_put_udec(WORKLOAD_BUSY_ROUNDS);
         kernel_boot_log(
-            " rounds each completed beside the init-managed httpd service\n");
+            bs" rounds each completed beside the init-managed httpd service\n");
     } else if (atomic_word_load(&workload_busy_pair.a_pid) == atomic_word_load(&workload_busy_pair.b_pid)) {
-        kernel_boot_log("workload: busy pair ONE pid reported both tags\n");
+        kernel_boot_log(bs"workload: busy pair ONE pid reported both tags\n");
     }
     // GitHub issue #572: fixed text when both bounds held, and the word a
     // view refuses when either did. The numbers are on the waits line.
     if (workload_busy_waits_bounded()) {
-        kernel_boot_log("workload: busy pair waits bounded: no competitor picked more than ");
+        kernel_boot_log(bs"workload: busy pair waits bounded: no competitor picked more than ");
         uart_put_udec(WORKLOAD_BUSY_WAIT_PICKS_BOUND);
-        kernel_boot_log(" times, no wait over ");
+        kernel_boot_log(bs" times, no wait over ");
         uart_put_udec(WORKLOAD_BUSY_WAIT_EXCESS_BOUND);
-        kernel_boot_log(" ticks past one per competitor\n");
+        kernel_boot_log(bs" ticks past one per competitor\n");
     } else {
-        kernel_boot_log("workload: busy pair STARVED: a wait passed its bound\n");
+        kernel_boot_log(bs"workload: busy pair STARVED: a wait passed its bound\n");
     }
     // The throughput half. `elapsed` is what the pair took wall-clock;
     // `cpu` is what each was actually given, which is the number a second
     // core has to change. Both in counter ticks, with the frequency beside
     // them so a reader needs nothing else to turn them into seconds.
-    kernel_boot_log("workload: busy pair measured skew=");
+    kernel_boot_log(bs"workload: busy pair measured skew=");
     uart_put_udec(atomic_word_load(&workload_busy_pair.max_skew));
-    kernel_boot_log(" rounds=");
+    kernel_boot_log(bs" rounds=");
     uart_put_udec(WORKLOAD_BUSY_ROUNDS * 2);
-    kernel_boot_log(" elapsed=");
+    kernel_boot_log(bs" elapsed=");
     uart_put_udec_u64(atomic_u64_cell_load(&workload_busy_pair.end_ticks) -
                   atomic_u64_cell_load(&workload_busy_pair.start_ticks));
-    kernel_boot_log(" cpu_a=");
+    kernel_boot_log(bs" cpu_a=");
     uart_put_udec(atomic_word_load(&workload_busy_pair.a_ticks));
-    kernel_boot_log(" cpu_b=");
+    kernel_boot_log(bs" cpu_b=");
     uart_put_udec(atomic_word_load(&workload_busy_pair.b_ticks));
-    kernel_boot_log(" slices=");
+    kernel_boot_log(bs" slices=");
     uart_put_udec(atomic_word_load(&workload_busy_pair.a_slices));
-    kernel_boot_log("/");
+    kernel_boot_log(bs"/");
     uart_put_udec(atomic_word_load(&workload_busy_pair.b_slices));
-    kernel_boot_log(" tickfreq=");
+    kernel_boot_log(bs" tickfreq=");
     uart_put_udec_u64(counter_frequency());
-    kernel_boot_log(" restarts=");
+    kernel_boot_log(bs" restarts=");
     uart_put_udec(atomic_word_load(&workload_busy_pair.a_restarts) +
                   atomic_word_load(&workload_busy_pair.b_restarts));
-    kernel_boot_log("\n");
+    kernel_boot_log(bs"\n");
     workload_busy_waits_report();
-    kernel_boot_log("profile: end name=busy-pair elapsed_cycles=");
+    kernel_boot_log(bs"profile: end name=busy-pair elapsed_cycles=");
     uart_put_udec_u64(atomic_u64_cell_load(&workload_busy_pair.end_ticks) -
                   atomic_u64_cell_load(&workload_busy_pair.start_ticks));
-    kernel_boot_log(" tick_frequency=");
+    kernel_boot_log(bs" tick_frequency=");
     uart_put_udec_u64(counter_frequency());
-    kernel_boot_log(" iterations_a=");
+    kernel_boot_log(bs" iterations_a=");
     uart_put_udec(atomic_word_load(&workload_busy_pair.a_rounds) - atomic_word_load(&workload_busy_pair.a_base));
-    kernel_boot_log(" iterations_b=");
+    kernel_boot_log(bs" iterations_b=");
     uart_put_udec(atomic_word_load(&workload_busy_pair.b_rounds) - atomic_word_load(&workload_busy_pair.b_base));
-    kernel_boot_log(" result_count=2 checksum_a=");
+    kernel_boot_log(bs" result_count=2 checksum_a=");
     uart_put_udec(atomic_word_load(&workload_busy_pair.a_checksum));
-    kernel_boot_log(" checksum_b=");
+    kernel_boot_log(bs" checksum_b=");
     uart_put_udec(atomic_word_load(&workload_busy_pair.b_checksum));
-    kernel_boot_log("\n");
+    kernel_boot_log(bs"\n");
     for cpu: usize in 0..<KERNEL_MAX_CORES {
         if (cpu < online) {
-        kernel_boot_log("profile: cpu name=busy-pair cpu=");
+        kernel_boot_log(bs"profile: cpu name=busy-pair cpu=");
         uart_put_udec(cpu);
-        kernel_boot_log(" wall_cycles=");
+        kernel_boot_log(bs" wall_cycles=");
         uart_put_udec_u64(atomic_u64_cell_load(&workload_busy_pair.end_ticks) -
                       atomic_u64_cell_load(&workload_busy_pair.start_ticks));
-        kernel_boot_log(" el0_cycles=");
+        kernel_boot_log(bs" el0_cycles=");
         uart_put_udec(atomic_word_load(&workload_profile_cores[cpu].el0_ticks));
-        kernel_boot_log(" el1_cycles=");
+        kernel_boot_log(bs" el1_cycles=");
         uart_put_udec(atomic_word_load(&workload_profile_cores[cpu].el1_ticks));
-        kernel_boot_log(" irq_cycles=");
+        kernel_boot_log(bs" irq_cycles=");
         uart_put_udec(atomic_word_load(&workload_profile_cores[cpu].irq_ticks));
-        kernel_boot_log(" idle_cycles=");
+        kernel_boot_log(bs" idle_cycles=");
         uart_put_udec(atomic_word_load(&workload_profile_cores[cpu].idle_ticks));
-        kernel_boot_log(" context_switches=");
+        kernel_boot_log(bs" context_switches=");
         uart_put_udec(atomic_word_load(&workload_profile_cores[cpu].context_switches));
-        kernel_boot_log(" blocks=");
+        kernel_boot_log(bs" blocks=");
         uart_put_udec(atomic_word_load(&workload_profile_cores[cpu].blocks));
-        kernel_boot_log(" wakeups=");
+        kernel_boot_log(bs" wakeups=");
         uart_put_udec(atomic_word_load(&workload_profile_cores[cpu].wakeups));
-        kernel_boot_log(" syscalls=");
+        kernel_boot_log(bs" syscalls=");
         uart_put_udec(atomic_word_load(&workload_profile_cores[cpu].syscalls));
-        kernel_boot_log(" block_read_bytes=");
+        kernel_boot_log(bs" block_read_bytes=");
         uart_put_udec(atomic_word_load(&workload_profile_cores[cpu].block_read_bytes));
-        kernel_boot_log(" block_write_bytes=");
+        kernel_boot_log(bs" block_write_bytes=");
         uart_put_udec(atomic_word_load(&workload_profile_cores[cpu].block_write_bytes));
-        kernel_boot_log(" network_rx_bytes=");
+        kernel_boot_log(bs" network_rx_bytes=");
         uart_put_udec(atomic_word_load(&workload_profile_cores[cpu].network_rx_bytes));
-        kernel_boot_log(" network_tx_bytes=");
+        kernel_boot_log(bs" network_tx_bytes=");
         uart_put_udec(atomic_word_load(&workload_profile_cores[cpu].network_tx_bytes));
-        kernel_boot_log("\n");
+        kernel_boot_log(bs"\n");
         }
     }
     profile_timeline_report(stopped,
         atomic_u64_cell_load(&workload_busy_pair.start_ticks), atomic_u64_cell_load(&workload_busy_pair.end_ticks));
     if (atomic_word_load(&workload_busy_pair.refused) != 0) {
-        kernel_boot_log("workload: busy pair REFUSED reports=");
+        kernel_boot_log(bs"workload: busy pair REFUSED reports=");
         uart_put_udec(atomic_word_load(&workload_busy_pair.refused));
-        kernel_boot_log("\n");
+        kernel_boot_log(bs"\n");
     }
     // Last, because scripts/profile_kernel_samples.py requires every
     // `profile: sample` record to fall between this interval's `profile:
@@ -2523,16 +2523,16 @@ fn workload_peer_sleep_progress(step: usize, child: usize) -> usize {
     workload_peer_sleep_finish();
     if (registered && woken_core == SECONDARY_CORE_ID + 1 && first) {
         kernel_boot_log(
-            "workload: a sleeper on cpu 1 woke on time while core 0 was masked\n");
+            bs"workload: a sleeper on cpu 1 woke on time while core 0 was masked\n");
         return 1;
     }
-    kernel_boot_log("workload: peer sleeper not woken on time while core 0 was masked, registered=");
+    kernel_boot_log(bs"workload: peer sleeper not woken on time while core 0 was masked, registered=");
     if (registered) { uart_put_udec(1); } else { uart_put_udec(0); }
-    kernel_boot_log(" woken_core_plus_one=");
+    kernel_boot_log(bs" woken_core_plus_one=");
     uart_put_udec(woken_core);
-    kernel_boot_log(" first_tick=");
+    kernel_boot_log(bs" first_tick=");
     if (first) { uart_put_udec(1); } else { uart_put_udec(0); }
-    kernel_boot_log("\n");
+    kernel_boot_log(bs"\n");
     if (woken_core == 0) {
         let report_guard = process_run_lock();
         kernel_process_pid_log_wait(report_guard, child);

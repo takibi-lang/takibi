@@ -1,23 +1,21 @@
 // DJB2 XOR hash: multiplication by 33 is the modulo-2^32 equivalent of
 // ((hash << 5) + hash), with the intentional wrap explicit in the source.
 
-fn djb2(s: *u8) u32 {
+fn djb2(s: []const u8) u32 {
     let mut hash: u32 = 5381;
-    // The callers pass text that ends in a NUL.
-    while (unsafe { *s } != 0) {
-        hash = builtin::wrapping_mul_u32(hash, 33) ^ (unsafe { *s } as u32);
-        s = s + 1;
+    for i: usize in 0..<s.len {
+        hash = builtin::wrapping_mul_u32(hash, 33) ^ (s[i] as u32);
     }
     return hash;
 }
 
 fn test_djb2() {
-    uart_puts("djb2(\"hello\"): ");
-    uart_print_hex(djb2("hello") as i32);
-    uart_puts("\r\n");
-    uart_puts("djb2(\"world\"): ");
-    uart_print_hex(djb2("world") as i32);
-    uart_puts("\r\n");
+    uart_puts(bs"djb2(\"hello\"): ");
+    uart_print_hex(djb2(bs"hello") as i32);
+    uart_puts(bs"\r\n");
+    uart_puts(bs"djb2(\"world\"): ");
+    uart_print_hex(djb2(bs"world") as i32);
+    uart_puts(bs"\r\n");
 }
 
 fn app_main() {

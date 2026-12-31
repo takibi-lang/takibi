@@ -349,9 +349,9 @@ fn protocol_trace_pass_end(
 #[test_only]
 private fn protocol_trace_put(value: usize) {
     if (value == PROTOCOL_TRACE_NONE) {
-        kernel_boot_log(" -");
+        kernel_boot_log(bs" -");
     } else {
-        kernel_boot_log(" ");
+        kernel_boot_log(bs" ");
         uart_put_udec(value);
     }
 }
@@ -399,15 +399,15 @@ private fn protocol_trace_report_probe(
 // and leave the guard before formatting any part of the wire report.
 #[test_only]
 fn protocol_trace_report(header: ProtocolTraceReportHeader) {
-    kernel_boot_log("protocol-trace: begin cores=");
+    kernel_boot_log(bs"protocol-trace: begin cores=");
     uart_put_udec(kernel_online_core_count());
-    kernel_boot_log(" stored=");
+    kernel_boot_log(bs" stored=");
     uart_put_udec(header.stored);
-    kernel_boot_log(" lost=");
+    kernel_boot_log(bs" lost=");
     uart_put_udec(header.lost);
-    kernel_boot_log(" holds=");
+    kernel_boot_log(bs" holds=");
     uart_put_udec(header.holds);
-    kernel_boot_log("\n");
+    kernel_boot_log(bs"\n");
     for slot: usize in 0..<PROTOCOL_TRACE_EVENTS {
         if (slot < header.stored) {
             let guard = process_run_lock();
@@ -416,24 +416,24 @@ fn protocol_trace_report(header: ProtocolTraceReportHeader) {
             protocol_trace_print_row(row);
         }
     }
-    kernel_boot_log("protocol-trace: end\n");
+    kernel_boot_log(bs"protocol-trace: end\n");
 }
 
 #[test_only]
 private fn protocol_trace_print_row(row: ProtocolTraceEvent) {
-    kernel_boot_log("protocol-trace: ");
+    kernel_boot_log(bs"protocol-trace: ");
     uart_put_udec(row.sequence);
-    kernel_boot_log(" ");
+    kernel_boot_log(bs" ");
     uart_put_udec(row.cpu);
     if (row.unlocked) {
-        kernel_boot_log(" u");
+        kernel_boot_log(bs" u");
     } else {
-        kernel_boot_log(" l");
+        kernel_boot_log(bs" l");
     }
     match row.kind {
-        ProtocolTraceKind::Process => { kernel_boot_log(" p"); }
-        ProtocolTraceKind::Gone => { kernel_boot_log(" g"); }
-        ProtocolTraceKind::Core => { kernel_boot_log(" c"); }
+        ProtocolTraceKind::Process => { kernel_boot_log(bs" p"); }
+        ProtocolTraceKind::Gone => { kernel_boot_log(bs" g"); }
+        ProtocolTraceKind::Core => { kernel_boot_log(bs" c"); }
     }
     protocol_trace_put(row.first);
     protocol_trace_put(row.second);
@@ -446,5 +446,5 @@ private fn protocol_trace_print_row(row: ProtocolTraceEvent) {
         ProtocolTraceKind::Gone => {}
         ProtocolTraceKind::Core => {}
     }
-    kernel_boot_log("\n");
+    kernel_boot_log(bs"\n");
 }
