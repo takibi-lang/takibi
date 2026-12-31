@@ -29,13 +29,19 @@ SECTIONS
         . = ALIGN(4096);
         amd64_rodata_end = .;
     } :rodata
+    /* The stacks come first in the writable segment, so that below the boot
+       stack's guard is read-only data: a fault with the stack pointer at the
+       guard's bottom cannot then push its frame into writable memory, and
+       becomes a double fault. In the same output section as .data, they are
+       zeros in the file. */
     .data : ALIGN(4096) {
         amd64_data_start = .;
+        *(.bss.stacks)
         *(.data .data.*)
         . = ALIGN(4096);
     } :data
     .bss : {
-        *(.bss.stacks) *(.bss .bss.*) *(COMMON)
+        *(.bss .bss.*) *(COMMON)
         . = ALIGN(4096);
         amd64_image_end = .;
     } :data
@@ -43,6 +49,8 @@ SECTIONS
 }
 
 /* The first mapping's 32 tables of leaves (efi_entry.S). */
+ASSERT(amd64_boot_stack_guard == amd64_data_start,
+       "something writable is below the boot stack's guard")
 ASSERT(amd64_image_end - amd64_image_base <= 32 * 0x200000,
        "the image is larger than the first mapping")
 

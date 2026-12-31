@@ -207,8 +207,8 @@ efi_delta:
     .skip 8
 
 // The stacks, each above a page that the kernel's tables leave unmapped.
-// link.ld puts this section first in the BSS, and main.tkb maps around the
-// guards in this order. The boot services ask for 128 KiB of stack.
+// link.ld puts this section first in the writable segment, and main.tkb maps
+// around the guards in this order. The boot services ask for 128 KiB of stack.
     .section .bss.stacks, "aw", @nobits
     .balign PAGE
     .global amd64_boot_stack_guard
