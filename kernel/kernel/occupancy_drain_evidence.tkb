@@ -114,24 +114,24 @@ fn occupancy_drain_secondary_run(cpu: {0..<KERNEL_MAX_CORES as usize}) {
     peer_tally_set(&occupancy_probe_tally, cpu, 2);
 }
 
-private fn occupancy_drain_report(stage: *u8, busy: usize, empty: usize) {
-    kernel_boot_log("occupancy drain stage: ");
+private fn occupancy_drain_report(stage: []const u8, busy: usize, empty: usize) {
+    kernel_boot_log(bs"occupancy drain stage: ");
     kernel_boot_log(stage);
-    kernel_boot_log("\n");
+    kernel_boot_log(bs"\n");
     // Per peer, 1 = entered and holding, 2 = left.
-    kernel_boot_log("occupancy drain counts:");
+    kernel_boot_log(bs"occupancy drain counts:");
     peer_tally_put_counts(&occupancy_probe_tally);
-    kernel_boot_log(" released=");
+    kernel_boot_log(bs" released=");
     uart_put_udec(atomic_word_load(&occupancy_probe_release));
-    kernel_boot_log(" busy=");
+    kernel_boot_log(bs" busy=");
     uart_put_udec(busy);
-    kernel_boot_log(" empty=");
+    kernel_boot_log(bs" empty=");
     uart_put_udec(empty);
-    kernel_boot_log(" teardowns=");
+    kernel_boot_log(bs" teardowns=");
     uart_put_udec(atomic_word_load(&occupancy_probe_teardowns));
-    kernel_boot_log(" spins=");
+    kernel_boot_log(bs" spins=");
     uart_put_udec(OCCUPANCY_PROBE_DRAIN_SPINS);
-    kernel_boot_log("\n");
+    kernel_boot_log(bs"\n");
 }
 
 // The teardown, and the reason this file has one: it CANNOT be called
@@ -175,7 +175,7 @@ fn occupancy_drain_probe() -> bool {
         // Empty because nothing was ever inside is a HARNESS fault and
         // reads identically to a working give-up unless the probe says so
         // -- this is the arm that says so, before any drain has run.
-        occupancy_drain_report("secondary-never-entered", 0, 0);
+        occupancy_drain_report(bs"secondary-never-entered", 0, 0);
         return false;
     }
 
@@ -196,7 +196,7 @@ fn occupancy_drain_probe() -> bool {
             if (peer_tally_peer_reached(&occupancy_probe_tally, cpu, 2,
                                         PeerTickPolicy::Entry) == false) {
                 atomic_word_store(&occupancy_probe_armed, 0);
-                occupancy_drain_report("secondary-never-left",
+                occupancy_drain_report(bs"secondary-never-left",
                                        busy_seen, empty_seen);
                 return false;
             }
@@ -208,7 +208,7 @@ fn occupancy_drain_probe() -> bool {
     else { busy_seen = busy_seen + 1; }
     atomic_word_store(&occupancy_probe_armed, 0);
 
-    occupancy_drain_report("complete", busy_seen, empty_seen);
+    occupancy_drain_report(bs"complete", busy_seen, empty_seen);
     // One Busy per peer still holding, then one Empty, and exactly one
     // teardown -- the Busy arm had no proof to spend, which is the
     // property the token exists for.
@@ -280,9 +280,9 @@ fn world_stop_probe() -> bool {
     }
 
     if (acknowledged == false) {
-        kernel_boot_log("world stop stage: secondary-never-acknowledged\n");
+        kernel_boot_log(bs"world stop stage: secondary-never-acknowledged\n");
     } else if (resumed == false) {
-        kernel_boot_log("world stop stage: secondary-never-resumed\n");
+        kernel_boot_log(bs"world stop stage: secondary-never-resumed\n");
     }
 
     let mut partial_ok: bool = false;
@@ -352,21 +352,21 @@ fn world_stop_probe() -> bool {
     if (full) { full_count = 1; }
     if (partial_ok) { partial_count = 1; }
     if (resumed) { resumed_count = 1; }
-    kernel_boot_log("world stop counts: full=");
+    kernel_boot_log(bs"world stop counts: full=");
     uart_put_udec(full_count);
-    kernel_boot_log(" partial=");
+    kernel_boot_log(bs" partial=");
     uart_put_udec(partial_count);
-    kernel_boot_log(" resumed=");
+    kernel_boot_log(bs" resumed=");
     uart_put_udec(resumed_count);
-    kernel_boot_log(" inspections=");
+    kernel_boot_log(bs" inspections=");
     uart_put_udec(atomic_word_load(&world_stop_probe_inspections));
-    kernel_boot_log(" repeated=");
+    kernel_boot_log(bs" repeated=");
     uart_put_udec(repeated);
-    kernel_boot_log(" busy=");
+    kernel_boot_log(bs" busy=");
     uart_put_udec(busy);
-    kernel_boot_log(" stale-refused=");
+    kernel_boot_log(bs" stale-refused=");
     if (stale) { uart_put_udec(1); } else { uart_put_udec(0); }
-    kernel_boot_log("\n");
+    kernel_boot_log(bs"\n");
     return full && partial_ok && resumed &&
            atomic_word_load(&world_stop_probe_inspections) == 1 && repeated == 16 && busy == 16 && stale;
 }
@@ -436,17 +436,17 @@ fn world_stop_peer_probe() -> bool {
         }
     }
     atomic_word_store(&world_stop_peer_probe_turn, 0);
-    kernel_boot_log("world stop from a peer counts: complete=");
+    kernel_boot_log(bs"world stop from a peer counts: complete=");
     if (complete == peers) {
-        kernel_boot_log("every-peer");
+        kernel_boot_log(bs"every-peer");
     } else {
         uart_put_udec(complete);
-        kernel_boot_log(" of ");
+        kernel_boot_log(bs" of ");
         uart_put_udec(peers);
     }
-    kernel_boot_log("\n");
+    kernel_boot_log(bs"\n");
     if (finished == false) {
-        kernel_boot_log("world stop from a peer stage: secondary-never-finished\n");
+        kernel_boot_log(bs"world stop from a peer stage: secondary-never-finished\n");
     }
     return finished && complete == peers;
 }

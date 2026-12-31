@@ -4,14 +4,14 @@
 // On QEMU all addresses are below 4 GB so no bits are lost.
 
 fn test_print_ptr() {
-    uart_puts("=== print_ptr test ===\r\n");
+    uart_puts(bs"=== print_ptr test ===\r\n");
 
     let uart: *io u8 = unsafe { 0x09000000 as *io u8 };
-    uart_puts("uart: ");
+    uart_puts(bs"uart: ");
     uart_print_hex((uart as usize) as i32);
-    uart_puts("\r\n");
+    uart_puts(bs"\r\n");
 
-    uart_puts("done\r\n");
+    uart_puts(bs"done\r\n");
 }
 
 fn app_main() {

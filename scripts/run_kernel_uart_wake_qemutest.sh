@@ -6,8 +6,8 @@
 # script types one command into the shell a byte at a time, each byte sent
 # while a breakpoint holds the guest inside the read's window. The reasoning
 # is in scripts/kernel_uart_wake_check.py.
-# Its peer suite reboots with a generated lockless NetRx control for issue
-# #587, using the same ports sequentially.
+# The generated lockless NetRx control for issue #587 (mode peer-net-control)
+# boots weekly (kernelcheck-reverted-boots-qemu, #2868).
 set -euo pipefail
 
 # `set -e` aborts with no context, and a lane's setup prints nothing on
@@ -29,18 +29,9 @@ NETDEV_REMOTE_PORT="${KERNEL_QEMU_UART_WAKE_NETDEV_REMOTE_PORT:-18712}"
 # the reader on the secondary CPU and the RX interrupt on CPU0.
 MODE="${KERNEL_QEMU_UART_WAKE_MODE:-shell}"
 if [ "$MODE" = peer-suite ]; then
-    CONTROL_ELF="${KERNEL_QEMU_UART_WAKE_CONTROL_ELF:-}"
-    if [ -z "$CONTROL_ELF" ]; then
-        echo "error: peer-suite requires KERNEL_QEMU_UART_WAKE_CONTROL_ELF" >&2
-        exit 1
-    fi
     KERNEL_QEMU_UART_WAKE_ARTIFACT_DIR="$ARTIFACT_DIR/locked" \
     KERNEL_QEMU_UART_WAKE_MODE=peer \
     KERNEL_QEMU_UART_WAKE_ELF="$REPO_ROOT/kernel/build/qemu/kernel.elf" \
-        "$REPO_ROOT/scripts/run_kernel_uart_wake_qemutest.sh"
-    KERNEL_QEMU_UART_WAKE_ARTIFACT_DIR="$ARTIFACT_DIR/lockless-control" \
-    KERNEL_QEMU_UART_WAKE_MODE=peer-net-control \
-    KERNEL_QEMU_UART_WAKE_ELF="$CONTROL_ELF" \
         "$REPO_ROOT/scripts/run_kernel_uart_wake_qemutest.sh"
     scalar_status=0
     UART_WAKE_SCALAR_CONTROL=canonical \

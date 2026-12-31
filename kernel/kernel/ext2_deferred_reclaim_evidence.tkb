@@ -70,7 +70,7 @@ private fn ext2_open_rollback_finish() -> usize {
     if (stored == 0) { return LINUX_EINVAL; }
     atomic_word_store(&ext2_open_rollback_slot, 0);
     unified_object_free(stored - 1, atomic_word_load(&ext2_open_rollback_generation));
-    kernel_boot_log("ext2 deferred reclaim: open rollback deferred=yes\n");
+    kernel_boot_log(bs"ext2 deferred reclaim: open rollback deferred=yes\n");
     return 1;
 }
 
@@ -83,10 +83,10 @@ fn kernel_syscall_ext2_deferred_reclaim_probe(mode: usize, fd: usize) -> usize {
         if (ext2_inode_retry_pending()) { return 0; }
         let drained_by: usize = atomic_word_load(&ext2_deferred_reclaim_cpu);
         if (drained_by == 0) { return 0; }
-        kernel_boot_log("ext2 deferred reclaim: drained by an idle pass on cpu ");
+        kernel_boot_log(bs"ext2 deferred reclaim: drained by an idle pass on cpu ");
         uart_put_udec(drained_by - 1);
-        kernel_boot_log("\n");
-        kernel_boot_log("ext2 deferred reclaim: reclaimed=yes\n");
+        kernel_boot_log(bs"\n");
+        kernel_boot_log(bs"ext2 deferred reclaim: reclaimed=yes\n");
         return 1;
     }
     if (mode == 3) { return ext2_open_rollback_prepare(fd); }
@@ -126,6 +126,6 @@ fn kernel_syscall_ext2_deferred_reclaim_probe(mode: usize, fd: usize) -> usize {
     let deferred: bool = kernel_ext2_reclaim_without_task(&mount, cleanup);
     kernel_ext2_read_leave();
     if (deferred == false) { return 0; }
-    kernel_boot_log("ext2 deferred reclaim: deferred=yes\n");
+    kernel_boot_log(bs"ext2 deferred reclaim: deferred=yes\n");
     return 1;
 }

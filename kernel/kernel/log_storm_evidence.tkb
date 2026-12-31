@@ -148,25 +148,25 @@ fn log_storm_probe() -> bool !{logs} {
     }
     atomic_word_store(&log_storm_round, 0);
     atomic_word_store(&log_storm_armed, 0);
-    kernel_boot_log("log storm detail: writers=");
+    kernel_boot_log(bs"log storm detail: writers=");
     uart_put_udec(writers_seen);
-    kernel_boot_log(" rounds=");
+    kernel_boot_log(bs" rounds=");
     uart_put_udec(LOG_STORM_ROUNDS);
-    kernel_boot_log(" records=");
+    kernel_boot_log(bs" records=");
     uart_put_udec(records);
-    kernel_boot_log(" foreign=");
+    kernel_boot_log(bs" foreign=");
     uart_put_udec(foreign);
-    kernel_boot_log(" lost=");
+    kernel_boot_log(bs" lost=");
     uart_put_udec(lost);
     if (first_lost != 0) {
-        kernel_boot_log(" first_lost_seq=");
+        kernel_boot_log(bs" first_lost_seq=");
         uart_put_udec(first_lost - 1);
     }
-    kernel_boot_log(" malformed=");
+    kernel_boot_log(bs" malformed=");
     uart_put_udec(malformed);
-    kernel_boot_log(" short_rounds=");
+    kernel_boot_log(bs" short_rounds=");
     uart_put_udec(short);
-    kernel_boot_log("\n");
+    kernel_boot_log(bs"\n");
     return ok && writers_seen == expected + 1;
 }
 

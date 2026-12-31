@@ -28,14 +28,14 @@ fn app_main() {
     h.tag = 0x40;
     let r: &Hdr = &h;
     let bytes: []const u8 = r as []const u8;
-    uart_puts("len: ");
+    uart_puts(bs"len: ");
     uart_print_hex(bytes.len as i32);
-    uart_puts("\r\nbytes:");
+    uart_puts(bs"\r\nbytes:");
     for x in bytes {
-        uart_puts(" ");
+        uart_puts(bs" ");
         uart_print_hex(x as i32);
     }
-    uart_puts("\r\nsum: ");
+    uart_puts(bs"\r\nsum: ");
     uart_print_hex(sum_bytes(bytes) as i32);
-    uart_puts("\r\ndone\r\n");
+    uart_puts(bs"\r\ndone\r\n");
 }

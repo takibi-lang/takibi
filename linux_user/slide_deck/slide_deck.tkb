@@ -27,62 +27,62 @@ fn put_word(copy: borrow &mut Deck, at: usize, value: u32) {
     }
 }
 
-fn say(copy: borrow &mut Deck, name: *u8, length: usize) {
+fn say(copy: borrow &mut Deck, name: []const u8, length: usize) {
     uart_puts(name);
-    uart_puts(": ");
+    uart_puts(bs": ");
     let whole = copy.bytes as []const u8;
-    if (length > whole.len) { uart_puts("test error\n"); return; }
+    if (length > whole.len) { uart_puts(bs"test error\n"); return; }
     match slide_deck_open(whole[0..<length]) {
         SlideDeckOpen::Ready(deck) => {
-            uart_puts("ready ");
+            uart_puts(bs"ready ");
             uart_print(slide_count(deck));
-            uart_puts("\n");
+            uart_puts(bs"\n");
         }
-        SlideDeckOpen::TooShort => { uart_puts("too short\n"); }
-        SlideDeckOpen::WrongMagic => { uart_puts("wrong magic\n"); }
+        SlideDeckOpen::TooShort => { uart_puts(bs"too short\n"); }
+        SlideDeckOpen::WrongMagic => { uart_puts(bs"wrong magic\n"); }
         SlideDeckOpen::WrongVersion(version) => {
-            uart_puts("wrong version ");
+            uart_puts(bs"wrong version ");
             uart_print(version);
-            uart_puts("\n");
+            uart_puts(bs"\n");
         }
-        SlideDeckOpen::BadShape => { uart_puts("bad shape\n"); }
+        SlideDeckOpen::BadShape => { uart_puts(bs"bad shape\n"); }
         SlideDeckOpen::BadCount(count) => {
-            uart_puts("bad count ");
+            uart_puts(bs"bad count ");
             uart_print(count);
-            uart_puts("\n");
+            uart_puts(bs"\n");
         }
-        SlideDeckOpen::BadLength => { uart_puts("bad length\n"); }
+        SlideDeckOpen::BadLength => { uart_puts(bs"bad length\n"); }
     }
 }
 
 // One header word changed, opened, and put back.
-fn changed(copy: borrow &mut Deck, name: *u8, at: usize, value: u32, right: u32) {
+fn changed(copy: borrow &mut Deck, name: []const u8, at: usize, value: u32, right: u32) {
     put_word(copy, at, value);
     say(copy, name, SLIDE_FILE_BYTES);
     put_word(copy, at, right);
 }
 
-fn show_word(name: *u8, word: SlideWord) {
+fn show_word(name: []const u8, word: SlideWord) {
     uart_puts(name);
     match word {
-        SlideWord::Outside => { uart_puts(": outside\n"); }
-        SlideWord::Word(value) => { uart_puts(": "); uart_print(value); uart_puts("\n"); }
+        SlideWord::Outside => { uart_puts(bs": outside\n"); }
+        SlideWord::Word(value) => { uart_puts(bs": "); uart_print(value); uart_puts(bs"\n"); }
     }
 }
 
-fn show_line(name: *u8, offset: SlideOffset) {
+fn show_line(name: []const u8, offset: SlideOffset) {
     uart_puts(name);
     match offset {
-        SlideOffset::Outside => { uart_puts(": outside\n"); }
-        SlideOffset::At(at) => { uart_puts(": "); uart_print(at as u32); uart_puts("\n"); }
+        SlideOffset::Outside => { uart_puts(bs": outside\n"); }
+        SlideOffset::At(at) => { uart_puts(bs": "); uart_print(at as u32); uart_puts(bs"\n"); }
     }
 }
 
-fn show_key(name: *u8, key: SlideKey) {
+fn show_key(name: []const u8, key: SlideKey) {
     uart_puts(name);
     match key {
-        SlideKey::Ignored => { uart_puts(": ignored\n"); }
-        SlideKey::Show(number) => { uart_puts(": show "); uart_print(number); uart_puts("\n"); }
+        SlideKey::Ignored => { uart_puts(bs": ignored\n"); }
+        SlideKey::Show(number) => { uart_puts(bs": show "); uart_print(number); uart_puts(bs"\n"); }
     }
 }
 
@@ -95,23 +95,23 @@ fn one_bit(copy: borrow &mut Deck) {
     put_word(copy, 20, 3);
     put_word(copy, 24, 1);
     put_word(copy, 28, 46);
-    say(copy, "one bit", 46);
-    say(copy, "one bit, short", 45);
+    say(copy, bs"one bit", 46);
+    say(copy, bs"one bit, short", 45);
     let bytes = copy.bytes as []const u8;
     let SlideDeckOpen::Ready(opened) = slide_deck_open(bytes) else {
-        _ => { uart_puts("test error\n"); return; }
+        _ => { uart_puts(bs"test error\n"); return; }
     };
     let mut deck: SlideDeck = opened;
     uart_print(slide_width(deck));
-    uart_puts(" ");
+    uart_puts(bs" ");
     uart_print(slide_height(deck));
-    uart_puts(" ");
+    uart_puts(bs" ");
     uart_print(slide_depth(deck));
-    uart_puts(" ");
+    uart_puts(bs" ");
     uart_print(slide_palette_entries(deck) as u32);
-    uart_puts("\n");
-    show_word("one bit colour 2", slide_palette(bytes, deck, 0, 2));
-    show_line("one bit line 1", slide_line(deck, 0, 1));
+    uart_puts(bs"\n");
+    show_word(bs"one bit colour 2", slide_palette(bytes, deck, 0, 2));
+    show_line(bs"one bit line 1", slide_line(deck, 0, 1));
 }
 
 // The viewer's copy and sum of a line, at every distance of both ends from a
@@ -161,67 +161,67 @@ fn app_main() {
     zero_fill(copy.bytes as []u8);
     if (slice_copy(copy.bytes as []u8, file as []const u8) != SLIDE_FILE_BYTES) { return; }
     // Slide 1's first pixels are one colour; these are not.
-    if (lines_agree()) { uart_puts("lines: agree\n"); }
-    else { uart_puts("lines: differ\n"); }
+    if (lines_agree()) { uart_puts(bs"lines: agree\n"); }
+    else { uart_puts(bs"lines: differ\n"); }
     let whole: usize = SLIDE_FILE_BYTES;
-    say(&copy, "whole", whole);
-    say(&copy, "one byte short", whole - 1);
-    say(&copy, "header alone", 32);
-    say(&copy, "half a header", 31);
-    say(&copy, "empty", 0);
-    changed(&copy, "magic", 0, 0x4C534B55, SLIDE_MAGIC);
-    changed(&copy, "version", 4, 2, SLIDE_VERSION);
-    changed(&copy, "no slides", 8, 0, 3);
-    changed(&copy, "65 slides", 8, 65, 3);
-    changed(&copy, "most slides", 8, 0xFFFFFFFF, 3);
-    changed(&copy, "two slides, length of three", 8, 2, 3);
-    changed(&copy, "no width", 12, 0, 640);
-    changed(&copy, "width past the stride", 12, 641, 640);
-    changed(&copy, "widest", 12, 0xFFFFFFFF, 640);
-    changed(&copy, "no height", 16, 0, 480);
-    changed(&copy, "height", 16, 481, 480);
-    changed(&copy, "highest", 16, 0xFFFFFFFF, 480);
-    changed(&copy, "short stride", 20, 319, 320);
-    changed(&copy, "longest stride", 20, 0xFFFFFFFF, 320);
-    changed(&copy, "depth 2", 24, 2, 4);
-    changed(&copy, "depth 1, length of 4", 24, 1, 4);
-    changed(&copy, "length", 28, 0xFFFFFFFF, SLIDE_FILE_BYTES as u32);
-    say(&copy, "whole again", whole);
+    say(&copy, bs"whole", whole);
+    say(&copy, bs"one byte short", whole - 1);
+    say(&copy, bs"header alone", 32);
+    say(&copy, bs"half a header", 31);
+    say(&copy, bs"empty", 0);
+    changed(&copy, bs"magic", 0, 0x4C534B55, SLIDE_MAGIC);
+    changed(&copy, bs"version", 4, 2, SLIDE_VERSION);
+    changed(&copy, bs"no slides", 8, 0, 3);
+    changed(&copy, bs"65 slides", 8, 65, 3);
+    changed(&copy, bs"most slides", 8, 0xFFFFFFFF, 3);
+    changed(&copy, bs"two slides, length of three", 8, 2, 3);
+    changed(&copy, bs"no width", 12, 0, 640);
+    changed(&copy, bs"width past the stride", 12, 641, 640);
+    changed(&copy, bs"widest", 12, 0xFFFFFFFF, 640);
+    changed(&copy, bs"no height", 16, 0, 480);
+    changed(&copy, bs"height", 16, 481, 480);
+    changed(&copy, bs"highest", 16, 0xFFFFFFFF, 480);
+    changed(&copy, bs"short stride", 20, 319, 320);
+    changed(&copy, bs"longest stride", 20, 0xFFFFFFFF, 320);
+    changed(&copy, bs"depth 2", 24, 2, 4);
+    changed(&copy, bs"depth 1, length of 4", 24, 1, 4);
+    changed(&copy, bs"length", 28, 0xFFFFFFFF, SLIDE_FILE_BYTES as u32);
+    say(&copy, bs"whole again", whole);
 
     let bytes = copy.bytes as []const u8;
     let SlideDeckOpen::Ready(opened) = slide_deck_open(bytes) else {
-        _ => { uart_puts("test error\n"); return; }
+        _ => { uart_puts(bs"test error\n"); return; }
     };
     let mut deck: SlideDeck = opened;
     // A reader that has the header alone and is told the file's length.
-    uart_puts("header alone: ");
+    uart_puts(bs"header alone: ");
     match slide_deck_open_head(bytes[0..<32], SLIDE_FILE_BYTES) {
-        SlideDeckOpen::Ready(same) => { uart_print(slide_count(same)); uart_puts("\n"); }
-        _ => { uart_puts("refused\n"); }
+        SlideDeckOpen::Ready(same) => { uart_print(slide_count(same)); uart_puts(bs"\n"); }
+        _ => { uart_puts(bs"refused\n"); }
     }
-    uart_puts("a byte short: ");
+    uart_puts(bs"a byte short: ");
     match slide_deck_open_head(bytes[0..<32], SLIDE_FILE_BYTES - 1) {
-        SlideDeckOpen::TooShort => { uart_puts("too short\n"); }
-        _ => { uart_puts("test error\n"); }
+        SlideDeckOpen::TooShort => { uart_puts(bs"too short\n"); }
+        _ => { uart_puts(bs"test error\n"); }
     }
-    show_word("slide 0 colour 0", slide_palette(bytes, deck, 0, 0));
-    show_word("slide 2 colour 15", slide_palette(bytes, deck, 2, 15));
-    show_word("slide 0 colour 16", slide_palette(bytes, deck, 0, 16));
-    show_word("slide 3 colour 0", slide_palette(bytes, deck, 3, 0));
-    show_word("last word", slide_word(bytes, whole - 4));
-    show_word("last byte", slide_word(bytes, whole - 1));
-    show_word("far", slide_word(bytes, 0 - 2));
-    show_line("slide 0 line 0", slide_line(deck, 0, 0));
-    show_line("slide 2 line 479", slide_line(deck, 2, 479));
-    show_line("slide 2 line 480", slide_line(deck, 2, 480));
-    show_line("slide 3 line 0", slide_line(deck, 3, 0));
-    show_key("n on 0", slide_key(deck, 0, 0x6E));
-    show_key("n on 2", slide_key(deck, 2, 0x6E));
-    show_key("n on 9", slide_key(deck, 9, 0x6E));
-    show_key("p on 0", slide_key(deck, 0, 0x70));
-    show_key("p on 2", slide_key(deck, 2, 0x70));
-    show_key("f on 2", slide_key(deck, 2, 0x66));
-    show_key("x on 1", slide_key(deck, 1, 0x78));
-    show_key("return on 1", slide_key(deck, 1, 0x0D));
+    show_word(bs"slide 0 colour 0", slide_palette(bytes, deck, 0, 0));
+    show_word(bs"slide 2 colour 15", slide_palette(bytes, deck, 2, 15));
+    show_word(bs"slide 0 colour 16", slide_palette(bytes, deck, 0, 16));
+    show_word(bs"slide 3 colour 0", slide_palette(bytes, deck, 3, 0));
+    show_word(bs"last word", slide_word(bytes, whole - 4));
+    show_word(bs"last byte", slide_word(bytes, whole - 1));
+    show_word(bs"far", slide_word(bytes, 0 - 2));
+    show_line(bs"slide 0 line 0", slide_line(deck, 0, 0));
+    show_line(bs"slide 2 line 479", slide_line(deck, 2, 479));
+    show_line(bs"slide 2 line 480", slide_line(deck, 2, 480));
+    show_line(bs"slide 3 line 0", slide_line(deck, 3, 0));
+    show_key(bs"n on 0", slide_key(deck, 0, 0x6E));
+    show_key(bs"n on 2", slide_key(deck, 2, 0x6E));
+    show_key(bs"n on 9", slide_key(deck, 9, 0x6E));
+    show_key(bs"p on 0", slide_key(deck, 0, 0x70));
+    show_key(bs"p on 2", slide_key(deck, 2, 0x70));
+    show_key(bs"f on 2", slide_key(deck, 2, 0x66));
+    show_key(bs"x on 1", slide_key(deck, 1, 0x78));
+    show_key(bs"return on 1", slide_key(deck, 1, 0x0D));
     one_bit(&copy);
 }

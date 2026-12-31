@@ -60,19 +60,19 @@ fn kernel_syscall_descriptor_resolved_note(fd: usize) {
         let replaced: UnifiedFdReplaced =
             unified_fd_replace(process, atomic_word_load(&fd_call_other), fd, false);
         if (replaced != UnifiedFdReplaced::Ok) {
-            kernel_boot_log("fd call: the number was not replaced\n");
+            kernel_boot_log(bs"fd call: the number was not replaced\n");
         }
         return;
     }
     match unified_fd_close(process, fd) {
-        UnifiedFdResult::Invalid => { kernel_boot_log("fd call: the number was not closed\n"); }
+        UnifiedFdResult::Invalid => { kernel_boot_log(bs"fd call: the number was not closed\n"); }
         UnifiedFdResult::Ok => {}
     }
     if (action == FD_CALL_CLOSE_KILL) {
         let mut kernel_ids: ProcessCredentials = { 0, 0, 0, 0, 0, 0 };
         match kernel_process_kill(&kernel_ids, armed, FD_CALL_SIGKILL, armed) {
             ProcessKillResult::Missing => {
-                kernel_boot_log("fd call: the signal was not sent\n");
+                kernel_boot_log(bs"fd call: the signal was not sent\n");
             }
             // Not an answer to uid 0.
             ProcessKillResult::NotPermitted => {}

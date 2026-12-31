@@ -65,6 +65,14 @@ def main():
         chain[0] + "(", "address_space_ensure_root(")
     assert problems(swapped, gdb_text), "a swapped caller passed"
     controls += 1
+    # An inline caller keeps its frame in the debug image, so a chain that
+    # skips it is not the chain the lane stops under.
+    skipped = dict(bodies)
+    skipped[chain[1]] = f"fn {chain[1]}() {{ planted_wrapper(); }}"
+    skipped["planted_wrapper"] = \
+        f"private inline fn planted_wrapper() {{ {chain[0]}(); }}"
+    assert problems(skipped, gdb_text), "a skipped inline frame passed"
+    controls += 1
     # A GDB script that forces without asserting.
     assert problems(bodies, gdb_text.replace(
         "alloc-rollback-expect-callers", "echo")), "a missing assertion passed"

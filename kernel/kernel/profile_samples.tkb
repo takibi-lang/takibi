@@ -211,8 +211,8 @@ fn profile_sample_irq(frame: borrow FrameRef[process, level]) !{interrupt} {
 #[test_only]
 private fn profile_sample_put_level(level: ProfileSampleLevel) {
     match level {
-        ProfileSampleLevel::El0 => { kernel_boot_log("el0"); }
-        ProfileSampleLevel::El1 => { kernel_boot_log("el1"); }
+        ProfileSampleLevel::El0 => { kernel_boot_log(bs"el0"); }
+        ProfileSampleLevel::El1 => { kernel_boot_log(bs"el1"); }
     }
 }
 
@@ -228,37 +228,37 @@ fn profile_sample_report(stopped: borrow MachineStopped[&kernel_world_stop]) {
     // hardware source this file needs was actually there and armed. The
     // counts below are load-dependent and belong to the artifact, not to a
     // fixture's expected output.
-    kernel_boot_log("profile: sample-source name=busy-pair source=");
+    kernel_boot_log(bs"profile: sample-source name=busy-pair source=");
     if (atomic_word_load(&profile_sample_available) != 0) {
-        kernel_boot_log("pmuv3-cycles");
+        kernel_boot_log(bs"pmuv3-cycles");
     } else {
-        kernel_boot_log("none");
+        kernel_boot_log(bs"none");
     }
-    kernel_boot_log(" period=");
+    kernel_boot_log(bs" period=");
     uart_put_udec(PROFILE_SAMPLE_PERIOD_CYCLES);
-    kernel_boot_log("\n");
+    kernel_boot_log(bs"\n");
     let mut sequence: usize = 0;
     for cpu: usize in 0..<KERNEL_MAX_CORES {
         if (cpu < online) {
         let stored: usize = stopped_read(stopped, profile_sample_cores[cpu].stored);
         for slot: usize in 0..<PROFILE_SAMPLE_MAX {
             if (slot < stored) {
-                kernel_boot_log("profile: sample name=busy-pair sequence=");
+                kernel_boot_log(bs"profile: sample name=busy-pair sequence=");
                 uart_put_udec(sequence);
-                kernel_boot_log(" timestamp=");
+                kernel_boot_log(bs" timestamp=");
                 uart_put_udec_u64(stopped_read(stopped, profile_sample_cores[cpu].samples[slot].timestamp));
-                kernel_boot_log(" cpu=");
+                kernel_boot_log(bs" cpu=");
                 uart_put_udec(cpu);
-                kernel_boot_log(" pid=");
+                kernel_boot_log(bs" pid=");
                 uart_put_udec(stopped_read(stopped, profile_sample_cores[cpu].samples[slot].pid));
-                kernel_boot_log(" pc=0x");
+                kernel_boot_log(bs" pc=0x");
                 uart_put_hex_digits(stopped_read(stopped, profile_sample_cores[cpu].samples[slot].pc));
-                kernel_boot_log(" period=");
+                kernel_boot_log(bs" period=");
                 uart_put_udec(PROFILE_SAMPLE_PERIOD_CYCLES);
-                kernel_boot_log(" level=");
+                kernel_boot_log(bs" level=");
                 profile_sample_put_level(
                     stopped_read(stopped, profile_sample_cores[cpu].samples[slot].level));
-                kernel_boot_log("\n");
+                kernel_boot_log(bs"\n");
                 sequence = sequence + 1;
             }
         }
@@ -270,27 +270,27 @@ fn profile_sample_report(stopped: borrow MachineStopped[&kernel_world_stop]) {
             lost = lost + stopped_read(stopped, profile_sample_cores[cpu].lost);
         }
     }
-    kernel_boot_log("profile: sample-summary name=busy-pair stored=");
+    kernel_boot_log(bs"profile: sample-summary name=busy-pair stored=");
     uart_put_udec(sequence);
-    kernel_boot_log(" lost=");
+    kernel_boot_log(bs" lost=");
     uart_put_udec(lost);
-    kernel_boot_log(" attempted=");
+    kernel_boot_log(bs" attempted=");
     uart_put_udec(sequence + lost);
-    kernel_boot_log("\n");
+    kernel_boot_log(bs"\n");
     if (sequence + lost == 0) {
         // Absent on a healthy boot, so no view has to match it, and the
         // one boot that needs it does not need a second one to get it.
-        kernel_boot_log("profile: sample-idle name=busy-pair counter=0x");
+        kernel_boot_log(bs"profile: sample-idle name=busy-pair counter=0x");
         uart_put_hex_digits(stop_cell_get(&profile_sample_end_counter));
-        kernel_boot_log(" pending=");
+        kernel_boot_log(bs" pending=");
         uart_put_udec(stop_cell_get(&profile_sample_end_pending));
-        kernel_boot_log(" reload=");
+        kernel_boot_log(bs" reload=");
         uart_put_udec(PROFILE_SAMPLE_PERIOD_CYCLES);
-        kernel_boot_log(" pmu=0x");
+        kernel_boot_log(bs" pmu=0x");
         uart_put_hex_digits(stop_cell_get(&profile_sample_end_state));
-        kernel_boot_log(" irq-enables=0x");
+        kernel_boot_log(bs" irq-enables=0x");
         uart_put_hex_digits(stop_cell_get(&profile_sample_end_irq));
-        kernel_boot_log("\n");
+        kernel_boot_log(bs"\n");
     }
 }
 
