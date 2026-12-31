@@ -152,6 +152,11 @@ fn mmu_tlb_invalidate_asid(asid: usize) {
     sfence_vma_asid(asid);
 }
 
+// An address space that no hart has loaded (#2738).
+fn mmu_tlb_invalidate_unloaded_asid(asid: usize) {
+    sfence_vma_asid(asid);
+}
+
 // The kernel's part of every root, the counterpart of arm64's #1032 split
 // (kernel/arch/arm64/mm/mmu.tkb): RAM is an identity of 4 MiB megapages,
 // read-write and never executable, except the megapage that holds the

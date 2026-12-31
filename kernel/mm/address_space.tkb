@@ -2182,6 +2182,38 @@ private fn address_space_leaf_table_complete_batch(
     address_space_leaf_table_pool_unlock(guard);
 }
 
+// The steps that both walks of a root's user tables share, the one for a root
+// that may be loaded and the one for a left root (#2738). Only they call them.
+private inline fn address_space_walk_branch(branch_table_physical: usize,
+        branch: {0..<USER_LEAF_TABLE_COUNT as usize}) -> usize {
+    // Both walks ask a live backing for its branch table first.
+    let physical: usize = unsafe { mmu_user_leaf_physical(branch_table_physical, branch) };
+    return physical;
+}
+
+private inline fn address_space_walk_entry(leaf_table_physical: usize,
+        entry: {0..<USER_LEAF_ENTRY_COUNT as usize}) -> usize {
+    // The table is linked and its record is in hand.
+    let pte: usize = unsafe { mmu_pte_read(leaf_table_physical, entry) };
+    return pte;
+}
+
+// No CPU can reach the page through the entry any more: the entry was cleared
+// and flushed, or no CPU has the root loaded.
+private inline fn address_space_walk_release(pte: usize) !{changes_witness_CowMappingLoan} {
+    let mapped: usize = user_pte_physical(pte);
+    unsafe { page_mapping_release_physical(mapped); }
+}
+
+// Every entry of the table is done with, as above. The batch or the walk
+// keeps the table's page.
+private inline fn address_space_walk_unlink(leaf_table_physical: usize,
+        branch_table_physical: usize,
+        branch: {0..<USER_LEAF_TABLE_COUNT as usize}) !{changes_witness_CowMappingLoan} {
+    unsafe { mmu_clear_user_table(leaf_table_physical); }
+    unsafe { mmu_user_leaf_remove(branch_table_physical, branch); }
+}
+
 fn address_space_release_user_mappings(root: AddressSpaceRoot) !{changes_witness_CowMappingLoan} {
     if (address_space_backing_read(root).live == false) { return; }
     let branch_table_physical: usize = address_space_backing_read(root).branch_table_physical;
@@ -2194,8 +2226,7 @@ fn address_space_release_user_mappings(root: AddressSpaceRoot) !{changes_witness
     let mut had_tables: bool = false;
     for branch: usize in 0..<USER_LEAF_TABLE_COUNT {
         let mut full: bool = false;
-        // The backing is live, so this is the branch table of a live root.
-        let leaf_table_physical: usize = unsafe { mmu_user_leaf_physical(branch_table_physical, branch) };
+        let leaf_table_physical: usize = address_space_walk_branch(branch_table_physical, branch);
         if (leaf_table_physical != 0) {
             let AddressSpaceLeafTableSlotForPublish::Slot(owner_slot) =
                 address_space_leaf_table_take_published(root, branch, leaf_table_physical, head) else {
@@ -2208,23 +2239,17 @@ fn address_space_release_user_mappings(root: AddressSpaceRoot) !{changes_witness
             head.address = owner_record.next_address;
             head.generation = owner_record.next_generation;
             for entry: usize in 0..<USER_LEAF_ENTRY_COUNT {
-                // The table is linked and its record is in hand.
-                let pte: usize = unsafe { mmu_pte_read(leaf_table_physical, entry) };
+                let pte: usize = address_space_walk_entry(leaf_table_physical, entry);
                 if (pte != 0) {
                     let asid: usize = address_space_backing_read(root).asid;
                     let va: usize = USER_TEXT_VA +
                         (branch * USER_LEAF_ENTRY_COUNT + entry) * PAGE_SIZE;
                     // The same entry, its address and its root's number.
                     unsafe { mmu_pte_clear(leaf_table_physical, entry, asid, va); }
-                    let mapped: usize = user_pte_physical(pte);
-                    // The entry that mapped it was just cleared.
-                    unsafe { page_mapping_release_physical(mapped); }
+                    address_space_walk_release(pte);
                 }
             }
-            // Every entry was just cleared, everywhere.
-            unsafe { mmu_clear_user_table(leaf_table_physical); }
-            // The batch keeps the page until its flush is complete.
-            unsafe { mmu_user_leaf_remove(branch_table_physical, branch); }
+            address_space_walk_unlink(leaf_table_physical, branch_table_physical, branch);
             retired.words[retire_next] = address_space_leaf_table_mark_detached(owner_slot);
             let next: usize = retire_next + 1;
             if (next < USER_LEAF_TABLE_RETIRE_BATCH) {
@@ -2311,6 +2336,101 @@ private linear view OrdinaryReapComplete[process: usize];
 
 inline fn ordinary_reap_complete_end(complete: sink OrdinaryReapComplete[process]) {}
 
+// GitHub issue #2738: a reap gives a root back with interrupts masked. A port
+// that flushes another CPU's TLB by interrupting it cannot wait there, and
+// for a root that no CPU has loaded it has nothing to send. RootLeft is that
+// premise. address_space_leave_root alone makes one, from the reaping state of
+// an Exited process, which scheduled_process_exited_take hands out only after
+// the exiting CPU gave its stack up, having loaded another root first. A root
+// is loaded only under a Running reservation of a process that runs in it, and
+// the leader, which gives the root back, is reaped after every thread
+// (thread_group_wait_alone). This CPU is asked here. No type says that another
+// CPU did not keep the root across its own handoff.
+linear struct RootLeft[process: usize] {
+    private root: AddressSpaceRoot;
+}
+
+// The root's number has been invalidated, and nothing of the root can come
+// back into a TLB: no CPU walks it.
+linear struct RootLeftFlushed[process: usize] {
+    private root: AddressSpaceRoot;
+}
+
+private fn address_space_leave_root(
+        owner: borrow ScheduledProcessOwner[process],
+        reaping: borrow ScheduledProcessState[process, ProcessState::Reapable])
+        -> RootLeft[process] {
+    let mut root: AddressSpaceRoot = scheduled_process_address_space_root_owned(owner);
+    if (address_space_active_slot_here() == root.backing.address) {
+        address_space_activate_boot_root();
+    }
+    let mut left: RootLeft[process] = { root };
+    return left;
+}
+
+// Once, before anything of the root is given back.
+private fn address_space_flush_left_root(left: sink RootLeft[process])
+        -> RootLeftFlushed[process] {
+    let mut root: AddressSpaceRoot = left.root;
+    let asid: usize = address_space_backing_read(root).asid;
+    if (asid != 0) { mmu_tlb_invalidate_unloaded_asid(asid); }
+    let mut flushed: RootLeftFlushed[process] = { root };
+    return flushed;
+}
+
+private inline fn address_space_end_left_root(flushed: sink RootLeftFlushed[process]) {}
+
+// No table of a left root waits for a flush of its own before it goes back.
+private fn address_space_leaf_table_batch_left(
+        flushed: borrow RootLeftFlushed[process],
+        batch: borrow &AddressSpaceLeafTableBatch @ storage)
+        -> AddressSpaceLeafTableBatchFlushed[storage] {
+    return view AddressSpaceLeafTableBatchFlushed[storage];
+}
+
+// The user mappings of a left root. address_space_release_user_mappings is the
+// walk for a root that may be loaded, which clears each entry and flushes
+// before it gives the entry's page back.
+private fn address_space_release_left_mappings(
+        flushed: borrow RootLeftFlushed[process]) !{changes_witness_CowMappingLoan} {
+    let mut root: AddressSpaceRoot = flushed.root;
+    let branch_table_physical: usize = address_space_backing_read(root).branch_table_physical;
+    let mut head: ProcessPoolHandleWords = address_space_leaf_table_head(root);
+    let mut retired: AddressSpaceLeafTableBatch;
+    retired.root = root;
+    let mut empty: ProcessPoolHandleWords = { 0, 0 };
+    for index: usize in 0..<USER_LEAF_TABLE_RETIRE_BATCH { retired.words[index] = empty; }
+    for branch: usize in 0..<USER_LEAF_TABLE_COUNT {
+        let leaf_table_physical: usize = address_space_walk_branch(branch_table_physical, branch);
+        if (leaf_table_physical != 0) {
+            let AddressSpaceLeafTableSlotForPublish::Slot(owner_slot) =
+                address_space_leaf_table_take_published(root, branch, leaf_table_physical, head) else {
+                AddressSpaceLeafTableSlotForPublish::NoSlot => {
+                    kernel_invariant_stop();
+                    return;
+                }
+            };
+            let owner_record = region_slot_record(owner_slot);
+            head.address = owner_record.next_address;
+            head.generation = owner_record.next_generation;
+            for entry: usize in 0..<USER_LEAF_ENTRY_COUNT {
+                let pte: usize = address_space_walk_entry(leaf_table_physical, entry);
+                if (pte != 0) { address_space_walk_release(pte); }
+            }
+            address_space_walk_unlink(leaf_table_physical, branch_table_physical, branch);
+            retired.words[0] = address_space_leaf_table_mark_detached(owner_slot);
+            let returning = address_space_leaf_table_batch_left(flushed, &retired);
+            address_space_leaf_table_return_detached(returning, &retired, 0);
+            address_space_leaf_table_flush_end(returning);
+        }
+    }
+    if (head.address != 0) { kernel_invariant_stop(); }
+    address_space_leaf_table_set_head(root, head);
+    let guard = address_space_leaf_table_pool_lock();
+    address_space_leaf_table_pool_trim(guard);
+    address_space_leaf_table_pool_unlock(guard);
+}
+
 must_use variant OrdinaryRootTeardown[process: usize] {
     TablesGone(OrdinaryRootTablesGone[process]);
     Legacy(ScheduledProcessState[process, ProcessState::Reapable]);
@@ -2333,22 +2453,28 @@ fn address_space_release_reapable_root(
             if (backing.value.live == false) {
                 return OrdinaryRootTeardown::Legacy(reaping);
             }
+            let left = address_space_leave_root(owner, reaping);
             scheduled_process_state_drop(reaping);
             let mut ready: OrdinaryRootReady[process] = { root, backing.value };
-            return OrdinaryRootTeardown::TablesGone(address_space_retire_reapable_tables(ready));
+            return OrdinaryRootTeardown::TablesGone(
+                address_space_retire_reapable_tables(ready, left));
         }
     }
 }
 
 private inline fn address_space_end_ready_root(ready: sink OrdinaryRootReady[process]) {}
 
-private fn address_space_retire_reapable_tables(ready: sink OrdinaryRootReady[process])
-        -> OrdinaryRootTablesGone[process] {
+private fn address_space_retire_reapable_tables(ready: sink OrdinaryRootReady[process],
+        left: sink RootLeft[process])
+        -> OrdinaryRootTablesGone[process] !{changes_witness_CowMappingLoan} {
     let mut root: AddressSpaceRoot = ready.root;
     // Reuse the checked snapshot under the existing exclusive Reaping
     // premise. The helper uses that evidence for table retirement.
     let backing = address_space_backing_evidence(root.backing.address, root, ready.snapshot);
-    address_space_release_root_tables(backing);
+    let flushed = address_space_flush_left_root(left);
+    address_space_release_left_mappings(flushed);
+    address_space_end_left_root(flushed);
+    address_space_retire_root_tables(backing);
     let mut retired: OrdinaryRootTablesGone[process] = { root };
     address_space_end_ready_root(ready);
     return retired;
@@ -2412,9 +2538,13 @@ private fn address_space_release_root_tables(evidence: borrow AddressSpaceBackin
     if (address_space_active_slot_here() == checked) {
         address_space_activate_boot_root();
     }
-    let l1_physical: usize = evidence.value.l1_physical;
-    let branch_table_physical: usize = evidence.value.branch_table_physical;
     address_space_release_user_mappings(root);
+    address_space_retire_root_tables(evidence);
+}
+
+// A root with no user mapping left, which no CPU has loaded.
+private fn address_space_retire_root_tables(evidence: borrow AddressSpaceBackingExists[slot]) {
+    let l1_physical: usize = evidence.value.l1_physical;
     let mut cleared: AddressSpaceTables = { false, 0, 0, 0,
         evidence.value.asid_generation };
     address_space_backing_write(evidence, cleared);
@@ -2425,8 +2555,8 @@ private fn address_space_release_root_tables(evidence: borrow AddressSpaceBackin
     // GitHub issue #402: nothing gives an ASID back any more. The number
     // this root held is simply abandoned; it becomes assignable again at
     // the next rollover, which is also the moment every TLB entry tagged
-    // with it disappears. Invalidating it here is still worth doing and
-    // still happens, in address_space_release_user_mappings above.
+    // with it disappears. Invalidating it is still worth doing and still
+    // happens, with the release of the mappings before this.
 }
 
 // Called from entry.S before main(). It owns the exact early-boot sequence:
@@ -2931,7 +3061,6 @@ fn mmu_process_stack_window_init();
 fn mmu_process_stack_va(run: borrow StackBacking[run_id]) -> usize;
 fn mmu_process_stack_map(run: borrow StackBacking[run_id])
         -> ProcessStackMapResult;
-fn mmu_process_stack_release(run: sink StackBacking[run_id]);
 fn mmu_process_stack_readable(stopped: borrow MachineStopped[&kernel_world_stop],
         va: usize, count: usize) -> bool;
 fn mmu_process_stack_cache_pages(run: borrow StackBacking[run_id]) -> usize;

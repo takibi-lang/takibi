@@ -117,3 +117,9 @@ FdCall fixed Pin: only variant pinlater takes the hold in a step of its own
 FdCall fixed LookFirst: only variant perlookup looks the number up per question
 FdCall fixed LookSecond: only variant perlookup looks the number up per question
 IdleKick fixed Taken: a kick goes to a core behind its mask, so only nomask takes one before the wfi ends
+
+# The reap asks nobody in one form of it and asks every CPU in the other.
+TlbShootdown fixed ReapLocal: only the form that asks nobody (variant localreap) takes it
+TlbShootdown localreap ReapOpen: the reap that asks nobody sends no request
+TlbShootdown localreap ReapFlush: the reap that asks nobody sends no request
+TlbShootdown localreap ReapDone: the reap that asks nobody waits for no answer

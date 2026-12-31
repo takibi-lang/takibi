@@ -4335,3 +4335,30 @@ riscv32 image sizes were not measured.
 
 Adopted: the growth is what #2612's review adopted. The fixture image has four
 free blocks over its floor, so the next program or larger script meets it.
+
+## 2026-12-31 #2738: the deferred stack release, joined on main 76cae8aaf (linked images)
+
+`scripts/space_delta.py origin/main`, both arm64 kernels. The branches add the
+first opened places of the masked-wait issue, the deferred release of kernel
+stacks and the reap of a root that no CPU has loaded.
+
+| | QEMU | RPi5 |
+|---|---|---|
+| test image text | +4,356 | +6,092 |
+| production image text | +4,340 | +6,004 |
+| data | +32 | +32 |
+| BSS span | unchanged | -8,192 |
+| usable_ram_start | unchanged | unchanged |
+
+Five data symbols are new or grow by 8 bytes: the arena lock, the two counts
+of retired and flushed stacks, the retired host list and one process queue.
+The RPi5 text holds `usb_provision_container`, which grows 1,929 bytes. The
+release stack budget keeps 80 bytes on both targets, as on main. The fixture
+image has 131 free blocks over a floor of 128 (main: 132). riscv32 and AMD64
+image sizes were not measured; riscv32 gains one invalidation function.
+
+A removed process now keeps its stack run (8 pages) and one process record
+until the next drain: the idle loop, a return to EL0 from an interrupt, or
+the making of a process. A process is made only after a drain, so listed
+stacks do not cost it its own stack pages. No workload was run for this
+measurement and no stack watermark was read. Adopted.
