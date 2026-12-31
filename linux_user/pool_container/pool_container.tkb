@@ -59,7 +59,7 @@ fn link_was_occupied(l: Place(exists a: usize. IntrusiveOwner[&nodes, a])) -> bo
 fn app_main() {
     page_allocator_init();
     intrusive_pool_init(&nodes);
-    uart_puts("pool_container\n");
+    uart_puts(bs"pool_container\n");
 
     // -- Build a chain. Each new node parks the old head inside itself.
     let mut head: Place(exists a: usize. IntrusiveOwner[&nodes, a]) = Place::Empty;
@@ -97,31 +97,31 @@ fn app_main() {
             IntrusivePoolInsertResult::Exhausted => { going = false; }
         }
     }
-    uart_puts("nodes chained until the PAGE PROVIDER ran out, with no N in ");
-    uart_puts("any declaration, array or ceiling (nodes, pages, checksum): ");
+    uart_puts(bs"nodes chained until the PAGE PROVIDER ran out, with no N in ");
+    uart_puts(bs"any declaration, array or ceiling (nodes, pages, checksum): ");
     uart_print(built);
-    uart_puts(" ");
+    uart_puts(bs" ");
     uart_print(page_allocator_live_count());
-    uart_puts(" ");
+    uart_puts(bs" ");
     uart_print(sum);
-    uart_puts("\n");
-    uart_puts("every node's stable slot was empty when it was handed out: ");
+    uart_puts(bs"\n");
+    uart_puts(bs"every node's stable slot was empty when it was handed out: ");
     uart_print(sum == built * (built + 1) / 2);
-    uart_puts("\n");
+    uart_puts(bs"\n");
 
     // The head is the only handle still held; the rest are parked inside
     // their successors and are unreachable without walking, which this
     // fixture deliberately does not do -- what it demonstrates is that
     // the STORAGE has no ceiling, not that the list is convenient.
     let head_held: bool = link_was_occupied(head);
-    uart_puts("the head handle is still ours to discharge: ");
+    uart_puts(bs"the head handle is still ours to discharge: ");
     uart_print(head_held);
-    uart_puts("\n");
+    uart_puts(bs"\n");
 
     // GitHub issue #412: this file links the lock checker, so every pool
     // acquire above went through it -- and nothing here ever asked what it
     // found. A checker whose answer nobody reads is the same defect as one
     // that reports "could not check" as a digit, one step further along.
     pool_lock_check_verdict();
-    uart_puts("done\n");
+    uart_puts(bs"done\n");
 }

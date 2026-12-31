@@ -147,7 +147,7 @@ private fn epoll_slot_free(slot: sink RegionReleaseSlot(EpollRecord)[p, k]) {
     let guard = epoll_pool_lock(&epoll_pool);
     match region_slot_adopt(guard, slot) {
         RegionReleaseAdopt(EpollRecord)::Foreign(stray) => {
-            kernel_boot_log("epoll: a freed block is not this pool's\n");
+            kernel_boot_log(bs"epoll: a freed block is not this pool's\n");
             region_slot_abandon(stray);
         }
         RegionReleaseAdopt(EpollRecord)::Adopted(mine) => {
@@ -218,7 +218,7 @@ fn epoll_alloc() -> EpollAllocResult {
         }
     }
     epoll_pool_unlock(guard);
-    kernel_boot_log_resource_exhausted("epoll pool (out of pages)", 0);
+    kernel_boot_log_resource_exhausted(bs"epoll pool (out of pages)", 0);
     return EpollAllocResult::Full;
 }
 

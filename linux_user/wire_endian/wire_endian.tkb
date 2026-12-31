@@ -81,45 +81,45 @@ fn test_wire_endian() {
     // Cast to host order: must byte-swap, not reinterpret the raw bytes,
     // and must keep {20..<1501} afterward with no runtime check.
     let via_refined_param: usize = requires_len(hdr.len as u16);
-    uart_puts("len: ");
+    uart_puts(bs"len: ");
     uart_print_hex((hdr.len as u16) as i32);
-    uart_puts("\r\nrefined-param: ");
+    uart_puts(bs"\r\nrefined-param: ");
     uart_print_hex(via_refined_param as i32);
-    uart_puts("\r\n");
+    uart_puts(bs"\r\n");
 
     // == against a conventionally-written big-endian literal needs no cast:
     // 0x0806 already matches its own big-endian wire storage order.
-    uart_puts("magic-eq: ");
+    uart_puts(bs"magic-eq: ");
     uart_print(hdr.magic == 0x0806);
-    uart_puts("\r\n");
+    uart_puts(bs"\r\n");
 
     // Bitwise masking directly on the wire-order value, no cast needed:
     // 0x2abc & 0x1fff == 0x0abc in logical space, even though the mask
     // crosses a byte boundary.
     let masked: u16be = hdr.flags & 0x1fff;
-    uart_puts("flags-masked: ");
+    uart_puts(bs"flags-masked: ");
     uart_print_hex((masked as u16) as i32);
-    uart_puts("\r\n");
+    uart_puts(bs"\r\n");
 
     // u32be: cast to host order (32-bit byte-swap) and bitwise masking
     // across a byte boundary, same rules as u16be above.
-    uart_puts("seq: ");
+    uart_puts(bs"seq: ");
     uart_print_hex((hdr.seq as u32) as i32);
-    uart_puts("\r\n");
+    uart_puts(bs"\r\n");
 
     let seq_masked: u32be = hdr.seq & 0x0fffF000;
-    uart_puts("seq-masked: ");
+    uart_puts(bs"seq-masked: ");
     uart_print_hex((seq_masked as u32) as i32);
-    uart_puts("\r\n");
+    uart_puts(bs"\r\n");
 
     // `struct packed be` sugar produces an equivalent struct: same bytes
     // overlay, same fields, same values.
     let hdr_sugar: &WireHdrSugar = unsafe { wire_bytes as *WireHdrSugar as &WireHdrSugar };
-    uart_puts("sugar-magic-eq: ");
+    uart_puts(bs"sugar-magic-eq: ");
     uart_print(hdr_sugar.magic == 0x0806);
-    uart_puts("\r\nsugar-seq: ");
+    uart_puts(bs"\r\nsugar-seq: ");
     uart_print_hex((hdr_sugar.seq as u32) as i32);
-    uart_puts("\r\n");
+    uart_puts(bs"\r\n");
 
     // The newest view of the bytes: `hdr` may not be used after it, nor this
     // one after `wire_bytes` itself is read below.
@@ -130,30 +130,30 @@ fn test_wire_endian() {
     // GitHub issue #2351: a number made of several literals, and one on the
     // left, are swapped as a single literal on the right is.
     written.flags = 0x4000 | 5;
-    uart_puts("composed: ");
+    uart_puts(bs"composed: ");
     uart_print_hex((written.flags as u16) as i32);
     written.flags |= 0x2000;
     written.flags &= ~0x2000;
-    uart_puts(" ");
+    uart_puts(bs" ");
     uart_print(written.flags == (0x4000 | 5));
-    uart_puts(" ");
+    uart_puts(bs" ");
     uart_print_hex(((0x1fff & written.flags) as u16) as i32);
-    uart_puts(" ");
+    uart_puts(bs" ");
     uart_print_hex((written.seq & ~0xffff) as u32 as i32);
-    uart_puts("\r\n");
+    uart_puts(bs"\r\n");
 
     // Assigning a global u16be const into a field must produce the same
     // wire bytes as a hand-written literal would: 0x0abc big-endian is
     // bytes [0x0a, 0xbc]. Read back via the RAW byte array (not the u16be
     // field again) so a broken eval_const swap is directly visible here.
     written.magic = TEST_MAGIC;
-    uart_puts("const-assign-bytes: ");
+    uart_puts(bs"const-assign-bytes: ");
     uart_print_hex(wire_bytes[0] as i32);
-    uart_puts(" ");
+    uart_puts(bs" ");
     uart_print_hex(wire_bytes[1] as i32);
-    uart_puts("\r\n");
+    uart_puts(bs"\r\n");
 
-    uart_puts("done\r\n");
+    uart_puts(bs"done\r\n");
 }
 
 fn app_main() {

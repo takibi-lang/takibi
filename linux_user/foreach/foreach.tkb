@@ -62,26 +62,26 @@ fn test_foreach() {
     let sa = a as []u8;
     let sb: [u8; 8..] = b as [u8; 8..];
 
-    uart_puts("copied=");
+    uart_puts(bs"copied=");
     uart_print(slice_copy(sb, sa));
 
-    uart_puts(" eq=");
+    uart_puts(bs" eq=");
     uart_print(slice_eq(sa, sb));
 
     sb[7] = 'X';
-    uart_puts(" eq2=");
+    uart_puts(bs" eq2=");
     uart_print(slice_eq(sa, sb));
 
-    uart_puts(" sum=");
+    uart_puts(bs" sum=");
     uart_print(sum_slice(sa));       // 'A'+...+'H' = 65+...+72
 
-    uart_puts(" ck=");
+    uart_puts(bs" ck=");
     uart_print(checksum_slice(sa));  // one's-complement sum of ABCDEFGH
 
-    uart_puts(" part=");
+    uart_puts(bs" part=");
     uart_print(slice_copy(sb[0..<4], sa));  // min(4, 8) = 4
 
-    uart_puts("\r\n");
+    uart_puts(bs"\r\n");
 }
 
 fn app_main() {

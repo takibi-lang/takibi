@@ -86,19 +86,19 @@ fn uart_irq_evidence_report() !{logs} {
         if (atomic_word_load(&uart_irq_taken[core]) > 0) { cores = cores + 1; }
     }
     if (cores >= 2) {
-        kernel_boot_log("uart irq: taken on at least two cpus\n");
+        kernel_boot_log(bs"uart irq: taken on at least two cpus\n");
         return;
     }
-    kernel_boot_log("uart irq: FAILED, taken=");
+    kernel_boot_log(bs"uart irq: FAILED, taken=");
     let mut separator: bool = false;
     for core: usize in 0..<KERNEL_MAX_CORES {
         if (core < kernel_online_core_count()) {
-            if (separator) { kernel_boot_log(","); }
+            if (separator) { kernel_boot_log(bs","); }
             separator = true;
             uart_put_udec(atomic_word_load(&uart_irq_taken[core]));
         }
     }
-    kernel_boot_log("\n");
+    kernel_boot_log(bs"\n");
 }
 
 // GitHub issue #830 (D2, maintainer 2026-10-23): the DDB lane's hung-core

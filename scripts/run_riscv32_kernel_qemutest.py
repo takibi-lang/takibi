@@ -36,7 +36,12 @@ run_riscv32_kernel_qemutest.py [--compile-only | --controls] [--platform soc|soc
     globals, read through QEMU's gdbstub before the guest is killed
     (#1880).
 
-    A misaligned access ends the run (qemu_alignment.py, #2531).
+    A misaligned access ends the run (qemu_alignment.py, #2531). QEMU
+    10.2 with that plugin's memory callbacks returns from wfi before
+    anything rang, which the architecture allows, and the events line then
+    passes without a sleeping hart. So the passing kernel boots a second
+    time without the plugin, and so does the plant that rings no sleeping
+    hart (#2910).
 
 --controls first runs the passing case, then must refuse within its bound:
 a wrong expected line, a kernel start that never reaches main (hung; its refusal must carry
@@ -235,11 +240,13 @@ EVENT_WAIT = os.path.join(ROOT, "kernel", "arch", "riscv", "kernel",
 EVENT_USE = 'use "kernel/arch/@/kernel/event_wait.tkb";\n'
 EVENT_RESTORE = "    riscv_interrupts_restore(found);\n"
 # name, what, the text in event_wait.tkb, its plant, the expected line.
+# The control whose boot is plain: see the plugin's note above.
+NO_RING = "a notify that rings no sleeping hart"
 EVENT_PLANTS = [
     ("event-not-set", "a notify that sets no event",
      "        atomic_word_store(&event_pending[hart], 1);\n", "",
      EVENT_BEFORE),
-    ("event-no-ring", "a notify that rings no sleeping hart",
+    ("event-no-ring", NO_RING,
      "            riscv_ipi_send(hart);\n", "", EVENT_ASLEEP),
     ("event-eats-ssip", "a wait that clears SSIP itself", EVENT_RESTORE,
      "    csrw_sip(csrr_sip() & (RISCV_WORD_ONES ^ RISCV_SIP_SSIP));\n"
@@ -862,7 +869,7 @@ def used_ram(kernel):
 
 
 def boot(rom, kernel, expected, timeout, parks=False, machine=MACHINE,
-         smp=SMP, cpu=CPU):
+         smp=SMP, cpu=CPU, aligned=True):
     """Return (refusal or None, transcript, seconds). With parks, the
     guest is expected to stop without the finisher: the run must time out
     with exactly `expected` on the UART. A refusal at a timeout ends with
@@ -875,7 +882,7 @@ def boot(rom, kernel, expected, timeout, parks=False, machine=MACHINE,
     proc = subprocess.Popen(
         [QEMU, "-machine", machine, "-cpu", cpu,
          "-m", "8M", "-smp", str(smp)] + ICOUNT + ["-bios", rom] + used_ram(kernel)
-        + qemu_alignment.arguments(kernel) + [
+        + (qemu_alignment.arguments(kernel) if aligned else []) + [
          "-nographic", "-monitor", "none", "-serial", "stdio",
          "-chardev", "socket,id=gdb0,path=%s,server=on,wait=off" % sock,
          "-gdb", "chardev:gdb0"],
@@ -1000,6 +1007,12 @@ def main(argv):
         print("FAIL %s: %s" % (lane, bad), file=sys.stderr)
         return 1
     print("passed in %.2fs" % secs)
+    bad, _, secs = boot(rom, kernel, EXPECTED, TIMEOUT, aligned=False)
+    if bad:
+        print("FAIL %s: without the alignment plugin: %s" % (lane, bad),
+              file=sys.stderr)
+        return 1
+    print("passed without the alignment plugin in %.2fs" % secs)
     if not controls:
         report_pass(lane, "the boot ROM dropped to S-mode; a breakpoint, an "
                     "illegal instruction and a timer interrupt went through "
@@ -1008,7 +1021,7 @@ def main(argv):
                     "tick inside its loop; dma_prepare_tx ran Zicbom cbo.clean; "
                     "the arch mmu API's kernel identity kept W^X; "
                     "a user program ran under Sv32 "
-                    "and exited in %.2fs" % secs, boots=1)
+                    "and exited in %.2fs" % secs, boots=2)
         return 0
     run([sys.executable, os.path.join(ROOT, "scripts",
                                       "buildcheck_riscv32_asm_invariants.py"),
@@ -1216,7 +1229,7 @@ def main(argv):
              "virt", SMP),
             ("two harts (-smp 2)", kernel, RING_TWO_HARTS, MACHINE, 2)]:
         bad, _, secs = boot(rom, k, expected, TIMEOUT, machine=machine,
-                            smp=smp)
+                            smp=smp, aligned=name != NO_RING)
         if bad:
             print("FAIL %s-controls: %s: %s" % (lane, name, bad),
                   file=sys.stderr)

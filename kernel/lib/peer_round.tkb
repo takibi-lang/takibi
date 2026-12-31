@@ -259,12 +259,12 @@ fn peer_tally_peers(tally: &mut PeerTally) -> usize {
 // The evidence fields every converted probe prints after its own name:
 // " cores=<online> primary=<core 0's count> peers-least=<n> peers-sum=<n>".
 fn peer_tally_put_counts(tally: &mut PeerTally) {
-    kernel_boot_log(" cores=");
+    kernel_boot_log(bs" cores=");
     uart_put_udec(atomic_word_load(&tally.online));
-    kernel_boot_log(" primary=");
+    kernel_boot_log(bs" primary=");
     uart_put_udec(atomic_word_load(&tally.count[0]));
-    kernel_boot_log(" peers-least=");
+    kernel_boot_log(bs" peers-least=");
     uart_put_udec(peer_tally_peers_least(tally));
-    kernel_boot_log(" peers-sum=");
+    kernel_boot_log(bs" peers-sum=");
     uart_put_udec(peer_tally_peers_sum(tally));
 }

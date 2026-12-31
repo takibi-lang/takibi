@@ -226,11 +226,11 @@ fn rpi5_xhci_attach_bootstrap(phase: borrow BootPhase[boot]) {
 }
 
 fn rpi5_xhci_refuse(register: borrow []const u8, offset: u32) {
-    kernel_boot_log("usb xhci: block outside the device window ");
+    kernel_boot_log(bs"usb xhci: block outside the device window ");
     for byte in register { uart_putc(byte); }
-    kernel_boot_log("=");
+    kernel_boot_log(bs"=");
     uart_put_hex(offset as usize);
-    kernel_boot_log("\n");
+    kernel_boot_log(bs"\n");
     kernel_invariant_stop();
 }
 

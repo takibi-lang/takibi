@@ -12,11 +12,11 @@ variant Outer { Empty; In(V); }
 struct Holder { n: u8; v: V; last: u8; }
 
 // Prints only what is wrong, so the expected output has no such line.
-noinline fn check(ok: bool, name: *u8) {
+noinline fn check(ok: bool, name: []const u8) {
     if (ok) { return; }
-    uart_puts("wrong: ");
+    uart_puts(bs"wrong: ");
     uart_puts(name);
-    uart_puts("\r\n");
+    uart_puts(bs"\r\n");
 }
 
 noinline fn make_a(x: u32) -> A { let mut a: A = { x }; return a; }
@@ -41,7 +41,7 @@ noinline fn value_of(v: V) -> u64 {
 }
 
 // Where the variant and its payload lie: One at 16, Two at 32.
-noinline fn check_place(v: borrow &V, two: bool, name: *u8) {
+noinline fn check_place(v: borrow &V, two: bool, name: []const u8) {
     let base = v as usize;
     check(base % 32 == 0, name);
     match *v {
@@ -54,7 +54,7 @@ noinline fn check_place(v: borrow &V, two: bool, name: *u8) {
 
 noinline fn argument(before: u8, v: V, after: u8) -> u64 {
     let mut copy: V = v;
-    check_place(&copy, true, "argument");
+    check_place(&copy, true, bs"argument");
     return value_of(v) + (before as u64) + (after as u64);
 }
 
@@ -68,26 +68,26 @@ noinline fn locals() {
     // A small local before the variant would move it off its alignment.
     let mut pad: u8 = 1;
     let mut v: V = make_v(2);
-    check_place(&v, false, "local");
-    check(value_of(v) == 70, "local value");
+    check_place(&v, false, bs"local");
+    check(value_of(v) == 70, bs"local value");
     v = make_v(3);
-    check_place(&v, true, "assigned local");
-    check(value_of(v) == 2006, "assigned value");
-    check(value_of(make_v(1)) == 9, "small payload");
-    check(value_of(make_v(0)) == 0, "no payload");
+    check_place(&v, true, bs"assigned local");
+    check(value_of(v) == 2006, bs"assigned value");
+    check(value_of(make_v(1)) == 9, bs"small payload");
+    check(value_of(make_v(0)) == 0, bs"no payload");
     pad = pad + 1;
-    check(pad == 2, "neighbour");
+    check(pad == 2, bs"neighbour");
     match v {
         V::Two(mut b) => {
-            check((&b as usize) % 32 == 0, "payload binder");
-            check(b.w == 503, "payload binder value");
+            check((&b as usize) % 32 == 0, bs"payload binder");
+            check(b.w == 503, bs"payload binder value");
         }
-        _ => { check(false, "payload binder case"); }
+        _ => { check(false, bs"payload binder case"); }
     }
 }
 
 noinline fn check_holder(h: borrow &Holder) {
-    check((h as usize) % 32 == 0, "array element");
+    check((h as usize) % 32 == 0, bs"array element");
 }
 
 noinline fn fields() {
@@ -101,27 +101,27 @@ noinline fn fields() {
     }
     for i: usize in 0..<3 {
         check_holder(&rows[i]);
-        check(value_of(rows[i].v) == 2006, "array element value");
+        check(value_of(rows[i].v) == 2006, bs"array element value");
         check(rows[i].n == (i as u8) && rows[i].last == 200 + (i as u8),
-              "fields around the variant");
+              bs"fields around the variant");
     }
 }
 
 noinline fn tuples() {
     let (p, a, q, b) = tuple(2);
-    check(p == 3 && q == 4 && value_of(a) == 70, "tuple parts");
+    check(p == 3 && q == 4 && value_of(a) == 70, bs"tuple parts");
     let mut last: V = b;
-    check_place(&last, true, "tuple last part");
-    check(value_of(last) == 2006, "tuple last value");
+    check_place(&last, true, bs"tuple last part");
+    check(value_of(last) == 2006, bs"tuple last value");
 }
 
 noinline fn nests() {
     match nested(3) {
         Outer::In(mut v) => {
-            check_place(&v, true, "nested variant");
-            check(value_of(v) == 2006, "nested value");
+            check_place(&v, true, bs"nested variant");
+            check(value_of(v) == 2006, bs"nested value");
         }
-        Outer::Empty => { check(false, "nested case"); }
+        Outer::Empty => { check(false, bs"nested case"); }
     }
 }
 
@@ -138,16 +138,16 @@ fn sizes() {
     static_assert(sizeof((u8, A, u8, B)) == 96);
     let mut folded: [u8; sizeof(V)];
     zero_fill(&folded);
-    check((folded as []const u8).len == 64, "folded size");
+    check((folded as []const u8).len == 64, bs"folded size");
 }
 
 fn app_main() {
-    uart_puts("=== aggregate align ===\r\n");
+    uart_puts(bs"=== aggregate align ===\r\n");
     sizes();
     locals();
     fields();
     tuples();
     nests();
-    check(argument(1, make_v(3), 2) == 2009, "argument value");
-    uart_puts("done\r\n");
+    check(argument(1, make_v(3), 2) == 2009, bs"argument value");
+    uart_puts(bs"done\r\n");
 }

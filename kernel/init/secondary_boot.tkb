@@ -88,10 +88,10 @@ fn kernel_secondary_boot_report() -> bool !{logs} {
     let mut core_one_started: bool = false;
     for raw: usize in 1..<KERNEL_MAX_CORES {
         let core: {0..<KERNEL_MAX_CORES as usize} = raw;
-        kernel_boot_log("smp bringup: core");
+        kernel_boot_log(bs"smp bringup: core");
         uart_put_udec(raw);
         match kernel_secondary_boot_attempt(core) {
-            SecondaryBootResult::Busy => { kernel_boot_log(" busy\n"); }
+            SecondaryBootResult::Busy => { kernel_boot_log(bs" busy\n"); }
             SecondaryBootResult::Started => {
                 // GitHub issue #447: "and then it parked" is what this
                 // line used to mean. The core runs an idle loop with its
@@ -99,22 +99,22 @@ fn kernel_secondary_boot_report() -> bool !{logs} {
                 // assertion that replaces it is the one that could not be
                 // made before.
                 if (secondary_ticks_independent_for(core)) {
-                    kernel_boot_log(" ");
-                    kernel_boot_log_text(kernel_secondary_boot_entry_name());
-                    kernel_boot_log("+takibi+own-timer ok\n");
+                    kernel_boot_log(bs" ");
+                    kernel_boot_log(kernel_secondary_boot_entry_name());
+                    kernel_boot_log(bs"+takibi+own-timer ok\n");
                 } else {
-                    kernel_boot_log(" idle but no ticks\n");
+                    kernel_boot_log(bs" idle but no ticks\n");
                 }
                 if (raw == SECONDARY_CORE_ID) { core_one_started = true; }
             }
             SecondaryBootResult::NotPresent => {
-                kernel_boot_log(" not present\n");
+                kernel_boot_log(bs" not present\n");
             }
             SecondaryBootResult::StartedAfterFailure => {
-                kernel_boot_log(" unexpected start status\n");
+                kernel_boot_log(bs" unexpected start status\n");
             }
             SecondaryBootResult::NotStarted => {
-                kernel_boot_log(" failed\n");
+                kernel_boot_log(bs" failed\n");
             }
         }
     }

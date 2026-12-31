@@ -912,12 +912,12 @@ fn irqsoff_standing_log() !{acquires_lock_10_world_stop} {
     }};
     match world_stop_machine_begin(IRQSOFF_REPORT_STOP_SPINS) {
         MachineStopResult::Busy => {
-            kernel_boot_log("RECORDED irqsoff unavailable: stop busy\n");
+            kernel_boot_log(bs"RECORDED irqsoff unavailable: stop busy\n");
             return;
         }
         MachineStopResult::Partial(partial) => {
             machine_stop_partial_release(partial, &kernel_world_stop);
-            kernel_boot_log("RECORDED irqsoff unavailable: stop partial\n");
+            kernel_boot_log(bs"RECORDED irqsoff unavailable: stop partial\n");
             return;
         }
         MachineStopResult::Complete(stopped) => {
@@ -927,25 +927,25 @@ fn irqsoff_standing_log() !{acquires_lock_10_world_stop} {
     }
     for cpu: usize in 0..<KERNEL_MAX_CORES {
         if (snapshot.records[cpu].longest != 0) {
-            kernel_boot_log("RECORDED irqsoff: cpu=");
+            kernel_boot_log(bs"RECORDED irqsoff: cpu=");
             uart_put_udec(cpu);
-            kernel_boot_log(" longest=");
+            kernel_boot_log(bs" longest=");
             uart_put_udec(snapshot.records[cpu].longest);
-            kernel_boot_log(" freq=");
+            kernel_boot_log(bs" freq=");
             uart_put_udec_u64(counter_frequency());
-            kernel_boot_log("\n");
+            kernel_boot_log(bs"\n");
             for slot: usize in 0..<IRQSOFF_CLASS_SLOTS {
                 if (snapshot.records[cpu].classes[slot].ticks != 0) {
-                    kernel_boot_log("RECORDED irqsoff class: cpu=");
+                    kernel_boot_log(bs"RECORDED irqsoff class: cpu=");
                     uart_put_udec(cpu);
-                    kernel_boot_log(" ticks=");
+                    kernel_boot_log(bs" ticks=");
                     uart_put_udec(snapshot.records[cpu].classes[slot].ticks);
-                    kernel_boot_log(" to");
+                    kernel_boot_log(bs" to");
                     for site: usize in 0..<IRQSOFF_DEPTH {
-                        kernel_boot_log(" ");
+                        kernel_boot_log(bs" ");
                         uart_put_hex(snapshot.records[cpu].classes[slot].sites[site]);
                     }
-                    kernel_boot_log("\n");
+                    kernel_boot_log(bs"\n");
                 }
             }
         }
