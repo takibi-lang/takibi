@@ -28,8 +28,7 @@
 # Apalache sum is the one its release publishes in sha256sum.txt; tla2tools.jar
 # ships none, so its sum was recorded on first download (2026-09-26). Z3's
 # release ships none either; its sum was recorded on first download
-# (2026-10-23). The glibc-2.35 build runs on Ubuntu 22.04 and later (the
-# devcontainer and the CI runners are 24.04).
+# (2026-10-23). The glibc-2.35 build runs on Ubuntu 22.04 and later.
 #
 # Requires java (21 or later: Apalache 0.62 is built for it), curl, tar,
 # unzip and sha256sum. Idempotent: with both

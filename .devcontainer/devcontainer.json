@@ -1,16 +1,30 @@
 {
-  "image": "cuihtlauac/ocaml-devcontainer:latest",
+  // GitHub issue #2910: the Microsoft Ubuntu 26.04 base (user vscode, sudo,
+  // zsh, git). OCaml, LLVM 20 and the tools are installed by the commands below.
+  "image": "mcr.microsoft.com/devcontainers/base:ubuntu26.04",
   "features": {
+    // Node before Claude Code, whose feature would otherwise install its own.
+    "ghcr.io/devcontainers/features/node:2": {
+      "version": "22",
+      "pnpmVersion": "none"
+    },
     "ghcr.io/anthropics/devcontainer-features/claude-code:1.0": {},
     "ghcr.io/devcontainers/features/github-cli:1": {}
   },
+  "remoteUser": "vscode",
   "customizations": {
     "vscode": {
       "extensions": [
         "ocamllabs.ocaml-platform",
         "ms-vscode.cpptools-extension-pack",
         "ms-vscode.makefile-tools"
-      ]
+      ],
+      "settings": {
+        "ocaml.sandbox": {
+          "kind": "opam",
+          "switch": "ocaml"
+        }
+      }
     }
   },
   "initializeCommand": "mkdir -p \"${localEnv:HOME}/takibi-hardware\"",
@@ -41,11 +55,17 @@
     "--cap-add=PERFMON",
     "--security-opt=seccomp=unconfined"
   ],
-  "postCreateCommand": "sudo chown -R vscode:vscode /home/vscode/.claude && sudo chown vscode:vscode /home/vscode/.takibi-hardware && sudo apt-get update && sudo apt-get install -y cmake linux-libc-dev-arm64-cross llvm-20-dev libzstd-dev lld-20 qemu-system-arm qemu-system-misc qemu-system-x86 ovmf grub-efi-amd64-bin qemu-user gdb-multiarch openocd stlink-tools bubblewrap mtools cpio e2fsprogs e2tools iputils-arping ethtool tshark tcpdump python3-serial graphviz openjdk-21-jre-headless ripgrep unzip time hyperfine valgrind bc linux-tools-generic build-essential pkg-config m4 libffi-dev libgmp-dev libssl-dev zlib1g-dev flex bison cpio jq picocom usbutils v4l-utils ffmpeg && sudo ln -sf \"$(ls -d /usr/lib/linux-tools/*/perf | sort -V | tail -n1)\" /usr/local/bin/perf && sudo usermod -aG plugdev,dialout vscode && sudo npm install -g @openai/codex && sudo npm install -g @opencode/cli && sudo npm install -g @github/copilot && opam update && opam install -y ppx_deriving llvm.20-static bisect_ppx_ng herdtools7.7.58 landmarks landmarks-ppx memtrace runtime_events_tools && git clone --depth 1 https://github.com/brendangregg/FlameGraph /home/vscode/FlameGraph && gh auth setup-git && git config --global url.https://github.com/.insteadOf git@github.com: && git config rerere.enabled true && git config pull.rebase merges && bash scripts/fetch_model_tools.sh",
+  // The three commands run in this order when the container is created:
+  // system packages, the OCaml switch, then the user tools. opam goes in
+  // without its recommends, which are a second OCaml, darcs and mercurial.
+  "onCreateCommand": "sudo chown -R vscode:vscode /home/vscode/.claude && sudo chown vscode:vscode /home/vscode/.takibi-hardware /home/vscode/.config /home/vscode/.local /home/vscode/.local/share /home/vscode/.local/state && sudo apt-get update && sudo DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends opam && sudo DEBIAN_FRONTEND=noninteractive apt-get install -y build-essential pkg-config m4 autoconf automake libtool cmake libffi-dev libgmp-dev libssl-dev zlib1g-dev libzstd-dev libunwind-dev llvm-20-dev lld-20 linux-libc-dev-arm64-cross flex bison qemu-system-arm qemu-system-misc qemu-system-riscv qemu-system-x86 ipxe-qemu ovmf grub-efi-amd64-bin qemu-user gdb gdb-multiarch lldb openocd stlink-tools bubblewrap mtools cpio e2fsprogs e2tools iputils-arping ethtool tshark tcpdump python3-serial python3-pip graphviz openjdk-21-jre-headless ripgrep unzip time hyperfine valgrind strace ltrace rr bpftrace linux-perf bc jq file rsync wget openssh-client vim neovim emacs-nox picocom usbutils v4l-utils ffmpeg && sudo usermod -aG plugdev,dialout vscode",
+  "updateContentCommand": "([ -f ~/.opam/config ] || opam init --bare --disable-sandboxing --no-setup -y) && (opam switch list --short | grep -qxF ocaml || opam switch create ocaml ocaml-base-compiler.5.4.0 -y) && for rc in ~/.bashrc ~/.zshrc; do grep -qxF 'eval $(opam env)' \"$rc\" || echo 'eval $(opam env)' >> \"$rc\"; done && opam update && opam install -y --switch=ocaml ppx_deriving llvm.20-static bisect_ppx_ng herdtools7.7.58 landmarks landmarks-ppx memtrace runtime_events_tools dune menhir dune-build-info ocaml-lsp-server ocamlformat merlin utop alcotest ppx_inline_test ppx_expect qcheck dscheck qcheck-stm qcheck-lin base backoff printbox",
+  "postCreateCommand": "npm install -g @openai/codex @opencode/cli @github/copilot && git clone --depth 1 https://github.com/brendangregg/FlameGraph /home/vscode/FlameGraph && gh auth setup-git && git config --global url.https://github.com/.insteadOf git@github.com: && git config rerere.enabled true && git config pull.rebase merges && bash scripts/fetch_model_tools.sh",
   "containerEnv": {
     "LANG": "en_US.UTF-8",
     "LC_ALL": "en_US.UTF-8",
     "OPAMYES": "true",
+    "DEBIAN_FRONTEND": "noninteractive",
     "TAKIBI_SESSION": "${localWorkspaceFolderBasename}",
     "TAKIBI_HARDWARE_HOME": "/home/vscode/.takibi-hardware"
   }
