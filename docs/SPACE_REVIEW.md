@@ -5094,3 +5094,20 @@ Neither arm64 kernel compiles a changed `.tkb` file.
 
 Assessment: the AMD64 growth is adopted. The three pages go when the page
 allocator gives a process its root.
+
+## 2026-12-31 #51: the AMD64 join with the process root and the IOMMU ranges
+
+Against main `76cae8aaf`, with `scripts/space_delta.py`. Both arm64
+`kernel.elf` text sizes grow by 228 bytes. Production text grows 180 bytes on
+QEMU and 188 on RPi5, and both production images differ byte for byte. Data,
+BSS, the end of the usable RAM reservation and every data and read-only data
+symbol are unchanged. On AMD64 the boot object is 82,566 bytes of text, no data
+and 399,052 bytes of BSS; the reservation of the IOMMU registers (#2836) is
+1,548 bytes of that text and 280 of that BSS. The boot image's stack depth
+stays 3,104 bytes, 368 below its row, and `amd64_boot_main`'s frame stays 1,872
+bytes. The arm64 stack depth rows hold. No workload was run, no image was
+booted and riscv32 image sizes were not measured.
+
+Assessment: adopted. No new record, pool, stack or allocation class in an
+arm64 image. The AMD64 additions are the static table of the process root,
+measured above under #2803, and the table of reserved device ranges.
