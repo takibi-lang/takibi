@@ -21,7 +21,7 @@ Each row records where it came from. The periods are not equally complete:
 
 | provenance | rows | dates | meaning |
 | --- | --- | --- | --- |
-| `audit` | 3269 | 2026-10-12 .. 2026-12-31 | a row of a session audit's defect table (complete from 2026-10-11) |
+| `audit` | 3273 | 2026-10-12 .. 2026-12-31 | a row of a session audit's defect table (complete from 2026-10-11) |
 | `issue+commit` | 485 | 2026-08-27 .. 2026-12-27 | reconstructed from a closed issue's Found-by and its closing commit only |
 | `intermittent` | 13 | 2026-09-29 .. 2026-12-09 | a live row of docs/KNOWN_INTERMITTENTS.md (cause not yet known) |
 | `wont-compile` | 11 | 2026-07-04 .. 2026-12-10 | a defect class of docs/wont-compile, enforced by the compiler |
@@ -70,7 +70,7 @@ every total and trend below leaves them out.
 | reason | rows |
 | --- | --- |
 | class `worker-slip` (a slip in a worker's own procedure) | 490 |
-| class `not-a-defect` (the row records no defect) | 84 |
+| class `not-a-defect` (the row records no defect) | 86 |
 | `duplicate_of` set (a later copy of an earlier row) | 173 |
 
 ## Totals
@@ -80,10 +80,10 @@ every total and trend below leaves them out.
 | class | counted rows |
 | --- | --- |
 | compiler | 672 |
-| kernel | 824 |
+| kernel | 825 |
 | linux_user | 27 |
 | model | 55 |
-| test | 589 |
+| test | 590 |
 | tooling | 699 |
 | docs | 115 |
 | hardware | 14 |
@@ -99,7 +99,7 @@ every total and trend below leaves them out.
 | compiler-lint | 40 |
 | runtime-check | 11 |
 | test | 912 |
-| qemu | 69 |
+| qemu | 71 |
 | hardware | 65 |
 | review | 1844 |
 | design | 11 |
@@ -112,7 +112,7 @@ every total and trend below leaves them out.
 | compiler lint | 33 |
 | model check | 72 |
 | build check | 890 |
-| test | 780 |
+| test | 782 |
 | none | 682 |
 
 ## Trends by month (counted rows)
@@ -126,7 +126,7 @@ every total and trend below leaves them out.
 | 2026-09 | 7 | 53 | 1 | 0 | 18 | 9 | 1 | 2 | 0 | 0 | 0 | 91 |
 | 2026-10 | 147 | 323 | 7 | 23 | 254 | 226 | 48 | 5 | 5 | 0 | 0 | 1038 |
 | 2026-11 | 89 | 165 | 10 | 20 | 127 | 138 | 26 | 0 | 20 | 0 | 0 | 595 |
-| 2026-12 | 419 | 275 | 9 | 12 | 188 | 325 | 39 | 6 | 11 | 0 | 0 | 1284 |
+| 2026-12 | 419 | 276 | 9 | 12 | 189 | 325 | 39 | 6 | 11 | 0 | 0 | 1286 |
 
 ### Found by
 
@@ -137,7 +137,7 @@ every total and trend below leaves them out.
 | 2026-09 | 0 | 2 | 0 | 21 | 10 | 9 | 48 | 1 | 91 |
 | 2026-10 | 31 | 11 | 7 | 367 | 31 | 26 | 560 | 5 | 1038 |
 | 2026-11 | 31 | 3 | 2 | 225 | 2 | 0 | 332 | 0 | 595 |
-| 2026-12 | 16 | 24 | 2 | 299 | 24 | 29 | 889 | 1 | 1284 |
+| 2026-12 | 16 | 24 | 2 | 299 | 26 | 29 | 889 | 1 | 1286 |
 
 ### Prevention rung
 
@@ -148,7 +148,7 @@ every total and trend below leaves them out.
 | 2026-09 | 12 | 1 | 6 | 20 | 14 | 38 | 91 |
 | 2026-10 | 157 | 7 | 33 | 355 | 280 | 206 | 1038 |
 | 2026-11 | 91 | 2 | 18 | 173 | 84 | 227 | 595 |
-| 2026-12 | 308 | 22 | 15 | 340 | 401 | 198 | 1284 |
+| 2026-12 | 308 | 22 | 15 | 340 | 403 | 198 | 1286 |
 
 ## Root cause (rows written from 2026-12-11)
 
@@ -1352,3 +1352,7 @@ every total and trend below leaves them out.
 | D7125 | 2026-12-31 | kernel | bind to port 0 or a local address and listen on an unbound or listening socket were EINVAL | test | #2170 |
 | D7126 | 2026-12-31 | kernel | rt_sigtimedwait refused a non-null siginfo pointer | test | #911 |
 | D7127 | 2026-12-31 | kernel | the set of signals that end a pause or rt_sigsuspend was stored when the thread went to sleep, so a signal whose handler was set later did not wake it | test | #2602 |
+| D7128 | 2026-12-31 | kernel | signals 32 to 34 had no action, so setuid in a threaded process was EAGAIN and pthread_cancel did nothing | test | #2602 |
+| D7129 | 2026-12-31 | not-a-defect | mremap was not served (a feature gap) | none | #2619 |
+| D7130 | 2026-12-31 | not-a-defect | the CPU-time clocks were not served (a feature gap) | none | #2603 |
+| D7131 | 2026-12-31 | test | the thread probes ran on one core before dispatch opened, so a race inside a system call could not happen in them | test | #2621 |
