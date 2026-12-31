@@ -96,7 +96,9 @@ CASES = (
     ("writable and executable", image(USUAL, flags=7), RUNS),
     ("two segments in the same page", image(USUAL, twice=True), RUNS),
     ("at address 0", image(0), KILLED),
-    ("past the user's addresses", image(0x7FFFFFFFF000), KILLED),
+    # The first address that no x86-64 program has with 5-level page tables; with
+    # 4 levels they end at 2^47, and a machine may have either.
+    ("past the user's addresses", image((1 << 56) - 4096), KILLED),
     ("in the kernel's half", image(0xFFFF800000000000), KILLED),
     ("a size past 2^64", image(USUAL, size=0xFFFFFFFFFFFFFFF0), KILLED),
 )
