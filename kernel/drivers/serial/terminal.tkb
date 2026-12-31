@@ -1,7 +1,8 @@
-// Linux termios policy for the single local UART terminal.
-// In the kernel the settings are reached only through the process-run guard
-// (terminal_state.tkb); this file takes them as a parameter, so linux_user
-// compiles it with no lock.
+// Linux termios policy, for the local UART terminal and for pseudo terminals
+// (GitHub issue #2655). The settings are a parameter: the UART's are reached
+// only through the process-run guard (terminal_state.tkb), a pseudo terminal's
+// under its record's lock (kernel/kernel/pty.tkb), and linux_user compiles this
+// file with no lock. What is said of the UART alone is in the words below.
 // No device access or process ownership is hidden in this policy layer.
 use "kernel/lib/atomic_word.tkb";
 use "kernel/lib/execution_model.tkb";
@@ -33,6 +34,8 @@ struct TerminalSettings {
     word3: u64;
     word4: u64;
     initialized: bool;
+    // LNEXT came: the next byte is data, whatever it is.
+    literal: bool;
 }
 
 private fn terminal_settings_get(settings: borrow &mut TerminalSettings,
@@ -72,7 +75,6 @@ private fn terminal_settings_flags(settings: borrow &mut TerminalSettings,
 // run lock after it. Zero until the first apply, and input flow control cannot
 // be on before an apply, so nothing reads it then.
 private let mut terminal_flow_controls: AtomicWord;
-private let mut terminal_literal_next: AtomicWord;
 // The run lock serializes writers. Independent TX readers use atomic
 // publication because they need only this one word, not a settings snapshot.
 private let mut terminal_output_stop_word: AtomicWord;
@@ -157,14 +159,46 @@ fn terminal_settings_apply(settings: borrow &mut TerminalSettings,
         terminal_settings_set(settings, index, bytes[index]);
     }
     settings.initialized = true;
+    settings.literal = false;
     atomic_word_store(&terminal_flow_controls,
                       ((bytes[26] as usize) << 8) | (bytes[25] as usize));
-    atomic_word_store(&terminal_literal_next, 0);
     if ((input & 0x400) == 0) { terminal_output_pause(false); }
     if ((input & 0x1000) == 0) {
         atomic_word_store(&terminal_input_stop_word, 0);
     }
     return TerminalSettingsResult::Applied;
+}
+
+// ---- A pseudo terminal's settings (GitHub issue #2655) ----
+
+// Linux's tty_std_termios (drivers/tty/tty_io.c), with 38400 baud.
+fn terminal_settings_standard(settings: borrow &mut TerminalSettings) {
+    terminal_initialize(settings);
+    terminal_store_word(settings, 0, 0x500);
+    terminal_store_word(settings, 1, 5);
+    terminal_store_word(settings, 2, 0xBF);
+    terminal_store_word(settings, 3, 0x8A3B);
+    terminal_settings_set(settings, 30, 15);
+}
+
+// Every flag is kept, as Linux keeps those that a pseudo terminal has no use
+// for; the character size stays eight bits and the receiver on (pty_set_termios,
+// drivers/tty/pty.c). False: VTIME, whose timed read is not served.
+fn terminal_settings_store(settings: borrow &mut TerminalSettings,
+                           bytes: borrow [u8; TERMINAL_TERMIOS_BYTES..]) -> bool {
+    if (bytes[22] != 0) { return false; }
+    for index: usize in 0..<TERMINAL_TERMIOS_BYTES {
+        terminal_settings_set(settings, index, bytes[index]);
+    }
+    terminal_store_word(settings, 2, (terminal_word(bytes, 2) & ~0x130) | 0xB0);
+    settings.initialized = true;
+    settings.literal = false;
+    return true;
+}
+
+fn terminal_input_flags(settings: borrow &mut TerminalSettings) -> usize {
+    terminal_initialize(settings);
+    return terminal_settings_flags(settings, 0);
 }
 
 private fn terminal_local_flags(settings: borrow &mut TerminalSettings) -> usize {
@@ -250,41 +284,69 @@ fn terminal_echo_kill_newline(settings: borrow &mut TerminalSettings) -> bool {
     return (terminal_local_flags(settings) & 0x28) == 0x28;
 }
 
-private fn terminal_input_signal(signum: usize, input: usize) -> TerminalInput {
-    // Linux resumes software-stopped output for an input-generated signal,
-    // so an INTR cannot leave its own echo or unrelated writers stranded.
-    if ((input & 0x400) != 0) { terminal_output_pause(false); }
-    return TerminalInput::Signal(signum);
+// NOFLSH: a signal character leaves the input and the output as they are.
+fn terminal_signal_flushes(settings: borrow &mut TerminalSettings) -> bool {
+    return (terminal_local_flags(settings) & 0x80) == 0;
 }
 
+// Linux resumes software-stopped output for an input-generated signal,
+// so an INTR cannot leave its own echo or unrelated writers stranded.
+fn terminal_signal_resumes(settings: borrow &mut TerminalSettings) -> bool {
+    return (terminal_input_flags(settings) & 0x400) != 0;
+}
+
+// What the UART's received byte means, with its output stopped or resumed.
 fn terminal_input_decode(settings: borrow &mut TerminalSettings, received: u8) -> TerminalInput {
+    match terminal_input_meaning(settings, received) {
+        TerminalInput::StopOutput => {
+            terminal_output_pause(true);
+            return TerminalInput::StopOutput;
+        }
+        TerminalInput::StartOutput => {
+            terminal_output_pause(false);
+            return TerminalInput::StartOutput;
+        }
+        TerminalInput::Signal(signum) => {
+            if (terminal_signal_resumes(settings)) { terminal_output_pause(false); }
+            return TerminalInput::Signal(signum);
+        }
+        TerminalInput::Byte(value) => { return TerminalInput::Byte(value); }
+        TerminalInput::EndLine(value) => { return TerminalInput::EndLine(value); }
+        TerminalInput::EndFile => { return TerminalInput::EndFile; }
+        TerminalInput::Erase => { return TerminalInput::Erase; }
+        TerminalInput::Kill => { return TerminalInput::Kill; }
+        TerminalInput::WordErase => { return TerminalInput::WordErase; }
+        TerminalInput::Reprint => { return TerminalInput::Reprint; }
+        TerminalInput::LiteralNext => { return TerminalInput::LiteralNext; }
+    }
+}
+
+// Linux's n_tty_receive_char (drivers/tty/n_tty.c). ISTRIP and IUCLC change the
+// byte and IGNCR drops it before this (terminal_input_filter).
+fn terminal_input_meaning(settings: borrow &mut TerminalSettings, received: u8) -> TerminalInput {
     terminal_initialize(settings);
-    if (atomic_word_swap(&terminal_literal_next, 0) != 0) {
+    if (settings.literal) {
+        settings.literal = false;
         return TerminalInput::Byte(received);
     }
     let input: usize = terminal_settings_flags(settings, 0);
     let local: usize = terminal_local_flags(settings);
     if ((input & 0x400) != 0) {
-        if (terminal_control_matches(settings, received, 9)) {
-            terminal_output_pause(true);
-            return TerminalInput::StopOutput;
-        }
-        if (terminal_control_matches(settings, received, 8)) {
-            terminal_output_pause(false);
-            return TerminalInput::StartOutput;
-        }
+        if (terminal_control_matches(settings, received, 9)) { return TerminalInput::StopOutput; }
+        if (terminal_control_matches(settings, received, 8)) { return TerminalInput::StartOutput; }
     }
     if ((local & 1) != 0) {
-        if (terminal_control_matches(settings, received, 0)) { return terminal_input_signal(2, input); }
-        if (terminal_control_matches(settings, received, 1)) { return terminal_input_signal(3, input); }
-        if (terminal_control_matches(settings, received, 10)) { return terminal_input_signal(20, input); }
+        if (terminal_control_matches(settings, received, 0)) { return TerminalInput::Signal(2); }
+        if (terminal_control_matches(settings, received, 1)) { return TerminalInput::Signal(3); }
+        if (terminal_control_matches(settings, received, 10)) { return TerminalInput::Signal(20); }
     }
     let mut value: u8 = received;
     if (received == 13 && (input & 0x100) != 0) { value = 10; }
+    else if (received == 10 && (input & 0x40) != 0) { value = 13; }
     if ((local & 2) == 0) { return TerminalInput::Byte(value); }
     if ((local & 0x8000) != 0) {
         if (terminal_control_matches(settings, value, 15)) {
-            atomic_word_store(&terminal_literal_next, 1);
+            settings.literal = true;
             return TerminalInput::LiteralNext;
         }
         if (terminal_control_matches(settings, value, 14)) { return TerminalInput::WordErase; }
@@ -309,7 +371,19 @@ fn terminal_flow_control_byte(stop: bool) -> u8 {
     return (word & 0xFF) as u8;
 }
 
-fn terminal_input_cancel_literal() { atomic_word_store(&terminal_literal_next, 0); }
+fn terminal_input_cancel_literal(settings: borrow &mut TerminalSettings) { settings.literal = false; }
+
+// The byte that arrives once ISTRIP, IUCLC and IGNCR have had it, and whether
+// one does. The UART's settings have none of the three.
+fn terminal_input_filter(settings: borrow &mut TerminalSettings, received: u8) -> (bool, u8) {
+    let input: usize = terminal_input_flags(settings);
+    let mut value: u8 = received;
+    if ((input & 0x20) != 0) { value = value & 0x7F; }
+    if ((input & 0x200) != 0 && (terminal_local_flags(settings) & 0x8000) != 0 &&
+        value >= 65 && value <= 90) { value = value + 32; }
+    if (settings.literal == false && value == 13 && (input & 0x80) != 0) { return (false, value); }
+    return (true, value);
+}
 
 // Source and wire counts are separate: a staging-buffer boundary is not
 // evidence that the downstream UART queue is full. This pure encoder is

@@ -12,8 +12,6 @@ use "kernel/lib/set_once.tkb";
 use "kernel/lib/atomic_word.tkb";
 // First: the user range types of user_memory.tkb are sized by it.
 use "kernel/platform/rpi5/mmu_layout.tkb";
-use "kernel/kernel/process.tkb";
-use "kernel/mm/user_memory.tkb";
 use "kernel/net/netconfig.tkb";
 use "kernel/lib/init_once.tkb";
 use "kernel/drivers/net/gem_tx_wait.tkb";
@@ -21,6 +19,10 @@ use "kernel/drivers/net/rp1_gem_desc.tkb";
 use "kernel/drivers/dma_address.tkb";
 use "kernel/drivers/rp1_dma_address.tkb";
 use "kernel/lib/occupancy.tkb";
+use "kernel/printk/log.tkb";
+use "kernel/kernel/workload_profile.tkb";
+use "kernel/arch/@/kernel/cpu_stop_extern.tkb";
+use "kernel/arch/@/kernel/user_entry_extern.tkb";
 
 const RP1_GEM_BASE: usize = 0x1F00100000;
 const RP1_CLOCKS_BASE: usize = 0x1F00018000;
@@ -106,7 +108,7 @@ let mut rp1_gpio_pads: IoHandle(Rp1GpioPadsRegs);
 // The receive took the buffer out of the ring, so the packet is its one owner and
 // outlives any lock's guard (#2140).
 private linear struct NetPacket[pb: addr, po: usize, net: addr] outlives_guard {
-    private held: NetRxRetained[pb, po];
+    private held: NetRxHeld[pb, po];
     private ready: NetRxCanAcquire[net];
 }
 private linear struct NetRxReplyReady[pb: addr, po: usize, net: addr] {
@@ -132,47 +134,15 @@ private linear struct NetRxCanAcquire[net: addr] outlives_guard {
     private rx_pkt: u8;
     private tx_next: u8;
 }
-// A transmitted packet kept for retransmission (#740, step 2). Its
-// completion parks the buffer Kept in its pool slot instead of Free; the
-// stack names the packet by the slot it chose (net_tx_keep_slot) and takes
-// this owner out with net_packet_kept_claim, to resend it or free it. Its
-// free only returns the buffer to the slot Free; RX is rearmed by the next
-// capability holder.
-private linear struct NetPacketKept[pb: addr, po: usize] {
-    private len: {0..<1515 as i32};
-    private index: usize;
-    private pkt: GemPkt_Filled[pb, po, 1];
-}
-
 variant GemTxClaim { Down; Ready; }
 must_use variant NetInitResult { Failed; Ready(NetRxCanAcquire[&net_init_once]); }
 variant NetRxAcquire[net: addr] {
     None(NetRxCanAcquire[net]);
     Acquired(exists pb: addr. exists po: usize. NetPacket[pb, po, net]);
 }
-// Kept: the frame was sent from the chosen slot and is parked Kept there.
-// Sent: nothing is kept (the reserve, no Free buffer, TX down, or an
-// unconfirmed completion); the frame went out as net_transmit_ready sends
-// it, and the caller keeps its own copy.
-must_use variant NetTxKeep[net: addr] {
-    Kept(NetRxCanAcquire[net]);
-    Sent(NetRxCanAcquire[net]);
-}
-variant NetKeptClaim {
-    None;
-    Claimed(exists pb: addr. exists po: usize. NetPacketKept[pb, po]);
-}
-
-// Buffers outside the kept set that keeping must leave: the one RX
-// descriptor full plus one Free buffer for a kernel-built frame
-// (kernel/models/PacketReserve.tla: D + 1).
-const GEM_PKT_RESERVE: usize = 2;
-// The slot net_tx_keep_slot names when nothing may be kept.
-const NET_KEPT_NONE: usize = 4;
-
-private fn net_rx_packet(held: sink NetRxRetained[pb, po],
+private fn net_rx_packet(held: sink NetRxHeld[pb, po],
         ready: sink NetRxCanAcquire[net]) -> NetPacket[pb, po, net] {
-    workload_profile_note_network_rx(net_rx_retained_len(held) as usize);
+    workload_profile_note_network_rx(net_rx_held_len(held) as usize);
     let mut packet: NetPacket[pb, po, net] = { held, ready };
     return packet;
 }
@@ -300,7 +270,6 @@ fn gem_rearm_rx(r: borrow mut NetRxCanAcquire[net]) -> bool {
         GemPktHeld::RxPosted(p) => { gem_pkt_park(index, GemPktHeld::RxPosted(p)); return false; }
         GemPktHeld::TxPosted(p) => { gem_pkt_park(index, GemPktHeld::TxPosted(p)); return false; }
         GemPktHeld::Unconfirmed(p) => { gem_pkt_park(index, GemPktHeld::Unconfirmed(p)); return false; }
-        GemPktHeld::Kept(p) => { gem_pkt_park(index, GemPktHeld::Kept(p)); return false; }
     };
     let mut address: Rp1DmaAddress = rp1_dma_none();
     match GemPkt_gem_pkt_post_rx(free) {
@@ -509,9 +478,18 @@ fn kernel_net_rx_frame_pending(stopped: borrow MachineStopped[&kernel_world_stop
 fn gem_irq_handler() !{interrupt} {
     let isr: u32 = gem.isr;
     gem.isr = isr;
+    atomic_word_store(&gem_rx_seen, 1);
     interrupt_notify();
 }
 
+// GitHub issue #1957: an interrupt came since net_rx_acquire last found the
+// ring empty, so a frame may wait there. One load, for the way out of every
+// interrupt.
+private let mut gem_rx_seen: AtomicWord;
+
+fn net_rx_ready() -> bool { return atomic_word_load(&gem_rx_seen) != 0; }
+
+#[test_only]
 fn net_rx_wait() !{may_block} {
     if (gem_rx_ring_poll()) { return; }
     // GitHub issue #187: wakes on a real GEM RX interrupt, or on
@@ -524,11 +502,14 @@ fn net_rx_wait() !{may_block} {
 
 fn net_rx_acquire(ready: sink NetRxCanAcquire[net]) -> NetRxAcquire[net] {
     let mut r = ready;
+    // Before the look, so that an interrupt after it is not lost.
+    atomic_word_store(&gem_rx_seen, 0);
     if (gem_rx_ring_poll() == false) {
         // No frame, but a buffer freed off-turn rearms RX here.
         gem_rearm_rx(r);
         return NetRxAcquire::None(r);
     }
+    atomic_word_store(&gem_rx_seen, 1);
     let len: i32 = gem_rx_ring_finish();
     if (len < 0) { return NetRxAcquire::None(r); }
     // The ring's completes observation also says GEM has written the
@@ -543,7 +524,6 @@ fn net_rx_acquire(ready: sink NetRxCanAcquire[net]) -> NetRxAcquire[net] {
         GemPktHeld::Free(p) => { gem_pkt_lost(GemPktHeld::Free(p)); return NetRxAcquire::None(r); }
         GemPktHeld::TxPosted(p) => { gem_pkt_lost(GemPktHeld::TxPosted(p)); return NetRxAcquire::None(r); }
         GemPktHeld::Unconfirmed(p) => { gem_pkt_lost(GemPktHeld::Unconfirmed(p)); return NetRxAcquire::None(r); }
-        GemPktHeld::Kept(p) => { gem_pkt_lost(GemPktHeld::Kept(p)); return NetRxAcquire::None(r); }
     };
     // gem_rx_ring_finish answered a length: its RxFilled was this buffer's.
     let mut posted = held_posted;
@@ -595,7 +575,7 @@ private fn gem_rx_ring_finish() -> i32 {
 }
 
 fn net_rx_len(packet: borrow NetPacket[pb, po, net]) -> {0..<1515 as i32} {
-    return net_rx_retained_len(packet.held) as i32;
+    return net_rx_held_len(packet.held) as i32;
 }
 
 fn net_rx_frame(packet: borrow NetPacket[pb, po, net]) -> [u8; 1514..] @ pb {
@@ -604,202 +584,15 @@ fn net_rx_frame(packet: borrow NetPacket[pb, po, net]) -> [u8; 1514..] @ pb {
 
 fn net_rx_release(packet: sink NetPacket[pb, po, net]) -> NetRxCanAcquire[net] {
     let held = field_take(packet.held);
-    let (index, pkt) = net_rx_retained_unpack(held);
+    let (index, pkt) = net_rx_held_unpack(held);
     let mut r = field_take(packet.ready);
     gem_pkt_recycle_at(r, index, pkt);
     return r;
 }
 
-must_use variant NetRxRetain[pb: addr, po: usize, net: addr] {
-    Copy(NetPacket[pb, po, net]);
-    Retained((NetRxRetained[pb, po], NetRxCanAcquire[net]));
-}
-
-fn net_rx_retain(packet: sink NetPacket[pb, po, net]) -> NetRxRetain[pb, po, net] {
-    if (packet.ready.rx_pkt as usize == GEM_PKTS ||
-            gem_pkt_is_free(GEM_PKTS - 1) == false) {
-        return NetRxRetain::Copy(packet);
-    }
-    let position: usize = net_rx_retained_slot(packet.held);
-    if (position >= GEM_PKTS) { return NetRxRetain::Copy(packet); }
-    let held = field_take(packet.held);
-    let ready = field_take(packet.ready);
-    return NetRxRetain::Retained((held, ready));
-}
-
-fn net_rx_retained_free(held: sink NetRxRetained[pb, po]) {
-    let (index, pkt) = net_rx_retained_unpack(held);
-    gem_pkt_park(index, GemPktHeld::Free(GemPkt_gem_pkt_recycle(pkt)));
-}
-
-// This linear ticket names the one parked RX owner. The slot cannot
-// become Free or acquire a new RX owner until the ticket is consumed.
-// This ticket is stored in the connection's Place. Only the handoff
-// can issue one, after it accepts the device buffer.
-private linear struct NetRxTicket[id: usize] {
-    private wire_length: u16;
-}
-
-must_use variant NetRxTicketResult[pb: addr, po: usize] {
-    Unparked(NetRxRetained[pb, po]);
-    Parked(NetRxTicket[0]);
-}
-
-fn net_rx_park(held: sink NetRxRetained[pb, po]) -> NetRxTicketResult[pb, po] {
-    let wire_length: u16 = net_rx_retained_len(held);
-    match gem_pkt_park_rx(held, false) {
-        NetRxStore::Stored => {
-            let mut ticket: NetRxTicket[0] = { wire_length };
-            return NetRxTicketResult::Parked(ticket);
-        }
-        NetRxStore::Refused(unparked) => { return NetRxTicketResult::Unparked(unparked); }
-    }
-}
-
-private linear struct NetRxReading[pb: addr, po: usize] {
-    private held: NetRxRetained[pb, po];
-}
-
-must_use variant NetRxOpened {
-    Missing;
-    Opened(exists pb: addr. exists po: usize. NetRxReading[pb, po]);
-}
-
-private fn net_rx_opened(held: sink NetRxRetained[pb, po]) -> NetRxOpened {
-    let mut reading: NetRxReading[pb, po] = { held };
-    return NetRxOpened::Opened(reading);
-}
-
-fn net_rx_begin_read(ticket: sink NetRxTicket[0]) -> NetRxOpened {
-    match gem_pkt_take_rx() {
-        Place::Empty => { return NetRxOpened::Missing; }
-        Place::Full(held) => { return net_rx_opened(held); }
-    }
-}
-
-private fn net_rx_read_bytes(reading: borrow NetRxReading[pb, po]) -> [const u8; 0..] @ pb
-        ensures init(result[0..<result.len]) {
-    return net_rx_retained_bytes(reading.held);
-}
-
-// Keep the initialization requirement on the exact retained owner: a slice
-// taken from it first would leave only copy_to_user_span's run-time bound.
-private inline fn net_rx_retained_copy_span(
-        current: borrow ProcessCurrent[process, ProcessState::Running],
-        reading: borrow NetRxReading[pb, po], range: borrow UserWriteRange[process],
-        start: usize, count: usize) -> UserWriteResult
-        requires init(net_rx_read_bytes(reading)[0..<start + count]) {
-    return copy_to_user_span(current, range, net_rx_read_bytes(reading), start, count);
-}
-
-// Copy `count` received bytes to the user, from `offset` within the payload
-// window of the frame that starts at `payload_start` (GitHub issue #1841).
-// The bytes the device wrote are read here and not handed out, so the copy
-// is proved against this owner's own extent, and a platform without a network
-// has no bytes to promise. A window past the extent, or a span past the
-// window, is a Fault with nothing copied.
-inline fn net_rx_copy_to_user(
-        current: borrow ProcessCurrent[process, ProcessState::Running],
-        reading: borrow NetRxReading[pb, po], range: borrow UserWriteRange[process],
-        payload_start: usize, payload_length: usize, offset: usize, count: usize)
-        -> UserWriteResult {
-    let bytes = net_rx_read_bytes(reading);
-    if (payload_start <= bytes.len && payload_length <= bytes.len - payload_start &&
-        offset <= payload_length && count <= payload_length - offset) {
-        return net_rx_retained_copy_span(current, reading, range, payload_start + offset, count);
-    }
-    return UserWriteResult::Fault;
-}
-
-fn net_rx_restore(reading: sink NetRxReading[pb, po]) -> NetRxTicketResult[pb, po] {
-    let wire_length: u16 = net_rx_retained_len(reading.held);
-    match gem_pkt_park_rx(reading.held, true) {
-        NetRxStore::Stored => {
-            let mut ticket: NetRxTicket[0] = { wire_length };
-            return NetRxTicketResult::Parked(ticket);
-        }
-        NetRxStore::Refused(unparked) => { return NetRxTicketResult::Unparked(unparked); }
-    }
-}
-
-// The device can recycle the buffer while the handoff is still reserved.
-fn net_rx_finish_read(reading: sink NetRxReading[pb, po]) {
-    net_rx_retained_free(reading.held);
-    gem_pkt_finish_rx();
-}
-
 // A capability that will not be handed out (a failed init).
 private fn net_rx_capability_drop(r: sink NetRxCanAcquire[net]) {
     let rx_pkt: u8 = r.rx_pkt;
-}
-
-// The Free slot a keeping transmit would use, or NET_KEPT_NONE when
-// keeping one more buffer would leave fewer than GEM_PKT_RESERVE outside
-// the kept set, or TX is down.
-fn net_tx_keep_slot() -> usize {
-    if (atomic_word_load(&gem_tx_down) != 0) { return NET_KEPT_NONE; }
-    if (gem_pkt_out_count() + 1 > GEM_PKTS - GEM_PKT_RESERVE) {
-        return NET_KEPT_NONE;
-    }
-    return gem_pkt_free_index();
-}
-
-// Any core, no capability: the Kept packet in `index`, taken out.
-fn net_packet_kept_claim(index: usize) -> NetKeptClaim {
-    if (index >= GEM_PKTS) { return NetKeptClaim::None; }
-    let Place::Full(held) = gem_pkt_take(index) else {
-        Place::Empty => { return NetKeptClaim::None; }
-    };
-    let GemPktHeld::Kept(pkt) = held else {
-        GemPktHeld::Free(p) => { gem_pkt_park(index, GemPktHeld::Free(p)); return NetKeptClaim::None; }
-        GemPktHeld::RxPosted(p) => { gem_pkt_park(index, GemPktHeld::RxPosted(p)); return NetKeptClaim::None; }
-        GemPktHeld::TxPosted(p) => { gem_pkt_park(index, GemPktHeld::TxPosted(p)); return NetKeptClaim::None; }
-        GemPktHeld::Unconfirmed(p) => { gem_pkt_park(index, GemPktHeld::Unconfirmed(p)); return NetKeptClaim::None; }
-    };
-    let len: {0..<1515 as i32} = gem_pkt_kept_len(pkt);
-    return NetKeptClaim::Claimed(net_packet_kept(len, index, pkt));
-}
-
-private fn net_packet_kept(len: {0..<1515 as i32}, index: usize,
-                           pkt: GemPkt_Filled[pb, po, 1]) -> NetPacketKept[pb, po] {
-    let mut kept: NetPacketKept[pb, po] = { len, index, pkt };
-    return kept;
-}
-
-// Any core, no capability: the buffer goes back to its slot Free. RX is
-// not touched.
-fn net_packet_free(kept: sink NetPacketKept[pb, po]) {
-    let index: usize = kept.index;
-    gem_pkt_park(index, GemPktHeld::Free(GemPkt_gem_pkt_recycle(kept.pkt)));
-}
-
-// A kept packet retransmitted in place; its completion parks it Kept
-// again in its slot (#740). Not sent once TX is down; it stays Kept for
-// the caller's eventual free.
-fn net_packet_kept_resend(ready: sink NetRxCanAcquire[net], kept: sink NetPacketKept[pb, po])
-        -> NetRxCanAcquire[net] !{may_block} {
-    let mut r = ready;
-    let index: usize = kept.index;
-    let len: {0..<1515 as i32} = kept.len;
-    match gem_tx_claim() {
-        GemTxClaim::Down => {
-            gem_pkt_park(index, GemPktHeld::Kept(kept.pkt));
-            return r;
-        }
-        GemTxClaim::Ready => {}
-    }
-    let slot: {0..<2 as usize} = gem_tx_next_slot(r);
-    let mut tx_dma: Rp1DmaAddress = rp1_dma_none();
-    match GemPkt_gem_pkt_post_tx(kept.pkt) {
-        GemPkt_gem_pkt_post_tx_Result::TxPosted(posted) => {
-            tx_dma = gem_pkt_tx_address(posted);
-            gem_pkt_park(index, GemPktHeld::TxPosted(posted));
-        }
-    }
-    gem_tx_describe(r, slot, len, tx_dma);
-    gem_tx_start();
-    gem_tx_finish(r, slot, index, true, len);
-    return r;
 }
 
 fn net_rx_reply_ready(frame: sink NetPacket[pb, po, net], len: i32)
@@ -808,7 +601,7 @@ fn net_rx_reply_ready(frame: sink NetPacket[pb, po, net], len: i32)
     // send operation cannot be called with an unrelated bare integer.
     let safe_len: {0..<1515 as i32} = max(min(len, 1514), 0);
     let held = field_take(frame.held);
-    let (index, pkt) = net_rx_retained_unpack(held);
+    let (index, pkt) = net_rx_held_unpack(held);
     let ready = field_take(frame.ready);
     let mut reply: NetRxReplyReady[pb, po, net] = { safe_len, index, pkt, ready };
     return reply;
@@ -931,7 +724,6 @@ private fn gem_tx_unconfirmed(r: borrow mut NetRxCanAcquire[net], index: usize) 
         GemPktHeld::Free(p) => { gem_pkt_lost(GemPktHeld::Free(p)); return; }
         GemPktHeld::RxPosted(p) => { gem_pkt_lost(GemPktHeld::RxPosted(p)); return; }
         GemPktHeld::Unconfirmed(p) => { gem_pkt_lost(GemPktHeld::Unconfirmed(p)); return; }
-        GemPktHeld::Kept(p) => { gem_pkt_lost(GemPktHeld::Kept(p)); return; }
     };
     if (gem_halt()) {
         gem_tx_ring_mark_halted();
@@ -951,30 +743,19 @@ private fn gem_tx_unconfirmed(r: borrow mut NetRxCanAcquire[net], index: usize) 
     }
 }
 
-// keep (#740): a confirmed buffer is parked Kept, Filled again, for a
-// retransmission; true then. A halt's reclaim still returns it Free.
 private fn gem_tx_finish(r: borrow mut NetRxCanAcquire[net], slot: {0..<2 as usize},
-                         index: usize, keep: bool,
-                         len: {0..<1515 as i32}) -> bool !{may_block} {
+                         index: usize) !{may_block} {
     if (gem_tx_wait(slot) && gem_tx_ring_settle(true)) {
         let GemPktHeld::TxPosted(held_posted) = gem_tx_pkt(index) else {
-            GemPktHeld::Free(p) => { gem_pkt_lost(GemPktHeld::Free(p)); return false; }
-            GemPktHeld::RxPosted(p) => { gem_pkt_lost(GemPktHeld::RxPosted(p)); return false; }
-            GemPktHeld::Unconfirmed(p) => { gem_pkt_lost(GemPktHeld::Unconfirmed(p)); return false; }
-            GemPktHeld::Kept(p) => { gem_pkt_lost(GemPktHeld::Kept(p)); return false; }
+            GemPktHeld::Free(p) => { gem_pkt_lost(GemPktHeld::Free(p)); return; }
+            GemPktHeld::RxPosted(p) => { gem_pkt_lost(GemPktHeld::RxPosted(p)); return; }
+            GemPktHeld::Unconfirmed(p) => { gem_pkt_lost(GemPktHeld::Unconfirmed(p)); return; }
         };
         // gem_tx_ring_settle(true) answered TxUsed: it was this buffer's.
         let mut posted = held_posted;
         gem_pkt_note_sent(posted);
         match GemPkt_gem_pkt_sent(posted) {
             GemPkt_gem_pkt_sent_Outcome::PktSent(witness) => {
-                if (keep && index < GEM_PKTS) {
-                    let mut kept_pkt = GemPkt_gem_pkt_kept(posted, witness);
-                    gem_pkt_note_kept_len(kept_pkt, len);
-                    gem_pkt_park(index, GemPktHeld::Kept(kept_pkt));
-                    gem_rearm_rx(r);
-                    return true;
-                }
                 gem_pkt_park(index, GemPktHeld::Free(GemPkt_gem_pkt_done(posted, witness)));
                 gem_rearm_rx(r);
             }
@@ -986,7 +767,6 @@ private fn gem_tx_finish(r: borrow mut NetRxCanAcquire[net], slot: {0..<2 as usi
     } else {
         gem_tx_unconfirmed(r, index);
     }
-    return false;
 }
 
 // Whether TX may run: after an unconfirmed completion it never does again.
@@ -1029,7 +809,7 @@ fn net_tx_complete(in_flight: sink NetTxInFlight[pb, po, net]) -> NetRxCanAcquir
     let slot: {0..<2 as usize} = in_flight.slot;
     let index: usize = in_flight.index;
     let mut r = in_flight.ready;
-    gem_tx_finish(r, slot, index, false, 0);
+    gem_tx_finish(r, slot, index);
     return r;
 }
 
@@ -1056,43 +836,24 @@ fn net_transmit_ready(ready: sink NetRxCanAcquire[net],
     let safe_len: {0..<1515 as i32} = max(min(len, 1514), 0);
     let mut r = ready;
     match gem_tx_claim() {
-        GemTxClaim::Ready => { gem_send_built(r, gem_pkt_free_index(), false, bytes, safe_len); }
+        GemTxClaim::Ready => { gem_send_built(r, gem_pkt_free_index(), bytes, safe_len); }
         GemTxClaim::Down => {}
     }
     return r;
 }
 
-// A kernel-built frame sent from `index`, which net_tx_keep_slot named,
-// and kept there for retransmission (#740). Sent, from any Free buffer,
-// when the slot no longer passes that check.
-fn net_transmit_keep(ready: sink NetRxCanAcquire[net], index: usize,
-                     bytes: borrow [u8; 1514..], len: i32)
-        -> NetTxKeep[net] !{may_block} {
-    if (index == NET_KEPT_NONE || net_tx_keep_slot() != index) {
-        return NetTxKeep::Sent(net_transmit_ready(ready, bytes, len));
-    }
-    let safe_len: {0..<1515 as i32} = max(min(len, 1514), 0);
-    let mut r = ready;
-    if (gem_send_built(r, index, true, bytes, safe_len)) {
-        return NetTxKeep::Kept(r);
-    }
-    return NetTxKeep::Sent(r);
-}
-
 // A kernel-built frame: written into a Free pool buffer, which is posted
 // for transmit from Free (its tx edge). Dropped when no buffer is free.
-// True when keep was asked and the completion parked it Kept.
-private fn gem_send_built(r: borrow mut NetRxCanAcquire[net], index: usize, keep: bool,
+private fn gem_send_built(r: borrow mut NetRxCanAcquire[net], index: usize,
                           bytes: borrow [u8; 1514..],
-                          safe_len: {0..<1515 as i32}) -> bool !{may_block} {
+                          safe_len: {0..<1515 as i32}) !{may_block} {
     let Place::Full(held) = gem_pkt_take(index) else {
-        Place::Empty => { return false; }
+        Place::Empty => { return; }
     };
     let GemPktHeld::Free(free) = held else {
-        GemPktHeld::RxPosted(p) => { gem_pkt_park(index, GemPktHeld::RxPosted(p)); return false; }
-        GemPktHeld::TxPosted(p) => { gem_pkt_park(index, GemPktHeld::TxPosted(p)); return false; }
-        GemPktHeld::Unconfirmed(p) => { gem_pkt_park(index, GemPktHeld::Unconfirmed(p)); return false; }
-        GemPktHeld::Kept(p) => { gem_pkt_park(index, GemPktHeld::Kept(p)); return false; }
+        GemPktHeld::RxPosted(p) => { gem_pkt_park(index, GemPktHeld::RxPosted(p)); return; }
+        GemPktHeld::TxPosted(p) => { gem_pkt_park(index, GemPktHeld::TxPosted(p)); return; }
+        GemPktHeld::Unconfirmed(p) => { gem_pkt_park(index, GemPktHeld::Unconfirmed(p)); return; }
     };
     let out = GemPkt_Free_bytes(free, 0);
     slice_copy(out[0..<safe_len as usize], bytes[0..<safe_len as usize]);
@@ -1106,7 +867,7 @@ private fn gem_send_built(r: borrow mut NetRxCanAcquire[net], index: usize, keep
     }
     gem_tx_describe(r, slot, safe_len, tx_dma);
     gem_tx_start();
-    return gem_tx_finish(r, slot, index, keep, safe_len) && keep;
+    gem_tx_finish(r, slot, index);
 }
 
 fn net_read_mac(mac_out: borrow [u8; 6..]) { slice_copy(mac_out, OUR_MAC as []u8); }

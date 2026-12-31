@@ -40,8 +40,10 @@ use "kernel/lib/atomic_enum.tkb";
 use "kernel/arch/@/kernel/atomic_u64.tkb";
 
 struct ProcessWaitPart {
-    // The set a blocked rt_sigtimedwait accepts, which belongs to the
-    // process whose frame is parked, not to the syscall dispatcher globally.
+    // The set a blocked rt_sigtimedwait accepts, or what rt_sigsuspend and
+    // pause do not mask, which belongs to the process whose frame is parked,
+    // not to the syscall dispatcher globally. Read through
+    // kernel_process_sigwait_set.
     sigwait_set: u64;
     // GitHub issue #302: wait4()'s status pointer, owned per process so that
     // a multi-level concurrent wait4() chain delivers each blocked parent's
@@ -54,6 +56,8 @@ struct ProcessWaitPart {
     // re-checks that child: "is any child a zombie" would spin a wait4(X)
     // beside an uncollected sibling Y.
     wait4_pid: usize;
+    // GitHub issue #1824: the wait beside wait4_pid leaves the child (WNOWAIT).
+    wait4_keeps: bool;
     // GitHub issue #1042: the pipe (its pool address) this process decided
     // to wait on, recorded while it held that pipe's lock
     // (kernel_process_pipe_wait_prepare), and 0 once a wake for that pipe
@@ -210,6 +214,7 @@ fn process_wait_reset(
     cell.part.poll_walk_woke = false;
     cell.part.wait4_status_ptr = 0;
     cell.part.wait4_pid = 0;
+    cell.part.wait4_keeps = false;
     cell.part.pipe_wait = 0;
     cell.part.ext2_wait_key.domain = TaskMutexWaitDomain::None;
     process_wait_reset_syscall_state(guard, cell);

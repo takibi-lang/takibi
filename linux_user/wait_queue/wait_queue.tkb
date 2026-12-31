@@ -24,7 +24,7 @@ fn walk(head: &mut WaitQueueHead) -> usize {
         match wait_queue_wake_from(head, at) {
             WaitQueueWakeStep::Done => { return seen; }
             WaitQueueWakeStep::Wake(step) => {
-                let (waiter, next) = step;
+                let (waiter, generation, next) = step;
                 seen = seen * 10 + waiter;
                 at = next;
             }

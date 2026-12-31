@@ -113,14 +113,14 @@ Since #628 a handler also runs at the return to EL0 from a timer interrupt
 
 | Action | Kernel function it abstracts | What is kept | What is dropped, and why that is safe | Reviewed |
 | --- | --- | --- | --- | --- |
-| `Wait4Decide` | `syscall_wait_child` | the zombie check and the decision to block, under one hold of the run lock (#571) | the pid, the status copy, the rusage zero-fill before the decision (#1314) and ECHILD -- irrelevant to `NoLostWakeup`: none of them changes which process is Blocked or Exited; ext2 reader admission -- irrelevant to `NoLostWakeup`: `syscall_wait_child` does not take that wait | `cbec6549a026` |
+| `Wait4Decide` | `syscall_wait_child` | the zombie check and the decision to block, under one hold of the run lock (#571) | the pid, the status copy, the rusage zero-fill before the decision (#1314) and ECHILD -- irrelevant to `NoLostWakeup`: none of them changes which process is Blocked or Exited; ext2 reader admission -- irrelevant to `NoLostWakeup`: `syscall_wait_child` does not take that wait | `1dd80686aad2` |
 | `Wait4Block` | `kernel_process_block_to_idle`, `kernel_process_block_reserved` | the Blocked publication, with the switch to the reserved successor or to idle, in one critical section; `RECHECK` is the zombie re-check there | the successor's reservation, an earlier critical section of `kernel_process_block_current` -- irrelevant to `NoLostWakeup`: it marks a Ready record Running, which no other core takes, and the zombie re-check runs after it, in the hold that publishes Blocked; activation preparation, between the two holds -- irrelevant to `NoLostWakeup`: it changes no process state | `577cc7128533` |
 | `ChildExit` | `kernel_process_child_exit` | a child becomes a zombie and wakes the parent only if the parent is Blocked in ChildExit and, with `PIDGUARD`, waits for that child or for any (#1352, #1370) | zombie draining -- irrelevant to `NoLostWakeup`: it reaps the exiting child's own children, never this parent or this child; SIGCHLD -- irrelevant to `NoLostWakeup`: it makes no process Blocked or Exited, and only such a step can break the property; CPU-time accounting (#1309) -- irrelevant to `NoLostWakeup`: it adds to counters under the run lock and changes no state; a process asleep in the kernel is not taken as the successor (#1768) -- irrelevant to `NoLostWakeup`: it only changes placement after the parent wake; the direct parent start -- modelled elsewhere: `StackOwnership.ChildExitStart` | `65ece652b38f` |
-| `Wait4Resume` | `kernel_syscall_wait4_deliver` | the woken parent reaps the child whose exit woke it | the user-memory status write -- irrelevant to `NoLostWakeup`: it runs after the reap, when the child is no longer Exited | `522ff676ce29` |
-| `SendSignal` | `kernel_process_signal_deliver_to`, `kernel_process_signal_deliver_traced`, `kernel_process_signal_deliver_thread`, `kernel_process_signal_wake` | a caught, unmasked signal becomes pending, and a parent Blocked in wait4 is woken in the same critical section to rerun the call | which signal, the sender, siginfo and SA_RESTART -- irrelevant to `NoSleepWithSignal`: only whether a caught signal is pending, and whether the parent is Blocked, decide it; terminating signals -- modelled elsewhere: `TickWake.SignalWake`; a signal sent to one thread, and the choice of the thread that takes one -- irrelevant to `NoSleepWithSignal`: the model's parent has one thread; a sigwait's take, and the waits a signal does not end -- irrelevant to `NoSleepWithSignal`: the model's parent sleeps in wait4, which a signal ends | `5cbad580a05e` |
-| `TickDeliver` | `kernel_signal_return_deliver`, `kernel_signal_return_deliver_selected`, `signal_deliver`, `signal_resumes_at_svc`, `kernel_process_current_caught_signal_take` | a return to EL0 (signal_deliver's ReturnToUser entry, #1000) takes a pending caught signal and enters its handler, unless the parent resumes at its wait4 SVC | a frame that cannot be written and a pending terminating signal, which end the process there instead (#949) -- modelled elsewhere: `StackOwnership.ChildExit`; a refused reserved TCP wait registration in the selected terminating reap, which puts the fatal signal back pending and resumes the unchanged frame (#1481, D1) -- irrelevant to `SignalWakeEndsWait`: the process resumes as if no signal had been taken, and its next return to EL0 takes it again; returns through `el0_context_resume` from a syscall -- irrelevant to `SignalWakeEndsWait`: they resume after the SVC, at "done", or at it, where the rule is the same; the take at the return of rt_sigsuspend -- irrelevant to `SignalWakeEndsWait`: the process is in another call than wait4 | `7cbc47072d06` |
+| `Wait4Resume` | `kernel_syscall_wait4_deliver` | the woken parent reaps the child whose exit woke it | the user-memory status write -- irrelevant to `NoLostWakeup`: it runs after the reap, when the child is no longer Exited | `1ae5dbfa0437` |
+| `SendSignal` | `kernel_process_signal_deliver_to`, `kernel_process_signal_deliver_traced`, `kernel_process_signal_deliver_thread`, `kernel_process_signal_wake` | a caught, unmasked signal becomes pending, and a parent Blocked in wait4 is woken in the same critical section to rerun the call | which signal, the sender, siginfo and SA_RESTART -- irrelevant to `NoSleepWithSignal`: only whether a caught signal is pending, and whether the parent is Blocked, decide it; terminating signals -- modelled elsewhere: `TickWake.SignalWake`; a signal sent to one thread, and the choice of the thread that takes one -- irrelevant to `NoSleepWithSignal`: the model's parent has one thread; a sigwait's take, and the waits a signal does not end -- irrelevant to `NoSleepWithSignal`: the model's parent sleeps in wait4, which a signal ends | `ce9b39dfdb9e` |
+| `TickDeliver` | `kernel_signal_return_deliver`, `kernel_signal_return_deliver_selected`, `signal_deliver`, `signal_resumes_at_svc`, `kernel_process_current_caught_signal_take` | a return to EL0 (signal_deliver's ReturnToUser entry, #1000) takes a pending caught signal and enters its handler, unless the parent resumes at its wait4 SVC | a frame that cannot be written and a pending terminating signal, which end the process there instead (#949) -- modelled elsewhere: `StackOwnership.ChildExit`; a refused reserved TCP wait registration in the selected terminating reap, which puts the fatal signal back pending and resumes the unchanged frame (#1481, D1) -- irrelevant to `SignalWakeEndsWait`: the process resumes as if no signal had been taken, and its next return to EL0 takes it again; returns through `el0_context_resume` from a syscall -- irrelevant to `SignalWakeEndsWait`: they resume after the SVC, at "done", or at it, where the rule is the same; the take at the return of rt_sigsuspend -- irrelevant to `SignalWakeEndsWait`: the process is in another call than wait4 | `e950e97f3bd4` |
 | `Preempt` | `kernel_process_timer_schedule`, `kernel_process_schedule_reserved`, `kernel_process_tick_leave_excluded` | the timer takes a process off its core (`kernel_process_schedule_reserved` also makes the reserved successor current in the same hold, a `Dispatch`), never inside the parent's wait4 syscall while `KERNEL_PREEMPTIBLE` is 0; with `PREEMPTIBLE` (the #638 flip) also between the decision and the Blocked publication, and the `preemptible` variant passes | the test-only spread rendezvous -- irrelevant to `NoLostWakeup`: it changes affinity before scheduling and observes an existing leave, without changing a wait or wake; the reservation that `kernel_process_schedule_reserved` commits or gives back, and the affinity of the process it excludes -- irrelevant to `NoLostWakeup`: neither changes which process is Blocked or Exited | `6ebd75a12b97` |
-| `Dispatch` | `kernel_process_secondary_start`, `kernel_process_schedule`, `kernel_process_block_current` | an idle core takes a Ready process (`kernel_process_block_current` reserves a blocking process's successor the same way) | the commit, a later critical section than the reservation these three make -- irrelevant to `NoLostWakeup`: between the two the record reads Running with no core current, so `RunningMatchesCores` is stated over the pair, and no core takes it, no wake is lost on it; affinity -- irrelevant to `NoLostWakeup`: it only forbids some dispatches, and the model already allows each one it forbids; the debugger-armed starvation injection of the busy-pair control -- irrelevant to `NoLostWakeup`: like affinity it only forbids some dispatches; the boot gate that lets only the boot core take the first process after main() hands off (#831) -- irrelevant to `NoLostWakeup`: like affinity it only forbids some dispatches; stack ownership -- modelled elsewhere: `StackOwnership.Reserve` | `7f42750f6ed8` |
+| `Dispatch` | `kernel_process_secondary_start`, `kernel_process_schedule`, `kernel_process_block_current` | an idle core takes a Ready process (`kernel_process_block_current` reserves a blocking process's successor the same way) | the commit, a later critical section than the reservation these three make -- irrelevant to `NoLostWakeup`: between the two the record reads Running with no core current, so `RunningMatchesCores` is stated over the pair, and no core takes it, no wake is lost on it; affinity -- irrelevant to `NoLostWakeup`: it only forbids some dispatches, and the model already allows each one it forbids; the debugger-armed starvation injection of the busy-pair control -- irrelevant to `NoLostWakeup`: like affinity it only forbids some dispatches; the boot gate that lets only the boot core take the first process after main() hands off (#831) -- irrelevant to `NoLostWakeup`: like affinity it only forbids some dispatches; stack ownership -- modelled elsewhere: `StackOwnership.Reserve` | `406cd2e942a7` |
 
 The kernel state behind the model, checked against the compiled kernels
 (`docs/MODEL_STATE_CHECK.md`, #2141):
@@ -207,30 +207,31 @@ The kernel state behind the model, checked against the compiled kernels
 | `kernel_process_stack_idle_yield` | `state` | modelled elsewhere: `Preempt` | `f311721cbab1` |
 | `kernel_process_current_set_pending_block` | `wait` | modelled elsewhere: `Wait4Decide` | `36df101d9802` |
 | `kernel_process_current_set_pending_block_locked` | `wait` | modelled elsewhere: `Wait4Decide` | `46a28c18afeb` |
-| `kernel_process_current_prepare_child_wait` | `wait`, `target` | modelled elsewhere: `Wait4Decide` | `0137a5902013` |
+| `kernel_process_current_prepare_child_wait` | `wait`, `target` | modelled elsewhere: `Wait4Decide` | `6bff89eccd54` |
 | `kernel_process_current_signal_interrupt` | `wait` | modelled elsewhere: `Wait4Decide` | `685cb4d46d5d` |
 | `kernel_process_current_clear_deadline` | `wait` | irrelevant to `NoLostWakeup`: the running process clears its own reason after a sleep that was not wait4, and a Running process is never woken | `a6303bebcffd` |
 | `kernel_process_ext2_keyed_wake` | `state`, `wait` | irrelevant to `NoLostWakeup`: it wakes only a process Blocked on the device, lock or key it serves, and the model's parent blocks only in wait4 | `c26ea407517c` |
 | `kernel_process_ext2_wake` | `state`, `wait` | irrelevant to `NoLostWakeup`: it wakes only a process Blocked on the device, lock or key it serves, and the model's parent blocks only in wait4 | `5d1040d008e0` |
 | `kernel_process_futex_wake` | `state`, `wait` | irrelevant to `NoLostWakeup`: it wakes only a process Blocked on the device, lock or key it serves, and the model's parent blocks only in wait4 | `7dfc6245a589` |
 | `kernel_process_keyed_wake_one` | `state`, `wait` | irrelevant to `NoLostWakeup`: it wakes only a process Blocked on the device, lock or key it serves, and the model's parent blocks only in wait4 | `defaa247cf11` |
-| `kernel_process_pipe_wake` | `state`, `wait` | irrelevant to `NoLostWakeup`: it wakes only a process Blocked on the device, lock or key it serves, and the model's parent blocks only in wait4 | `2306c0cab22f` |
+| `kernel_process_pipe_wake` | `state`, `wait` | irrelevant to `NoLostWakeup`: it wakes only a process Blocked on the device, lock or key it serves, and the model's parent blocks only in wait4 | `d2d99a4d5753` |
 | `kernel_process_poll_wake` | `state`, `wait` | irrelevant to `NoLostWakeup`: it wakes only a process Blocked on the device, lock or key it serves, and the model's parent blocks only in wait4 | `dca5a6c1caf5` |
 | `kernel_process_terminal_settings_wake` | `state`, `wait` | irrelevant to `NoLostWakeup`: it wakes only a process Blocked on the device, lock or key it serves, and the model's parent blocks only in wait4 | `75a788cbbfb4` |
 | `kernel_process_uart_tx_wake_all` | `state`, `wait` | irrelevant to `NoLostWakeup`: it wakes only a process Blocked on the device, lock or key it serves, and the model's parent blocks only in wait4 | `ac402f0ccc7c` |
 | `kernel_process_uart_wake` | `state`, `wait` | irrelevant to `NoLostWakeup`: it wakes only a process Blocked on the device, lock or key it serves, and the model's parent blocks only in wait4 | `2df821e0e6a0` |
 | `kernel_process_tick_wake_one` | `state`, `wait` | irrelevant to `NoLostWakeup`: it wakes a record on a tick wake list, which a parent Blocked in wait4 is never on | `5fd1b5bec150` |
-| `kernel_process_wait4_wake_threads` | `state`, `wait` | irrelevant to `NoLostWakeup`: it wakes the other threads of the parent's group, and the model's parent has one thread | `84ab6ae90a45` |
+| `kernel_process_wait4_wake_threads` | `state`, `wait` | irrelevant to `NoLostWakeup`: it wakes the other threads of the parent's group, and the model's parent has one thread | `4c6757bd6098` |
 | `kernel_process_reap_claim` | `state` | modelled elsewhere: `Wait4Decide` | `880876847af0` |
 | `kernel_process_current_set_signal_mask` | `sig` | irrelevant to `NoSleepWithSignal`: a process changes only its own mask, so never while it sleeps in wait4, and a pending signal it unmasks is that signal arriving at a Running process | `52dabf0f7e38` |
 | `kernel_process_current_suspend_mask_install` | `sig` | irrelevant to `NoSleepWithSignal`: it swaps the running process's own mask around a suspend or a poll, never around wait4 | `51df403fa1ac` |
 | `kernel_process_current_suspend_mask_restore` | `sig` | irrelevant to `NoSleepWithSignal`: it swaps the running process's own mask around a suspend or a poll, never around wait4 | `a52a30ba5578` |
-| `kernel_process_current_set_signal_action` | `sig` | irrelevant to `NoSleepWithSignal`: it drops a pending signal whose action is now to ignore it, and the model's signal is caught | `2649e22b0c29` |
+| `kernel_process_current_set_signal_action` | `sig` | irrelevant to `NoSleepWithSignal`: it drops a pending signal whose action is now to ignore it, and the model's signal is caught | `1b5fc519f364` |
 | `kernel_process_signal_forget` | `sig` | irrelevant to `NoSleepWithSignal`: it drops a pending signal whose action is now to ignore it, and the model's signal is caught | `d9ce183b8e10` |
 | `kernel_process_current_signal_take` | `sig` | irrelevant to `NoSleepWithSignal`: sigwait consumes a signal for the running process, which only shrinks what is pending | `e6c0c82b57c5` |
 | `kernel_process_current_termination_signal_take` | `sig` | irrelevant to `NoSleepWithSignal`: it consumes a terminating signal for the running process, which then exits, so what is pending only shrinks | `a8a52ebcedec` |
 | `taken_signal_restore` | `sig` | irrelevant to `SignalWakeEndsWait`: it puts back a signal the running process took and could not deliver, and that process is not asleep and takes it again | `b5715ebb8b5b` |
 | `kernel_process_thread_kill` | `sig` | irrelevant to `NoSleepWithSignal`: it raises SIGKILL for a sibling thread, which no handler catches | `ba0b1975e83a` |
+| `kernel_process_exec_take` | `sig` | irrelevant to `NoSleepWithSignal`: a running leader takes its own SIGKILL mark off, and one signal less is pending | `7cfe7c20566b` |
 
 What the writes modelled elsewhere are:
 
@@ -372,19 +373,19 @@ at length 6 it was the slowest model job (about 220 s).
 | --- | --- | --- | --- | --- |
 | `CloneBegin` | `kernel_process_clone_begin` | the child becomes the core's current process while still Constructing; the core stands on the parent's stack | the Restart arm (#2401) -- irrelevant to `StackSafety`: it creates no child and the core stays on the parent's stack with the parent current; fork's fd, VM and inherited session copies -- irrelevant to `StackSafety`: they touch no kernel stack and no core's current process | `0d171c03f4eb` |
 | `CloneFinish` | `kernel_process_clone_context_install` | the child is Running and the parent Ready, in a later hold | nothing | `5f6f72c0e12f` |
-| `SwitchComplete` | `kernel_process_stack_switch_complete`, `kernel_process_selected_el0_stack_switch_complete`, `kernel_process_ordinary_complete`, `kernel_process_stack_switch_take`, `kernel_process_stack_switch_claim` | the physical handoff at exception return or ordinary continuation landing: release the stack stood on, own the current process's | the deferred reap it runs after the release -- modelled elsewhere: `Wait4Reap`; the selected EL0 terminating reap, which may park on a TCP lock through the reserved idle departure before the zombie (#1481) -- modelled elsewhere: `StackOwnership.ChildExit`; the signal handler it enters last, for an El0 frame only (#992: an El1 frame skips it, the signal waits for the next EL0 return) -- modelled elsewhere: `Wait4Block.TickDeliver`; the `kernel_activity` word parked and loaded at the handoff (#1322) -- irrelevant to `StackSafety`: a diagnostic byte under the run lock, it moves no stack; the preempt count of the stack it lands on, reset there and checked zero first for an El1 frame (#638 slice 3) -- irrelevant to `StackSafety`: a word on that stack's own run, written only by the task standing on it, it moves no stack; the priority-mask shadow, which an El1 resume stops on if masked (#638 stage 9, option D) -- irrelevant to `StackSafety`: a per-CPU mask word, read before any stack moves, it moves no stack; the real window's cross-CPU resume count on an El1 resume (#638 stage 9) -- irrelevant to `StackSafety`: a per-CPU flag and a counter, it moves no stack | `5edf0ef8a61b` |
-| `Reserve` | `kernel_process_schedule`, `kernel_process_secondary_start`, `kernel_process_block_current` | a core takes a Ready process whose stack no core owns, and a parent with a continuation only once the child's stack is free too, and marks it Running before it is current; from the idle loop, the span raised on the idle stack and left raised by the resume (`idleRaised`, #1381) | affinity -- irrelevant to `StartsOnFreeStack`: it only forbids some reservations, and the model already allows each one it forbids; the debugger-armed starvation injection of the busy-pair control -- irrelevant to `StartsOnFreeStack`: like affinity it only forbids some reservations; the boot gate before the first start after main() hands off (#831) -- irrelevant to `StartsOnFreeStack`: like affinity it only forbids some reservations; the unlocked activation preparation before the commit -- irrelevant to `StackSafety`: it moves no stack, and the reserved process is Running, so no other core can take it; the per-CPU DDB claim -- irrelevant to `StackSafety`: it changes neither runnable eligibility nor stack ownership | `c2e087d1d167` |
+| `SwitchComplete` | `kernel_process_stack_switch_complete`, `kernel_process_selected_el0_stack_switch_complete`, `kernel_process_ordinary_complete`, `kernel_process_stack_switch_take`, `kernel_process_stack_switch_claim` | the physical handoff at exception return or ordinary continuation landing: release the stack stood on, own the current process's | the deferred reap it runs after the release -- modelled elsewhere: `Wait4Reap`; the selected EL0 terminating reap, which may park on a TCP lock through the reserved idle departure before the zombie (#1481) -- modelled elsewhere: `StackOwnership.ChildExit`; the signal handler it enters last, for an El0 frame only (#992: an El1 frame skips it, the signal waits for the next EL0 return) -- modelled elsewhere: `Wait4Block.TickDeliver`; the `kernel_activity` word parked and loaded at the handoff (#1322) -- irrelevant to `StackSafety`: a diagnostic byte under the run lock, it moves no stack; the preempt count of the stack it lands on, reset there and checked zero first for an El1 frame (#638 slice 3) -- irrelevant to `StackSafety`: a word on that stack's own run, written only by the task standing on it, it moves no stack; the priority-mask shadow, which an El1 resume stops on if masked (#638 stage 9, option D) -- irrelevant to `StackSafety`: a per-CPU mask word, read before any stack moves, it moves no stack; the real window's cross-CPU resume count on an El1 resume (#638 stage 9) -- irrelevant to `StackSafety`: a per-CPU flag and a counter, it moves no stack | `4bebbf6b2931` |
+| `Reserve` | `kernel_process_schedule`, `kernel_process_secondary_start`, `kernel_process_block_current` | a core takes a Ready process whose stack no core owns, and a parent with a continuation only once the child's stack is free too, and marks it Running before it is current; from the idle loop, the span raised on the idle stack and left raised by the resume (`idleRaised`, #1381) | affinity -- irrelevant to `StartsOnFreeStack`: it only forbids some reservations, and the model already allows each one it forbids; the debugger-armed starvation injection of the busy-pair control -- irrelevant to `StartsOnFreeStack`: like affinity it only forbids some reservations; the boot gate before the first start after main() hands off (#831) -- irrelevant to `StartsOnFreeStack`: like affinity it only forbids some reservations; the unlocked activation preparation before the commit -- irrelevant to `StackSafety`: it moves no stack, and the reserved process is Running, so no other core can take it; the per-CPU DDB claim -- irrelevant to `StackSafety`: it changes neither runnable eligibility nor stack ownership | `a48270d6ca75` |
 | `Commit` | `kernel_process_secondary_start_reserved`, `kernel_process_exit_reserved` | the reserved successor becomes current on a core with no running current process | the ordinary resume permit check -- irrelevant to `StackSafety`: a refusal returns the reservation without changing stack ownership, and a success leaves the physical handoff to `SwitchComplete`; an exit's reserved successor that sleeps in the kernel (#1768) -- irrelevant to `StackSafety`: the exit reserves none, and meeting one stops the kernel before any stack changes hands; the number the commit takes and an ASID rollover inside it (#1738) -- modelled elsewhere: `AsidRollover.Commit`; Ready wait4 marker consumption -- irrelevant to `StackSafety`: it changes no physical owner, and the reservation already checked the child stack before clearing the marker | `131a88628ea4` |
 | `SwitchAway` | `kernel_process_schedule_reserved`, `process_selected_frame_headroom`, `process_resume_admit_scheduled`, `kernel_process_block_reserved` | the reserved successor replaces a running current process, which is preempted, naps (including a voluntary ext2 or TCP mutex wait), or blocks in wait4; the core still stands on the outgoing stack, or on its IRQ stack inside an interrupt from EL0 | which child a wait4 waits for, and whether it has exited -- modelled elsewhere: `Wait4Block.Wait4Block`; selected EL0 stack headroom -- irrelevant to `StackSafety`: refusal cancels the unadopted reservation before any physical ownership or current process changes; the number the commit takes and an ASID rollover inside it (#1738) -- modelled elsewhere: `AsidRollover.Commit` | `359934cd644b` |
 | `CloneReschedule` | `kernel_syscall_clone_child_return`, `kernel_syscall_resume_return`, `kernel_process_syscall_return_target`, `kernel_process_syscall_return_schedule`, `process_selected_frame_headroom`, `process_resume_admit_scheduled`, `kernel_process_schedule_reserved` | a deferred request can save the installed child frame and make the unstarted child Ready before the physical clone handoff; the reserved successor replaces it while this core still owns the Ready parent's stack | why the request is pending -- irrelevant to `StackSafety`: it changes no physical ownership, and the successor was reserved before replacement | `97e79b4852f2` |
-| `Wait4Block` | `syscall_wait_child`, `kernel_process_block_to_idle` | a parent blocks before its child exits, with no successor | the #550 window -- modelled elsewhere: `Wait4Block.Wait4Decide`; ext2 reader admission -- irrelevant to `NoLostWakeup`: a separate wait reason serves the ext2 paths | `f986e35b070d` |
+| `Wait4Block` | `syscall_wait_child`, `kernel_process_block_to_idle` | a parent blocks before its child exits, with no successor | the #550 window -- modelled elsewhere: `Wait4Block.Wait4Decide`; ext2 reader admission -- irrelevant to `NoLostWakeup`: a separate wait reason serves the ext2 paths | `227dfdd9f9c6` |
 | `Nap` | `kernel_process_block_to_idle` | a process blocks for anything but a child's exit, with no successor | what it waits for -- irrelevant to `StackSafety`: every other wait reason blocks and wakes the same way | `b1d46bbab9a4` |
-| `Wake` | `kernel_process_tick_wake_scan`, `kernel_process_tick_wake_one`, `kernel_process_uart_wake`, `kernel_process_uart_tx_wake_all`, `kernel_process_signal_wake`, `kernel_process_pipe_wake`, `kernel_process_poll_wake`, `kernel_process_futex_wake`, `kernel_process_keyed_wake_one`, `kernel_process_ext2_wake`, `kernel_process_ext2_keyed_wake`, `kernel_process_terminal_settings_wake`, `kernel_process_wait4_wake_threads` | a napping process becomes Ready wherever its stack is | which wait ends (a deadline, the terminal, a pipe, a poll, a futex, ext2, the terminal settings, a signal) -- irrelevant to `StackSafety`: each makes a Blocked process Ready and moves no stack; a signal or a sibling thread's call that ends a wait4 before the child exits -- irrelevant to `StackSafety`: the model's `Nap` then `Wake` gives the same states, since `Blocked` differs from `Napping` only in what `ChildExit` does to it and the wake comes first | `561838c1e0a2` |
-| `ChildExit` | `kernel_process_child_exit`, `kernel_syscall_exit_current_process`, `kernel_syscall_exit_current_process_frame`, `kernel_syscall_exit_child_after_fds`, `signal_return_exit` | the child becomes a zombie and wakes a Blocked parent, leaving it Ready with its continuation; the core still stands on the zombie's stack. The exit runs from a syscall or, since #949, from the return-to-EL0 hook after `SwitchComplete` has settled the core on the process's stack: the same `Settled` state the action requires. A framed syscall exit completes descriptor teardown before publishing the zombie | TCP lock wait that switches directly to a successor -- modelled elsewhere: `StackOwnership.SwitchAway`; TCP lock wait with no successor, including the selected EL0 signal return's reserved TaskMutex park through the idle departure (#1481) -- modelled elsewhere: `StackOwnership.Nap`; zombie draining -- guarded: `scheduled_process_exited_take` fail-stops with `reap-on-owned-stack`; SIGCHLD -- irrelevant to `StackSafety`: it moves no stack and no core's current process; CPU-time accounting (#1309) -- irrelevant to `StackSafety`: it adds to counters under the run lock and moves no stack; the init-child exit log line (#887) -- irrelevant to `StackSafety`: it only reads the record under the run lock and writes the log | `3afc28d1972f` |
+| `Wake` | `kernel_process_tick_wake_scan`, `kernel_process_tick_wake_one`, `kernel_process_uart_wake`, `kernel_process_uart_tx_wake_all`, `kernel_process_signal_wake`, `kernel_process_pipe_wake`, `kernel_process_poll_wake`, `kernel_process_futex_wake`, `kernel_process_keyed_wake_one`, `kernel_process_ext2_wake`, `kernel_process_ext2_keyed_wake`, `kernel_process_terminal_settings_wake`, `kernel_process_wait4_wake_threads` | a napping process becomes Ready wherever its stack is | which wait ends (a deadline, the terminal, a pipe, a poll, a futex, ext2, the terminal settings, a signal) -- irrelevant to `StackSafety`: each makes a Blocked process Ready and moves no stack; a signal or a sibling thread's call that ends a wait4 before the child exits -- irrelevant to `StackSafety`: the model's `Nap` then `Wake` gives the same states, since `Blocked` differs from `Napping` only in what `ChildExit` does to it and the wake comes first | `740ac23080b6` |
+| `ChildExit` | `kernel_process_child_exit`, `kernel_syscall_exit_current_process`, `kernel_syscall_exit_child_after_fds`, `signal_return_exit` | the child becomes a zombie and wakes a Blocked parent, leaving it Ready with its continuation; the core still stands on the zombie's stack. The exit runs from a syscall or, since #949, from the return-to-EL0 hook after `SwitchComplete` has settled the core on the process's stack: the same `Settled` state the action requires. A framed syscall exit completes descriptor teardown before publishing the zombie | TCP lock wait that switches directly to a successor -- modelled elsewhere: `StackOwnership.SwitchAway`; TCP lock wait with no successor, including the selected EL0 signal return's reserved TaskMutex park through the idle departure (#1481) -- modelled elsewhere: `StackOwnership.Nap`; zombie draining -- guarded: `scheduled_process_exited_take` fail-stops with `reap-on-owned-stack`; SIGCHLD -- irrelevant to `StackSafety`: it moves no stack and no core's current process; CPU-time accounting (#1309) -- irrelevant to `StackSafety`: it adds to counters under the run lock and moves no stack; the init-child exit log line (#887) -- irrelevant to `StackSafety`: it only reads the record under the run lock and writes the log | `f2f26516905c` |
 | `ChildExitStart` | `kernel_process_child_exit` | the same exit reserving the woken parent for this core at once, only when no core owns the parent's stack; `Commit` makes it current | affinity -- irrelevant to `StartsOnFreeStack`: it only forbids some starts, and the model already allows each one it forbids; a process asleep in the kernel is not taken as the successor (#1768) -- irrelevant to `StartsOnFreeStack`: the direct start is of a parent in wait4, which waits at EL0; CPU-time accounting (#1309) -- irrelevant to `StartsOnFreeStack`: it adds to counters under the run lock and starts nothing | `65ece652b38f` |
 | `ChildExitHandoff` | `kernel_process_child_exit` | the same exit taking, in the same hold, another Ready process whose stack no core owns (a parent not in wait4, or `kernel_process_next_ready`'s successor) and reserving it for this core; a parent the exit wakes is not taken there (#1831); `Commit` makes it current | affinity -- irrelevant to `StartsOnFreeStack`: it only forbids some takes, and the model already allows each one it forbids; a successor asleep in the kernel, whatever its wait reason (#1768) -- irrelevant to `StartsOnFreeStack`: it is released Ready instead and the core idles, which `ChildExit` covers; CPU-time accounting (#1309) -- irrelevant to `StartsOnFreeStack`: it adds to counters under the run lock and starts nothing | `65ece652b38f` |
 | `IdleEnter` | `kernel_process_stack_idle_complete`, `kernel_process_stack_idle_blocked`, `kernel_idle_exit_reenter`, `kernel_idle_block_reenter` | a core with no current process moves to its idle stack and releases the one it stood on; the reenter resets the idle stack's preempt word (#1381) | the orphan check in the same hold (#1310) -- modelled elsewhere: `OrphanReap.ChildLeave`; the parked `kernel_activity` word (#1322) -- irrelevant to `StackSafety`: a diagnostic byte in the record under the run lock, it moves no stack | `faf9d8bf7738` |
-| `Wait4Reap` | `kernel_syscall_wait4_deliver`, `kernel_process_reap_claim` | the parent reaps once the child's stack is free | which process reaps (a deferred reap, an exiting parent's drain) -- guarded: `scheduled_process_exited_take` fail-stops with `reap-on-owned-stack` | `9a554a24f647` |
+| `Wait4Reap` | `kernel_syscall_wait4_deliver`, `kernel_process_reap_claim` | the parent reaps once the child's stack is free | which process reaps (a deferred reap, an exiting parent's drain) -- guarded: `scheduled_process_exited_take` fail-stops with `reap-on-owned-stack` | `0743b6fff06f` |
 | `LeaveBegin` | `kernel_process_core0_leave_excluded`, `kernel_process_migrate_current` | a running process stops being its core's current process and stays Running | why it leaves (affinity or the tick) -- irrelevant to `StackSafety`: the model lets a running process leave at any step, which covers every reason; syscall affinity re-admission -- irrelevant to `StackSafety`: it leaves both the current process and physical stack owner unchanged, and a committed departure still leaves the outgoing stack held through `LeaveComplete` | `e0c29fa207e8` |
 | `LeaveComplete` | `kernel_process_stack_idle_yield`, `kernel_idle_yield_reenter` | on the idle stack, the process the core stood on is made Ready and its stack released; the reenter resets the idle stack's preempt word (#1381) | the parked `kernel_activity` word (#1322) -- irrelevant to `StackSafety`: a diagnostic byte in the record under the run lock, it moves no stack | `f91e94e8dd04` |
 | `InterruptDepart` | `kernel_process_stack_interrupt_depart` | an interrupt from EL0 moves the core to its IRQ stack and releases the interrupted process's stack; the process stays current and Running, and `SwitchComplete` takes it back at the return; the generated entry zeroes the IRQ stack's preempt word (#1382, `IRQ_ENTRY_RESETS`) | which interrupt it was -- irrelevant to `StackSafety`: every lower-EL IRQ enters through the same hook; the parked `kernel_activity` word (#1322) -- irrelevant to `StackSafety`: a diagnostic byte in the record under the run lock, it moves no stack | `9a5f7392c3b9` |
@@ -613,8 +614,8 @@ interleaving: `linux_user/tick_wheel` compares it with a plain search.
 | `Block` | `scheduled_process_block`, `kernel_process_tick_wake_enqueue`, `process_wheel_insert`, `process_queue_append` | Blocked is published and the record queued on this core's list in one critical section | the successor choice and the switch -- modelled elsewhere: `Wait4Block.Wait4Block`; waits a tick does not end -- irrelevant to `ListsMatchBlocked`: they are never queued, and the model's processes stand for the queued ones; the ready queues and ITIMER_REAL lists that `process_queue_append` also serves -- irrelevant to `ListsMatchBlocked`: they are not tick wake lists | `c62206e74f2f` |
 | `Expire` | `kernel_process_tick_wake_due_of` | a queued wait becomes due (a NetRx retry, or a deadline rerun on every tick for ppoll's socket wait (#1951), is due at once) | the deadline's value -- irrelevant to `PeerSleeperWakes`: only whether it has passed decides a wake | `e7d008ab867e` |
 | `Tick` | `timer_irq_handler`, `kernel_process_tick_wake_if_due`, `kernel_process_tick_wake_scan`, `kernel_process_tick_wake_one` | a core's tick, core 0's included through the same entry since #932, wakes every due record on its own list, and no other list | the unlocked due-word skip -- irrelevant to `PeerSleeperWakes`: the word is never above the earliest due entry, so a skipped tick had nothing due; the buckets a tick passes over -- irrelevant to `PeerSleeperWakes`: they hold no due entry (`linux_user/tick_wheel`, #2154); the frame result write, the per-core tick times and the watched pid's wake record (#863) -- irrelevant to `ListsMatchBlocked`: they change no state or list | `47a24ec1a282` |
-| `SignalWake` | `scheduled_process_wake_ready`, `process_ready_enqueue`, `process_queue_remove`, `kernel_process_signal_deliver_to`, `kernel_process_signal_wake`, `kernel_process_futex_wake`, `kernel_process_poll_wake` | a wake that is not the tick makes the record Ready and, with `UNLINK`, takes it off its list | which signal and its pending bits -- irrelevant to `ListsMatchBlocked`: only the state and list change matters; what else ends a wait, a futex wake or a ready descriptor -- irrelevant to `ListsMatchBlocked`: it changes the state and the list as a signal does | `ac924b2a60f6` |
-| `Run` | `kernel_process_schedule`, `kernel_process_secondary_start`, `kernel_process_block_current` | a Ready process runs again on the core its mask allows | stack ownership -- modelled elsewhere: `StackOwnership.Reserve`; the commit of the reservation, a later critical section -- irrelevant to `ListsMatchBlocked`: the record is off every list from the reservation on | `c2e087d1d167` |
+| `SignalWake` | `scheduled_process_wake_ready`, `process_ready_enqueue`, `process_queue_remove`, `kernel_process_signal_deliver_to`, `kernel_process_signal_wake`, `kernel_process_futex_wake`, `kernel_process_poll_wake` | a wake that is not the tick makes the record Ready and, with `UNLINK`, takes it off its list | which signal and its pending bits -- irrelevant to `ListsMatchBlocked`: only the state and list change matters; what else ends a wait, a futex wake or a ready descriptor -- irrelevant to `ListsMatchBlocked`: it changes the state and the list as a signal does | `9589912d384a` |
+| `Run` | `kernel_process_schedule`, `kernel_process_secondary_start`, `kernel_process_block_current` | a Ready process runs again on the core its mask allows | stack ownership -- modelled elsewhere: `StackOwnership.Reserve`; the commit of the reservation, a later critical section -- irrelevant to `ListsMatchBlocked`: the record is off every list from the reservation on | `a48270d6ca75` |
 | `SetAffinity` | `kernel_process_affinity_set`, `scheduled_process_set_affinity_mask` | the mask changes, and a queued sleeper stays on its list | the pin and the migration of a running process -- irrelevant to `PeerSleeperWakes`: neither touches a list; the caller's right to place the process and the empty mask (#2151) -- irrelevant to `PeerSleeperWakes`: a refusal changes no mask | `1997b9455644` |
 | `Mask` | `workload_peer_sleep_progress` | core 0 masks its interrupts and takes no tick | how long -- irrelevant to `PeerSleeperWakes`: the model masks for good, the worst case; the wake record it reads (#863) -- irrelevant to `PeerSleeperWakes`: watching changes no state or list | `c19a9595d7f5` |
 
@@ -695,17 +696,17 @@ The kernel state behind the model, checked against the compiled kernels
 | `kernel_process_ext2_keyed_wake` | `state` | irrelevant to `ListsMatchBlocked`: it wakes waits no tick ends, whose records are on no list, and the model's processes stand for the queued ones | `c26ea407517c` |
 | `kernel_process_ext2_wake` | `state` | irrelevant to `ListsMatchBlocked`: it wakes waits no tick ends, whose records are on no list, and the model's processes stand for the queued ones | `5d1040d008e0` |
 | `kernel_process_keyed_wake_one` | `state` | irrelevant to `ListsMatchBlocked`: it wakes waits no tick ends, whose records are on no list, and the model's processes stand for the queued ones | `defaa247cf11` |
-| `kernel_process_pipe_wake` | `state` | irrelevant to `ListsMatchBlocked`: it wakes waits no tick ends, whose records are on no list, and the model's processes stand for the queued ones | `2306c0cab22f` |
+| `kernel_process_pipe_wake` | `state` | irrelevant to `ListsMatchBlocked`: it wakes waits no tick ends, whose records are on no list, and the model's processes stand for the queued ones | `d2d99a4d5753` |
 | `kernel_process_terminal_settings_wake` | `state` | irrelevant to `ListsMatchBlocked`: it wakes waits no tick ends, whose records are on no list, and the model's processes stand for the queued ones | `75a788cbbfb4` |
 | `kernel_process_uart_tx_wake_all` | `state` | irrelevant to `ListsMatchBlocked`: it wakes waits no tick ends, whose records are on no list, and the model's processes stand for the queued ones | `ac402f0ccc7c` |
 | `kernel_process_uart_wake` | `state` | irrelevant to `ListsMatchBlocked`: it wakes waits no tick ends, whose records are on no list, and the model's processes stand for the queued ones | `2df821e0e6a0` |
-| `kernel_process_wait4_wake_threads` | `state` | irrelevant to `ListsMatchBlocked`: it wakes waits no tick ends, whose records are on no list, and the model's processes stand for the queued ones | `84ab6ae90a45` |
+| `kernel_process_wait4_wake_threads` | `state` | irrelevant to `ListsMatchBlocked`: it wakes waits no tick ends, whose records are on no list, and the model's processes stand for the queued ones | `4c6757bd6098` |
 | `process_wait_decision_set_deadline` | `due` | modelled elsewhere: `Block` | `dff2f624de02` |
 | `futex_queue` | `due` | modelled elsewhere: `Block` | `e2e211a61a0e` |
 | `futex_unqueue` | `due` | irrelevant to `PeerSleeperWakes`: the running process disarms its own deadline once its wait has ended | `045cd50e03b0` |
 | `kernel_process_current_signal_interrupt` | `due` | irrelevant to `PeerSleeperWakes`: the running process disarms its own deadline once its wait has ended | `685cb4d46d5d` |
 | `kernel_process_tick_wake_one` | `due` | irrelevant to `PeerSleeperWakes`: it disarms the deadline of the record it wakes, which the next `Block` arms again | `5fd1b5bec150` |
-| `kernel_process_signal_wake` | `due` | irrelevant to `PeerSleeperWakes`: it disarms the deadline of the record it wakes, which the next `Block` arms again | `09d585b87c97` |
+| `kernel_process_signal_wake` | `due` | irrelevant to `PeerSleeperWakes`: it disarms the deadline of the record it wakes, which the next `Block` arms again | `5e7a9b030b7c` |
 
 Properties:
 
@@ -715,25 +716,63 @@ Properties:
   core 1 is woken although core 0 is masked for good, under weak fairness
   of each core's tick.
 
+## IdleKick.tla -- an idle core and the wake that is for it (#2321)
+
+Three cores that go round the idle loop, and up to four wakes. A core looks for a
+process, masks its interrupts, looks again and waits in `wfi`; whoever makes a
+process Ready sends one core that waits an interrupt. A core that runs a process
+keeps the first one that it wakes and may run itself: after a write to a pipe, an
+unlock or a fork it mostly waits next. Before #2321 a wake sent nothing
+(`nokick`), and the core saw it at its next tick. The tick is not in the model,
+since it would end every wait that a fault leaves.
+
+| Action | Kernel function it abstracts | What is kept | What is dropped, and why that is safe | Reviewed |
+| --- | --- | --- | --- | --- |
+| `LookFinds`, `LookFindsNone` | `kernel_process_secondary_start`, `process_idle_look`, `process_idle_leave` | one hold of the run lock: the core is no waiter any more, takes a Ready process or none, and tells a core that waits when another is left | the affinity mask -- irrelevant to `NoSleepBeside`: the kernel asks it before each kick, and the model's processes stand for those that every core may run; a stack that a core has still to leave -- modelled elsewhere: `StackOwnership.Wake` | `f59cbcbd833d` |
+| `LastLook` | `kernel_process_idle_wait_begin` | the second look and the mark that the core waits are one hold of the run lock | the starvation report -- irrelevant to `NoSleepBeside`: it changes no state | `b1f30bd43e27` |
+| `Wfi`, `WfiEnds`, `Open` | `kernel_idle_loop` | the interrupts are masked from before the last look until after the wait, and a pending one ends the wait | the passes between the looks -- irrelevant to `NoSleepBeside`: what they wake is `WakeHere` | `3658ba5ae83d` |
+| `WakeElsewhere`, `WakeKept`, `WakeHere`, `Kick` | `process_ready_enqueue`, `process_wake_spreads`, `process_idle_kick` | a process becomes Ready and one waiting core is told, in one hold of the run lock; a core that has no other Ready process keeps the one that it may run, and a core in the loop looks itself | which core is told -- irrelevant to `NoSleepBeside`: the model takes any | `5a0e0c27e453` |
+
+Properties:
+
+- `NoSleepBeside`: no core waits with nothing pending beside more Ready processes
+  than one for each running core that keeps one, unless another core is on its way
+  to look. A kept process waits until its core blocks or for the next tick, 15.6 ms
+  at the most, as every wake did before #2321. `nolook` waits on its first look,
+  `nomask` lets the interrupt in between the look and the wait, and `nochain`
+  leaves the second of two processes that woke on one idle core. `keepsall` lets
+  a core keep every process that it wakes.
+
 ## PipeWait.tla -- a pipe's reader and writer on two CPUs (#1042)
 
-One pipe of `CAP` = 1 byte, a writer that writes `ITEMS` = 2 one-byte writes
-and then closes its end, and a reader that reads until end of file. A look
-at the pipe is one critical section under the pipe's own lock; one that must
-wait names the pipe in its process record and sets the pipe's waiting flag
-before the lock is let go (`pipe_put_waiting`), and the syscall publishes
-Blocked in a later critical section under the run lock. A change reads and
-clears the flag under the pipe lock and, when it was set, walks the records
-under the run lock (`pipe_put_changed`, `kernel_process_pipe_wake`). That a
-change cannot skip its wake is the compiler's: a change returns a linear
-`PipeChange`, and only `pipe_put_changed` discharges it.
+One pipe of `CAP` = 4 bytes, a writer that makes writes of 1, 6 and 2 bytes
+and then closes its end, and a reader that reads any part of what is there
+until end of file. A write of at most `ATOMIC` = 2 bytes waits until it fits
+whole; the one longer than the pipe puts what fits once that is `ATOMIC`
+bytes and goes on after its wait (#1625). A look at the pipe is one critical
+section under the pipe's own lock; one that must wait names the pipe in its
+process record and sets the pipe's waiting flag before the lock is let go
+(`pipe_put_waiting`), and Blocked is published in a later critical section
+under the run lock. A change that ends a wait -- a byte into the empty pipe,
+the write end's close, the room reaching `ATOMIC` -- reads and clears the flag
+under the pipe lock and, when it was set, walks the records under the run
+lock (`pipe_put_changed`, `kernel_process_pipe_wake`); another change leaves
+the flag. That a change cannot skip its wake is the compiler's: a change
+returns a linear `PipeChange`, and only `pipe_put_changed` discharges it.
+A read, a write or an accept(2) that waits on a TCP connection sleeps the
+same way (#1957): `tcp_connection_wait_name` names it and sets its flag under
+the connection's lock, and every release (`tcp_connection_release_due`)
+compares what the holder left with what was published before; a change clears
+the flag under the lock, and the walk comes after it.
 
 `NAMED_UNDER_LOCK = FALSE` names the pipe after the lock is let go: a change
 between the look and the name finds the flag clear, and the waiter sleeps
 beside a byte (`unlocked` breaks `NoLostWakeup`). `RECHECK = FALSE` is a
 Blocked publication that does not ask whether a wake already took the name:
 a change between the name and the block clears it while the waiter is still
-Running (`norecheck` breaks `NoLostWakeup`).
+Running (`norecheck` breaks `NoLostWakeup`). `FLAG_KEPT = FALSE` lets a change
+that wakes nobody clear the flag, as a `writev` of nothing did (#2270): the
+next one that should wake finds it clear (`flaglost` breaks `NoLostWakeup`).
 
 `POLL = TRUE` (#638 R2, maintainer D31) makes the reader a ppoll-then-read
 loop whose scan reads the pipe without its lock, from the word each holder
@@ -746,12 +785,12 @@ breaks `NoLostWakeup` (`pollnorecheck`).
 
 | Action | Kernel function it abstracts | What is kept | What is dropped, and why that is safe | Reviewed |
 | --- | --- | --- | --- | --- |
-| `ReaderLook` | `syscall_pipe_read`, `syscall_pipe_read_owned`, `syscall_pipe_readv`, `pipe_put_waiting_unchanged`, `pipe_change_merge`, `pipe_take`, `pipe_take_parked`, `pipe_consume`, `pipe_put_waiting`, `pipe_put_changed`, `kernel_process_pipe_wait_prepare` | one look under the pipe lock: a byte taken (a change, which reads and clears the waiting flag), end of file once the write end is closed, or the pipe named and the flag set before the lock is let go | the user copy and its fault -- irrelevant to `NoLostWakeup`: a faulted read changes nothing and so owes no wake; the byte count -- irrelevant to `NoLostWakeup`: a read takes what is buffered up to its request, and the model's one-byte reads take all of it; the ppoll look of one pipe end (`syscall_pipe_poll_wait`) -- irrelevant to `NoLostWakeup`: it names the pipe through the same `pipe_put_waiting` under the same lock, and names none when it is ready, which reruns the call at once | `e11734792ff0` |
-| `WriterLook` | `syscall_pipe_write`, `syscall_pipe_write_owned`, `syscall_pipe_writev`, `pipe_write_amount`, `pipe_produce`, `pipe_end_close`, `pipe_end_mark`, `pipe_put_waiting`, `pipe_put_changed` | one write under the pipe lock: a byte put, or the pipe named for room; after the last byte the write end's close, which is a change too | writes of more than one byte -- irrelevant to `NoLostWakeup`: one that does not fit decides to wait exactly as the model's full pipe does, and room comes only from a consume, which wakes it; EPIPE and the read end's close -- irrelevant to `NoLostWakeup`: a writer that finds the reader gone does not wait, and the model's reader never closes | `5ff22542034d` |
-| `PollScan` | `syscall_pipe_poll_mask`, `pipe_poll_state`, `pipe_poll_publish`, `pipe_owner_release` | the lockless read of the published state; ready reads, not ready takes the locked look | the other bits of the mask and the scan's other descriptors -- irrelevant to `NoLostWakeup`: only the reader's own wait decides a sleep, and that decision is under the lock | `5cb4a90890e7` |
+| `ReaderLook` | `syscall_pipe_io`, `syscall_pipe_transfer`, `pipe_take`, `pipe_take_parked`, `pipe_consume`, `pipe_writable`, `pipe_put_waiting`, `pipe_put_changed`, `kernel_process_pipe_wait_prepare`, `tcp_connection_wait_name` | one look under the pipe lock: some of the bytes taken (a change, which ends a wait when a page of room comes of it), end of file once the write end is closed, or the pipe named and the flag set before the lock is let go | the user copy and its fault -- irrelevant to `NoLostWakeup`: a read that faults takes what it copied, one of the model's reads, or nothing, which ends no wait; the pages of the ring -- irrelevant to `NoLostWakeup`: a read only gives pages back; sendfile's one step (`syscall_pipe_step`) and the ppoll look of one pipe end (`syscall_pipe_poll_wait`) -- irrelevant to `NoLostWakeup`: they name the pipe through the same `pipe_put_waiting` under the same lock, or name none when it is ready, which reruns the call at once | `ef1482db467b` |
+| `WriterLook` | `syscall_pipe_io`, `syscall_pipe_transfer`, `pipe_write_amount`, `pipe_produce`, `pipe_end_close`, `pipe_end_mark`, `pipe_put_waiting`, `pipe_put_changed` | one look under the pipe lock: all of the write that is left, or what fits of a long one, or the pipe named for room; after the last write the write end's close, which is a change too | a page that cannot be had -- irrelevant to `NoLostWakeup`: the call answers `ENOMEM` or what it has put, and does not wait; EPIPE and the read end's close -- irrelevant to `NoLostWakeup`: a writer that finds the reader gone does not wait, and the model's reader never closes; a signal or `O_NONBLOCK` that ends the call instead of a wait -- irrelevant to `NoLostWakeup`: the name it leaves only costs a later walk | `48ee14dca21b` |
+| `PollScan` | `syscall_pipe_poll_mask`, `pipe_poll_state`, `pipe_poll_publish`, `pipe_owner_release` | the lockless read of the published state; ready reads, not ready takes the locked look | the other bits of the mask and the scan's other descriptors -- irrelevant to `NoLostWakeup`: only the reader's own wait decides a sleep, and that decision is under the lock | `15d20b4ffab6` |
 | `Name` | negative variant only: the name written after the pipe lock is let go | the window between the look and the name | nothing | `e3b0c44298fc` |
-| `Block` | `kernel_syscall_block_return`, `kernel_process_block_pipe`, `kernel_process_block_current`, `kernel_process_block_would_miss` | the Blocked publication under the run lock; with `RECHECK`, a name a wake already took reruns the call instead | the successor choice and the switch -- modelled elsewhere: `Wait4Block.Wait4Block`; a caught signal pending at the publication -- modelled elsewhere: `Wait4Block.SendSignal`; ext2 fatal selection -- irrelevant to `NoLostWakeup`: ext2 fatal and keyed branches apply only to filesystem wait reasons, and the pipe name is still rechecked under the run lock | `a3d43c0b252b` |
-| `Walk` | `kernel_process_pipe_wake`, `scheduled_process_wake` | under the run lock every record naming the pipe loses the name, and one Blocked on `Pipe` becomes Ready to look again | records naming another pipe or none -- irrelevant to `NoLostWakeup`: the walk leaves them alone; Free and Constructing records -- irrelevant to `NoLostWakeup`: neither can have named a pipe | `479fdfa782fc` |
+| `Block` | `kernel_process_pipe_park`, `kernel_process_sleep_in_place`, `kernel_process_ext2_limited_park`, `kernel_process_block_to_idle`, `kernel_syscall_block_return`, `kernel_process_block_pipe`, `kernel_process_block_current`, `kernel_process_block_would_miss` | the Blocked publication under the run lock; with `RECHECK`, a name a wake already took reruns the call instead | the successor choice and the switch -- modelled elsewhere: `Wait4Block.Wait4Block`; a caught signal pending at the publication -- modelled elsewhere: `Wait4Block.SendSignal`; ext2 fatal selection -- irrelevant to `NoLostWakeup`: ext2 fatal and keyed branches apply only to filesystem wait reasons, and the pipe name is still rechecked under the run lock | `a060e75a7360` |
+| `Walk` | `kernel_process_pipe_wake`, `scheduled_process_wake`, `tcp_connection_release_due` | under the run lock every record naming the pipe loses the name, and one Blocked on `Pipe` or `PipeIo` becomes Ready to look again | records naming another pipe or none -- irrelevant to `NoLostWakeup`: the walk leaves them alone; Free and Constructing records -- irrelevant to `NoLostWakeup`: neither can have named a pipe | `9b57cb773934` |
 
 Properties:
 
@@ -783,10 +822,10 @@ is a restart that leaves the signal pending, so the rerun restarts again
 | Action | Kernel function it abstracts | What is kept | What is dropped, and why that is safe | Reviewed |
 | --- | --- | --- | --- | --- |
 | `Send` | `kernel_process_signal_deliver_to` | a signal becomes pending, and a process asleep in the call is woken to rerun it | which signal, its sender and siginfo -- irrelevant to `NeverLost`: only whether a caught or a terminating signal is pending decides delivery; the run-lock re-check of a signal raised between the decision and the Blocked publication -- modelled elsewhere: `Wait4Block.Wait4Block` | `11681c8d0368` |
-| `Call` | `syscall_block_interrupt`, `syscall_signal_resume_interrupted`, `syscall_signal_resume`, `signal_deliver`, `syscall_never_restarts` | the call's entry selects process termination for a terminating signal; its Block return sleeps, or with a caught signal pending rewinds it under `SA_RESTART` or answers EINTR, the handler entered first | nanosleep's remaining-time write and its EFAULT -- irrelevant to `HandlerBeforeEintr`: it changes the value the call answers, not when the handler runs; descriptor teardown after selecting termination -- irrelevant to `HandlerBeforeEintr`: that branch returns no EINTR to EL0 | `3943ee6f3929` |
-| `Complete` | `syscall_signal_deliver_into`, `signal_deliver` | the wait ends of its own accord, and the syscall's return takes a caught signal pending by then or ends rt_sigsuspend's mask swap | what ended the wait -- irrelevant to `NeverLost`: any end returns through the same function | `9c1fccdfd78f` |
-| `HandlerReturn` | `syscall_signal_return_into` | rt_sigreturn puts the frame and the mask back; a call interrupted without a restart now shows its EINTR | the frame checks that end the process by SIGSEGV -- irrelevant to `NeverLost`: the signal was already taken by the handler entry | `3b4e44ae1104` |
-| `Tick` | `kernel_signal_return_deliver`, `signal_deliver`, `signal_resumes_at_svc` | a return to EL0 while the process computes ends it for a terminating signal and enters the handler for a caught one | a frame resuming at an SVC, which leaves a caught signal pending -- modelled elsewhere: `Wait4Block.TickDeliver` | `59cb401fa372` |
+| `Call` | `syscall_block_interrupt`, `syscall_signal_resume`, `signal_deliver`, `syscall_never_restarts` | the call's entry selects process termination for a terminating signal; its Block return sleeps, or with a caught signal pending rewinds it under `SA_RESTART` or answers EINTR, the handler entered first | nanosleep's remaining-time write and its EFAULT -- irrelevant to `HandlerBeforeEintr`: it changes the value the call answers, not when the handler runs; descriptor teardown after selecting termination -- irrelevant to `HandlerBeforeEintr`: that branch returns no EINTR to EL0 | `92f6f1aef580` |
+| `Complete` | `syscall_signal_deliver_into`, `signal_deliver` | the wait ends of its own accord, and the syscall's return takes a caught signal pending by then or ends rt_sigsuspend's mask swap | what ended the wait -- irrelevant to `NeverLost`: any end returns through the same function | `ca16748e4e6b` |
+| `HandlerReturn` | `syscall_signal_return_into` | rt_sigreturn puts the frame and the mask back; a call interrupted without a restart now shows its EINTR | the frame checks that end the process by SIGSEGV -- irrelevant to `NeverLost`: the signal was already taken by the handler entry | `0f82aa3132b1` |
+| `Tick` | `kernel_signal_return_deliver`, `signal_deliver`, `signal_resumes_at_svc` | a return to EL0 while the process computes ends it for a terminating signal and enters the handler for a caught one | a frame resuming at an SVC, which leaves a caught signal pending -- modelled elsewhere: `Wait4Block.TickDeliver` | `f91cbb0bc2d0` |
 | `Done` | the end of the run: nothing more is raised | the signal is gone and the process computes or has ended | nothing | `e3b0c44298fc` |
 
 Properties:
@@ -856,10 +895,10 @@ translation hardware and slot reuse are outside its state space.
 | `Install` | `kernel_process_clone_context_install` | the child installs its frame and the suspended parent becomes Ready while the claim is retained | the frame bytes -- irrelevant to `WalkRootLive`: frame contents do not release the stack claim | `5f6f72c0e12f` |
 | `Rollback` | `kernel_process_clone_rollback` | the clone CPU restores its parent after ending the walk | child resource cleanup -- irrelevant to `WalkRootLive`: it does not retire the parent's root | `1838105ef733` |
 | `LeaveCloneStack`, `HandoffParent` | `kernel_process_stack_switch_complete`, `kernel_process_stack_switch_claim` | a physical stack handoff releases the outgoing claim and installs the selected stack | alternative interruption and handoff routes -- modelled elsewhere: `StackOwnership.SwitchComplete` | `1981eafec146` |
-| `ReserveParent` | `kernel_process_schedule`, `kernel_process_secondary_start` | a peer reserves the Ready parent only after its stack is free | affinity -- irrelevant to `WalkRootLive`: the model permits any peer once the stack is free | `b0c98324393d` |
+| `ReserveParent` | `kernel_process_schedule`, `kernel_process_secondary_start` | a peer reserves the Ready parent only after its stack is free | affinity -- irrelevant to `WalkRootLive`: the model permits any peer once the stack is free | `af83af040247` |
 | `ParentExit` | `kernel_process_child_exit` | the running parent exits and still owns its stack | parent notifications -- irrelevant to `WalkRootLive`: the model already lets its own parent attempt the reap | `65ece652b38f` |
 | `LeaveExitedStack` | `kernel_process_stack_idle_complete` | departing the exited parent's stack ends its claim | successor selection -- modelled elsewhere: `StackOwnership.IdleEnter` | `ab7f8dc67ea0` |
-| `ReaperTake` | `kernel_syscall_wait4_deliver`, `kernel_process_reap_zombie`, `scheduled_process_exited_take` | ordinary wait4 reaps the selected Exited record with no stack owner | wait4 child selection -- irrelevant to `WalkRootLive`: the model starts with one fixed parent and its own parent as the reaper; competing reapers and record reuse -- modelled elsewhere: `RecordLifetime.ReaperTake` | `4e3443644469` |
+| `ReaperTake` | `kernel_syscall_wait4_deliver`, `kernel_process_reap_zombie`, `scheduled_process_exited_take` | ordinary wait4 reaps the selected Exited record with no stack owner | wait4 child selection -- irrelevant to `WalkRootLive`: the model starts with one fixed parent and its own parent as the reaper; competing reapers and record reuse -- modelled elsewhere: `RecordLifetime.ReaperTake` | `88bc9d5fa621` |
 | `RetireParentRoot` | `address_space_release_reapable_root`, `address_space_finish_reapable_root` | the ordinary reaper retires the same root and finishes backing retirement | sparse owner matching, the ASID invalidation, and intermediate table/backing phases -- irrelevant to `WalkRootLive`: each follows the same already-admitted reaper and no modeled clone start intervenes. The model does not inspect the owner list or hardware walks | `1c560688a005` |
 | `RemoveAfterInstall`, `RemoveAfterEarlyRollback`, `RemoveAfterWalkRollback` | `scheduled_process_reap_remove` | ordinary removal after completed root retirement, with separate coverage by clone outcome | slot reuse -- modelled elsewhere: `RecordLifetime.SlotReuse` | `6fefef023430` |
 
@@ -896,7 +935,7 @@ Six variants:
 
 | Action | Kernel function it abstracts | What is kept | What is dropped, and why that is safe | Reviewed |
 | --- | --- | --- | --- | --- |
-| `ReaderProbe`, `ReaderMiss`, `ReaderRead` | `kernel_process_secondary_start`, `kernel_process_next_ready`, `kernel_process_tick_wake_scan`, `scheduled_process_diagnostic_snapshot`, `kernel_process_session_get`, via `scheduled_process_record_locked` (including the snapshot under the same run lock) | the probe retains its pool view and answers Found or Absent; the caller transfers the record-reference loan to the existing run guard and releases the view; the read comes later under that same guard; a queue link (#2154) is followed under one hold of that guard, and `scheduled_process_slot_remove` takes a record off its queues before it frees it | which reader reads and what it reads besides the command line -- irrelevant to `ReadsOnlyLiveRecords`: the property depends only on whether the record was freed before the read; the monitor's `ps` and `proc`, which read with no lock -- irrelevant to `ReadsOnlyLiveRecords`: they run with every other CPU stopped, so no reap can land during the read; the snapshot's resident page count, read since #1071 after the run unlock from process-image handle words copied under it -- irrelevant to `ReadsOnlyLiveRecords`: it reads the image pool through a generation-checked pin, never the process record, and a freed image reads as 0 | `f083f02282b4` |
+| `ReaderProbe`, `ReaderMiss`, `ReaderRead` | `kernel_process_secondary_start`, `kernel_process_next_ready`, `kernel_process_tick_wake_scan`, `scheduled_process_diagnostic_snapshot`, `kernel_process_session_get`, via `scheduled_process_record_locked` (including the snapshot under the same run lock) | the probe retains its pool view and answers Found or Absent; the caller transfers the record-reference loan to the existing run guard and releases the view; the read comes later under that same guard; a queue link (#2154) is followed under one hold of that guard, and `scheduled_process_slot_remove` takes a record off its queues before it frees it | which reader reads and what it reads besides the command line -- irrelevant to `ReadsOnlyLiveRecords`: the property depends only on whether the record was freed before the read; the monitor's `ps` and `proc`, which read with no lock -- irrelevant to `ReadsOnlyLiveRecords`: they run with every other CPU stopped, so no reap can land during the read; the snapshot's resident page count, read since #1071 after the run unlock from process-image handle words copied under it -- irrelevant to `ReadsOnlyLiveRecords`: it reads the image pool through a generation-checked pin, never the process record, and a freed image reads as 0 | `75cd0e05cd44` |
 | `ReaperTake`, `ReaperMiss`, `SecondReaperTake`, `SecondReaperMiss` | `scheduled_process_exited_take`, `kernel_process_reap_zombie` | the take under the run lock, moving the record to Reaping since #1294, with the unlink in the same hold; a reaper whose take finds no Exited record does nothing | the search that found the zombie, in an earlier hold -- irrelevant to `TeardownOnce`: both reapers are modelled as already holding its handle, which is the worst case; the stack-owner fail-stop in the take -- modelled elsewhere: `StackOwnership.Wait4Reap` | `03f6ae49da1d` |
 | `SlotReuse` | `scheduled_process_alloc` | the pool hands the freed slot to a new process, with a new generation | everything else of allocation -- irrelevant to `FreesOnlyItsOwn`: only that the slot has a new occupant matters | `59f1b0dbeaa6` |
 | `ReaperTeardown`, `SecondReaperTeardown` | `scheduled_process_reap_teardown` | frees what only the exited process owned before taking the run lock; the consumed Reapable state names the same record generation as the owner; ordinary success carries completed root retirement to removal | the destructive loan effect -- irrelevant to `RecordInvariants`: it rejects stale derived references at compile time; the root phase and legacy no-root outcome -- irrelevant to `RecordInvariants`: the abstraction tracks the record generation, not page-table contents | `86c1b66ffeee` |
@@ -1111,99 +1150,186 @@ Slice 4 adds the table when the ring code lands (`Reserve`, `Claim`,
 readers), and `CommitLost` stays allow-listed in `coverage_allow.txt` as an
 action only `noprev` takes.
 
-## TcpAccept.tla -- the accept handshake with a late or lost peer ACK (#1371)
+## TcpAccept.tla -- a listener, its backlog and its accept queue (#1371, #1953, #1957)
 
-One listener and one peer, `RETRIES` = 2 SYN-ACK retransmissions (the kernel's
-`TCP_RETRY_LIMIT` is 3; the shape does not depend on the number), and a
-network that delays every segment and may lose any. A frame for the listener
-is taken by the accept step itself or by another receive waiter that holds RX
-and routes it. `REMEMBER = FALSE` is the kernel before #876, whose give-up
-forgets the handshake (`forget` breaks `NoForgottenPeer`). `ROUTEABANDONED =
-FALSE` is the route path before #1371, which completes only `SynRcvd`: a late
-ACK another waiter takes while the handshake is abandoned is dropped, and the
-peer never sends it again (`routesynrcvd` breaks `DeliveredFrameActs`).
-Since #1399 a receive waiter that finds the connection Busy drops the frame
-(`BusyDrop`, at most once), and `ABANDONRETX` keeps retransmitting the
-abandoned SYN-ACK with backoff (`AbandonedRetry`). The `busy` and
-`busynoretx` variants run without network loss and check
-`AckReachesListener`; `busynoretx`, the kernel before #1399, loses it: a
-Busy drop after the give-up leaves the peer connected for good.
+A SYN makes a child connection that the listener counts, unless it has as
+many as its backlog admits. The child answers SYN-ACK and sends it again
+`RETRIES` = 2 times (the kernel's `TCP_SYN_ACK_RETRIES` is 5; the shape does
+not depend on the number); past that it ends and leaves the listener. The
+peer's final ACK, or a segment with data, which carries it, completes the
+child, and accept(2) takes it. Since #1957 only the pump receives, so one
+action takes one segment, whoever waits for it.
 
-Since #1945 the handshake is one entry of the listener's accept queue:
-`kernel_listener_service`, run by accept(2) or by any ppoll of the listener
-(untimed, timed or zero timeout, #1951) under the RX capability, steps every entry, and `Enqueue`/`Accept` model the
-established connection going on the queue and accept(2) taking it.
+Two peers ask one listener that admits one child, as `listen(fd, 0)` does.
+P1 goes on with its handshake; P2 sends SYNs and never answers. The network
+delays every segment and, with `NETLOSS`, may lose any.
 
-Since #1953 the listener may stop at any moment (`Stop`): shutdown(SHUT_RD)
-takes the whole queue in one hold of the refcount lock, and the release of
-the last reference closes the queue in that same hold and keeps the
-listener as an orphan whose queue the next syscall takes
-(`unified_listener_orphan_take`); either way every connection accept(2) has
-not taken is freed, an established one after an RST. Every later queue write names the entry's current contents
-and is refused once the queue is taken, so `Enqueue` and `Accept` cannot act
-after `Stop`. `leak`, the kernel before #1953 (`TAKEQUEUE = FALSE`), breaks
-`NoLeak`.
-
-Since #1961 a second peer sends one SYN (`PeerSyn2`) and never answers;
-`hs` names whose handshake the listener holds. An abandoned handshake keeps
-its queue entry until it expires and takes only a SYN of its own peer, as
-Linux's request socket keeps its slot: another peer's SYN finds no Listen
-handshake (the backlog is full) and is dropped. `steal`, the kernel before
-#1961 (`KEEPABANDON = FALSE`), whose abandoned handshake took any SYN, breaks
-`NoForgottenPeer`.
-
-Since #2030 a waiter that is not the accept step starts the handshake for a
-SYN the listener takes, as the accept step does. `syndrop`, the kernel before
-#2030 (`ROUTESYN = FALSE`), drops it and breaks `DeliveredFrameActs`. The
-drop mattered because it was not random: the NetRx waiters of one CPU run in
-the order they blocked, so a reader ahead of the acceptor takes every
-retransmitted SYN.
-
-When accept itself finds its pending connection Busy before receiving a
-frame, it returns RX and parks on NetRx with the listener's existing slot
-and generation. The model leaves that step out as stuttering: it changes
-neither the network queues nor the handshake. It does not model the
-scheduler's eventual retry.
+A child that gave up is gone, as Linux's request socket is once it expired:
+the peer that then sends its ACK, and counts itself connected, gets a reset.
+`forget` (`RESETNOBODY = FALSE`) is a kernel without that reset, which left
+such a peer to wait for ever (#876). `busydrop` (`KEEP = FALSE`) drops a
+segment whose connection's lock is held, as every receive waiter did before
+#1957: an ACK that has arrived does not complete its child (#1371), and
+`busydroplive` shows, without any loss on the network, that nothing draws
+that ACK again after the last retransmission (#1399). `uncounted` does not
+give back the place of a child that ended by itself (#1961), `completedonly`
+counts completed children only, so half-open ones pass the backlog (#1954),
+`earlypoll` reports POLLIN for a half-open child (#1945), and `leak` stops a
+listener without closing its children (#1953).
 
 | Action | Kernel function it abstracts | What is kept | What is dropped, and why that is safe | Reviewed |
 | --- | --- | --- | --- | --- |
-| `StepRecv` | `kernel_tcp_accept_step`, `tcp_listen_accepts_syn`, `tcp_listen_take_syn`, `tcp_ack_completes_handshake` | one acquired frame for the listener's port: a SYN in Listen, or in an abandoned handshake from that handshake's own peer (#1961), starts a handshake and answers SYN-ACK; another peer's SYN with no Listen handshake is dropped; a matching final ACK in SynRcvd or abandoned completes it | sequence and tuple matching -- irrelevant to `DeliveredFrameActs`: the model's one peer sends only matching segments, and the ISN is a function of the tuple, so a repeated SYN rebuilds the same numbers; data on the final ACK -- irrelevant to `NoForgottenPeer`: it is kept with the completion and changes no state; RST -- irrelevant to `NoForgottenPeer`: the model's peer never resets, and a reset peer is not connected; the injected SYN-ACK drop fixture -- irrelevant to `NoForgottenPeer`: it is one `LoseToP` | `ab6e8f298cb3` |
-| `OtherRecv` | `tcp_route_received_segment`, `tcp_route_syn`, `tcp_listen_accepts_syn`, `tcp_listen_take_syn`, `tcp_ack_completes_handshake` | another waiter's frame: a matching final ACK completes a half-open (and, with `ROUTEABANDONED`, an abandoned) handshake for the parked accept; with `ROUTESYN`, a SYN the listener takes starts its handshake (#2030); anything else for the listener is dropped | the walk that refuses a tuple another connection already holds -- irrelevant to `DeliveredFrameActs`: the model has one listener connection, and a repeated SYN of its own handshake finds it outside Listen; a target that is Busy, which leaves the frame unacknowledged -- modelled elsewhere: `BusyDrop`; FIN, RST (with or without ACK, #1793) and data for Established connections (#1121) -- irrelevant to `DeliveredFrameActs`: the model's listener has no established reader before it completes | `9af28922a035` |
-| `Retry` | `kernel_tcp_accept_step` | the retransmission timer: another SYN-ACK below the limit, past it the give-up to Listen that remembers the handshake (`TCP_ACCEPT_ABANDONED`) | the timer's period and the accept's 30 s deadline -- irrelevant to `NoForgottenPeer`: a period only reorders steps the model already interleaves, and the deadline ends the accept call, which this bounded model leaves out as Linux's request socket expiry | `bcd320841843` |
-| `PeerSyn` | the peer's TCP stack, outside the kernel | connect()'s SYN and its retransmission while no SYN-ACK came | nothing | `e3b0c44298fc` |
-| `PeerSyn2` | a second peer's TCP stack, outside the kernel | one SYN from another tuple, never answered | its SYN-ACK, final ACK and retransmissions -- irrelevant to `NoForgottenPeer`: only whether its SYN takes the first peer's handshake matters | `e3b0c44298fc` |
-| `PeerSynAck` | the peer's TCP stack, outside the kernel | a SYN-ACK makes the peer connected and sends the final ACK; a duplicate is answered with the ACK again | nothing | `e3b0c44298fc` |
-| `AbandonedRetry` | `kernel_tcp_accept_step` | after the give-up, `TCP_ACCEPT_ABANDONED_RETX` more SYN-ACKs at a doubling period, each once the last exchange has settled | the exact periods -- irrelevant to `AckReachesListener`: the model assumes only that a backed-off period outlasts a round trip | `bcd320841843` |
-| `BusyDrop` | `tcp_route_received_segment`, `tcp_connection_try_take`, `tcp_connection_try_take_pinned` | a receive waiter finds the listener's connection locked and drops the frame | more than one Busy drop -- irrelevant to `AckReachesListener`: each further drop is recovered the same way while retransmissions remain, and a Busy that outlasts them all is a loss, as the network's is | `b449213dbc38` |
-| `LoseToL` | the network | a segment for the listener never reaches a receiver that acts on it | nothing | `e3b0c44298fc` |
-| `LoseToP` | the network, and the injected SYN-ACK drop | a SYN-ACK never reaches the peer | nothing | `e3b0c44298fc` |
-| `Enqueue` | `kernel_listener_service` | the step that saw the handshake complete marks the listener's queue entry Ready | other queue entries and the backlog -- irrelevant to `PollMeansQueued`: each entry is one connection with its own handshake, and a full backlog only keeps a SYN from starting one (the peer retransmits it, as `PeerSyn`) | `22f928e68ebe` |
-| `Accept` | `syscall_accept_claimed`, `kernel_listener_oldest_ready` | accept(2) takes the oldest Ready entry | the descriptor allocation and peer-address write after it -- irrelevant to `PollMeansQueued`: they act on a connection already off the queue | `c5ce43ae20a9` |
-| `Stop` | `unified_listener_stop`, `unified_object_release_locked`, `unified_listener_orphan_take`, `listener_queue_abort` | stop of the listener: the queue closed to writers in one hold of the refcount lock (shutdown takes it there; the last close leaves the listener an orphan whose queue the next syscall takes), each connection not yet accepted freed, an established one after an RST | several entries -- irrelevant to `NoLeak`: each entry is taken and freed the same way, independently; the orphan's wait for the next syscall and the wait for a connection's owner and the capability -- irrelevant to `NoLeak`: they only delay the free, the orphan stays in the object pool where the reap finds it, and no writer can name an entry meanwhile | `3da1d12adf4a` |
+| `Input` | `tcp_frame_input`, `tcp_listener_input`, `tcp_connection_input`, `tcp_listener_admit`, `tcp_child_complete`, `tcp_reset_reply` | one segment: for a child, the ACK that completes it or the SYN that asks for the SYN-ACK again; for the listener, a SYN that is admitted and makes a child, or finds the backlog full and is dropped; for nobody, a reset | sequence numbers and windows -- modelled elsewhere: `TcpConn.Receive`; a child that there is no memory for (`tcp_listener_dismiss`) -- irrelevant to `CountExact`: its place is given back in the same step | `3b583512b78f` |
+| `Retry` | `tcp_output`, `tcp_retry_limit`, `tcp_connection_end`, `tcp_child_leave` | the retransmission time of a child that waits for the ACK: the SYN-ACK again, or past the limit the end of the child, which leaves the listener's count | the intervals -- irrelevant to `NoForgottenPeer`: they only order steps that the model already interleaves | `abe2e3389b54` |
+| `BusyDrop` | the two variants without `Keep` only: the drop that `tcp_connection_keep` replaces | a segment whose connection's lock is held is gone | the kept segment -- modelled elsewhere: `TcpBacklog.Keep` | `756bc79ae1d3` |
+| `Accept` | `syscall_accept_take`, `tcp_listener_oldest`, `tcp_child_leave` | under the listener's lock a completed child leaves the queue and the count | which of several it takes -- irrelevant to `PollMeansQueued`: any completed one answers; the sleep of an accept that finds none -- modelled elsewhere: `PipeWait.Block` | `7097128c154d` |
+| `Stop` | `tcp_connection_close_ask`, `unified_listener_stop` | shutdown(SHUT_RD) or the last close asks for the end of the listener | the descriptor -- irrelevant to `NoLeak`: it holds nothing of the queue | `d1dcc8dea7f5` |
+| `StopSeen` | `tcp_connection_abandon`, `tcp_listener_children_close` | the pump closes the listener and asks for the end of each child, in one step for the other steps of the pump, which alone makes children | the walk of the pool -- irrelevant to `NoLeak`: a child that leaves during it is accepted, or ended | `c1f4299b0b9a` |
+| `CloseChild` | `tcp_serve`, `tcp_connection_abandon`, `tcp_send_reset` | a child that nobody accepted ends, a completed one with a reset | the wait for a child that is held -- modelled elsewhere: `TcpBacklog.AskAttention` | `479e65e18c4a` |
+| `PeerSyn` | the peer's TCP stack, outside the kernel | connect()'s SYN and its repetitions | nothing | `e3b0c44298fc` |
+| `PeerSynAck` | the peer's TCP stack, outside the kernel | a SYN-ACK connects P1, which answers it every time | nothing | `e3b0c44298fc` |
+| `PeerReset` | the peer's TCP stack, outside the kernel | a reset ends the peer's connection | nothing | `e3b0c44298fc` |
+| `LoseToL`, `LoseToP` | the network, and the drops that the boot fixture injects | a segment never arrives | nothing | `e3b0c44298fc` |
 
 Properties:
 
-- `NoForgottenPeer` (#876): a peer that counts itself connected is never
-  forgotten: the listener holds its handshake or has completed it.
-- `DeliveredFrameActs` (#1371, #2030): a final ACK that reaches either
-  receiver while the handshake can complete completes it, and a SYN that
-  reaches either while the listener takes it starts the handshake. Only a
-  loss, or a Busy target, may lose one; after the give-up nothing recovers a
-  lost ACK until the peer sends data or a new SYN (as Linux's expired request
-  socket).
-- `AckReachesListener` (liveness, TLC only, #1399): without network loss, a
-  connected peer is eventually the listener's established connection, even
-  after a Busy drop.
-- `PollMeansQueued` (#1945): the listener's POLLIN means an established
-  connection is queued, so accept(2) would not wait. `earlypoll` is the
-  kernel before #1945, whose listener was always POLLIN.
-- `PeerAccepted` (liveness, TLC only, `busy`): a connected peer is
-  eventually accepted.
-- `NoLeak` (#1953): once the listener has stopped, its connection is
-  accept(2)'s or freed, never left in the pool unnamed. `leak` is the kernel
-  before #1953.
-- `AbortResets` (#1953): a queued established connection freed unaccepted
-  was reset, as Linux's inet_csk_listen_stop.
+- `NoForgottenPeer` (#876): a segment of a peer that counts itself connected
+  is taken by its child or answered by a reset, never dropped in silence.
+- `DeliveredAckCompletes` (#1371, #1399): an ACK that reaches the machine
+  while the child waits for it completes the child.
+- `CountExact` (#1961): the listener's count is the children it has.
+- `BacklogHolds` (#1954): never more of them than the backlog admits.
+- `PollMeansQueued` (#1945): POLLIN on the listener means that accept(2)
+  would not wait.
+- `NoLeak` (#1953): once the listener has stopped, every child that nobody
+  accepted is on its way to its end.
+- `PeerAnswered` (liveness, TLC only, `live` and `busydroplive`): without
+  loss, a connected peer is accepted or reset in the end.
+- `TypeOK`: bookkeeping sanity.
+
+## TcpBacklog.tla -- a segment for a connection that is held (#1957)
+
+Only the TCP pump receives, and it never waits for a connection: a system
+call holds one across a user copy, and over 127.0.0.1 the pump may be called
+by the very task that holds the other end. A segment for a held connection
+is kept, as Linux's `sk_add_backlog` does, and somebody must take it up.
+Three contexts run: a system call that holds the connection `HOLDS` = 2
+times and calls the pump after each hold, a close that asks without the lock,
+and the way out of an interrupt or the idle loop, which calls the pump when
+something is due. `FRAMES` = 2 frames come at any time.
+
+There are two pairs of words, and in each the one who stores the first looks
+at the second afterwards, so that at least one of the two sees the other:
+
+- `attention` and the connection's lock. The pump sets `attention` and tries
+  the lock once more in its scan; the holder lets the lock go and looks at
+  `attention`.
+- `work` and the pump's turn. Whoever makes something to do sets `work` and
+  tries for the turn; the pump lets its turn go and looks at `work`.
+
+The model's steps see each other's stores at once. In the kernel a full
+barrier stands between the store and the look in all four places
+(`memory_barrier_full` in `kernel/net/tcp.tkb` and `kernel/net/tcp_pump.tkb`),
+because release and acquire do not order a store before a later load.
+
+| Action | Kernel function it abstracts | What is kept | What is dropped, and why that is safe | Reviewed |
+| --- | --- | --- | --- | --- |
+| `Arrive` | the NIC and its ring | a frame is there for `net_rx_ready` to see | nothing | `e3b0c44298fc` |
+| `Hold` | `tcp_connection_take`, `tcp_connection_put` | a system call has the connection's lock for as long as it likes, and calls the pump afterwards | what the call does to the connection -- irrelevant to `NothingStranded`: whatever it leaves to do is noted by the release as `attention` is | `bb90994be268` |
+| `AskClosing`, `AskAttention`, `AskNote` | `tcp_connection_close_ask`, `tcp_connection_ask`, `tcp_work_note` | the last close asks without the lock: `closing`, then `attention`, then `work` | the other question, Notify -- irrelevant to `NothingStranded`: it goes the same way | `ec74bc64104b` |
+| `Interrupt` | `tcp_pump_due`, `tcp_pump` | the way out of an interrupt and the idle loop call the pump when something is due | which CPU it is -- irrelevant to `NothingPutOff`: the turn is one for all of them | `b26f0b1c9929` |
+| `Unlock`, `Recheck` | `tcp_connection_release`, `tcp_connection_release_due` | the lock goes, then `attention` is looked at and `work` set | the wakes -- modelled elsewhere: `PipeWait.Walk` | `b50d9903501a` |
+| `LookDue`, `TakeTurn`, `Drop`, `Leave`, `Cut` | `tcp_pump`, `tcp_pass` | one context at a time is in the pump; it looks at `work` again after its turn, except when it stopped at its bound, where it leaves `work` set | the bound's numbers -- irrelevant to `NothingPutOff`: a pass may be cut at any of its rounds, and more cuts only repeat the case | `2c4120ebe1e0` |
+| `Clear`, `Receive`, `Scan`, `Scanned` | `tcp_pass`, `tcp_receive_one`, `tcp_serve_due`, `tcp_due_next` | a round clears `work`, takes a frame, or looks for a connection with something to do; the pass is over when a round found nothing and nothing was noted | the timers (`tcp_due_at`) -- irrelevant to `NothingStranded`: only the pump writes that time, from what it saw under the lock | `ee10b2456e19` |
+| `Try` | `tcp_connection_input`, `tcp_connection_try_take` | the lock is free, and the segment is handled unless others are kept before it, or the lock is held | the segment's effect -- modelled elsewhere: `TcpConn.Receive` | `83520d4e43be` |
+| `Keep`, `Attend` | `tcp_connection_keep` | the segment goes behind the kept ones, then `attention` is set | a full backlog or no memory, which drop the segment -- irrelevant to `NothingStranded`: the peer sends it again, as after a loss on the wire (`TcpConn.Lose`) | `756bc79ae1d3` |
+| `Serve`, `TakeAttention`, `Kept` | `tcp_serve_due`, `tcp_serve`, `tcp_connection_attention_take`, `tcp_kept_input`, `tcp_connection_closing_take` | the lock once more; `attention` is taken first, then every kept segment in order and the asked close | what the connection then sends -- modelled elsewhere: `TcpConn.SendAck` | `53080bb7ec68` |
+
+Properties:
+
+- `NothingStranded`: when every call is over, a kept segment or an asked
+  close is not left with nothing that brings the pump back. `norecheck` (the
+  release does not look), `nosecondlook` (the pump does not try again after
+  it kept the segment) and `clearlate` (the round clears `work` after its
+  scan) break it.
+- `NothingPutOff`: `work` is left set only by a pass that stopped at its
+  bound; otherwise what was noted would wait for the next interrupt.
+  `noturncheck` (the pump does not look at `work` after its turn) breaks it.
+- `InOrder`: segments are handled in the order they came. `overtake`, which
+  handles one though others are kept, breaks it.
+- `Handled` (liveness, TLC only, `fixed`): every segment and the close are
+  handled in the end.
+- `TypeOK`: bookkeeping sanity.
+
+## TcpDue.tla -- when the TCP pump must run by itself (#1957)
+
+Two connections, each with the time at which it has something to do, and the one
+word that every tick compares, which only the pump writes. The pump sets the word
+to 0, reads each connection's time and stores the earliest. A holder writes its
+connection's time, lets go, and notes work when the word is 0 or later. There is
+a full barrier between the two halves of either side, so the steps are
+interleaved.
+
+| Action | Kernel function it abstracts | What is kept | What is dropped, and why that is safe | Reviewed |
+| --- | --- | --- | --- | --- |
+| `HolderWrites`, `HolderLooks` | `tcp_connection_release_due`, `tcp_connection_release` | the time is written before the word is read | the lock itself -- modelled elsewhere: `TcpBacklog.Try`; what makes a time due -- irrelevant to `NothingForgotten`: any time may be written | `f7f6a5c9422a` |
+| `PumpStarts`, `PumpReads`, `PumpStores` | `tcp_serve_due`, `tcp_due_next` | the word is 0 from before the first read until the earliest time is stored | the service of a connection that is due -- irrelevant to `NothingForgotten`: the pump reckons with the time that it leaves behind itself; one that is held -- modelled elsewhere: `TcpBacklog.Try` | `e3839efc353d` |
+
+Properties:
+
+- `NothingForgotten`: when the pump is done and no holder is between its two
+  steps, each connection with a time is covered by the word or by noted work.
+  `keepold` leaves the old word in place while the pump looks: a holder finds it
+  earlier than its own time, notes nothing, and the pump then puts a later time
+  there.
+
+## TcpConn.tla -- one TCP connection from SYN to the last ACK (#1957)
+
+Both ends are the kernel's: over 127.0.0.1 they really are. A connects and
+writes `DATAA` segments, B listens and writes `DATAB`, each segment being one
+unit of sequence space, as a SYN and a FIN are. Each program writes all it
+has, reads all that the other writes, and closes at any moment after that, so
+both may close at once. The receive buffer has room for `WINDOW` = 1 segment,
+so that a writer meets a closed window. Segments may overtake each other and
+`LOSSES` = 1 of them is lost. The retransmission timer fires when nothing is
+on the way, and `EXTRA` times before that, which makes duplicates.
+
+`fixed` has one segment and an early timer; `live` has two segments and
+checks that both ends come to their end. The controls:
+`noprobe`, whose writer does not ask for a closed window, so a lost window
+update stops both for good; `finonce`, which does not send a FIN again;
+`nowindow`, whose sender does not look at the window; `gapfin`, which takes a
+FIN though data before it is missing; and `ackspent`, with segments both
+ways, which this model found while the pump was written: a retransmission or a probe that counts as the
+ACK that is owed. Both lie before what the peer has, so the peer may drop
+them or not look at their window, and two ends that each wait for the other's
+window then ask each other for ever. `oldwindow` is what the first version of
+the pump did: a segment older than the last one acknowledges more, and its
+window is left out as an old one. A window counts from the acknowledged
+sequence number, so the window kept from before then ends beyond the room of
+the peer.
+
+| Action | Kernel function it abstracts | What is kept | What is dropped, and why that is safe | Reviewed |
+| --- | --- | --- | --- | --- |
+| `Connect` | `tcp_send_syn`, `tcp_syn_sent_input` | A's SYN | choosing the port and the first sequence number -- irrelevant to `InOrder`: one connection has one pair of ports, and the numbers count from its own | `d7fcc4ae37d6` |
+| `Write` | `tcp_send_room`, `tcp_send_unsent`, `tcp_send_data` | one segment within the peer's window, sent and outstanding | the wait for the acknowledgement of a small segment -- irrelevant to `BothEnd`: it only puts a write off until one comes; several segments in one write -- irrelevant to `InOrder`: they leave one after the other | `55c5a82dc1ac` |
+| `Read`, `ReadEof` | `tcp_connection_read_ready`, `tcp_window_grew` | a unit leaves the buffer, and the room it makes is owed to the peer; the end is found once the buffer is empty and the FIN has come | the copy to the user -- irrelevant to `InOrder`: a fault leaves the unit in the buffer | `b8133880868f` |
+| `Close` | `tcp_connection_abandon`, `tcp_connection_fin` | the FIN behind all data; the state it leads to | a close with unread data or before all is written -- irrelevant to `NoError`: it is a reset, and the programs here read everything | `3717636849d9` |
+| `Resend` | `tcp_output`, `tcp_resend_first`, `tcp_retry_interval` | what is outstanding longest goes out again: the SYN, a unit, or the FIN; an ACK that is owed stays owed | the doubling interval and the give-up -- irrelevant to `BothEnd`: losses are bounded here, so a limit would never be met; the faster repetitions during a recovery (`recovering`) -- irrelevant to `InOrder`: they send the same segments sooner | `ec04e3026cf7` |
+| `Probe` | `tcp_output`, `tcp_retry_start` | a writer that waits with nothing outstanding asks with a segment that lies before the peer's window | the interval -- irrelevant to `BothEnd`: it only puts the question off | `9cfe1f27ad31` |
+| `SendAck` | `tcp_output`, `tcp_ack_reply`, `tcp_header_of`, `tcp_window_offer` | the ACK that is owed, with the window, whose end never moves back | the 40 ms for which an ACK may wait -- irrelevant to `BothEnd`: the action may come at any time after the segment | `6e937a75b1f5` |
+| `Receive` | `tcp_segment_input`, `tcp_syn_sent_input`, `tcp_ack_input`, `tcp_acknowledged_drop`, `tcp_peer_window`, `tcp_data_input`, `tcp_time_wait`, `tcp_connection_end`, `tcp_listener_input`, `tcp_reset_reply` | one segment against the state, the window, the acknowledgement and the FIN, in the kernel's order | a segment that is accepted in part -- irrelevant to `InOrder`: a unit cannot be split here, and the kernel stores from `rcv_nxt` on; who holds the connection -- modelled elsewhere: `TcpBacklog.Try` | `939a21cdd784` |
+| `TimeWaitEnd` | `tcp_output`, `tcp_serve`, `tcp_connection_free` | TIME_WAIT ends once no segment is on the way | the 60 s -- irrelevant to `NoError`: they stand for the longest life of a segment | `7dab1f9cb345` |
+| `Lose` | the network, and the drops that the boot fixture injects | a segment never arrives | nothing | `e3b0c44298fc` |
+
+Properties:
+
+- `InOrder`: a reader gets every unit once and in order.
+- `EofComplete`: the FIN is taken only after all data before it.
+- `NoError`: programs that read everything see neither a reset nor an error,
+  also when they close at the same time or a last ACK is lost.
+- `NoOverrun`: no segment comes that the receiver said it has no room for.
+- `BothEnd` (liveness, TLC only, `live`): both connections end.
 - `TypeOK`: bookkeeping sanity.
 
 ## The dropped column
@@ -1260,14 +1386,14 @@ the device may still read or write.
 | Action | Kernel function it abstracts | What is kept | What is dropped, and why that is safe | Reviewed |
 | --- | --- | --- | --- | --- |
 | `TakeCpu`, `PutCpu`, `PutDma` | `gem_pkt_take`, `gem_pkt_park`, and the guarded exchanges in `virtio_blk_receive_take`, `virtio_blk_receive_put`, `msc_csw_take`, `msc_csw_put`, `msc_data_take`, `msc_data_put`, `xhci_control_take`, and `xhci_control_put` | one serialized slot exchange and unique token storage, including a Device token stored after failed reset | lock instructions -- irrelevant to `UniqueAuthority`: the action assumes the exchange is serialized, which the driver lock must establish; buffer bytes -- irrelevant to `UniqueAuthority`: they hold no authority | `a9879f17efc0` |
-| `Submit` | `gem_send_built`, `gem_tx_start`, `net_transmit`, `net_transmit_ready`, `net_packet_kept_resend`, `virtio_blk_submit_owned`, `virtio_blk_submit_header`, `virtio_blk_submit_write_data`, `virtio_blk_submit_notify`, `msc_cbw_send_once`, `msc_data_send_once`, `usb_bulk_out`, `msc_csw_receive_once`, `msc_data_receive_once`, `xhci_receive_configuration`, `usb_bulk_xfer`, `usb_bulk_in`, `usb_ctrl_in` | preparation and submission transfer authority to the device | descriptor layout and cache instructions -- irrelevant to `UniqueAuthority`: neither can create another token; the device span -- irrelevant to `UniqueAuthority`: it only bounds which bytes the device may write | `da9b7ea93153` |
-| `ObserveCompletion` | `gem_tx_wait`, `gem_tx_slot_done`, `gem_tx_finish`, `virtio_blk_receive_settle_used`, `virtio_blk_used_pending`, `msc_cbw_send_once`, `msc_data_send_once`, `msc_csw_receive_once`, `msc_data_receive_once`, `xhci_receive_configuration`, `usb_bulk_xfer` | an observed final completion, including a completed error, ends writes to the request buffer | completion codes and written lengths -- irrelevant to `NoCpuAccessWhileDeviceMayWrite`: even a short final completion ends device writes, and the virtio block and READ(10) paths check length separately before reading status or copying data | `dffec525cfba` |
-| `Timeout` | `gem_tx_wait`, `gem_tx_finish`, `gem_tx_unconfirmed`, `virtio_blk_submit_owned`, `virtio_blk_receive_settle_used`, `msc_csw_receive_once`, `msc_data_receive_once`, `xhci_receive_configuration`, `usb_bulk_xfer` | a missing completion leaves device activity possible | timer arithmetic -- irrelevant to `NoCpuAccessWhileDeviceMayWrite`: elapsed time alone does not end device writes | `379ecad59b3a` |
-| `ConfirmReset` | `gem_halt`, `gem_tx_unconfirmed`, `virtio_blk_receive_settle_reset`, `virtio_blk_reset`, `virtio_used_reclaim_block_after_reset`, `virtio_queue_reclaim_block`, `msc_abort_unobserved_transfer`, `xhci_halt_and_reset` | confirmed reset ends device writes | register polling details -- irrelevant to `NoCpuAccessWhileDeviceMayWrite`: this action is enabled only after quiescence is confirmed | `56e8f485bf81` |
-| `ResetFailed` | `gem_halt`, `gem_tx_unconfirmed`, `virtio_blk_receive_settle_reset`, `virtio_blk_reset`, `virtio_used_reclaim_block_after_reset`, `virtio_queue_reclaim_block`, `msc_abort_unobserved_transfer`, `xhci_halt_and_reset` | failure preserves possible device writes and forbids recovery | controller-specific failure codes -- irrelevant to `NoCpuAccessWhileDeviceMayWrite`: every failed reset leaves authority with the device | `56e8f485bf81` |
-| `Disabled` | `gem_tx_claim`, `net_rx_send_reply`, `net_transmit_ready`, `virtio_blk_submit`, `disk_status` | later requests are refused while Device authority remains stored; GEM also refuses after a confirmed halt, with CPU authority stored | error reporting -- irrelevant to `NoCpuAccessWhileDeviceMayWrite`: it does not touch the allocation | `7e4f912a3553` |
-| `Finish` | `gem_tx_finish`, `gem_tx_unconfirmed`, `virtio_blk_receive_settle_used`, `virtio_blk_receive_settle_reset`, `virtio_blk_request_settle`, `virtio_blk_data_settle`, `msc_cbw_send_once`, `msc_data_send_once`, `msc_csw_receive_once`, `msc_data_receive_once`, `xhci_receive_configuration` (the compiler accepts the RX and TX finish builtins only in the record's declaring file, issues 716 and 717; a TX finish has no cache work) | RX/TX finish returns CPU authority after completion or confirmed reset/halt; the unfixed variant also permits timeout | cache instructions -- irrelevant to `UniqueAuthority`: they do not create a token | `eb8ccfb4cc5b` |
-| `CpuAccess` | `gem_send_built`, `virtio_blk_submit_owned`, `virtio_blk_submit_header`, `virtio_blk_submit_write_data`, `msc_cbw_header`, `msc_cbw_set`, `disk_write_sectors`, `msc_csw_receive_attempt`, `msc_received_copy_full`, `xhci_configure` | one CPU read or write through the protected allocation, permitted only with CPU authority | alias syntax and provenance -- irrelevant to `UniqueAuthority`: they cannot create another token, while their access safety requires the separate compiler checks; `xhci_dcbaa_publish` -- irrelevant to `UniqueAuthority`: the separately guarded session table update creates no fixed allocation token | `d78222b663a9` |
+| `Submit` | `gem_send_built`, `gem_tx_start`, `net_transmit`, `net_transmit_ready`, `virtio_blk_submit_owned`, `virtio_blk_submit_header`, `virtio_blk_submit_write_data`, `virtio_blk_submit_notify`, `msc_cbw_send_once`, `msc_data_send_once`, `usb_bulk_out`, `msc_csw_receive_once`, `msc_data_receive_once`, `xhci_receive_configuration`, `usb_bulk_xfer`, `usb_bulk_in`, `usb_ctrl_in` | preparation and submission transfer authority to the device | descriptor layout and cache instructions -- irrelevant to `UniqueAuthority`: neither can create another token; the device span -- irrelevant to `UniqueAuthority`: it only bounds which bytes the device may write | `933c6c7ccf34` |
+| `ObserveCompletion` | `gem_tx_wait`, `gem_tx_slot_done`, `gem_tx_finish`, `virtio_blk_receive_settle_used`, `virtio_blk_used_pending`, `msc_cbw_send_once`, `msc_data_send_once`, `msc_csw_receive_once`, `msc_data_receive_once`, `xhci_receive_configuration`, `usb_bulk_xfer` | an observed final completion, including a completed error, ends writes to the request buffer | completion codes and written lengths -- irrelevant to `NoCpuAccessWhileDeviceMayWrite`: even a short final completion ends device writes, and the virtio block and READ(10) paths check length separately before reading status or copying data | `0f08d20eebdc` |
+| `Timeout` | `gem_tx_wait`, `gem_tx_finish`, `gem_tx_unconfirmed`, `virtio_blk_submit_owned`, `virtio_blk_receive_settle_used`, `msc_csw_receive_once`, `msc_data_receive_once`, `xhci_receive_configuration`, `usb_bulk_xfer` | a missing completion leaves device activity possible | timer arithmetic -- irrelevant to `NoCpuAccessWhileDeviceMayWrite`: elapsed time alone does not end device writes | `d06ef96b650e` |
+| `ConfirmReset` | `gem_halt`, `gem_tx_unconfirmed`, `virtio_blk_receive_settle_reset`, `virtio_blk_reset`, `virtio_used_reclaim_block_after_reset`, `virtio_queue_reclaim_block`, `msc_abort_unobserved_transfer`, `xhci_halt_and_reset` | confirmed reset ends device writes | register polling details -- irrelevant to `NoCpuAccessWhileDeviceMayWrite`: this action is enabled only after quiescence is confirmed | `588ef83a5adf` |
+| `ResetFailed` | `gem_halt`, `gem_tx_unconfirmed`, `virtio_blk_receive_settle_reset`, `virtio_blk_reset`, `virtio_used_reclaim_block_after_reset`, `virtio_queue_reclaim_block`, `msc_abort_unobserved_transfer`, `xhci_halt_and_reset` | failure preserves possible device writes and forbids recovery | controller-specific failure codes -- irrelevant to `NoCpuAccessWhileDeviceMayWrite`: every failed reset leaves authority with the device | `588ef83a5adf` |
+| `Disabled` | `gem_tx_claim`, `net_rx_send_reply`, `net_transmit_ready`, `virtio_blk_submit`, `disk_status` | later requests are refused while Device authority remains stored; GEM also refuses after a confirmed halt, with CPU authority stored | error reporting -- irrelevant to `NoCpuAccessWhileDeviceMayWrite`: it does not touch the allocation | `8c014e661ca3` |
+| `Finish` | `gem_tx_finish`, `gem_tx_unconfirmed`, `virtio_blk_receive_settle_used`, `virtio_blk_receive_settle_reset`, `virtio_blk_request_settle`, `virtio_blk_data_settle`, `msc_cbw_send_once`, `msc_data_send_once`, `msc_csw_receive_once`, `msc_data_receive_once`, `xhci_receive_configuration` (the compiler accepts the RX and TX finish builtins only in the record's declaring file, issues 716 and 717; a TX finish has no cache work) | RX/TX finish returns CPU authority after completion or confirmed reset/halt; the unfixed variant also permits timeout | cache instructions -- irrelevant to `UniqueAuthority`: they do not create a token | `c4f34105bfd7` |
+| `CpuAccess` | `gem_send_built`, `virtio_blk_submit_owned`, `virtio_blk_submit_header`, `virtio_blk_submit_write_data`, `msc_cbw_header`, `msc_cbw_set`, `disk_write_sectors`, `msc_csw_receive_attempt`, `msc_received_copy_full`, `xhci_configure` | one CPU read or write through the protected allocation, permitted only with CPU authority | alias syntax and provenance -- irrelevant to `UniqueAuthority`: they cannot create another token, while their access safety requires the separate compiler checks; `xhci_dcbaa_publish` -- irrelevant to `UniqueAuthority`: the separately guarded session table update creates no fixed allocation token | `75204c248035` |
 
 `UniqueAuthority` checks that the only token is either in the slot or held by
 the request, including a retained Device token after reset failure.
@@ -1330,8 +1456,8 @@ modelcheck` requires each to fail:
 
 | Action | Kernel function it abstracts | What is kept | What is dropped, and why that is safe | Reviewed |
 | --- | --- | --- | --- | --- |
-| `WriterEnter` | `syscall_write_segment_with` | a terminal write is admitted whole under the run lock | fd lookup and the user-memory copy -- irrelevant to `ProgramOrder`: they run before the chunk is admitted and change no queue or lock | `26a12bf90a5e` |
-| `WriterAppend` | `uart_user_write`, `uart_terminal_write_chunk`, `uart_user_write_locked`, `uart_user_write_room_locked`, `syscall_write_segment_with`, `kernel_log_emit_line`, `kernel_log_emit_byte_locked`, `console_lock`, `console_unlock`, `mutex_acquire_measured` | the append to the queue under the console lock, or the decision that there is no room; on every CPU the same queue, and the run lock let go | short counts and partial chunks -- irrelevant to `ProgramOrder`: a partial chunk is a shorter chunk, and the model already appends each whole; nonterminal fd paths -- irrelevant to `ProgramOrder`: they do not append terminal bytes; kernel log lines -- irrelevant to `ProgramOrder`: they share the FIFO order without changing a terminal writer's chunk order; measurement counters -- irrelevant to `ProgramOrder`: they are updated under the same lock and never select queue contents, admission or ownership | `9fa74507f282` |
+| `WriterEnter` | `syscall_write_segment_with` | a terminal write is admitted whole under the run lock | fd lookup and the user-memory copy -- irrelevant to `ProgramOrder`: they run before the chunk is admitted and change no queue or lock | `78d82303b18c` |
+| `WriterAppend` | `uart_user_write`, `uart_terminal_write_chunk`, `uart_user_write_locked`, `uart_user_write_room_locked`, `syscall_write_segment_with`, `kernel_log_emit_line`, `kernel_log_emit_byte_locked`, `console_lock`, `console_unlock`, `mutex_acquire_measured` | the append to the queue under the console lock, or the decision that there is no room; on every CPU the same queue, and the run lock let go | short counts and partial chunks -- irrelevant to `ProgramOrder`: a partial chunk is a shorter chunk, and the model already appends each whole; nonterminal fd paths -- irrelevant to `ProgramOrder`: they do not append terminal bytes; kernel log lines -- irrelevant to `ProgramOrder`: they share the FIFO order without changing a terminal writer's chunk order; measurement counters -- irrelevant to `ProgramOrder`: they are updated under the same lock and never select queue contents, admission or ownership | `32c98f310356` |
 | `BlockWriter` | `kernel_process_block_uart_tx` | the writer publishes itself asleep under the run lock; `RECHECK` is the room re-check there | successor choice and the switch -- modelled elsewhere: `Wait4Block.Wait4Block` | `d28cda46e101` |
 | `TxTake` | `uart_tx_service`, `uart_tx_drain_into_fifo` | one chunk leaves the queue onto the wire under the console lock and makes room; `NESTED` keeps the lock | the FIFO's capacity and the byte-by-byte drain -- irrelevant to `ProgramOrder`: bytes leave the queue in order, so a chunk taken whole is the same order | `23c3fa5b6f4b` |
 | `PollDrain` | `uart_tx_drain_into_fifo_force`, `uart_terminal_resume_output`, `uart_wire_byte`, `kernel_log_tx_writer_room_locked` | a drain outside the transmit interrupt takes a chunk onto the wire under the console lock and, when it gives writers their room, keeps the interrupt enabled so the service runs the wake | the FIFO and the interrupt's own timing -- irrelevant to `NoLostWakeup`: an enabled TX interrupt is taken once the FIFO falls to its level, which the drained bytes guarantee; the echo queue -- irrelevant to `NoLostWakeup`: echo pending is one more reason the room predicate is false, and the drain that empties it is this action | `344bdb8cc930` |
@@ -1420,7 +1546,7 @@ real boot API probe, not confused with this model's physical wire sequence.
 | `FlowStore` | `uart_tx_drain_into_fifo_mode`, `uart_tx_store` | the same guarded consumer performs the one FIFO store, including after a stop/resume | physical FIFO readiness across a complete stop -- modelled elsewhere: `ConsoleRoom.Release`; eventual physical room -- irrelevant to `FlowNoDuplicate`: delaying a store cannot duplicate a control, and hardware progress is a stated liveness assumption | `93a5214345fa` |
 | `FlowDrain` | `kernel_log_tx_pop`, `uart_tx_drain_into_fifo_mode` | older queued bytes retire in order and decrement the pending control's preceding-byte count; a stopped force drain requires a real try-guard | writer wake details -- modelled elsewhere: `ConsoleTx.TxWake`; FIFO capacity -- irrelevant to `FlowNoOvertake`: capacity delays stores without changing their order | `40ff98404afc` |
 | `FlowFlush` | `uart_terminal_flush_output`, `kernel_log_tx_keep_kernel_bytes` | signal flush keeps kernel bytes and recomputes how many surviving bytes precede the control | echo expansion -- irrelevant to `FlowFenceExact`: flow already has priority over the separate echo queue; interrupted compaction stores -- irrelevant to `FlowHintCoversPending`: a stopped observer never reads that guarded snapshot | `7cdea47f1fbe` |
-| `FlowPauseState`, `FlowResumeState` | `terminal_input_decode` | atomic pause/unpause publication under the process-run guard, before the later console operation | terminal decoding other than START/STOP -- irrelevant to `FlowNoStranded`: those outcomes do not publish this pause word | `fddb7c0cd7ad` |
+| `FlowPauseState`, `FlowResumeState` | `terminal_input_decode` | atomic pause/unpause publication under the process-run guard, before the later console operation | terminal decoding other than START/STOP -- irrelevant to `FlowNoStranded`: those outcomes do not publish this pause word | `4475cf4d679e` |
 | `FlowPause` | `uart_terminal_stop_output` | a separate console critical section keeps the flow IRQ enabled despite paused ordinary output | which CPU publishes pause -- irrelevant to `FlowNoStranded`: every CPU uses the same console guard and atomic pause word | `620d81cea616` |
 | `FlowResume` | `uart_terminal_resume_output` | the later console critical section drains/kicks resumed output | the input reader's process-run wake -- modelled elsewhere: `ConsoleTx.TxWake` | `86e1bf92fd70` |
 | `FlowQuiesce` | `uart_tx_service` | a TX service masks its source only when no independent flow remains and ordinary data is absent or paused | the actual run-lock wake -- modelled elsewhere: `ConsoleTx.TxWake` | `0d053cc05408` |
@@ -1778,8 +1904,8 @@ and a mapping that goes from absent to present).
 | --- | --- | --- | --- | --- |
 | `FaultTake` | `process_image_user_copy_fault`, `address_space_hold` | the fault takes the maps lock, with interrupts as its entry left them | a fault that maps an absent page -- irrelevant to `TlbOk`: absent to present needs no remote flush | `4822dd94328f` |
 | `CopyFlush`, `CopyDone` | `address_space_resolve_cow`, `address_space_pte_write`, `mmu_pte_replace` | break, invalidate everywhere, make, and the old frame goes back after that, all under the maps lock | the frame with one user that is made writable where it is -- irrelevant to `TlbOk`: no frame changes hands | `24316a47ee88` |
-| `DeliverTake`, `DeliverCopies`, `DeliverDone` | `kernel_signal_return_deliver`, `kernel_signal_return_deliver_selected`, `syscall_signal_frame_write` | the delivery at a return to user takes the maps lock, and a write may copy a page under it | the signal taken and the frame's words -- irrelevant to `TlbOk`: they change no mapping; more than one hold in one delivery -- irrelevant to `TlbOk`: each takes the lock and drops it as this one does | `f6d0c8a72090` |
-| `GrowMask`, `GrowTake`, `GrowDone` | `syscall_signal_frame_write`, `process_image_handle_current_translation_abort` | the stack growth for a signal frame on the system call path, which takes the maps lock with no mask of its own | the pages that the growth installs -- irrelevant to `TlbOk`: absent to present needs no remote flush | `b265f1209a0c` |
+| `DeliverTake`, `DeliverCopies`, `DeliverDone` | `kernel_signal_return_deliver`, `kernel_signal_return_deliver_selected`, `syscall_signal_frame_write` | the delivery at a return to user takes the maps lock, and a write may copy a page under it | the signal taken and the frame's words -- irrelevant to `TlbOk`: they change no mapping; more than one hold in one delivery -- irrelevant to `TlbOk`: each takes the lock and drops it as this one does | `986e50d9d53b` |
+| `GrowMask`, `GrowTake`, `GrowDone` | `syscall_signal_frame_write`, `process_image_handle_current_translation_abort` | the stack growth for a signal frame on the system call path, which takes the maps lock with no mask of its own | the pages that the growth installs -- irrelevant to `TlbOk`: absent to present needs no remote flush | `e604ea8b35b0` |
 | `ReleaseUnmap`, `ReleaseFlush`, `ReleaseDone` | `kernel_process_retired_stacks_drain`, `kernel_stack_retired_flush`, `mmu_process_stack_release` | the invalidation is sent with no masking lock and interrupts open, and the stack goes back after it | the listing of a stack under the run lock and the lock of the stack tables, which the invalidation is sent under -- modelled elsewhere: `StackRetire.DrainUnmap`; the cache of spare stacks, which keeps a run mapped -- irrelevant to `StackOk`: a kept run changes no mapping | `072d7ab5c333` |
 | `ReapLocal`, `ReapOpen`, `ReapFlush`, `ReapDone` | `kernel_process_stack_switch_take`, `scheduled_process_reap_teardown`, `address_space_leave_root`, `address_space_flush_left_root`, `address_space_release_left_mappings` | the root of a dead address space is left by the CPU that reaps it, no other CPU is interrupted for it, and its pages go back after that: `ReapLocal`. The open form is the model's other one, which the kernel does not take | the one invalidation that arm64 broadcasts before the walk, and the single pages given back in it -- irrelevant to `RootOk`: no CPU has the root loaded, which `loadedroot` shows is what it rests on | `4a1437f27dfa` |
 
@@ -1820,7 +1946,7 @@ listing never fails.
 | --- | --- | --- | --- | --- |
 | `MapWant`, `MapDo` | `scheduled_process_alloc_finish`, `kernel_stack_arena_lock`, `mmu_process_stack_map` | the descriptors of a new stack are written under the lock of the stack tables, which masks nothing | the invalidation after the write -- irrelevant to `NoStale`: an address goes from absent to present, and the flush that ended the earlier stack there is the drain's | `ee12b4c49d67` |
 | `RetireEnter`, `RetireList` | `scheduled_process_slot_remove`, `scheduled_process_exchange_spare_run`, `scheduled_process_retire_displaced`, `kernel_stack_retire`, `scheduled_process_retired_stack_list` | a removed process's stack, or the spare that it displaces, is listed under the run lock and no more | the run that stays as the spare -- irrelevant to `ReuseOk`: it keeps its mapping and its pages | `d5587ca7fe8c` |
-| `DrainWant`, `DrainTake` | `kernel_process_retired_stacks_drain`, `scheduled_process_retired_stack_take`, `kernel_idle_loop`, `kernel_irq_return_complete` | the lock of the stack tables, then one hold of the run lock that takes a listed stack; the drain points are the fairness | which drain point runs -- irrelevant to `RetiredIsFlushed`: each takes the oldest listed stack | `bdc52e289be3` |
+| `DrainWant`, `DrainTake` | `kernel_process_retired_stacks_drain`, `scheduled_process_retired_stack_take`, `kernel_idle_loop`, `kernel_irq_return_complete` | the lock of the stack tables, then one hold of the run lock that takes a listed stack; the drain points are the fairness | which drain point runs -- irrelevant to `RetiredIsFlushed`: each takes the oldest listed stack | `d5b270219c98` |
 | `DrainUnmap`, `DrainGive` | `kernel_stack_retired_flush`, `mmu_process_stack_release` | under the lock of the stack tables: unlink, invalidate on every CPU, then give the pages back | the single descriptors and the shared leaf table -- irrelevant to `NoStale`: they end with the same invalidation, before the same give back | `6ca25ddc34c4` |
 
 ## ThreadGroupExit.tla -- how the threads of a process end (#2373)
@@ -1829,13 +1955,17 @@ The threads of a process share its address space and its descriptors, and the
 leader gives them back when it is the last. A thread may end by itself, end the
 process, or be in the middle of a clone when another ends it; the leader may
 `execve`, which ends the others and goes on alone. Every step is one hold of
-the process-run lock.
+the process-run lock. An `execve` of another thread is left to the leader
+(#2599): the thread marks every thread, itself and the leader too, and the
+leader, which finds its mark or has already ended, makes the call as its own.
 
 Three threads and at most one `execve`. `Safety` is `Alone` (nobody else has a
 record when the leader gives the shared things back or replaces them),
-`MarkedOk` (in a process that ends, every running thread is marked) and
-`WakeOk` (the leader does not sleep when it is the last). `Ends`, under TLC, is
-that a process that ends gives everything back.
+`MarkedOk` (in a process that ends, every running thread is marked),
+`WakeOk` (the leader does not sleep when it is the last) and `LeftOk` (the
+leader is not gone while an `execve` is left to it). Under TLC, `Ends` is that
+a process that ends gives everything back, and `Taken` that an `execve` that is
+left is made or the process ends.
 
 - `fixed` holds all of them.
 - `noask`: a clone does not ask, in the hold that lets the new thread run,
@@ -1845,14 +1975,17 @@ that a process that ends gives everything back.
   while it still stands on its stack in the address space; violates `Alone`.
 - `norecheck`: the leader registers for the wake and sleeps without asking
   again; violates `WakeOk`.
+- `lost`: a leader that called `exit` ends without a look at what was left;
+  violates `LeftOk`.
 
 | Action | Kernel function it abstracts | What is kept | What is dropped, and why that is safe | Reviewed |
 | --- | --- | --- | --- | --- |
 | `CloneJoin` | `thread_group_join` | the record is counted and on the list in one hold | the rest of the record's making -- irrelevant to `MarkedOk`: the walk marks a record that is not published too | `cfc0a1918e28` |
 | `ClonePublish`, `CloneTakeBack` | `kernel_process_clone_begin`, `scheduled_process_alloc_abandon` | the maker's signals are looked at in the hold that publishes the thread; a pending one takes the record back | a signal that is not the group's end, which makes the clone start again in the same way -- irrelevant to `Alone`: it makes fewer threads | `c86dc46547c6` |
-| `ExitOne`, `ExitAll` | `kernel_process_exit_settle`, `kernel_process_other_threads_kill`, `kernel_process_thread_kill`, `thread_group_exit_begin` | one hold marks the group and every thread on the list | the status, of which the first counts -- irrelevant to `Ends`: every status ends the process; the routing of signals to a thread that is left -- irrelevant to `MarkedOk`: a mark is the thread's own signal | `85e1d82954db` |
+| `ExitOne`, `ExitAll` | `kernel_process_exit_settle`, `kernel_process_other_threads_kill`, `kernel_process_thread_kill`, `thread_group_exit_begin` | one hold marks the group and every thread on the list | the status, of which the first counts -- irrelevant to `Ends`: every status ends the process; the routing of signals to a thread that is left -- irrelevant to `MarkedOk`: a mark is the thread's own signal | `c8edca9ca0f2` |
 | `Reap` | `thread_group_leave`, `thread_group_unlink`, `kernel_process_keyed_wake_one` | the record leaves the list and the count in one hold, which wakes the leader when it is alone | which CPU reaps -- irrelevant to `Alone`: the count falls with the record; the file-lock waiters that `kernel_process_keyed_wake_one` also wakes -- irrelevant to `WakeOk`: they are not the leader's wait for its threads | `0ef6ac075e98` |
 | `Execve` | `kernel_process_exec_alone` | the marks, and the wait; the process goes on only when nobody ended it meanwhile | the new image -- irrelevant to `Alone`: it is made after the wait | `e3c738f38990` |
+| `ExecveLeft`, `ExecveTake`, `LeaderTakes` | `kernel_process_exec_leave`, `thread_group_exec_leave`, `kernel_process_exec_take`, `thread_group_exec_take` | one hold leaves the call and marks every thread; one hold takes it and the leader's mark off | the call's arguments and the thread's signal mask -- irrelevant to `LeftOk`: they are copied in the same holds; a SIGKILL to the process, which wins -- irrelevant to `Taken`: the process ends | `845b1797aa39` |
 | `LeaderAsk`, `LeaderRegister`, `LeaderAgain`, `LeaderPark` | `thread_group_wait_alone` | register, ask again, park | the switch to another process while the leader sleeps -- modelled elsewhere: `StackOwnership.Nap` | `653af2685e52` |
 
 The kernel state behind the model, checked against the compiled kernels
@@ -1867,6 +2000,7 @@ The kernel state behind the model, checked against the compiled kernels
 | `ending` | `ThreadGroup.exiting` | hold of `ProcessRunGuard` |
 | `execing` | none: the leader's own control flow in `kernel_process_exec_alone` | - |
 | `execs` | none: the model's bound on `execve` | - |
+| `left` | `ThreadGroup.exec_left` | hold of `ProcessRunGuard` |
 | `woken` | `ProcessWaitPart.ext2_wait_key` | hold of `ProcessRunGuard` |
 
 | Accessor | Why its callers are the writers |
@@ -1917,10 +2051,10 @@ The kernel state behind the model, checked against the compiled kernels
 | `scheduled_process_reap_remove_record` | `st`, `marked`, `woken` | irrelevant to `Alone`: it creates, rolls back or removes a record that no core runs, outside the processes `Init` starts with | `a8e2011723f4` |
 | `scheduled_process_retired_stack_take` | `st`, `marked`, `woken` | irrelevant to `Alone`: it zeroes the record that only held a listed stack (#2738), which stands for no process of the model | `1706f2c16d57` |
 | `process_signal_state_reset` | `marked` | irrelevant to `MarkedOk`: it creates, rolls back or removes a record that no core runs, outside the processes `Init` starts with | `c7e11b067440` |
-| `thread_group_hold` | `members`, `ending` | irrelevant to `Alone`: it sets up the group of a process that has one thread, before any other names it | `2fe1fa8e43a3` |
+| `thread_group_hold` | `members`, `ending`, `left` | irrelevant to `Alone`: it sets up the group of a process that has one thread, before any other names it | `2fe1fa8e43a3` |
 | `kernel_process_block_current` | `st` | irrelevant to `Alone`: it moves a live thread between Ready, Running and Blocked, which the model holds as one state | `dec7046a3f5e` |
 | `kernel_process_schedule` | `st` | irrelevant to `Alone`: it moves a live thread between Ready, Running and Blocked, which the model holds as one state | `ff9ded1ba008` |
-| `kernel_process_secondary_start` | `st` | irrelevant to `Alone`: it moves a live thread between Ready, Running and Blocked, which the model holds as one state | `62abdf692cdd` |
+| `kernel_process_secondary_start` | `st` | irrelevant to `Alone`: it moves a live thread between Ready, Running and Blocked, which the model holds as one state | `03a1e6433dda` |
 | `kernel_process_schedule_reserved` | `st` | irrelevant to `Alone`: it moves a live thread between Ready, Running and Blocked, which the model holds as one state | `9653a79b6d14` |
 | `kernel_process_schedule_cancel_reserved` | `st` | irrelevant to `Alone`: it moves a live thread between Ready, Running and Blocked, which the model holds as one state | `b0fff4ba3d9f` |
 | `kernel_process_secondary_start_reserved` | `st` | irrelevant to `Alone`: it moves a live thread between Ready, Running and Blocked, which the model holds as one state | `863e058125cb` |
@@ -1930,13 +2064,13 @@ The kernel state behind the model, checked against the compiled kernels
 | `kernel_process_ext2_drain_land` | `st` | irrelevant to `Alone`: it moves a live thread between Ready, Running and Blocked, which the model holds as one state | `e99baa2f6d46` |
 | `kernel_process_ext2_wake` | `st` | irrelevant to `Alone`: it moves a live thread between Ready, Running and Blocked, which the model holds as one state | `5d1040d008e0` |
 | `kernel_process_futex_wake` | `st` | irrelevant to `Alone`: it moves a live thread between Ready, Running and Blocked, which the model holds as one state | `7dfc6245a589` |
-| `kernel_process_pipe_wake` | `st` | irrelevant to `Alone`: it moves a live thread between Ready, Running and Blocked, which the model holds as one state | `2306c0cab22f` |
+| `kernel_process_pipe_wake` | `st` | irrelevant to `Alone`: it moves a live thread between Ready, Running and Blocked, which the model holds as one state | `d2d99a4d5753` |
 | `kernel_process_poll_wake` | `st` | irrelevant to `Alone`: it moves a live thread between Ready, Running and Blocked, which the model holds as one state | `dca5a6c1caf5` |
 | `kernel_process_terminal_settings_wake` | `st` | irrelevant to `Alone`: it moves a live thread between Ready, Running and Blocked, which the model holds as one state | `75a788cbbfb4` |
 | `kernel_process_uart_tx_wake_all` | `st` | irrelevant to `Alone`: it moves a live thread between Ready, Running and Blocked, which the model holds as one state | `ac402f0ccc7c` |
 | `kernel_process_uart_wake` | `st` | irrelevant to `Alone`: it moves a live thread between Ready, Running and Blocked, which the model holds as one state | `2df821e0e6a0` |
 | `kernel_process_tick_wake_one` | `st` | irrelevant to `Alone`: it moves a live thread between Ready, Running and Blocked, which the model holds as one state | `5fd1b5bec150` |
-| `kernel_process_wait4_wake_threads` | `st` | irrelevant to `Alone`: it moves a live thread between Ready, Running and Blocked, which the model holds as one state | `84ab6ae90a45` |
+| `kernel_process_wait4_wake_threads` | `st` | irrelevant to `Alone`: it moves a live thread between Ready, Running and Blocked, which the model holds as one state | `4c6757bd6098` |
 | `kernel_process_clone_context_install` | `st` | modelled elsewhere: `ClonePublish` | `5f6f72c0e12f` |
 | `kernel_process_ext2_keyed_wake` | `st`, `woken` | irrelevant to `WakeOk`: it notifies the keys of file-system waits, and a wake the leader did not need only makes it ask again | `c26ea407517c` |
 | `kernel_process_block_to_idle` | `st` | modelled elsewhere: `LeaderPark` | `b1d46bbab9a4` |
@@ -1949,7 +2083,7 @@ The kernel state behind the model, checked against the compiled kernels
 | `kernel_process_current_termination_signal_take` | `marked` | modelled elsewhere: `ExitOne` | `a8a52ebcedec` |
 | `kernel_process_current_caught_signal_take` | `marked` | irrelevant to `MarkedOk`: the mark is SIGKILL, which has no handler and which sigwait drops from its set | `f04cc9656e36` |
 | `kernel_process_current_signal_take` | `marked` | irrelevant to `MarkedOk`: the mark is SIGKILL, which has no handler and which sigwait drops from its set | `e6c0c82b57c5` |
-| `kernel_process_signal_wake` | `st`, `marked` | irrelevant to `MarkedOk`: it takes from a waiter only a signal in its sigwait set, which SIGKILL never is, and waking moves a live thread within one model state | `09d585b87c97` |
+| `kernel_process_signal_wake` | `st`, `marked` | irrelevant to `MarkedOk`: it takes from a waiter only a signal in its sigwait set, which SIGKILL never is, and waking moves a live thread within one model state | `5e7a9b030b7c` |
 | `kernel_process_signal_forget` | `marked` | irrelevant to `MarkedOk`: it drops a signal whose action is to ignore it or that moves to the group, and SIGKILL's action cannot be set | `d9ce183b8e10` |
 | `kernel_process_signal_deliver_thread` | `marked` | irrelevant to `MarkedOk`: a signal sent to one thread adds a pending bit and removes none, so a mark stays | `b73bc8863ecc` |
 | `taken_signal_restore` | `marked` | irrelevant to `MarkedOk`: it puts a taken signal back, so a mark stays | `b5715ebb8b5b` |
@@ -1993,7 +2127,7 @@ and `futex_wake_shared` is a wake for as many as wait.
 | Action | Kernel function it abstracts | What is kept | What is dropped, and why that is safe | Reviewed |
 | --- | --- | --- | --- | --- |
 | `Enqueue`, `Read` | `syscall_futex_sleep`, `futex_queue`, `futex_unqueue` | on the queue first, then the word, and off again when it is another | the key: by address, or by physical address for a shared page -- irrelevant to `NoLostWake`: one word has one key while it is mapped; a fault of the read -- irrelevant to `Counted`: it leaves the queue as another word does | `915f12547d6e` |
-| `Sleep` | `kernel_process_futex_park`, `kernel_process_block_would_miss`, `futex_wait_woken` | the look at the queue is in the hold that publishes the sleep | the choice of the next process -- irrelevant to `NoLostWake`: it comes after | `70dbb7cd51ee` |
+| `Sleep` | `kernel_process_futex_park`, `kernel_process_block_would_miss`, `futex_wait_woken` | the look at the queue is in the hold that publishes the sleep | the choice of the next process -- irrelevant to `NoLostWake`: it comes after | `f684de087a3d` |
 | `Timeout`, `Answer` | `syscall_futex_sleep`, `futex_unqueue` | one hold takes the thread off and says whether it was on | a signal, which ends the wait as the deadline does -- irrelevant to `Counted`: the same hold decides; the record's deadline, cleared there -- irrelevant to `Counted`: the thread runs, and only a Blocked one's deadline is read | `5f2bd570b251` |
 | `Wake` | `futex_wake`, `futex_first`, `kernel_process_futex_wake` | the one that has waited longest is taken off and made to run in one hold | the bitset and the number to wake -- irrelevant to `NoLostWake`: a call with a number is that many wakes; requeue -- irrelevant to `Counted`: the thread stays on a queue and is taken off once | `10ad1385361f` |
 
@@ -2301,8 +2435,7 @@ not modelled; transmit cleaning is DmaTxReadBorrow.tla's.
 
 The transmit direction of DmaCacheVisibility.tla, with the question #740's
 packet pool needs answered first: may the CPU READ a buffer while the
-device owns it for reading (a TCP retransmit queue holding a `TxPosted`
-owner)? Same two-core cache environment and assumptions; `sent` is a ghost
+device owns it for reading? Same two-core cache environment and assumptions; `sent` is a ghost
 of the contents at the doorbell, and the device reads memory only.
 
 The lowering modelled is a `tx` publishing edge (`__protocol_dma_clean`:
@@ -2311,12 +2444,12 @@ The maintained consumers are the virtio-net and GEM packet pools (#740).
 
 | Action | Kernel function it abstracts | What is kept | What is dropped, and why that is safe | Reviewed |
 | --- | --- | --- | --- | --- |
-| `CpuWrite` | `net_transmit_ready`, `virtio_net_send_built` | a write through the Free owner's bytes on any core | which bytes -- irrelevant to `DeviceReadsPosted`: every line of the region is cleaned identically | `9c0fef4ff2c0` |
-| `Clean`, `Post` | `virtio_net_send_built`, `net_transmit`, `net_packet_kept_resend` | the generated clean completed before the state change and the doorbell | the descriptor encoding -- irrelevant to `DeviceReadsPosted`: only the doorbell's order after the clean matters to the line | `50452075bf10` |
-| `DeviceRead`, `Complete` | `virtio_net_tx_finish` | the device reads memory while posted; the completion observation compares a live used-ring index with the capability shadow passed by its sole caller, then the witness returns the owner to the CPU | the bounded wait and expiry -- modelled elsewhere: `FixedDmaOwnership.Timeout` | `c526e2550c82` |
+| `CpuWrite` | `net_transmit_ready`, `virtio_net_send_built` | a write through the Free owner's bytes on any core | which bytes -- irrelevant to `DeviceReadsPosted`: every line of the region is cleaned identically | `ae925f2c06f3` |
+| `Clean`, `Post` | `virtio_net_send_built`, `net_transmit` | the generated clean completed before the state change and the doorbell | the descriptor encoding -- irrelevant to `DeviceReadsPosted`: only the doorbell's order after the clean matters to the line | `78d5e8dc43dc` |
+| `DeviceRead`, `Complete` | `virtio_net_tx_finish` | the device reads memory while posted; the completion observation compares a live used-ring index with the capability shadow passed by its sole caller, then the witness returns the owner to the CPU | the bounded wait and expiry -- modelled elsewhere: `FixedDmaOwnership.Timeout` | `4a7176e3beb0` |
 
 `CpuRead` in the posted phase is the read-only borrow; no kernel function
-takes it yet (the pool's retransmit queue will).
+takes it.
 
 Properties: `DeviceReadsPosted` -- the device transmits what the CPU had
 written at the doorbell; `ReadsCurrent` -- a CPU read, the borrow while
@@ -2335,112 +2468,6 @@ can happen while posted. Controls:
 The result holds for a `tx` device state only. In an `rx` state the device
 writes, and a read there is DmaCacheVisibility's `NoReadWhileDeviceActive`
 violation; a snapshot is the only read of an `rx` state.
-
-## PacketReserve.tla -- kept packets starve neither RX nor TX (#740)
-
-The TCP retransmit queue keeps a sent segment in its pool buffer
-(`net_transmit_keep`): the completion parks it Kept instead of Free, a
-retransmission resends it in place and parks it Kept again
-(`net_packet_kept_resend`), and its free (`net_packet_free`) runs on any
-core without the RX capability and only returns the buffer to its pool
-slot. The ring is refilled only by the capability's holder. A successful
-virtio acquire holds the queue guard through refill; a Busy acquire is a
-stuttering step. Poll, release and transmit completion may defer refill
-when their one-shot queue attempt is busy, leaving returned buffers Free.
-The count and scan models include this optional refill without adding a
-fairness or timer assumption. If kept packets took too
-many buffers, either no RX descriptor would be posted (no frame arrives, no
-acquire runs, nothing refills: a stall), or the refill would post every
-buffer left and a kernel-built frame (`net_transmit_ready`) would find none.
-The model counts buffers by where they are (posted, free, held by the turn,
-kept for TX, detached for RX, in TX) and checks `RingNeverDrains` (at least one RX descriptor is
-posted in every state) and `TxNeverStarves` (between turns a Free buffer is
-left).
-
-| Action | Kernel function it abstracts | What is kept | What is dropped, and why that is safe | Reviewed |
-| --- | --- | --- | --- | --- |
-| `Acquire`, `Poll` | `net_rx_acquire`, `virtio_net_rx_acquire_locked`, `virtio_net_rx_refill`, `virtio_net_rx_refill_locked`, `virtio_net_rx_post`, `gem_rearm_rx` | successful acquire holds the queue guard through refill and compares the same used-ring snapshot index with the capability shadow before returning the posted buffer; Busy acquire stutters, while a no-frame poll may defer refill | the used-ring snapshot and descriptor ids -- irrelevant to `RingNeverDrains`: only how many buffers are posted matters; `gem_rearm_rx` recording the posted index only after the arm (#959) -- irrelevant to `RingNeverDrains`: the count posted per call is unchanged | `b284d68e6258` |
-| `Release` | `net_rx_release` | the buffer returns Free and refill may be deferred | nothing | `185ce770cbfa` |
-| `Reply`, `TxComplete` | `net_rx_send_reply`, `net_tx_complete`, `virtio_net_tx_finish`, `gem_tx_finish` | the turn's packet goes out as TX; confirmed completion returns it Free, or Kept for a kept send, and may defer refill; the Virtio observation gets the shadow from the capability without storing it in the posted packet | the transmit itself and its bounded wait -- modelled elsewhere: `FixedDmaOwnership.Timeout` | `1692792bf80b` |
-| `SendBuilt` | `net_transmit_ready` | a kernel-built frame takes a Free buffer; completion may defer refill | the payload copy -- irrelevant to `RingNeverDrains`: it does not move a buffer | `1eaea3a9a1bc` |
-| `SendKept` | `net_transmit_keep`, `net_tx_keep_slot`, `virtio_pkt_out_count`, `gem_pkt_out_count` | keeping is refused when fewer than RESERVE buffers would stay outside the kept set; a refused keep is a `SendBuilt` | the slot choice and the length record -- irrelevant to `TxNeverStarves`: only the total occupied outside the turn matters | `78eb414731e1` |
-| `Resend` | `net_packet_kept_resend`, `net_packet_kept_claim` | a kept buffer goes out again and its completion parks it kept | the claim's slot lookup -- irrelevant to `TxNeverStarves`: it does not move a buffer between sets | `3eb2c889a9b2` |
-| `FreeKept` | `net_packet_free`, `net_packet_kept_claim` | a kept buffer returns Free off-turn, the ring untouched | the claim's slot lookup -- irrelevant to `RingNeverDrains`: it does not move a buffer between sets | `2519f80afe72` |
-| `RetainRx` | `net_rx_retain`, `net_rx_park` | the held RX buffer becomes the one retained RX buffer only when the ring is full and a Free buffer remains | the specific spare slot -- irrelevant to `TxNeverStarves`: the model permits any spare. A refused handoff leaves the buffer in the turn. The capability holder prevents other allocations between check and park | `c1a615c288f3` |
-| `FreeRx` | `net_rx_retained_free` | the detached RX buffer returns Free off-turn without refilling | temporary moves out of the handoff for a short read -- irrelevant to `TxNeverStarves`: the same buffer remains outside the Free set in both locations | `29ed187a2c4f` |
-
-The pending IRQ flag and retry opportunity are outside these buffer-count
-properties. The closed source policy and existing native/DMA QEMU contention
-oracles check that Busy preserves the indication; the flag-clear deferred
-refill oracle checks the existing timer/caller retry contract. Those checks
-do not assert a lock fairness or unconditional progress bound.
-
-An unconfirmed transmit is not modelled: it disables both queues
-(`FixedDmaOwnership.Timeout`), after which no RX is expected and no frame is
-kept.
-
-Variants: `fixed` (virtio-net's 10 buffers, 8 descriptors, RESERVE 9) and
-`gem` (4 buffers, 1 descriptor, RESERVE 2) pass: RESERVE is D + 1, every
-descriptor plus one spare, so virtio-net keeps one segment and GEM two.
-Controls on a 4-buffer pool: `reserved` (2 descriptors, RESERVE D) starves
-the transmit (`TxNeverStarves`), and `noreserve` (GEM's shape, RESERVE 0)
-drains the ring (`RingNeverDrains`). Without the RX retention gate
-(`norxgate`), detaching a receive while the ring refills with the last
-Free buffer violates `TxNeverStarves`. The model counts retention while a
-read has the buffer and leaves handoff exclusivity to the driver protocol.
-Reads and close both reserve the handoff until the checked-out buffer is
-restored or recycled. Releasing that reservation before recycling would
-let a receive publish a second detached owner during close.
-
-Apalache runs `fixed` and `gem` at length 4, not the model's 8 (#1587):
-TLC exhausts both state graphs (10 distinct states at depth 4, and 18 at
-depth 6, no depth bound), so their shallow Apalache runs only show that
-they run. The controls keep length 8.
-
-## RxClose.tla -- exclusive retained RX handoff through recycle
-
-Two receive buffers represent distinct pool slots. The publication and
-ticket take each run under the handoff mutex. Read completion or close
-returns the buffer to its pool before ending the handoff reservation.
-A short read or failed copy may restore the same owner under the mutex.
-`Exclusive` checks that a previously published owner and the next
-publication cannot overlap. The unfixed variant clears the slot for
-close without reserving it, so the next receive publishes before recycle.
-
-| Action | Kernel function it abstracts | What is kept | What is dropped, and why that is safe | Reviewed |
-| --- | --- | --- | --- | --- |
-| `Publish` | `net_rx_park`, `virtio_pkt_park_rx`, `gem_pkt_park_rx` | an empty unreserved handoff becomes occupied | the pool spare test -- modelled elsewhere: `PacketReserve.RetainRx` | `d88dd40d60f9` |
-| `TakeRead` | `net_rx_begin_read`, `virtio_pkt_take_rx`, `gem_pkt_take_rx` | a live ticket consumes the parked owner and reserves the empty handoff | an absent ticket target -- irrelevant to `Exclusive`: a failed take acquires no owner | `581e9e63a458` |
-| `TakeClose` | `tcp_retained_discard`, `net_rx_begin_read` | close claims the owner using the same reserved take | the socket teardown outside the handoff -- irrelevant to `Exclusive`: it cannot publish another owner | `c5c9165d4e79` |
-| `Restore` | `net_rx_restore`, `virtio_pkt_park_rx`, `gem_pkt_park_rx` | restore and reservation release share a critical section | short-read and copy-fault outcomes -- irrelevant to `Exclusive`: both restore the same owner | `8aa1ade61f32` |
-| `Recycle` | `net_rx_finish_read`, `net_rx_retained_free` | the buffer becomes Free while the handoff is still reserved | the original slot's pool bookkeeping -- modelled elsewhere: `PacketReserve.FreeRx` | `c78ccc3cdb5c` |
-| `End` | `virtio_pkt_finish_rx`, `gem_pkt_finish_rx` | the reservation ends after recycle | the already recycled slot -- irrelevant to `Exclusive`: it is no longer a detached owner | `6598098beb99` |
-
-## PacketReserveScan.tla -- the reserve scan against off-turn frees (#740)
-
-PacketReserve.tla with per-slot states and the reserve check's scan made
-concurrent. Between turns the capability holder walks the slots one lock at
-a time (`net_tx_keep_slot`), counting empty and Kept slots, and then sends,
-kept or plain. Meanwhile any other core may claim a Kept packet or free a
-claimed one. `RingNeverDrains` and `TxNeverStarves` as before, and
-`ScanNeverLow`: at the decision, the scanned count is at least the true
-number of buffers the stack has. A free can only lower the true count after
-the scan has read the slot.
-
-| Action | Kernel function it abstracts | What is kept | What is dropped, and why that is safe | Reviewed |
-| --- | --- | --- | --- | --- |
-| `ScanStart`, `ScanStep` | `virtio_pkt_out_count`, `gem_pkt_out_count` | one slot read under its lock per step; empty and Kept slots count | the take-and-park of each slot -- irrelevant to `ScanNeverLow`: the slot's state is the same before and after | `5f7693c9a6a9` |
-| `KeepDecide` | `net_tx_keep_slot`, `net_transmit_keep` | a Free buffer sent and kept when the count leaves the reserve, else sent plainly | the kept length record -- irrelevant to `RingNeverDrains`: it does not move a buffer | `75d18799e495` |
-| `Resend` | `net_packet_kept_resend` | a Kept buffer sent again by the holder, Kept at completion | nothing | `d098fec4a965` |
-| `Claim`, `FreeKept` | `net_packet_kept_claim`, `net_packet_free` | off-turn, under the slot's lock only, interleaving with every holder step | nothing | `48ff6b6bd7e3` |
-| `Acquire`, `Poll`, `Release`, `Reply`, `SendBuilt`, `TxComplete` | `net_rx_acquire`, `virtio_net_rx_acquire_locked`, `virtio_net_rx_refill`, `virtio_net_rx_refill_locked`, `net_rx_release`, `net_rx_send_reply`, `net_transmit_ready`, `net_tx_complete` | as in PacketReserve.tla, by slot, including the guarded comparison before acquire completes and optional deferred refill | the transmit's wait -- modelled elsewhere: `FixedDmaOwnership.Timeout` | `c12c376174e2` |
-
-Variants: `fixed` (5 buffers, 3 descriptors, RESERVE 4) and `gem` (4, 1,
-RESERVE 2) pass. The state space is per slot, so these pools are smaller
-than virtio-net's 10; PacketReserve.tla covers 10/8 by counts. Control (2
-buffers, 1 descriptor, RESERVE 1, for a short trace): `skipempty`, a scan
-that does not count empty slots (claimed packets), undercounts
-(`ScanNeverLow`) and keeps past the reserve.
 
 ## PoolGeneration.tla -- a pool slot's generation in a word of its own (#2421)
 
@@ -2553,38 +2580,37 @@ physical context-switch behavior.
 | `Register` | `kernel_process_ext2_keyed_wait_prepare` | Register a contending attempt before retry, serialized by the process-run lock | Other keys and task generations -- irrelevant to `NoLostWakeup`: the two modeled waiters keep one live incarnation | `7ba2eca04375` |
 | `TryAcquire` | `ext2_position_try_take` | Busy or success at the position lock | I/O and later acquisitions -- irrelevant to `NoLostWakeup`: the model ends this attempt once acquired | `fadfba5386ae` |
 | `ClearAcquired` | `kernel_process_ext2_keyed_wait_clear` | Clear the successful waiter's registration in a separate critical section | User delivery -- irrelevant to `NoLostWakeup`: a successful waiter does not publish Blocked | `9f12e5c5e898` |
-| `PublishBlocked` | `kernel_process_block_to_idle`, `kernel_process_block_would_miss` | Recheck the key under the same guard that publishes Blocked | Stack save and resume -- irrelevant to `NoLostWakeup`: this property is about Blocked publication under the run guard, before departure | `b16ce0bfa4f3` |
+| `PublishBlocked` | `kernel_process_block_to_idle`, `kernel_process_block_would_miss` | Recheck the key under the same guard that publishes Blocked | Stack save and resume -- irrelevant to `NoLostWakeup`: this property is about Blocked publication under the run guard, before departure | `2e6bff17fcd2` |
 | `Unlock` | `ext2_position_give`, `syscall_ext2_position_give` | Physical unlock precedes notification | Offset and position operations -- irrelevant to `NoLostWakeup`: only availability and the matching wake affect the property | `2e860d135d99` |
 | `Notify` | `kernel_process_ext2_keyed_wake`, `ext2_wait_key_notify` | For each matching registration, clear the key and wake a Blocked task under the process-run guard | Each comparison's address and generation -- irrelevant to `NoLostWakeup`: all attempts target the same live key. Wrong-key cases are outside this model | `17e0da2c8957` |
 
-## TcpMutexWakeRepeat.tla -- TCP unlock notification with a wake hint
+## SlotPoolWait.tla -- a slot's release with a wake hint (#1586)
 
-Two waiters target one live TCP connection incarnation. An initial owner
-and either waiter can acquire and release the lock. A later owner may run
-while an older release's hint check, claim, or notification is outstanding.
-The invariant excludes a Blocked waiter after the lock and every release
-notification are gone. TLC exhausts the finite interleavings at this
+Two waiters want the one slot of a scratch pool that is still held. The
+initial owner and either waiter can take and release it. A later owner may
+run while an older release's hint check, claim, or notification is
+outstanding. The invariant excludes a Blocked waiter after the slot and every
+release notification are gone. TLC exhausts the finite interleavings at this
 bound. Apalache checks the controls up to eleven steps and `fixed` up to
 four (#1587): TLC exhausts `fixed`'s state graph (636 distinct states,
 depth 21, no depth bound), so its Apalache run only shows that it runs.
-Leaving an early registration
-live or failing to publish the hint violates the invariant. Publication
-and release are separate interleaved actions here. AArch64 ordering,
-pool retirement, process reuse, signals and stack-switch correctness
-are outside this model.
+Leaving an early registration live or failing to publish the hint violates
+the invariant. Publication and release are separate interleaved actions here.
+AArch64 ordering, process reuse, signals and stack-switch correctness are
+outside this model. The lock of a TCP connection used the same protocol until
+it became a TaskMutex (#1957, TaskMutexAdaptive.tla).
 
 | Action | Kernel function it abstracts | What is kept | What is dropped, and why that is safe | Reviewed |
 | --- | --- | --- | --- | --- |
-| `FastTry` | `tcp_connection_first_try`, `tcp_connection_try_take_pinned` | Busy leaves the named attempt to register | I/O after successful acquisition -- irrelevant to `NoLostWakeup`: the waiter cannot publish Blocked after acquiring | `59fc15c11e9e` |
-| `Register` | `kernel_process_ext2_keyed_wait_prepare` | Exact registration before the acquire retry | Other live keys -- irrelevant to `NoLostWakeup`: both waiters target one fixed incarnation | `7ba2eca04375` |
-| `PublishHint` | `tcp_connection_take_parked`, `tcp_connection_publish_waiter` | Release store sets the notification hint before retry | Slot record layout -- irrelevant to `NoLostWakeup`: the hint is a single cell of the named incarnation | `634e735b4c1e` |
-| `TryAcquire` | `tcp_connection_try_take_pinned` | Retry can acquire or still find the lock busy | Data access after acquire -- irrelevant to `NoLostWakeup`: the only later modeled action of an owner is unlock | `37b6f9678693` |
-| `ClearAcquired` | `kernel_process_ext2_keyed_wait_clear` | A successful waiter clears its registration | Syscall return -- irrelevant to `NoLostWakeup`: this waiter does not publish Blocked | `9f12e5c5e898` |
-| `PublishBlocked` | `kernel_process_ext2_ordinary_park`, `kernel_process_block_would_miss` | Scheduler serializes the registration recheck and publication | Register save and return -- irrelevant to `NoLostWakeup`: the modeled state is the published Blocked state | `e8f3fd635253` |
-| `Unlock` | `tcp_connection_unlock`, `task_mutex_release` | Release the lock before observing the notification hint | Transport teardown -- irrelevant to `NoLostWakeup`: a live incarnation is fixed in this model | `384ac1c8eae6` |
-| `CheckHint` | `tcp_connection_unlock` | Acquire load finds whether a claim is needed | Loads on other connections -- irrelevant to `NoLostWakeup`: the hint belongs to the modeled connection | `1982092195f1` |
-| `ClaimHint` | `tcp_connection_unlock` | Successful compare-exchange clears the hint and obligates a notification | Exact atomic instruction choice -- irrelevant to `NoLostWakeup`: this action is one atomic transition | `1982092195f1` |
-| `Notify` | `kernel_process_ext2_keyed_wake`, `ext2_wait_key_notify` | Clear matching registrations and wake any Blocked waiters | Actual ready-list order -- irrelevant to `NoLostWakeup`: reaching Ready ends this instance of Blocked | `17e0da2c8957` |
+| `FastTry` | `syscall_slot_acquire` | the first pass that finds the slot held leaves the attempt to register | the work under the slot -- irrelevant to `NoLostWakeup`: the waiter cannot publish Blocked after acquiring | `b771137eed53` |
+| `Register` | `slot_pool_wait_arm`, `kernel_process_ext2_keyed_wait_prepare` | exact registration of the pool's key before the next pass | other pools' keys -- irrelevant to `NoLostWakeup`: both waiters want one pool | `9f6b1d145d1a` |
+| `PublishHint` | `slot_pool_wait_arm` | the pool's sleeper word is set before the next pass | where the word is -- irrelevant to `NoLostWakeup`: the hint is a single cell of the pool | `0d3e2532c0df` |
+| `TryAcquire` | `syscall_slot_acquire` | the pass can acquire or still find the slot held | the other slots of the pool -- irrelevant to `NoLostWakeup`: any of them ends the wait as this one does | `b771137eed53` |
+| `ClearAcquired` | `slot_pool_wait_finish`, `kernel_process_ext2_keyed_wait_clear` | a successful waiter clears its registration | the system call's return -- irrelevant to `NoLostWakeup`: this waiter does not publish Blocked | `78f74f6f7ed7` |
+| `PublishBlocked` | `kernel_process_task_mutex_park`, `kernel_process_block_would_miss` | the scheduler serializes the registration recheck and the publication | register save and return -- irrelevant to `NoLostWakeup`: the modeled state is the published Blocked state | `07c2ac467c78` |
+| `Unlock` | `syscall_slot_release` | the free slot word is stored before the sleeper word is looked at | the slot's contents -- irrelevant to `NoLostWakeup`: nobody reads them in between | `ee524c19b466` |
+| `CheckHint`, `ClaimHint` | `slot_pool_wait_release` | a load finds whether a claim is needed; a successful compare-exchange clears the hint and obligates a notification | the exact atomic instruction -- irrelevant to `NoLostWakeup`: the claim is one atomic transition | `c0294c3aafbd` |
+| `Notify` | `kernel_process_ext2_keyed_wake`, `ext2_wait_key_notify` | matching registrations are cleared and Blocked waiters wake | the ready list's order -- irrelevant to `NoLostWakeup`: reaching Ready ends this instance of Blocked | `17e0da2c8957` |
 
 ## TaskMutexAdaptive.tla -- adaptive TaskMutex spin and park (#638 R2)
 
@@ -2596,10 +2622,9 @@ preempted once while holding the lock. `NoLostWakeup` and, under weak
 fairness, `WaiterProgresses` hold for one and two CPUs. Controls: `nohint`
 loses the wakeup (`NoLostWakeup`), and `blindspin`, which spins until the
 word is free whatever the owner's state, never progresses on one CPU
-(TLC temporal). The action rows name today's TCP and ext2 wait functions,
-which the adaptive acquire generalises; slice 3 renames them to the
-generic entry points as they land. Multiple waiters, wake ordering and
-signals are left to TcpMutexWakeRepeat.tla and Ext2KeyedWait.tla.
+(TLC temporal). The lock of a TCP connection is one of these (#1957).
+Multiple waiters, wake ordering and signals are left to SlotPoolWait.tla and
+Ext2KeyedWait.tla.
 Two modes stand for the open choices after D22. `flag`/`flag2` keep the
 wake hint as a WAITERS bit in the lock word: registration sets it by a
 compare-and-swap on the held word, and release swaps in the free word and
@@ -2613,11 +2638,11 @@ states for the owner's dispatch and the fallback spin's exit.
 | Action | Kernel function it abstracts | What is kept | What is dropped, and why that is safe | Reviewed |
 | --- | --- | --- | --- | --- |
 | `Dispatch`, `PreemptOwner`, `OwnerExit` | `kernel_process_block_current` | a Ready task runs on a free CPU; the holder may lose its CPU while holding | affinity and run-queue order -- irrelevant to `NoLostWakeup`: the model already allows every placement | `dec7046a3f5e` |
-| `Try`, `Retry`, `Acquired` | `tcp_connection_try_take_pinned`, `task_mutex_trylock` | one compare-and-swap of the owner into a free word | data access after acquire -- irrelevant to `NoLostWakeup`: the waiter cannot publish Blocked after acquiring | `deddc58fb430` |
+| `Try`, `Retry`, `Acquired` | `task_mutex_trylock`, `task_mutex_try_owner` | one compare-and-swap of the owner into a free word | data access after acquire -- irrelevant to `NoLostWakeup`: the waiter cannot publish Blocked after acquiring | `281c062bb716` |
 | `SpinExit` | `task_mutex_acquire` | the spin ends when the word is free or its owner is not running | spin timing -- irrelevant to `NoLostWakeup`: a spinning waiter is not Blocked | `1ecf81777b64` |
-| `Register` | `kernel_process_ext2_keyed_wait_prepare`, `tcp_connection_take_parked`, `tcp_connection_publish_waiter`, `task_mutex_acquire`, `task_mutex_mark_waiters` | exact registration, then the hint (TCP's release store; the adaptive acquire's WAITERS compare-and-swap on the held word it read), before the retry or park | other keys -- irrelevant to `NoLostWakeup`: one lock is modelled | `ab243c1cb34e` |
-| `Park` | `kernel_process_ext2_ordinary_park`, `kernel_process_ext2_limited_park`, `kernel_process_block_would_miss` | the registration recheck and Blocked publication are one step (the frame-free TaskMutex sleep of #1586 departs to idle through the limited park) | register save and return -- irrelevant to `NoLostWakeup`: the modelled state is the published Blocked state | `775de7d4b473` |
-| `Unlock`, `CheckHint` | `tcp_connection_unlock`, `kernel_process_ext2_keyed_wake` | the free word is stored before the hint is claimed; a claim wakes the registered waiter | the compare-exchange instruction -- irrelevant to `NoLostWakeup`: the claim is one atomic transition | `b6acb999b251` |
+| `Register` | `kernel_process_ext2_keyed_wait_prepare`, `task_mutex_acquire`, `task_mutex_mark_waiters` | exact registration, then the hint (the WAITERS compare-and-swap on the held word it read), before the retry or park | other keys -- irrelevant to `NoLostWakeup`: one lock is modelled | `1c59989b1acc` |
+| `Park` | `kernel_process_ext2_ordinary_park`, `kernel_process_ext2_limited_park`, `kernel_process_block_would_miss` | the registration recheck and Blocked publication are one step (the frame-free TaskMutex sleep of #1586 departs to idle through the limited park) | register save and return -- irrelevant to `NoLostWakeup`: the modelled state is the published Blocked state | `40e560b20aa1` |
+| `Unlock`, `CheckHint` | `task_mutex_release`, `task_mutex_wake`, `kernel_process_ext2_keyed_wake` | the free word is stored before the hint is claimed; a claim wakes the registered waiter | the compare-exchange instruction -- irrelevant to `NoLostWakeup`: the claim is one atomic transition | `28d52e0895fa` |
 | `ParkFails`, `FallbackExit`, `PreemptWaiter` | `kernel_process_task_mutex_park`, `task_mutex_acquire` | a park that finds no ordinary stack drops the registration; the waiter then spins, preemptibly, until the word is free (an acquire that finds no task at all spins without registering, which the model's spinning waiter already covers) | why the stack is missing -- irrelevant to `NoLostWakeup`: a spinning waiter is not Blocked | `f25484241fe9` |
 | `UnlockOther` | `task_mutex_release`, `task_mutex_wake` | (#1586) a holder of two TaskMutexes releases the other first; the wake keyed by its owner tag reaches the waiter of the lock still held, which retries | waiters of the other lock -- irrelevant to `MutualExclusion`: its release and check are the protocol of `Unlock` and `CheckHint` | `bbc80f3d059c` |
 
@@ -2636,7 +2661,7 @@ process reuse, guard teardown, and physical context switching.
 | --- | --- | --- | --- | --- |
 | `TryEnter` | `syscall_ext2_wait_for_position_reader`, `kernel_ext2_read_enter` | Reader admission observes whether a mutation prevents entry | Reader counts after successful admission -- irrelevant to `NoReleasedSleeper`: a counted reader leaves the admission loop | `3d30c801013d` |
 | `ArmWait` | `kernel_process_ext2_reader_park_with_position`, `kernel_process_ext2_reader_wait_mark` | Open the reader wait scope and latch a pending fatal signal under the process-run guard | Task identity failure -- irrelevant to `NoCancelledSleeper`: this exits before publishing Blocked | `e14420b8861b` |
-| `PublishBlocked` | `kernel_process_ext2_reader_park_with_position`, `kernel_process_block_would_miss`, `kernel_process_block_to_idle` | Guarded reader rechecks mutation and fatal state under the guard that publishes Blocked | Register save and stack selection -- irrelevant to `NoCancelledSleeper`: the property concerns the published state | `f4d24f12cbb2` |
+| `PublishBlocked` | `kernel_process_ext2_reader_park_with_position`, `kernel_process_block_would_miss`, `kernel_process_block_to_idle` | Guarded reader rechecks mutation and fatal state under the guard that publishes Blocked | Register save and stack selection -- irrelevant to `NoCancelledSleeper`: the property concerns the published state | `a1416c4ee719` |
 | `Release` | `kernel_ext2_mutation_give` | End mutation before notifying waiters | Filesystem writes before release -- irrelevant to `NoReleasedSleeper`: these precede the admission opening | `690e637d392f` |
 | `Wake` | `kernel_process_ext2_wake`, `scheduled_process_wake` | A mutation wake selects the Blocked guarded reader under the process-run guard | Waiters with other reasons -- irrelevant to `NoReleasedSleeper`: only the guarded reader is modeled | `1644420a5dfe` |
 | `Fatal` | `kernel_process_signal_deliver_to`, `scheduled_process_wake` | Latch fatal state and wake a Blocked reader under the process-run guard | Disposition and mask selection -- irrelevant to `NoCancelledSleeper`: the action starts after selection of a terminating signal | `938b7e24cf5e` |
@@ -2657,9 +2682,9 @@ readers and signals.
 
 | Action | Kernel function it abstracts | What is kept | What is dropped, and why that is safe | Reviewed |
 | --- | --- | --- | --- | --- |
-| `TryEnter` | `kernel_syscall_dispatch_action`, `kernel_ext2_read_enter` | A refused admission wakes the drain waiter as the last reader, then the poll path chooses Block (or, before #1647, WaitInterrupt) | Admission without a frame still answers WaitInterrupt -- irrelevant to `WriterFinishes`: only kernel-internal dispatch without an EL0 frame takes it | `fad7ab86230c` |
-| `WaitInterrupt` | `kernel_syscall_dispatch_action` | The pre-#1647 answer: wfe and rerun on the same CPU | Which interrupt ends the wfe -- irrelevant to `WriterFinishes`: none of them switches the CPU at EL1 | `51a945602264` |
-| `PublishBlocked` | `kernel_syscall_block_choose`, `kernel_process_block_ext2_poll_reader`, `kernel_process_block_current`, `kernel_process_block_would_miss` | Rewind, recheck the mutation and publish Blocked under the run lock that also takes this CPU's next Ready process | Address-space activation and stack handoff -- irrelevant to `WriterFinishes`: a failed reservation retries the syscall, as TryEnter | `8510c0d6631c` |
+| `TryEnter` | `kernel_syscall_dispatch_action`, `kernel_ext2_read_enter` | A refused admission wakes the drain waiter as the last reader, then the poll path chooses Block (or, before #1647, WaitInterrupt) | Admission without a frame still answers WaitInterrupt -- irrelevant to `WriterFinishes`: only kernel-internal dispatch without an EL0 frame takes it | `4ff0dae90d52` |
+| `WaitInterrupt` | `kernel_syscall_dispatch_action` | The pre-#1647 answer: wfe and rerun on the same CPU | Which interrupt ends the wfe -- irrelevant to `WriterFinishes`: none of them switches the CPU at EL1 | `90b87e19bc8a` |
+| `PublishBlocked` | `kernel_syscall_block_choose`, `kernel_process_block_ext2_poll_reader`, `kernel_process_block_current`, `kernel_process_block_would_miss` | Rewind, recheck the mutation and publish Blocked under the run lock that also takes this CPU's next Ready process | Address-space activation and stack handoff -- irrelevant to `WriterFinishes`: a failed reservation retries the syscall, as TryEnter | `50eec62447c0` |
 | `Schedule` | `kernel_process_next_ready` | An idle CPU starts a Ready process | Affinity to other CPUs -- irrelevant to `WriterFinishes`: the model has one CPU and pins both processes to it | `23fd1efd8e7a` |
 | `Release` | `kernel_ext2_mutation_give` | End the mutation before waking its waiters | The drained mutation's filesystem work -- irrelevant to `WriterFinishes`: it precedes the release | `690e637d392f` |
 | `Wake` | `kernel_process_ext2_wake`, `scheduled_process_wake` | The Ext2Mutation wake makes a Blocked Ext2ReaderAdmission waiter Ready | Waiters with other reasons -- irrelevant to `ReaderAdmitted`: only the poll reader is modeled | `1644420a5dfe` |
@@ -2703,8 +2728,8 @@ scalar internal waiter and signals.
 
 | Action | Kernel function it abstracts | What is kept | What is dropped, and why that is safe | Reviewed |
 | --- | --- | --- | --- | --- |
-| `Decide` | `syscall_io_action` | The read finds nothing readable and installs a UartRx wait | Delivery-mode bookkeeping -- irrelevant to `NoLostWakeup`: it only selects Read delivery for the modeled reader | `fa1ffb09c905` |
-| `Recheck` | `kernel_process_block_current`, `kernel_process_block_reserved`, `kernel_process_block_to_idle`, `kernel_process_block_would_miss`, `terminal_rx_pending` | Take the run guard and recheck mode-aware readability before Blocked publication | Successor selection and activation -- irrelevant to `NoLostWakeup`: their Retry exits leave the reader runnable | `cec9ec5dd526` |
+| `Decide` | `syscall_io_action` | The read finds nothing readable and installs a UartRx wait | Delivery-mode bookkeeping -- irrelevant to `NoLostWakeup`: it only selects Read delivery for the modeled reader | `9f6c75cf4d98` |
+| `Recheck` | `kernel_process_block_current`, `kernel_process_block_reserved`, `kernel_process_block_to_idle`, `kernel_process_block_would_miss`, `terminal_rx_pending` | Take the run guard and recheck mode-aware readability before Blocked publication | Successor selection and activation -- irrelevant to `NoLostWakeup`: their Retry exits leave the reader runnable | `e6f0c90e864c` |
 | `Publish` | `kernel_process_block_reserved`, `kernel_process_block_to_idle` | Publish Blocked and release the guard taken by `Recheck` | Register save and stack switch -- irrelevant to `NoLostWakeup`: the property concerns the published state | `05cfc29c34c3` |
 | `Commit` | `syscall_terminal_settings_commit`, `terminal_settings_install`, `terminal_rx_pending`, `kernel_process_terminal_settings_wake` | Install raw mode, check readability and wake a Blocked Read-delivery UartRx reader in one guard section | TX wake and workload notes -- irrelevant to `NoLostWakeup`: they change no reader state | `19927273e88c` |
 | `Retry` | `kernel_process_terminal_settings_wake` | A woken or refused reader reruns its read | User delivery -- irrelevant to `NoLostWakeup`: a rerun reader is not Blocked | `75a788cbbfb4` |
@@ -2745,19 +2770,21 @@ condition beats a pending signal. Every tick wakes a Blocked waiter.
 Raise, Sleep). Timeouts are still left out: the deadline is checked on
 every tick's wake, so it ends a sleep early or on time, never late.
 
-Pipes are the first wake source (`kernel/kernel/pipe.tkb`'s `poll_head`).
+Pipes (`kernel/kernel/pipe.tkb`'s `poll_head`) and TCP connections, listeners
+among them (`kernel/net/tcp.tkb`'s), are the wake sources. A connection's
+walk is made by the release that publishes a change, under its lock.
 The kernel registers per pass (register, check, sleep, remove, scan again),
 where the model's waiter keeps its entry across a woken round's recheck;
 the order inside a pass is the model's.
 
 | Action | Kernel function it abstracts | What is kept | What is dropped, and why that is safe | Reviewed |
 | --- | --- | --- | --- | --- |
-| `Register` | `kernel_process_current_poll_begin`, `syscall_ppoll_pipe_register`, `pipe_poll_register`, `poll_table_add`, `wait_queue_add` | triggered cleared under the run lock before the pass's scan, then the entry added under the pipe lock | the scan before the registration -- irrelevant to `NoLostWakeup`: an event after the clear is seen by that scan, or by Check's look under the pipe lock after the add, or is followed by a walk that finds the entry; a full table or head -- irrelevant to `NoLostWakeup`: the descriptor is not registered and every tick wakes the sleeper (`Tick`) | `e6aa90525870` |
-| `Check` | `syscall_ppoll_pipe_register`, `syscall_pipe_poll_mask_owned`, `syscall_ppoll_in_place`, `syscall_ppoll_dispatch`, `kernel_process_current_poll_signal_pending` | the pipe's mask under the same hold as the add; a ready set returns its count before a pending signal is looked at, then a pending signal returns EINTR | the other descriptors of the set -- irrelevant to `NoLostWakeup`: each registered pipe is its own head and walk, and one waiter on one head carries the window | `ad3c417dd92f` |
-| `Sleep` | `kernel_process_poll_park`, `kernel_process_ext2_limited_park`, `kernel_process_block_to_idle`, `kernel_process_block_would_miss`, `process_poll_signal_of` | the Blocked publication under the run lock unless poll_triggered or (SIGRECHECK) a pending signal the poll's mask lets through | the departure to idle and the landing -- modelled elsewhere: `StackOwnership.Nap` | `4ab991a86de5` |
-| `Finish` | `pipe_poll_unregister`, `poll_table_remove`, `poll_table_forget`, `poll_table_end` | every entry removed under its pipe's lock before the call returns or scans again | a pipe freed during the sleep -- irrelevant to `BlockedRegistered`: its head went with it and the waiter is no longer Blocked when it removes | `3cc37475c9bb` |
-| `Event` | `pipe_produce`, `pipe_consume`, `pipe_end_mark` | the change under the pipe lock; its walk is owed | the byte counts -- irrelevant to `NoLostWakeup`: any change makes the condition true or is followed by the walk | `6d5a928ab32d` |
-| `Walk` | `pipe_put_changed`, `wait_queue_wake_from`, `kernel_process_poll_wake`, `scheduled_process_wake` | under the pipe lock each entry; under the run lock a Blocked PollTable waiter becomes Ready, a Running one gets poll_triggered | a stale tag (a slot reused since) -- irrelevant to `NoLostWakeup`: it only adds a spurious look | `8ec5154f1196` |
+| `Register` | `kernel_process_current_poll_begin`, `syscall_ppoll_register`, `pipe_poll_register`, `tcp_connection_poll_add`, `poll_table_add`, `wait_queue_add` | triggered cleared under the run lock before the pass's scan, then the entry added under the pipe lock | the scan before the registration -- irrelevant to `NoLostWakeup`: an event after the clear is seen by that scan, or by Check's look under the pipe lock after the add, or is followed by a walk that finds the entry; a full table or head -- irrelevant to `NoLostWakeup`: the descriptor is not registered and every tick wakes the sleeper (`Tick`) | `8ff0923a0e48` |
+| `Check` | `syscall_ppoll_register`, `syscall_pipe_poll_mask_owned`, `syscall_ppoll_in_place`, `syscall_ppoll_dispatch`, `kernel_process_current_poll_signal_pending` | the pipe's mask under the same hold as the add; a ready set returns its count before a pending signal is looked at, then a pending signal returns EINTR | the other descriptors of the set -- irrelevant to `NoLostWakeup`: each registered pipe is its own head and walk, and one waiter on one head carries the window | `20262c78bdb2` |
+| `Sleep` | `kernel_process_poll_park`, `kernel_process_ext2_limited_park`, `kernel_process_block_to_idle`, `kernel_process_block_would_miss`, `process_poll_signal_of` | the Blocked publication under the run lock unless poll_triggered or (SIGRECHECK) a pending signal the poll's mask lets through | the departure to idle and the landing -- modelled elsewhere: `StackOwnership.Nap` | `3e6f31e1ac7c` |
+| `Finish` | `pipe_poll_unregister`, `tcp_connection_poll_remove`, `poll_table_remove`, `poll_table_forget`, `poll_table_end` | every entry removed under its pipe's lock before the call returns or scans again | a pipe freed during the sleep -- irrelevant to `BlockedRegistered`: its head went with it and the waiter is no longer Blocked when it removes | `fd146650af0e` |
+| `Event` | `pipe_produce`, `pipe_consume`, `pipe_end_mark` | the change under the pipe lock; its walk is owed | the byte counts -- irrelevant to `NoLostWakeup`: any change makes the condition true or is followed by the walk | `7f3399914194` |
+| `Walk` | `pipe_put_changed`, `tcp_connection_release_due`, `wait_queue_wake_from`, `kernel_process_poll_wake`, `scheduled_process_wake` | under the pipe lock each entry; under the run lock a Blocked PollTable waiter becomes Ready, a Running one gets poll_triggered | a stale tag (a slot reused since) -- irrelevant to `NoLostWakeup`: it only adds a spurious look | `a8aa6d90e612` |
 | `Raise` | `kernel_process_signal_deliver_to`, `scheduled_process_blocked_take`, `scheduled_process_wake` | under the run lock the signal becomes pending; a waiter Blocked on PollTable is woken without touching its frame | the handler and the mask swap -- modelled elsewhere: `SignalDelivery.HandlerReturn` | `99e181c9912f` |
 | `Tick` | `kernel_process_tick_wake_due_of`, `kernel_process_tick_wake_one`, `kernel_process_tick_wake_scan` | every tick wakes a Blocked PollTable waiter, which checks again | the deadline -- irrelevant to `NoSleepWithSignal`: the waiter checks it after each wake and it only ends a sleep | `d04401dc2e65` |
 
@@ -2800,9 +2827,45 @@ which the call does not hold.
 
 | Action | Kernel function it abstracts | What is kept | What is dropped, and why that is safe | Reviewed |
 | --- | --- | --- | --- | --- |
-| `Close` | `unified_fd_close_in` | one hold takes the entry out; the reference is released after it | the record locks the close drops -- irrelevant to `OneFile`: they name no record a call reads | `c773c5c5ad8e` |
-| `Replace` | `unified_fd_replace`, `fd_replace_in` | the new reference and the entry are one hold, the old file released after it | the refusals (a bad or reserved number, no memory, a full count) -- irrelevant to `Safety`: nothing changes | `8f1a070229da` |
+| `Close` | `unified_fd_close_in` | one hold takes the entry out; the reference is released after it | the record locks the close drops -- irrelevant to `OneFile`: they name no record a call reads | `cf4c83cb879f` |
+| `Replace` | `unified_fd_replace`, `fd_replace_in` | the new reference and the entry are one hold, the old file released after it | the refusals (a bad or reserved number, no memory, a full count) -- irrelevant to `Safety`: nothing changes | `1950a6dbd787` |
 | `Release` | `unified_object_free_in`, `ext2_file_position_close_in` | the last reference detaches the record, and frees it when no operation or pin is left | the object's other resources (a listener, a pipe's end) -- irrelevant to `FreeOk`: a call holds neither | `e2594554288d` |
 | `Resolve`, `Look`, `Pin` | `unified_call_file`, `fd_call_file_in`, `ext2_ofd_hold` | the entry is read and the operation counted, or the pin taken, under one hold of the table | kinds that hold nothing -- irrelevant to `OneFile`: their one lookup is their whole answer; a full operation count -- irrelevant to `Safety`: the call ends before it asks | `ac5d06eec463` |
 | `AskFirst`, `AskSecond`, `LookFirst`, `LookSecond` | `ext2_position_operation_snapshot`, `unified_call_object_offset`, `unified_call_object_offset_set` | a question reads the held record, never the number | the user copies and the file data -- irrelevant to `OneFile`: they are asked of the same record | `c2eb69a115eb` |
 | `End`, `Kill` | `unified_call_file_end`, `unified_call_position_end`, `unified_call_object_end`, `ext2_ofd_hold_open`, `ext2_position_operation_end_in` | the hold is given back once, and the last one frees a detached record | the inode's reclaim, which the last give-back queues -- irrelevant to `NoLeak`: `Ext2DeferredReclaim.tla` covers the queue | `26f87c1906b2` |
+
+## EpollWait.tla -- a wait on an epoll instance (#2381)
+
+Two wait queues in a row, Linux's `ep_poll_callback` and `ep_poll`
+(`fs/eventpoll.c`). The instance has an entry on the queue of the record that an
+item watches, which stays between the calls; the waiter has one on the
+instance's queue for the call. A look at the item makes sure of the entry and
+then reads the record. A pass looks, registers, looks again and sleeps. A change
+of the record walks its queue, and the instance's entry there walks the
+instance's queue. Another thread adds the item at any time, ready or not.
+
+`WATCHFIRST = FALSE` reads before it makes sure of the entry (`lookfirst`),
+`RECHECK = FALSE` sleeps straight after registering (`norecheck`), and
+`NOTIFY = FALSE` adds an item without a walk (`nonotify`). Each leaves the
+waiter Blocked beside a ready item. The sleep itself, with its signals, deadline
+and tick, is `ppoll`'s, and `WaitQueue.tla` has it.
+
+| Action | Kernel function it abstracts | What is kept | What is dropped, and why that is safe | Reviewed |
+| --- | --- | --- | --- | --- |
+| `Begin` | `kernel_process_current_poll_begin`, `syscall_ppoll_in_place` | triggered cleared before the pass's first look | nothing | `06ff8590543a` |
+| `Watch` | `syscall_epoll_item_bits`, `epoll_watch_move`, `pipe_watch_add`, `tcp_connection_watch_add`, `wait_queue_watch_add` | the entry added under the record's lock, and kept while the record is the same | a full queue -- irrelevant to `NoLostWakeup`: every tick wakes the sleeper | `7d874639c10d` |
+| `Look` | `syscall_epoll_item_bits`, `syscall_poll_records_bits`, `syscall_epoll_scan`, `syscall_epoll_ready` | the record's published state, read after the entry is there | the other items -- irrelevant to `NoLostWakeup`: each has its own entry and its own look in the same pass | `1575642debff` |
+| `Decide` | `syscall_ppoll_in_place`, `syscall_ppoll_register` | a ready item ends the pass; otherwise it registers, or after the second look sleeps | nothing | `289869fab8d4` |
+| `Register` | `syscall_ppoll_register`, `epoll_poll_add` | the waiter's entry on the instance's queue under `epoll_wait_lock`, before the second look | a full table or queue -- irrelevant to `NoLostWakeup`: every tick wakes the sleeper | `ff343e7942b8` |
+| `Sleep` | `kernel_process_poll_park`, `kernel_process_block_would_miss` | Blocked under the run lock unless a walk has set poll_triggered | signals and the deadline -- modelled elsewhere: `WaitQueue.Sleep` | `472b1849c4e4` |
+| `Report` | `syscall_epoll_scan` | the item stays, so that a condition that was not consumed is found again | EPOLLONESHOT -- irrelevant to `NoLostWakeup`: the item asks for nothing until EPOLL_CTL_MOD, which walks as `Add` does | `38d71a35fe3f` |
+| `Event` | `pipe_produce`, `pipe_consume`, `pipe_end_mark`, `pipe_shut_mark` | the change under the record's lock; its walk is owed | the byte counts -- irrelevant to `NoLostWakeup`: any change makes the condition true or is followed by the walk | `13119b81f652` |
+| `WalkRecord` | `pipe_put_changed`, `tcp_connection_release_due`, `epoll_waiter_wake` | every entry of the record's queue under its lock | a task's own entry -- modelled elsewhere: `WaitQueue.Walk` | `7cd858c4fa3e` |
+| `WalkInstance` | `epoll_notify`, `kernel_process_poll_wake` | every entry of the instance's queue; a Blocked waiter becomes Ready, a Running one gets poll_triggered | an instance that was closed -- irrelevant to `NoLostWakeup`: its waiters were woken by the close | `e5b178b7a9c5` |
+| `Add` | `syscall_epoll_ctl`, `syscall_epoll_change` | the item added under the instance's lock, then the walk | EPOLL_CTL_DEL -- irrelevant to `NoLostWakeup`: it only takes a reason to wake away | `b7b2c0175403` |
+
+Properties:
+
+- `NoLostWakeup`: the waiter is never Blocked while the item's condition holds
+  and no walk is owed.
+- `BlockedRegistered`: a Blocked waiter has its entry on the instance's queue.

@@ -70,6 +70,39 @@ fn arp_prepare_reply(frame: borrow [u8; 42..]) -> bool {
     return false;
 }
 
+// GitHub issue #2379: asks who has `target`.
+fn arp_request_write(frame: borrow [u8; 42..], target: borrow [const u8; 4..]) {
+    for index: usize in 0..<42 { frame[index] = 0; }
+    for index: usize in 0..<6 { frame[index] = 0xff; }
+    slice_copy(frame[6..<12], OUR_MAC as []u8);
+    let eth: &mut EthHdr = frame as &mut EthHdr;
+    eth.ethertype = ETHERTYPE_ARP;
+    let arp = frame[14..<42];
+    let hdr: &mut ArpHdr = arp as &mut ArpHdr;
+    hdr.htype = 1;
+    hdr.ptype = ETHERTYPE_IPV4;
+    hdr.hlen = 6;
+    hdr.plen = 4;
+    hdr.oper = 1;
+    slice_copy(arp[ARP_SHA..<ARP_SPA], OUR_MAC as []u8);
+    slice_copy(arp[ARP_SPA..<ARP_THA], OUR_IP as []u8);
+    slice_copy(arp[ARP_TPA..<28], target[0..<4]);
+}
+
+// Is it an answer for us? The one who has it is then in the frame at
+// ARP_FRAME_SENDER_IP and ARP_FRAME_SENDER_MAC.
+fn arp_is_answer(frame: borrow [const u8; 42..]) -> bool {
+    let eth: &EthHdr = frame as &EthHdr;
+    if (eth.ethertype != ETHERTYPE_ARP) { return false; }
+    let arp = frame[14..<42];
+    let hdr: &ArpHdr = arp as &ArpHdr;
+    return hdr.htype == 1 && hdr.ptype == ETHERTYPE_IPV4 && hdr.hlen == 6 && hdr.plen == 4 &&
+        hdr.oper == 2 && slice_eq(arp[ARP_TPA..<28], OUR_IP as []u8);
+}
+
+const ARP_FRAME_SENDER_MAC: usize = 22;
+const ARP_FRAME_SENDER_IP: usize = 28;
+
 // Own the RX readiness capability until one valid request is replied to.
 // The bounded wait keeps a missing host-side integration peer from hanging
 // the remainder of the one-boot kernel test indefinitely.

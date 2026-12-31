@@ -155,10 +155,15 @@ WINDOWS = {
     "761-unbounded": {
         "spin": None,
         "check": [("kernel/syscall.tkb",
-                   "    workload_peer_socket_served(false);\n"
-                   "    return SyscallIoResult::Transferred(count);\n",
-                   "    workload_peer_socket_served(false);\n"
-                   "    return SyscallIoResult::Transferred(requested);\n")],
+                   "                pumped = false;\n"
+                   "                if (moved != 0) { workload_peer_socket_served(write); }\n"
+                   "                let once: bool = write == false && operation != SyscallSocketIo::ReadAll;\n"
+                   "                if (once || moved == 0 || done >= total) { return (done, false); }\n",
+                   "                pumped = false;\n"
+                   "                if (moved != 0) { workload_peer_socket_served(write); }\n"
+                   "                let once: bool = write == false && operation != SyscallSocketIo::ReadAll;\n"
+                   "                if (once) { return (total, false); }\n"
+                   "                if (moved == 0 || done >= total) { return (done, false); }\n")],
     },
     # Deliberately never open CPU 0. The finite child may finish on CPU 1,
     # but its parent must refuse wait4 without a timer leave observation.
@@ -683,343 +688,6 @@ WINDOWS["1339-load-store"] = {
 }
 
 
-# GitHub issue #1481: the selected EL0 fatal-signal reap of an inherited
-# connection that another core holds. The armed kernel lets a peer take the
-# connection's lock just before the reaping task's first try, so the task
-# must register, park on the reserved idle continuation and be woken by the
-# peer's release; it prints one line with the counts, which the lane
-# requires. The revert drops the waiter's pending-wake publication in that
-# path only, so the release wakes nobody and the killed child stays Blocked
-# in task-mutex; the holder then names the lost wake and stops at once
-# rather than leave the suite to its stall timeout.
-RACE_1481_HOLDER = """
-// race window 1481-selected-busy (scripts/build_qemu_race_window.py)
-let mut race_1481_state: AtomicWord;
-let mut race_1481_slot: AtomicWord;
-let mut race_1481_generation: AtomicWord;
-let mut race_1481_busy: AtomicWord;
-let mut race_1481_resumed: AtomicWord;
-let mut race_1481_released: AtomicWord;
-
-fn race_1481_is_armed(cpu: {0..<KERNEL_MAX_CORES as usize}) -> bool {
-    #[expect(fixed_core, reason = "an injected race window runs on a named core")]
-    return cpu != 0 && atomic_word_load(&race_1481_state) == 1;
-}
-
-// One peer claims the request, holds the connection until the reaper has
-// seen it Busy and about 31 ms more, then releases it.
-fn race_1481_secondary_run(cpu: usize) {
-    match atomic_word_compare_swap_acq_rel(&race_1481_state, 1, 2) {
-        CasResult::Swapped => {}
-        CasResult::Observed(seen) => { return; }
-    }
-    match tcp_connection_try_take(atomic_word_load(&race_1481_slot),
-                                  atomic_word_load(&race_1481_generation)) {
-        TcpConnectionTryTakeResult::Missing => { atomic_word_store(&race_1481_state, 4); }
-        TcpConnectionTryTakeResult::Busy => { atomic_word_store(&race_1481_state, 4); }
-        TcpConnectionTryTakeResult::Ready(owner) => {
-            atomic_word_store(&race_1481_state, 3);
-            let start: u64 = counter_read();
-            #[expect(wall_clock_hold, reason = "an injected race window holds this core for wall time")]
-            while (atomic_word_load(&race_1481_busy) == 0 &&
-                   counter_read() - start < counter_frequency()) {}
-            let held: u64 = counter_read();
-            #[expect(wall_clock_hold, reason = "an injected race window holds this core for wall time")]
-            while (counter_read() - held < (counter_frequency() >> 5)) {}
-            atomic_word_store(&race_1481_released, 1);
-            tcp_connection_put(owner);
-            // A lost wake would leave the suite to its stall timeout; stop
-            // within about two seconds instead, naming it.
-            let released: u64 = counter_read();
-            #[expect(wall_clock_hold, reason = "an injected race window holds this core for wall time")]
-            while (atomic_word_load(&race_1481_resumed) == 0 &&
-                   counter_read() - released < (counter_frequency() << 1)) {}
-            if (atomic_word_load(&race_1481_resumed) == 0) {
-                kernel_boot_log(bs"race-window 1481: no same-task wake after the release\\n");
-                kernel_invariant_stop();
-            }
-        }
-    }
-}
-
-// The reaper asks a peer to hold this connection, once per boot.
-fn race_1481_hold(slot: usize, generation: usize) {
-    if (atomic_word_load(&race_1481_state) != 0) { return; }
-    atomic_word_store(&race_1481_slot, slot);
-    atomic_word_store(&race_1481_generation, generation);
-    atomic_word_store(&race_1481_state, 1);
-    let start: u64 = counter_read();
-    #[expect(wall_clock_hold, reason = "an injected race window holds this core for wall time")]
-    while (atomic_word_load(&race_1481_state) < 3 &&
-           counter_read() - start < counter_frequency()) {}
-    if (atomic_word_load(&race_1481_state) != 3) {
-        atomic_word_store(&race_1481_state, 0);
-    }
-}
-
-fn race_1481_report() {
-    if (atomic_word_load(&race_1481_state) != 3) { return; }
-    atomic_word_store(&race_1481_state, 5);
-    kernel_boot_log(bs"race-window 1481: selected fatal reap busy=");
-    uart_put_udec(atomic_word_load(&race_1481_busy));
-    kernel_boot_log(bs" resumed=");
-    uart_put_udec(atomic_word_load(&race_1481_resumed));
-    kernel_boot_log(bs" released=");
-    uart_put_udec(atomic_word_load(&race_1481_released));
-    kernel_boot_log(bs" landed same task\\n");
-}
-
-"""
-
-RACE_1481_REAP = (
-    "                        let (address, generation) = unified_connection_key(handle);\n"
-    "{hold}"
-    "                        let taken = match tcp_connection_first_try(address, generation) {\n"
-    "                            TcpConnectionFirstTry::Missing => { TcpConnectionTakeResult::Missing }\n"
-    "                            TcpConnectionFirstTry::Ready(owner) => { TcpConnectionTakeResult::Ready(owner) }\n"
-    "                            TcpConnectionFirstTry::Busy(pin) => {\n"
-    "                                let ProcessRunningHere::Running(waiting) = resumed_here else {\n"
-    "                                    ProcessRunningHere::Idle => {\n"
-    "                                        tcp_connection_abandon_wait_pin(pin);\n"
-    "                                        return SelectedFdReap::Idle;\n"
-    "                                    }\n"
-    "                                };\n"
-    "                                let mut original: ProcessWaitIdentity = kernel_process_ext2_wait_begin(waiting);\n"
-    "                                let take = tcp_connection_take_parked_reserved(")
-
-RACE_1481_PARK = (
-    "    match trial_process_close_park(reserved, words, frame, current, ProcessWaitReason::TaskMutex, 15) {\n"
-    "        TrialClosePark::Retry(retry) => { process_current_end(retry); }\n"
-    "        TrialClosePark::Resumed(landing) => {\n")
-
-RACE_1481_WAIT = (
-    "    while (kernel_process_ext2_keyed_wait_prepare(original, key)) {\n"
-    "{publish}"
-    "        match tcp_connection_try_take_published(pin, published) {\n"
-    "            TcpConnectionPinnedTry::Missing => {\n"
-    "                kernel_process_ext2_keyed_wait_clear(original);\n"
-    "                return TcpReservedTake::Missing;\n")
-RACE_1481_PUBLISH = "        let published = tcp_connection_publish_waiter(pin);\n"
-# A retry takes the publication (#2868), so the reverted kernel names it
-# published and stores nothing.
-RACE_1481_UNPUBLISHED = "        let published = view TcpWaiterPublished;\n"
-
-WINDOWS["1481-selected-busy"] = {
-    "spin": None,
-    "prepare": [
-        ("net/tcp.tkb",
-         "must_use variant TcpReservedTake {\n",
-         RACE_1481_HOLDER + "must_use variant TcpReservedTake {\n"),
-        ("net/tcp.tkb",
-         "            TcpConnectionPinnedTry::Busy(retry) => { pin = retry; }\n"
-         "        }\n"
-         "        if (kernel_process_task_mutex_park_reserved(",
-         "            TcpConnectionPinnedTry::Busy(retry) => {\n"
-         "                let race_1481_seen: usize = atomic_word_fetch_add(&race_1481_busy, 1);\n"
-         "                pin = retry;\n"
-         "            }\n"
-         "        }\n"
-         "        if (kernel_process_task_mutex_park_reserved("),
-        ("kernel/process.tkb", RACE_1481_PARK,
-         RACE_1481_PARK + "            let race_1481_seen: usize = atomic_word_fetch_add(&race_1481_resumed, 1);\n"),
-        ("kernel/syscall.tkb",
-         RACE_1481_REAP.replace("{hold}", ""),
-         RACE_1481_REAP.replace(
-             "{hold}", "                        race_1481_hold(address, generation);\n")),
-        ("kernel/syscall.tkb",
-         "    return kernel_syscall_exit_child_after_fds(current, end);\n",
-         "    race_1481_report();\n"
-         "    return kernel_syscall_exit_child_after_fds(current, end);\n"),
-        ("init/contention_probes.tkb",
-         "        if (world_stop_peer_probe_is_armed(core_id)) {\n",
-         "        if (race_1481_is_armed(core_id)) {\n"
-         "            race_1481_secondary_run(core_id);\n"
-         "        }\n"
-         "        if (world_stop_peer_probe_is_armed(core_id)) {\n"),
-    ],
-    "check": ("net/tcp.tkb",
-              RACE_1481_WAIT.replace("{publish}", RACE_1481_PUBLISH),
-              RACE_1481_WAIT.replace("{publish}", RACE_1481_UNPUBLISHED)),
-}
-
-
-# GitHub issue #1481, maintainer D1 option (b): a refused TaskMutex wait
-# registration in the selected EL0 fatal reap must not stop the kernel. The
-# armed kernel holds the inherited connection on a peer as above, then
-# refuses the reaper's first registration once. The selected hook must put
-# SIGKILL back pending with the connection's fd still attached and resume
-# the child, whose next return to EL0 ends it; the payload then requires
-# its SIGKILL status and the suite goes on. The revert consumes the signal
-# on refusal instead, so the probe finds nothing pending and stops at once,
-# naming it.
-RACE_1481R_HOLDER = """
-// race window 1481-selected-refused (scripts/build_qemu_race_window.py)
-let mut race_1481_state: AtomicWord;
-let mut race_1481_slot: AtomicWord;
-let mut race_1481_generation: AtomicWord;
-let mut race_1481_refused: AtomicWord;
-let mut race_1481_process: AtomicWord;
-let mut race_1481_fd: AtomicWord;
-
-fn race_1481_is_armed(cpu: {0..<KERNEL_MAX_CORES as usize}) -> bool {
-    #[expect(fixed_core, reason = "an injected race window runs on a named core")]
-    return cpu != 0 && atomic_word_load(&race_1481_state) == 1;
-}
-
-// One peer holds the connection until the reaper's registration has been
-// refused (or a second has passed), then releases it for the retry.
-fn race_1481_secondary_run(cpu: usize) {
-    match atomic_word_compare_swap_acq_rel(&race_1481_state, 1, 2) {
-        CasResult::Swapped => {}
-        CasResult::Observed(seen) => { return; }
-    }
-    match tcp_connection_try_take(atomic_word_load(&race_1481_slot),
-                                  atomic_word_load(&race_1481_generation)) {
-        TcpConnectionTryTakeResult::Missing => { atomic_word_store(&race_1481_state, 4); }
-        TcpConnectionTryTakeResult::Busy => { atomic_word_store(&race_1481_state, 4); }
-        TcpConnectionTryTakeResult::Ready(owner) => {
-            atomic_word_store(&race_1481_state, 3);
-            let start: u64 = counter_read();
-            #[expect(wall_clock_hold, reason = "an injected race window holds this core for wall time")]
-            while (atomic_word_load(&race_1481_refused) == 0 &&
-                   counter_read() - start < counter_frequency()) {}
-            tcp_connection_put(owner);
-        }
-    }
-}
-
-fn race_1481_hold(slot: usize, generation: usize) {
-    if (atomic_word_load(&race_1481_state) != 0) { return; }
-    atomic_word_store(&race_1481_slot, slot);
-    atomic_word_store(&race_1481_generation, generation);
-    atomic_word_store(&race_1481_state, 1);
-    let start: u64 = counter_read();
-    #[expect(wall_clock_hold, reason = "an injected race window holds this core for wall time")]
-    while (atomic_word_load(&race_1481_state) < 3 &&
-           counter_read() - start < counter_frequency()) {}
-    if (atomic_word_load(&race_1481_state) != 3) {
-        atomic_word_store(&race_1481_state, 0);
-    }
-}
-
-fn race_1481_note(process: usize, fd: usize) {
-    if (atomic_word_load(&race_1481_state) != 3) { return; }
-    atomic_word_store(&race_1481_process, process);
-    atomic_word_store(&race_1481_fd, fd);
-}
-
-// False exactly once, for the held connection's first registration.
-fn race_1481_admit() -> bool {
-    if (atomic_word_load(&race_1481_state) != 3) { return true; }
-    match atomic_word_compare_swap_acq_rel(&race_1481_refused, 0, 1) {
-        CasResult::Swapped => { return false; }
-        CasResult::Observed(seen) => { return true; }
-    }
-}
-
-// Runs in the refused arm, after the signal went back and before the
-// frame resumes: take the fatal signal and put it back, and look the fd up.
-fn race_1481_refused_observe() {
-    if (atomic_word_load(&race_1481_refused) != 1) { return; }
-    atomic_word_store(&race_1481_refused, 2);
-    let mut pending: usize = 0;
-    match kernel_process_current_termination_signal_take() {
-        ProcessSignalPendingResult::Missing => {}
-        ProcessSignalPendingResult::Pending(probe) => {
-            pending = taken_signal_number(probe);
-            taken_signal_restore(probe);
-        }
-    }
-    let mut attached: usize = 0;
-    match unified_socket_lookup(atomic_word_load(&race_1481_process),
-                                atomic_word_load(&race_1481_fd), UnifiedFdKind::Connection) {
-        UnifiedSocketResult::Missing => {}
-        UnifiedSocketResult::Found(handle) => { attached = 1; }
-    }
-    if (pending != 9) {
-        kernel_boot_log(bs"race-window 1481: refused registration consumed the fatal signal\\n");
-        kernel_invariant_stop();
-    }
-    kernel_boot_log(bs"race-window 1481: refused registration left signal ");
-    uart_put_udec(pending);
-    kernel_boot_log(bs" pending, fd attached=");
-    uart_put_udec(attached);
-    kernel_boot_log(bs"\\n");
-}
-
-"""
-
-RACE_1481R_RESTORE = "                    let rearmed = selected_fatal_signal_put_back(ending);\n"
-# The first lines of the retry that both arms of a refusal reach.
-RACE_1481R_RETRY = "        rearmed: SelectedSignalRearmed) {\n"
-
-WINDOWS["1481-selected-refused"] = {
-    "spin": None,
-    "prepare": [
-        ("net/tcp.tkb",
-         "must_use variant TcpReservedTake {\n",
-         RACE_1481R_HOLDER + "must_use variant TcpReservedTake {\n"),
-        ("net/tcp.tkb",
-         RACE_1481_WAIT.replace("{publish}", RACE_1481_PUBLISH),
-         RACE_1481_WAIT.replace("{publish}", RACE_1481_PUBLISH).replace(
-             "    while (kernel_process_ext2_keyed_wait_prepare(original, key)) {\n",
-             "    while (race_1481_admit() && kernel_process_ext2_keyed_wait_prepare(original, key)) {\n")),
-        ("kernel/syscall.tkb",
-         RACE_1481_REAP.replace("{hold}", ""),
-         RACE_1481_REAP.replace(
-             "{hold}", "                        race_1481_hold(address, generation);\n"
-                       "                        race_1481_note(process_key, fd);\n")),
-        ("kernel/syscall.tkb",
-         RACE_1481R_RETRY,
-         RACE_1481R_RETRY + "    race_1481_refused_observe();\n"),
-        ("init/contention_probes.tkb",
-         "        if (world_stop_peer_probe_is_armed(core_id)) {\n",
-         "        if (race_1481_is_armed(core_id)) {\n"
-         "            race_1481_secondary_run(core_id);\n"
-         "        }\n"
-         "        if (world_stop_peer_probe_is_armed(core_id)) {\n"),
-    ],
-    # The retry takes evidence that the signal is pending again (#2868), so
-    # the reverted kernel claims it without putting the signal back.
-    "check": ("kernel/syscall.tkb", RACE_1481R_RESTORE,
-              "                    let race_1481_lost: usize = taken_signal_delivered(ending);\n"
-              "                    let rearmed = view SelectedSignalRearmed;\n"),
-}
-
-
-# GitHub issue #1481 (D1): the refusal after a reserved park has landed.
-# The armed kernel runs window 1481-selected-busy (the peer holds, the
-# reaper parks and is woken on the same task) and then refuses the
-# registration that the landed reaper makes next, once. The rest is
-# 1481-selected-refused: the same probe line, the same clean SIGKILL exit,
-# and the same revert, which consumes the signal.
-RACE_1481L_EXTRA = (
-    "let mut race_1481_refused: AtomicWord;\n"
-    "let mut race_1481_process: AtomicWord;\n"
-    "let mut race_1481_fd: AtomicWord;\n"
-    + RACE_1481R_HOLDER[RACE_1481R_HOLDER.index("fn race_1481_note("):]
-    .replace("if (atomic_word_load(&race_1481_state) != 3) { return true; }",
-             "if (atomic_word_load(&race_1481_resumed) == 0) { return true; }"))
-
-WINDOWS["1481-landed-refused"] = {
-    "spin": None,
-    "prepare": [
-        (WINDOWS["1481-selected-busy"]["prepare"][0][0],
-         WINDOWS["1481-selected-busy"]["prepare"][0][1],
-         RACE_1481_HOLDER + RACE_1481L_EXTRA + "must_use variant TcpReservedTake {\n"),
-        *WINDOWS["1481-selected-busy"]["prepare"][1:3],
-        ("kernel/syscall.tkb",
-         RACE_1481_REAP.replace("{hold}", ""),
-         RACE_1481_REAP.replace(
-             "{hold}", "                        race_1481_hold(address, generation);\n"
-                       "                        race_1481_note(process_key, fd);\n")),
-        *WINDOWS["1481-selected-refused"]["prepare"][3:],
-        WINDOWS["1481-selected-refused"]["prepare"][1],
-    ],
-    "check": WINDOWS["1481-selected-refused"]["check"],
-}
-
-
 # GitHub issue #2181: a parent's reap clears an orphan's has_parent and then
 # sets its orphaned. In /lib/syscall-fixture's orphan check a child that exits
 # with status 118 outlives its parent, which its own parent then reaps. The
@@ -1064,10 +732,8 @@ RACE_2181_IS_CHILD = (
     "fn kernel_process_is_child(current_authority: "
     "borrow ProcessCurrent[current_process, current_phase]) -> bool {\n")
 RACE_2181_EXIT = (
-    "private fn kernel_syscall_exit_current_process_frame(\n"
-    "        frame: borrow FrameRef[process, ExceptionLevel::El0],\n"
-    "        current: sink ProcessCurrent[current_process, ProcessState::Running],\n"
-    "        status: ProcessEnd) -> SyscallAction !{may_block, requires_irq_unmasked} {\n")
+    "fn kernel_syscall_exit_current_process(current_authority: "
+    "ProcessCurrent[current_process, ProcessState::Running], asked: ProcessEnd) -> SyscallAction {\n")
 RACE_2181_MARK = (
     "        process_family_set_orphaned(guard, &orphan.family_flags, true);\n")
 # The child reads and marks itself with no lock, as the control did before the
@@ -1135,10 +801,10 @@ WINDOWS["2181"] = {
         # child's wait reads the record again, through its lookup.
         ("kernel/syscall.tkb", RACE_2181_EXIT,
          RACE_2181_EXIT +
-         f"    if (syscall_status_shell_code(status) == {RACE_2181_STATUS}) {{\n"
+         f"    if (syscall_status_shell_code(asked) == {RACE_2181_STATUS}) {{\n"
          "        " + RACE_2181_FORGE +
          "        process_family_set_exit_status(race_2181_guard,\n"
-         "            &" + RACE_2181_OWN.format("current") + ".family, status);\n"
+         "            &" + RACE_2181_OWN.format("current_authority") + ".family, asked);\n"
          "        " + RACE_2181_DISCARD +
          "        atomic_word_store(&race_2181_pid, kernel_process_current_pid());\n"
          f"        atomic_word_store(&race_2181_phase, {RACE_2181_ARRIVED});\n"
@@ -1153,20 +819,20 @@ WINDOWS["2181"] = {
          "        #[expect(wall_clock_hold, reason = \"an injected race window holds this core until its peer has stored\")]\n"
          "        while (race_2181_linked &&\n"
          f"               counter_read() - race_2181_masked < counter_frequency() * {RACE_2181_LIMIT_SECONDS}) {{\n"
-         "            race_2181_linked = " + RACE_2181_HAS_PARENT.format("current") + ";\n"
+         "            race_2181_linked = " + RACE_2181_HAS_PARENT.format("current_authority") + ";\n"
          "        }\n"
          "        if (race_2181_linked == false) {\n"
          f"            atomic_word_store(&race_2181_phase, {RACE_2181_SAW_CLEAR});\n"
          f"            if (atomic_word_load(&test_reverted_control) == {REVERTED_2181_UNLOCKED}) {{\n"
          "                let mut race_2181_answer: usize = 0;\n"
-         "                if (" + RACE_2181_HAS_PARENT.format("current") + " ||\n"
-         "                    " + RACE_2181_ORPHANED.format("current") + ") { race_2181_answer = 1; }\n"
+         "                if (" + RACE_2181_HAS_PARENT.format("current_authority") + " ||\n"
+         "                    " + RACE_2181_ORPHANED.format("current_authority") + ") { race_2181_answer = 1; }\n"
          "                atomic_word_store(&race_2181_child, race_2181_answer);\n"
          f"                atomic_word_store(&race_2181_phase, {RACE_2181_READ});\n"
          "            }\n"
          "        }\n"
          "        mutex_irq_restore(race_2181_saved);\n"
-         f"    }} else if (syscall_status_shell_code(status) == {RACE_2181_PARENT_STATUS}) {{\n"
+         f"    }} else if (syscall_status_shell_code(asked) == {RACE_2181_PARENT_STATUS}) {{\n"
          "        let race_2181_start: u64 = counter_read();\n"
          "        #[expect(wall_clock_hold, reason = \"an injected race window holds this core until its peer has arrived\")]\n"
          f"        while (atomic_word_load(&race_2181_phase) < {RACE_2181_ARRIVED} &&\n"
@@ -1179,8 +845,6 @@ WINDOWS["2181"] = {
 # GitHub issue #1802 (slice 4): one armed overlay for these windows, each
 # hold gated by a test-root word the lane selects in a copy of the ELF
 # (scripts/patch_reverted_control.py). With no window selected no hold runs.
-# The #1481 windows rewrite the same anchors three ways, so they cannot share
-# one tree and keep armed overlays of their own.
 # Slice 5: the word is a bitmask, so one boot can arm several windows at once
 # (KERNEL_QEMU_RACE_COMBINED in the Makefile). Every hold loop also records
 # that it ran, and the test root reports each selected window at the end of

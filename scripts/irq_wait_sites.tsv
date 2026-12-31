@@ -73,5 +73,4 @@ flush	kernel/mm/asid.tkb:asid_rollover	mmu_tlb_invalidate_all	kernel/platform/rp
 # The landing of a close park, which runs under the mask that close_depart_idle
 # comes back with. Seen since GitHub issue #2740; no place here is new. GitHub
 # issue #2738 removes them with the same rows of the ordinary park above.
-flush	kernel/mm/asid.tkb:asid_rollover	mmu_tlb_invalidate_all	kernel/kernel/process.tkb:kernel_process_task_mutex_park_reserved	TrialCloseLanding
 flush	kernel/mm/asid.tkb:asid_rollover	mmu_tlb_invalidate_all	kernel/kernel/syscall.tkb:syscall_finish_inode_retirement	TrialCloseLanding

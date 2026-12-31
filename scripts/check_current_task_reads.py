@@ -34,6 +34,7 @@ EVIDENCE = "a report taken under the run lock (IRQs masked) on the way to a look
 FIXTURE = "boot fixture rewriting current with process dispatch closed, pinned by the boot sequence"
 
 LISTED = {
+    "execution_current_clock": WRITER,
     "execution_current_publish": WRITER,
     "execution_current_set_handle": WRITER,
     "execution_current_set_live": WRITER,

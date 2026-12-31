@@ -889,15 +889,6 @@ private fn ext2_span_with(mount: borrow &Ext2Mount, span: Ext2GroupSpan,
     return wider;
 }
 
-private fn ext2_span_join(a: Ext2GroupSpan, b: Ext2GroupSpan) -> Ext2GroupSpan {
-    if (a.first > a.last) { return b; }
-    if (b.first > b.last) { return a; }
-    let mut joined: Ext2GroupSpan = a;
-    if (b.first < a.first) { joined.first = b.first; }
-    if (b.last > a.last) { joined.last = b.last; }
-    return joined;
-}
-
 #[test_only]
 fn ext2_fixture_geometry_is_expected(mount: borrow &Ext2Mount) -> bool {
     return mount.inode_count == 1024 && mount.filesystem_blocks == 8192 &&
@@ -2362,18 +2353,25 @@ private fn ext2_count_free(slot: borrow Ext2Slot[0], mount: borrow &Ext2Mount,
         BlockIoResult::Ok => { }
     }
     let mut bitmap: Ext2Bytes = ext2_file();
+    // A word at a time (GitHub issue #2386): a bit at a time took most of an
+    // unlink, a mkdir and a rmdir.
     let mut free: usize = 0;
-    for byte_index: usize in 0..<KERNEL_BLOCK_SIZE {
-        for bit_index: usize in 0..<8 {
-            if (byte_index * 8 + bit_index < item_count) {
-                let mask: u8 = (1 << (bit_index as u8)) as u8;
-                if ((ext2_byte(slot, bitmap, byte_index) & mask) == 0) {
-                    free = free + 1;
-                }
-            }
-        }
+    let mut left: usize = item_count;
+    for word_index: usize in 0..<KERNEL_BLOCK_SIZE / 4 {
+        let mut open: u32 = ~ext2_u32(slot, bitmap, word_index * 4);
+        if (left < 32) { open = open & (((1 as u32) << (left as u32)) - 1); }
+        free = free + ext2_bit_count(open);
+        left = left - min(left, 32);
     }
     return Ext2CountResult::Counted(free);
+}
+
+// How many bits of a word are 1, by sums of 2, 4 and then 8 bits.
+private fn ext2_bit_count(word: u32) -> usize {
+    let pairs: u32 = (word & 0x55555555) + ((word >> 1) & 0x55555555);
+    let fours: u32 = (pairs & 0x33333333) + ((pairs >> 2) & 0x33333333);
+    let bytes: u32 = (fours & 0x0F0F0F0F) + ((fours >> 4) & 0x0F0F0F0F);
+    return ((bytes & 0xFF) + ((bytes >> 8) & 0xFF) + ((bytes >> 16) & 0xFF) + (bytes >> 24)) as usize;
 }
 
 // One group's free counts from its bitmaps.
@@ -2400,10 +2398,28 @@ private fn ext2_group_counted(slot: borrow Ext2Slot[0], mount: borrow &Ext2Mount
 // Rewrite the free counts of the groups in SPAN from their bitmaps, then the
 // superblock's as the sums over every descriptor. True when every write
 // completed. A group outside SPAN keeps its counts, which were right before
-// the operation; ext2_recover passes every group.
-private fn ext2_recount(slot: borrow Ext2Slot[0], mount: borrow &Ext2Mount,
+// the operation; ext2_recover passes every group. Inline, since a claim that
+// is given back runs it at the deepest stack path of the kernel.
+private inline fn ext2_recount(slot: borrow Ext2Slot[0], mount: borrow &Ext2Mount,
         span: Ext2GroupSpan) -> bool {
     if (span.first > span.last) { return true; }
+    if (ext2_recount_groups(slot, mount, span) == false) { return false; }
+    return ext2_recount_total(slot, mount);
+}
+
+// ext2_recount of two spans, and not of the groups between them: an inode and
+// its blocks can be many groups apart (GitHub issue #2386).
+private fn ext2_recount_both(slot: borrow Ext2Slot[0], mount: borrow &Ext2Mount,
+        inodes: Ext2GroupSpan, blocks: Ext2GroupSpan) -> bool {
+    if (inodes.first > inodes.last && blocks.first > blocks.last) { return true; }
+    let within: bool = blocks.first <= inodes.first && inodes.last <= blocks.last;
+    if (within == false && ext2_recount_groups(slot, mount, inodes) == false) { return false; }
+    if (ext2_recount_groups(slot, mount, blocks) == false) { return false; }
+    return ext2_recount_total(slot, mount);
+}
+
+private fn ext2_recount_groups(slot: borrow Ext2Slot[0], mount: borrow &Ext2Mount,
+        span: Ext2GroupSpan) -> bool {
     let mut number: usize = span.first;
     while (number <= span.last) {
         let counted: (usize, usize) = match ext2_group_counted(slot, mount, number) {
@@ -2431,6 +2447,10 @@ private fn ext2_recount(slot: borrow Ext2Slot[0], mount: borrow &Ext2Mount,
         }
         number = number + 1;
     }
+    return true;
+}
+
+private fn ext2_recount_total(slot: borrow Ext2Slot[0], mount: borrow &Ext2Mount) -> bool {
     let counted: (usize, usize) = match ext2_descriptor_free_counts(slot, mount) {
         Ext2FreeCountsResult::Invalid => { return false; }
         Ext2FreeCountsResult::Counts(counts) => { counts }
@@ -3123,7 +3143,7 @@ private fn ext2_release_commit(guard: borrow Ext2MutationGuard[&ext2_mutation_lo
         ext2_release_owe(guard, map, number, span.last);
         return Ext2ReleaseResult::Committed;
     }
-    if (ext2_recount(slot, mount, ext2_span_join(span, counted)) == false) {
+    if (ext2_recount_both(slot, mount, counted, span) == false) {
         atomic_word_store(&ext2_fenced, 1);
     }
     let mut scrub: Ext2Walk = ext2_walk_new(Ext2WalkMode::Scrub, 0, 0);
@@ -5107,7 +5127,7 @@ private fn ext2_create_commit(guard: borrow Ext2MutationGuard[&ext2_mutation_loc
         counted: Ext2GroupSpan) -> Ext2ReleaseResult {
     let count: usize = claims.count;
     let mut log: Ext2Undo[0] = undo;
-    let mut span: Ext2GroupSpan = counted;
+    let mut span: Ext2GroupSpan = ext2_span_none();
     if (count > 0) {
         if (ext2_claims_mark(guard, slot, mount, log, claims) == false) {
             return ext2_release_abort(guard, slot, mount, log);
@@ -5120,7 +5140,7 @@ private fn ext2_create_commit(guard: borrow Ext2MutationGuard[&ext2_mutation_loc
         }
     }
     ext2_undo_commit(log);
-    if (ext2_recount(slot, mount, span) == false) {
+    if (ext2_recount_both(slot, mount, counted, span) == false) {
         atomic_word_store(&ext2_fenced, 1);
     }
     return Ext2ReleaseResult::Committed;

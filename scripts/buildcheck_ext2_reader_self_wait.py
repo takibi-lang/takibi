@@ -54,7 +54,8 @@ REGISTRARS = (REGISTRAR, POSITION, POSITION_SEEK)
 RELEASERS = (
     "syscall_dispatch_finish", "kernel_syscall_child_exec_return",
     "kernel_syscall_dispatch_action", "syscall_finish_ext2_reader",
-    "syscall_execve",
+    "syscall_execve", "syscall_pipe_io", "syscall_socket_io", "syscall_accept",
+    "syscall_connect", "syscall_fcntl_lock",
 )
 
 # The typed retirement cut is one caller-to-drain edge. These body digests
@@ -113,8 +114,6 @@ MUTATING_ARMS = {
     MKDIR_TAKE: "taken inline by REGISTRAR for ordinary mkdirat (34), unlinkat (35), "
                 "renameat (38), truncate (45), ftruncate (46), and "
                 "openat with O_CREAT or O_TRUNC (56, #967/#1016)",
-    "syscall_write_segment": "sendto with no address (206) to an ext2 "
-                             "file, through syscall_ext2_write_locked",
     "syscall_attributes": "fchmod (52), fchmodat (53) and utimensat (88)",
     "syscall_truncate_parked": "truncate (45) to a retained inode",
     "kernel_syscall_private": "the test root's private calls (0x0100_0000.., "

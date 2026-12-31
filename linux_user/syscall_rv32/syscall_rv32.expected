@@ -11,7 +11,7 @@ execve and execveat served: PASS
 fcntl, statfs, ids, sessions and accounting served: PASS
 sendfile64, reboot, sockets and faccessat2 served: PASS
 tkill, tgkill, prctl and membarrier served: PASS
-epoll_ctl is not access, and no renameat: PASS
+epoll served, and no renameat: PASS
 vhangup, timer_create and clone3 absent: PASS
 clone and waitid, no wait4: PASS
 unknown numbers absent: PASS

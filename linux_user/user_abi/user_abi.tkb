@@ -139,10 +139,6 @@ fn app_main() {
            statfs_buffer_is(user_abi_statfs_buffer(lp, 7, 88), 7) &&
            statfs_buffer_is(user_abi_statfs_buffer(ilp, 88, 7), 7) &&
            statfs_buffer_is(user_abi_statfs_buffer(ilp, 84, 7), 7) == false);
-    // Control: only the ABI without wait4 waits by waitid.
-    expect(bs"waitid where there is no wait4: ",
-           user_abi_waits_by_waitid(ilp) && user_abi_waits_by_waitid(lp) == false);
-
     // Control: only the ABI without fstat asks statx.
     expect(bs"statx where there is no fstat: ",
            user_abi_stats_by_statx(ilp) && user_abi_stats_by_statx(lp) == false);

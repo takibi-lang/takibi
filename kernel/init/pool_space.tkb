@@ -6,6 +6,7 @@ use "kernel/mm/address_space.tkb";
 use "kernel/mm/process_image.tkb";
 use "kernel/net/tcp.tkb";
 use "kernel/kernel/pipe.tkb";
+use "kernel/kernel/epoll.tkb";
 use "kernel/kernel/thread_group.tkb";
 use "kernel/printk/log.tkb";
 
@@ -41,15 +42,9 @@ fn kernel_pool_space_report(phase: []const u8) {
             chunks, capacity, live, bytes);
     }
     {
-        let (chunks, capacity, live, bytes) = tcp_retx_pool_space_stats();
-        kernel_pool_space_row(bs"retx", sizeof(RetxEntry),
-            sizeof(RegionPool(RetxEntry)), sizeof(RetxEntry), TCP_RETX_CHUNK_PAGES * PAGE_SIZE,
-            chunks, capacity, live, bytes);
-    }
-    {
-        let (chunks, capacity, live, bytes) = tcp_frame_pool_space_stats();
-        kernel_pool_space_row(bs"frame", sizeof(NetFrame),
-            sizeof(RegionPool(NetFrame)), sizeof(NetFrame), TCP_FRAME_CHUNK_PAGES * PAGE_SIZE,
+        let (chunks, capacity, live, bytes) = tcp_segment_pool_space_stats();
+        kernel_pool_space_row(bs"segment", sizeof(TcpSegment),
+            sizeof(RegionPool(TcpSegment)), sizeof(TcpSegment), TCP_SEGMENT_CHUNK_PAGES * PAGE_SIZE,
             chunks, capacity, live, bytes);
     }
     {
@@ -98,6 +93,12 @@ fn kernel_pool_space_report(phase: []const u8) {
         let (chunks, capacity, live, bytes) = thread_group_pool_space_stats();
         kernel_pool_space_row(bs"thread_group", sizeof(ThreadGroup),
             sizeof(RegionPool(ThreadGroup)), sizeof(ThreadGroup), THREAD_GROUP_CHUNK_PAGES * PAGE_SIZE,
+            chunks, capacity, live, bytes);
+    }
+    {
+        let (chunks, capacity, live, bytes) = epoll_pool_space_stats();
+        kernel_pool_space_row(bs"epoll", sizeof(EpollRecord),
+            sizeof(RegionPool(EpollRecord)), sizeof(EpollRecord), EPOLL_CHUNK_PAGES * PAGE_SIZE,
             chunks, capacity, live, bytes);
     }
     kernel_boot_log(bs"pool space: end="); kernel_boot_log(phase);

@@ -58,16 +58,21 @@
 //   number means the same call in both ABIs is checked by no one.
 // - Purely arithmetic; no shared state.
 
-const SYSCALL_RV32_ENTRIES: usize = 96;
+const SYSCALL_RV32_ENTRIES: usize = 116;
 
 // rv32 number, canonical number; one row per entry.
-let SYSCALL_RV32_TABLE: [u16; 192] = {
+let SYSCALL_RV32_TABLE: [u16; 232] = {
     17, 17,      // getcwd
+    19, 19,      // eventfd2
+    20, 20,      // epoll_create1
+    21, 21,      // epoll_ctl: epoll_event has 16 bytes on both ABIs
+    22, 22,      // epoll_pwait
     23, 23,      // dup
     24, 24,      // dup3
     25, 25,      // fcntl64: fcntl's commands but the locks, 5 to 7 and
                  // F_GETLK64 to F_SETLKW64, 12 to 14 (user_abi_fcntl_locks)
     29, 29,      // ioctl (termios and winsize: same layout on both ABIs)
+    32, 32,      // flock
     34, 34,      // mkdirat
     35, 35,      // unlinkat
     43, 43,      // statfs64 (the record's size, then its address)
@@ -86,6 +91,7 @@ let SYSCALL_RV32_TABLE: [u16; 192] = {
     66, 66,      // writev
     71, 71,      // sendfile64 (its loff_t: 8 bytes on both ABIs)
     78, 78,      // readlinkat
+    85, 85,      // timerfd_create
     93, 93,      // exit
     94, 94,      // exit_group
     95, 95,      // waitid (siginfo and rusage per user ABI); no wait4 on rv32
@@ -133,15 +139,23 @@ let SYSCALL_RV32_TABLE: [u16; 192] = {
     179, 179,    // sysinfo (struct sysinfo per user ABI)
     198, 198,    // socket: sockaddr_in, sockaddr_in6 and socklen_t are the
                  // same on both ABIs
+    199, 199,    // socketpair
     200, 200,    // bind
     201, 201,    // listen
     202, 202,    // accept
+    203, 203,    // connect
+    204, 204,    // getsockname
     205, 205,    // getpeername
     206, 206,    // sendto
+    207, 207,    // recvfrom, whose address is not served on either ABI
     208, 208,    // setsockopt
+    209, 209,    // getsockopt, whose answers are ints
     210, 210,    // shutdown
+    211, 211,    // sendmsg
+    212, 212,    // recvmsg
     214, 214,    // brk
     215, 215,    // munmap
+    216, 216,    // mremap
     220, 220,    // clone(flags, stack, ptid, tls, ctid)
     221, 221,    // execve (argv is an array of user words)
     222, 222,    // mmap2: its offset is in pages, not bytes
@@ -155,14 +169,20 @@ let SYSCALL_RV32_TABLE: [u16; 192] = {
     283, 283,    // membarrier
     291, 291,    // statx
     403, 113,    // clock_gettime64 -> clock_gettime
+    406, 114,    // clock_getres_time64 -> clock_getres
     407, 115,    // clock_nanosleep_time64 -> clock_nanosleep
+    410, 87,     // timerfd_gettime64
+    411, 86,     // timerfd_settime64
     413, 72,     // pselect6_time64 -> pselect6 (sets and the sigmask pair
                  // per user ABI)
     414, 73,     // ppoll_time64 -> ppoll
     421, 137,    // rt_sigtimedwait_time64 -> rt_sigtimedwait
     422, 98,     // futex_time64 -> futex (timespec per user ABI; a futex is
                  // 4 bytes on both)
-    439, 439     // faccessat2
+    424, 424,    // pidfd_send_signal
+    434, 434,    // pidfd_open
+    439, 439,    // faccessat2
+    441, 441     // epoll_pwait2, whose timespec is 64-bit on both
 };
 
 must_use variant SyscallNumber { Canonical(usize); Absent; }

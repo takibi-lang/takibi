@@ -199,11 +199,14 @@ def main() -> None:
     # A report-only run still requires all markers, valid per-CPU ordering,
     # the ash session's edges, the network interval and resource counters.
     assembled_prefix = b"memory: source=dtb base_bytes="
+    # The echo exchange's floor is the peer's: it waits three times 1 s for a
+    # silence (scripts/kernel_net_test.py, expect_silence). There were four
+    # until a SYN to a port of nobody got its reset (#1957).
     if args.platform == "qemu":
         listener = b"virtio net: link ready mac=02:00:20:00:00:02"
         resumed = b"virtio net: tcp handshake echo close reconnect ok"
-        minimum_delay = 3_500_000
-        maximum_delay = 5_500_000
+        minimum_delay = 2_500_000
+        maximum_delay = 4_500_000
         maximum_boot = 22_000_000
         if args.timing_profile == "hosted":
             # CI run 34160800357, same 8924f4a6 kernel as the local 17.5s
@@ -219,8 +222,8 @@ def main() -> None:
     else:
         listener = b"rp1 gem: link ready mac=02:00:20:00:00:02"
         resumed = b"rp1 gem: tcp handshake echo close reconnect ok"
-        minimum_delay = 5_000_000
-        maximum_delay = 9_000_000
+        minimum_delay = 4_000_000
+        maximum_delay = 8_000_000
         # GitHub issue #545: this was 41 s for a day, after the board's root
         # moved to the USB stick (94f1c36) and every exec read BusyBox from
         # it one sector at a time (33.6 s outside a 38.8 s session). The

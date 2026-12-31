@@ -257,7 +257,11 @@ while [ "$r" -lt 20 ]; do
     done
     r=$((r + 1))
 done
-echo "ash heap: $r rounds of a ${#x}-byte string, arena reused"
+small=${#x}
+# GitHub issue #2619: past 128 KiB musl grows a block with mremap.
+x="$x$x"
+x="$x$x"
+echo "ash heap: $r rounds of a $small-byte string, arena reused, then one of ${#x}"
 unset x
 
 # GitHub issue #629: a handler for a signal other than SIGCHLD runs, and a
@@ -272,7 +276,7 @@ echo "ash trap: sender status=$?"
 trap - USR1 TERM
 # The edges of the same table: an ignored signal and one whose default is
 # ignore are discarded, and kill refuses SIGCONT (no job control) and a
-# real-time signal (no action table for one) with EINVAL.
+# real-time signal above the three that musl keeps (#2602) with EINVAL.
 trap '' USR2
 ( kill -USR2 $$ )
 echo "ash trap: ignored usr2 survived"
@@ -281,7 +285,7 @@ trap - USR2
 echo "ash trap: default-ignored winch survived"
 ( kill -CONT $$ ) 2>/dev/null
 echo "ash trap: cont refused status=$?"
-( kill -34 $$ ) 2>/dev/null
+( kill -35 $$ ) 2>/dev/null
 echo "ash trap: real-time refused status=$?"
 
 # Signal and anonymous-memory boundaries run after the cumulative lifecycle

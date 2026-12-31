@@ -297,7 +297,9 @@ root"). `kernel/tests/riscv32_core/root_files.tkb` and `production_boot.tkb` use
 `/proc/<pid>`, `/proc/<pid>/stat`, `/proc/<pid>/cmdline`, and the read-only
 files `/proc/meminfo`, `/proc/mounts`, `/proc/uptime`, `/proc/stat`,
 `/proc/loadavg` and `/proc/version`, enough for the pinned BusyBox `ps`,
-`free`, `mount` and `df`. Nodes are rebuilt from their path on every lookup.
+`free`, `mount` and `df`. `self` in place of a pid is the caller's process,
+though it is not listed and is no link. Nodes are rebuilt from their path on
+every lookup.
 The root lists `takibi` first, then those files in that order, then the
 process ids.
 
@@ -314,6 +316,13 @@ interrupt, context-switch and softirq counters 0. `/proc/loadavg` reports
 0.00 for the three averages and 0 for the running count, the live
 process-pool records as the thread count and the last minted pid;
 `/proc/version` is uname's `Linux version 6.1.0-takibi (takibi) #1`.
+
+`/proc/self/fd`, or the caller's own pid there, lists the open descriptors as
+links by number. The links have no names behind them: neither `readlink`, but
+for a pseudo terminal's, nor `open` of `/proc/self/fd/3` is served. Another process's `fd` is `ENOENT`, where
+Linux asks for the right to trace it. CPython's `subprocess` reads this list in
+the child, and closes what is in it before the `execve`; without it, it closes
+every number up to `RLIMIT_NOFILE`, 1021 calls for one program.
 
 `readlinkat` accepts the absolute path `/proc/self/exe` and returns the
 executable path selected by the last successful `execve`. It also reads
@@ -884,7 +893,7 @@ probe/board setup. A successful run includes:
 [kernel/rpi5] BusyBox httpd curl passed
 [kernel/rpi5] second BusyBox httpd curl passed
 [kernel/rpi5] userspace connected I/O passed
-PASS kernel/rpi5 (79 views, one boot)
+PASS kernel/rpi5 (78 views, one boot)
 ```
 
 It tests negative and positive ARP/ICMP behavior, TCP lifecycle, USB ext2
@@ -1017,7 +1026,9 @@ excess ticks every time. The QEMU starvation control's unstarved worker
 reached 2 excess ticks. Both bounds are twice the largest value seen. The
 `workload: busy pair waits` line prints the measured values. The negative
 control `KERNEL_QEMU_AFFINITY_GDB_MODE=starve` has both next-ready walks pass
-over one worker for 64 ticks. That wait runs 61 or more ticks past its
+over one worker for 64 ticks. For that control alone the two workers share
+core 0, so one of them must wait, and the window stays open until the 64 ticks
+are spent. That wait runs 61 or more ticks past its
 competitors, and the verdict reads `STARVED`.
 
 Render a local revision-comparison chart from any saved artifacts without

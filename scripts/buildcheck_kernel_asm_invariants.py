@@ -1051,11 +1051,12 @@ STACK_SWITCH_FUNCTIONS = ("el0_irq_entry", "el0_context_resume",
                           "el1_current_irq_entry")
 STACK_SWITCH_HOOK = "kernel_process_stack_switch_complete"
 # GitHub issue #846: the interrupt return calls a wrapper that runs the
-# hook first and then the TCP retransmit pass; the syscall return calls
-# the hook itself, and nothing the hook reaches runs the pass (maintainer,
-# 2026-10-24: softirq work at irq_exit, never on the way out of a syscall).
+# hook first and then the network's pass; the syscall return calls the hook
+# itself, and nothing the hook reaches runs the pass (maintainer, 2026-10-24:
+# softirq work at irq_exit, never on the way out of a syscall).
 IRQ_RETURN_HOOK = "kernel_irq_return_complete"
-RETRANSMIT_PASS = "kernel_net_retransmit_pass"
+RETRANSMIT_PASS = "tcp_pump"
+STACK_SWITCH_EXIT = "signal_return_exit"
 STACK_SWITCH_CALLS = {
     "el0_irq_entry": IRQ_RETURN_HOOK,
     "el0_context_resume": STACK_SWITCH_HOOK,
@@ -2287,111 +2288,6 @@ def check_close_slot_arguments(insns):
     return []
 
 
-SELECTED_CLOSE_SLOT_CHAIN = (
-    ("kernel_signal_return_deliver_selected", "signal_return_exit_reserved", 1),
-    ("signal_return_exit_reserved", "kernel_syscall_clone_files_reap_reserved", 1),
-    ("kernel_syscall_clone_files_reap_reserved", "tcp_connection_take_parked_reserved", 2),
-    ("tcp_connection_take_parked_reserved", "kernel_process_task_mutex_park_reserved", 0),
-    ("kernel_process_task_mutex_park_reserved", CLOSE_PARK, 0),
-)
-
-
-def selected_close_slot_chain(insns):
-    """The chain with the departure route of this image: the slot is the second
-    argument of each of its calls."""
-    route = close_departure_route(insns)
-    return SELECTED_CLOSE_SLOT_CHAIN + tuple(
-        (caller, target, 1) for caller, target in zip(route, route[1:]))
-
-
-def check_selected_close_slot(insns, takibi_object):
-    """Bind the certified local close slot to the actual selected save leaf."""
-    from buildcheck_frame_size import frames
-    from check_slot_pool_entries import SELECTED_HOOK, SELECTED_RESTORE
-
-    if not any(fn == SELECTED_RESTORE for _, _, fn in insns):
-        return []
-    if takibi_object is None:
-        return ["selected close continuation: missing object frame sizes"]
-    try:
-        sizes = frames(Path(takibi_object).read_bytes())
-        chain = selected_close_slot_chain(insns)
-        depth = sizes[SELECTED_HOOK] + sum(sizes[caller] for caller, _, _ in chain)
-    except (OSError, ValueError, KeyError) as error:
-        return [f"selected close continuation: cannot bind fixed stack frames: {error}"]
-    if depth > 15552:
-        return ["selected close continuation: direct save chain exceeds canonical frame headroom"]
-
-    incoming_register = None
-    for caller, target, outgoing_register in chain:
-        body = linked_function_body(insns, caller)
-        calls = linked_calls(body, target)
-        if len(calls) != 1:
-            return [f"selected close continuation: expected one direct {caller} to {target} call"]
-        call, = calls
-        if incoming_register is None:
-            placement = selected_slot_placement(body, call, outgoing_register)
-            if placement is None:
-                return ["selected close continuation: slot must fit in a fixed aligned local frame"]
-            entry, offset, released = placement
-            valid = close_slot_registers(
-                body, entry, (), {call: outgoing_register}, (offset, released))
-        else:
-            valid = close_slot_registers(body, min(body), (incoming_register,), {call: outgoing_register})
-        if not valid:
-            return [f"selected close continuation: {caller} does not pass the same slot to {target}"]
-        incoming_register = outgoing_register
-    return []
-
-
-def selected_slot_placement(body, call, register):
-    local = [(pc, size) for pc, text in body.items()
-             if (size := re.fullmatch(r"sub sp, sp, #(0x[0-9a-f]+)", text))]
-    if len(local) != 1:
-        return None
-    allocation, size = local[0]
-    releases = [pc for pc, text in body.items() if text == f"add sp, sp, #{size[1]}"]
-    if len(releases) != 1 or not allocation < call < releases[0]:
-        return None
-    release, = releases
-    if any(re.match(r"\w+ sp,", text) or re.search(r"\[sp(?:, [^]]+)?\](?:!|,)", text)
-           for pc, text in body.items() if allocation < pc < release):
-        return None
-
-    offsets = []
-    for pc in range(max(allocation + 4, call - 24), call, 4):
-        text = body.get(pc, "")
-        if text == f"mov x{register}, sp":
-            offsets.append(0)
-        elif address := re.fullmatch(rf"add x{register}, sp, #(0x[0-9a-f]+)", text):
-            offsets.append(int(address[1], 16))
-    if len(offsets) != 1:
-        return None
-    offset, = offsets
-    if offset % 16 or offset + 192 > int(size[1], 16):
-        return None
-    return allocation + 4, offset, release
-
-
-def selected_close_slot_controls():
-    body = {
-        0: "sub sp, sp, #0xf0",
-        4: "mov x3, sp",
-        8: "bl 0x100 <signal_return_exit_reserved>",
-        12: "add sp, sp, #0xf0",
-        16: "ret",
-    }
-    if (selected_slot_placement(body, 8, 3) != (4, 0, 12)
-            or not close_slot_registers(body, 4, (), {8: 3}, (0, 12))):
-        return ["selected close continuation control: aligned local slot refused"]
-    for replacement in ("mov x3, x0", "add x3, sp, #0x8", "add x3, sp, #0x40"):
-        if selected_slot_placement({**body, 4: replacement}, 8, 3) is not None:
-            return [f"selected close continuation control: accepted {replacement}"]
-    if close_slot_registers({**body, 4: "mov x3, x9"}, 4, (), {8: 3}, (0, 12)):
-        return ["selected close continuation control: substituted address reached the save chain"]
-    return []
-
-
 def check_close_slot_layout(insns, takibi_object):
     if not any(fn == CLOSE_SAVE for _, _, fn in insns):
         return []
@@ -2660,7 +2556,9 @@ def check_retransmit_pass_placement(insns):
                     "setting DAIF.I again" % (IRQ_RETURN_HOOK, RETRANSMIT_PASS))
                 break
     edges = call_graph(insns)
-    seen = set()
+    # A signal that ends the process does not come back to this return: what
+    # its exit does is the end of that process, not a syscall's way out.
+    seen = {STACK_SWITCH_EXIT}
     stack = [STACK_SWITCH_HOOK]
     while stack:
         fn = stack.pop()
@@ -2670,7 +2568,7 @@ def check_retransmit_pass_placement(insns):
         if fn == RETRANSMIT_PASS:
             failures.append(
                 "issue #846 regression: %s reaches %s, so every syscall "
-                "return would run the TCP retransmit pass" %
+                "return would run the network pass" %
                 (STACK_SWITCH_HOOK, RETRANSMIT_PASS))
             break
         stack.extend(edges.get(fn, ()))
@@ -3224,8 +3122,6 @@ def main():
         + close_slot_argument_controls()
         + check_close_slot_arguments(insns)
         + check_close_slot_layout(insns, takibi_object)
-        + selected_close_slot_controls()
-        + check_selected_close_slot(insns, takibi_object)
         + close_slot_order_controls()
         + check_close_slot_order(insns)
         + check_el0_return_resets_pmr(expand_arch_wrappers(insns))

@@ -65,12 +65,11 @@ HANDLERS = {"syscall_pselect": "pselect6"}
 # registers. Shrink only: convert an arm to bindings and delete its row.
 # Every row is pre-#1904 code; #1925 converts them.
 UNBOUND_ARMS: dict = {
-    "accept/accept4": "#1925",
     "bind": "#1925",
     "brk": "#1925",
     "chdir": "#1925",
     "close": "#1925",
-    "epoll_ctl/faccessat/faccessat2": "#1925",
+    "faccessat/faccessat2": "#1925",
     "execve/execveat": "#1925",
     "exit/exit_group": "#1925",
     "fstatat": "#1925",
@@ -99,7 +98,6 @@ UNBOUND_ARMS: dict = {
     "sched_getaffinity": "#1925",
     "sched_setaffinity": "#1925",
     "sendfile": "#1925",
-    "sendto": "#1925",
     "setitimer": "#1925",
     "sigaltstack": "#1925",
     "statfs": "#1925",

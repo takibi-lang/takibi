@@ -224,7 +224,8 @@ IPV4_ETHERTYPE = bytes([0x08, 0x00])
 
 RETRIES = 30
 RETRY_TIMEOUT_SECS = 0.5
-# GitHub issue #876: past the guest's ~0.8 s half-open give-up.
+RESET_RETRY_SECS = 0.5
+# GitHub issue #876: past the guest's first repeated SYN-ACK, at 1 s.
 INIT_LATE_ACK_SECS = 1.5
 SILENCE_TIMEOUT_SECS = 1.0
 
@@ -249,6 +250,9 @@ HTTP_CONCURRENT_CLIENT_PORTS = (43304, 43305)
 HTTP_CONCURRENT_CLIENT_ISNS = (5200, 6200)
 HTTP_FIXTURE_CLIENT_PORTS = (43306, 43307)
 HTTP_FIXTURE_CLIENT_ISNS = (7200, 8200)
+WINDOW_CLIENT_PORT = 43308
+WINDOW_CLIENT_ISN = 9200
+WINDOW_BYTES = 64
 REPO_ROOT = Path(__file__).resolve().parents[1]
 HTTP_ASSETS = (
     ("/", REPO_ROOT / "kernel/tests/ext2/index.html", "text/html"),
@@ -380,37 +384,41 @@ def check_icmp_reply(reply: bytes, payload: bytes, ident: int, seq: int) -> bool
 
 def build_tcp_frame(client_port: int, seq: int, ack: int, flags: int,
                     data: bytes = b"", server_port: int = SERVER_PORT,
-                    corrupt_tcp_checksum: bool = False) -> bytes:
+                    corrupt_tcp_checksum: bool = False, client_ip: bytes = CLIENT_IP,
+                    window: int = 65535) -> bytes:
     tcp_no_csum = struct.pack("!HHIIBBHHH", client_port, server_port, seq, ack,
-                              (5 << 4), flags, 65535, 0, 0) + data
-    pseudo = CLIENT_IP + SERVER_IP + bytes([0, 6]) + struct.pack("!H", len(tcp_no_csum))
+                              (5 << 4), flags, window, 0, 0) + data
+    pseudo = client_ip + SERVER_IP + bytes([0, 6]) + struct.pack("!H", len(tcp_no_csum))
     csum = checksum_fold(checksum_add(pseudo + tcp_no_csum))
     if corrupt_tcp_checksum:
         csum ^= 0xffff
     tcp = struct.pack("!HHIIBBHHH", client_port, server_port, seq, ack,
-                      (5 << 4), flags, 65535, csum, 0) + data
+                      (5 << 4), flags, window, csum, 0) + data
 
     total_len = 20 + len(tcp)
     ip_no_csum = struct.pack("!BBHHHBBH4s4s", 0x45, 0, total_len, 0, 0, 64, 6, 0,
-                             CLIENT_IP, SERVER_IP)
+                             client_ip, SERVER_IP)
     ip_csum = checksum_fold(checksum_add(ip_no_csum))
     ip = struct.pack("!BBHHHBBH4s4s", 0x45, 0, total_len, 0, 0, 64, 6, ip_csum,
-                     CLIENT_IP, SERVER_IP)
+                     client_ip, SERVER_IP)
 
     eth = SERVER_MAC + CLIENT_MAC + IPV4_ETHERTYPE
     return eth + ip + tcp
 
 
 def send_and_wait(sock: socket.socket, frame: bytes, replay_frame: bytes | None = None):
+    """The first answer to this frame's own port. A replayed ACK of a
+    connection that has ended gets a reset (RFC 9293 3.10.7.1), which is not
+    the answer."""
+    port = frame[34:36]
     for _attempt in range(RETRIES):
         if replay_frame is not None:
             sock.sendto(replay_frame, (QEMU_HOST, QEMU_PORT))
         sock.sendto(frame, (QEMU_HOST, QEMU_PORT))
-        sock.settimeout(RETRY_TIMEOUT_SECS)
-        try:
-            return sock.recvfrom(2000)[0]
-        except socket.timeout:
-            continue
+        reply = recv_matching(sock, lambda candidate: candidate[36:38] == port,
+                              timeout=RETRY_TIMEOUT_SECS)
+        if reply is not None:
+            return reply
     return None
 
 
@@ -462,9 +470,21 @@ def do_handshake(sock: socket.socket, client_port: int, client_isn: int,
     return silent_ok
 
 
-def test_syn_wrong_port_silent(sock: socket.socket) -> bool:
+def test_syn_wrong_port_reset(sock: socket.socket) -> bool:
+    """A SYN for a port that nobody listens on gets a reset that acknowledges
+    it (RFC 9293 3.10.7.1), so that the peer's connect fails at once."""
     frame = build_tcp_frame(40001, 100, 0, FLAG_SYN, server_port=9999)
-    return expect_silence(sock, frame)
+    reply = send_and_wait(sock, frame)
+    if reply is None:
+        print("  no reset")
+        return False
+    src_port, dst_port, seq, ack, _doff_res, flags = \
+        struct.unpack("!HHIIBB", reply[34:48])
+    ok = ((src_port, dst_port, seq, ack, flags) ==
+          (9999, 40001, 0, 101, FLAG_RST | FLAG_ACK))
+    if not ok:
+        print("  bad reset: seq=%d ack=%d flags=0x%02x" % (seq, ack, flags))
+    return ok
 
 
 def test_syn_bad_checksum_silent(sock: socket.socket) -> bool:
@@ -478,6 +498,10 @@ def test_data_echo(sock: socket.socket) -> bool:
     frame = build_tcp_frame(HANDSHAKE_CLIENT_PORT, seq, ack, FLAG_ACK | FLAG_PSH,
                             data=DATA_ECHO_PAYLOAD)
     reply = send_and_wait(sock, frame)
+    # The kernel acknowledges the data by itself when its reader is slow.
+    if reply is not None and len(reply) == 54 and reply[47] == FLAG_ACK:
+        reply = recv_matching(
+            sock, lambda candidate: candidate[34:38] == reply[34:38] and len(candidate) > 54)
     if reply is None:
         print("  no echo reply")
         return False
@@ -507,7 +531,11 @@ def test_close(sock: socket.socket) -> tuple[bool, bytes | None]:
 
     fin = build_tcp_frame(HANDSHAKE_CLIENT_PORT, client_seq, server_seq,
                           FLAG_FIN | FLAG_ACK)
+    # The guest acknowledges our FIN, and then its listener closes too.
     reply = send_and_wait(sock, fin)
+    if reply is not None and struct.unpack("!B", reply[47:48])[0] == FLAG_ACK:
+        reply = recv_matching(
+            sock, lambda candidate: candidate[47] & FLAG_FIN)
     if reply is None:
         print("  no FIN-ACK reply")
         return False, None
@@ -566,6 +594,10 @@ def init_handshake(sock: socket.socket, client_port: int, client_isn: int,
                 struct.unpack("!HHIIBB", candidate[34:48])[1] ==
                 client_port),
             timeout=RETRY_TIMEOUT_SECS)
+        if reply is not None and reply[47] & FLAG_RST:
+            # Nobody listens yet: the guest is on its way to listen(2).
+            reply = None
+            time.sleep(RESET_RETRY_SECS)
         if reply is not None:
             break
     if reply is None:
@@ -579,10 +611,9 @@ def init_handshake(sock: socket.socket, client_port: int, client_isn: int,
     client_seq = client_isn + 1
     server_next = server_seq + 1
     if late_ack:
-        # GitHub issue #876: answer only after the guest has given up on
-        # this half-open handshake (TCP_RETRY_LIMIT SYN-ACK retries 200 ms
-        # apart), as a peer descheduled on a loaded host does. The late ACK
-        # must still complete the accept.
+        # GitHub issue #876: answer only after the guest has sent its
+        # SYN-ACK again a few times, as a peer descheduled on a loaded host
+        # does. The late ACK must still complete the accept.
         time.sleep(INIT_LATE_ACK_SECS)
     sock.sendto(build_tcp_frame(client_port, client_seq, server_next, FLAG_ACK,
                                 server_port=INIT_SERVER_PORT),
@@ -610,21 +641,18 @@ def init_close_with_unread_data(sock: socket.socket) -> bool:
         sock,
         lambda candidate: len(candidate) >= 54 and
         struct.unpack("!HHIIBB", candidate[34:48]) ==
-        (INIT_SERVER_PORT, client_port, server_seq, client_seq, 0x50, FLAG_FIN | FLAG_ACK),
+        (INIT_SERVER_PORT, client_port, server_seq, client_seq, 0x50, FLAG_RST | FLAG_ACK),
         timeout=5.0)
-    if frame is None:
-        return False
-    sock.sendto(build_tcp_frame(client_port, client_seq, seq_add(server_seq, 1),
-                                FLAG_ACK, server_port=INIT_SERVER_PORT),
-                (QEMU_HOST, QEMU_PORT))
-    return True
+    # The byte that the guest did not read makes its close a reset, as
+    # Linux's tcp_close, so there is nothing to acknowledge.
+    return frame is not None
 
 
 def init_listener_queue_reset(sock: socket.socket) -> bool:
     """GitHub issues #1954 and #1953, after the unread-data close.
 
-    The guest's listener has backlog 1. C1's handshake holds the one queue
-    entry, also once abandoned (#1961), so C2's SYN must get no SYN-ACK
+    The guest's listener has backlog 0, which admits one connection. C1's
+    handshake holds that entry for as long as it lasts (#1961), so C2's SYN must get no SYN-ACK
     (#1954), and the guest's evidence requires that it saw and dropped it
     (#1962). Once C1 is queued the
     guest shuts the listener down (SHUT_RD) without accepting C1, and must
@@ -654,23 +682,21 @@ def init_listener_queue_reset(sock: socket.socket) -> bool:
         print("  listener queue: C1 got no SYN-ACK")
         return False
     server_next = seq_add(header(reply)[2], 1)
-    # GitHub issue #1961: let C1's handshake be abandoned first. The guest
-    # sends TCP_RETRY_LIMIT (3) SYN-ACK retransmissions, gives up, and then
-    # retransmits the remembered SYN-ACK once more (#1399): that fifth
-    # SYN-ACK shows the give-up happened. The abandoned C1 still holds the
-    # one entry, as Linux's request socket does until it expires.
+    # GitHub issue #1961: leave C1's handshake open for as long as three
+    # SYN-ACKs take (0, 1 and 3 s). C1 holds the one entry all
+    # that time, as Linux's request socket does until it expires.
     synacks = 1
-    abandon_deadline = time.monotonic() + 5.0
-    while synacks < 5 and time.monotonic() < abandon_deadline:
+    resend_deadline = time.monotonic() + 8.0
+    while synacks < 3 and time.monotonic() < resend_deadline:
         frame = recv_matching(sock, to_port(c1_port), timeout=0.5)
         if frame is not None and header(frame)[5] == (FLAG_SYN | FLAG_ACK):
             synacks += 1
     print("  listener queue: C1 SYN-ACKs before C2: %d" % synacks)
-    if synacks < 5:
-        print("  listener queue: C1 was not abandoned")
+    if synacks < 3:
+        print("  listener queue: the SYN-ACK was not sent again")
         return False
     # C2's SYN goes out right behind C1's late final ACK: the guest takes
-    # C2's SYN while the abandoned C1 holds the one entry and must drop it
+    # C2's SYN while C1 holds the one entry and must drop it
     # (#1954, #1961; the fixture's evidence requires the drop, #1962), and
     # C1's ACK still completes C1 (#876).
     sock.sendto(build_tcp_frame(c2_port, 1500, 0, FLAG_SYN,
@@ -700,8 +726,6 @@ def init_listener_queue_reset(sock: socket.socket) -> bool:
           ("PASS" if c1_reset else "FAIL"))
     if not c1_reset:
         return False
-    # C2's last SYNs may still sit in the guest's receive ring and be
-    # answered once it listens again; that handshake gives up on its own.
     third = init_handshake(sock, c3_port, 1600)
     if third is None:
         print("  listener queue: C3 got no SYN-ACK")
@@ -712,7 +736,44 @@ def init_listener_queue_reset(sock: socket.socket) -> bool:
         timeout=10.0) is not None
     print("  listener close resets queued C3: %s" %
           ("PASS" if c3_reset else "FAIL"))
-    return c3_reset and not c2_answered
+    return c3_reset and not c2_answered and init_guest_connects(sock)
+
+
+# GitHub issue #2379: what the guest's connect names, the host's address and a
+# port of it that nobody listens on.
+INIT_REFUSED_IP = bytes([192, 168, 20, 1])
+INIT_REFUSED_PORT = 7
+
+
+def init_guest_connects(sock: socket.socket) -> bool:
+    """The guest asks by ARP who has this machine's address, sends a SYN to
+    the hardware address it is told, and gets a reset: its connect is
+    ECONNREFUSED, which /bin/user_payload checks."""
+    asked = False
+    deadline = time.monotonic() + 30.0
+    while time.monotonic() < deadline:
+        sock.settimeout(0.5)
+        try:
+            frame = sock.recvfrom(2000)[0]
+        except socket.timeout:
+            continue
+        if frame[12:14] == ARP_ETHERTYPE and frame[20:22] == b"\x00\x01" and frame[38:42] == INIT_REFUSED_IP:
+            asked = frame[0:6] == BROADCAST_MAC and frame[28:32] == SERVER_IP and len(frame) >= 60
+            sock.sendto(frame[6:12] + CLIENT_MAC + ARP_ETHERTYPE + frame[14:20] + b"\x00\x02" +
+                        CLIENT_MAC + INIT_REFUSED_IP + frame[22:32], (QEMU_HOST, QEMU_PORT))
+            continue
+        if len(frame) < 54 or frame[36:38] != struct.pack("!H", INIT_REFUSED_PORT):
+            continue
+        port, _dst, seq, _ack, _doff, flags = struct.unpack("!HHIIBB", frame[34:48])
+        sock.sendto(build_tcp_frame(INIT_REFUSED_PORT, 0, seq_add(seq, 1), FLAG_RST | FLAG_ACK,
+                                    server_port=port, client_ip=INIT_REFUSED_IP),
+                    (QEMU_HOST, QEMU_PORT))
+        good = asked and flags == FLAG_SYN and frame[0:6] == CLIENT_MAC and \
+            frame[26:30] == SERVER_IP and frame[30:34] == INIT_REFUSED_IP
+        print("  the guest's connect asks ARP and sends a SYN: %s" % ("PASS" if good else "FAIL"))
+        return good
+    print("  the guest's connect: no SYN came")
+    return False
 
 
 def init_script_fixture(sock: socket.socket) -> bool:
@@ -1123,6 +1184,71 @@ def http_request(sock: socket.socket, client_port: int, client_isn: int,
     return ok
 
 
+def http_window_of_old_segment(sock: socket.socket) -> bool:
+    """GitHub issue #1957: a window counts from the ACK that it came with.
+
+    The peer takes WINDOW_BYTES of the response, sends an ACK behind its
+    request, and then the request again, which now acknowledges those bytes and
+    says that the window is closed. The segment is older than the last one, so
+    a guest that only looks at sequence numbers keeps the open window, counts
+    it from the new ACK, and sends more than the peer has room for.
+    """
+    port = WINDOW_CLIENT_PORT
+
+    def of_guest(frame: bytes) -> bool:
+        return struct.unpack("!HH", frame[34:38]) == (HTTP_SERVER_PORT, port)
+
+    def payload_of(frame: bytes) -> bytes:
+        ip_length = struct.unpack("!H", frame[16:18])[0]
+        return frame[34 + (frame[46] >> 4) * 4:14 + ip_length]
+
+    def exchange(frame: bytes, wanted):
+        for _attempt in range(RETRIES):
+            sock.sendto(frame, (QEMU_HOST, QEMU_PORT))
+            reply = recv_matching(sock, lambda c: of_guest(c) and wanted(c),
+                                  timeout=RETRY_TIMEOUT_SECS)
+            if reply is not None:
+                return reply
+        return None
+
+    def segment(seq: int, ack: int, flags: int, window: int, data: bytes = b"") -> bytes:
+        return build_tcp_frame(port, seq, ack, flags, data=data,
+                               server_port=HTTP_SERVER_PORT, window=window)
+
+    request = b"GET / HTTP/1.0\r\n\r\n"
+    start = WINDOW_CLIENT_ISN + 1
+    end = start + len(request)
+    syn_ack = exchange(segment(WINDOW_CLIENT_ISN, 0, FLAG_SYN, WINDOW_BYTES),
+                       lambda c: c[47] == FLAG_SYN | FLAG_ACK)
+    if syn_ack is None:
+        print("  window of an old segment: no SYN-ACK")
+        return False
+    server_next = seq_add(struct.unpack("!I", syn_ack[38:42])[0], 1)
+    sock.sendto(segment(start, server_next, FLAG_ACK, WINDOW_BYTES),
+                (QEMU_HOST, QEMU_PORT))
+    first = exchange(segment(start, server_next, FLAG_ACK | FLAG_PSH,
+                             WINDOW_BYTES, request),
+                     lambda c: len(payload_of(c)) != 0)
+    if first is None or len(payload_of(first)) != WINDOW_BYTES:
+        print("  window of an old segment: the first bytes do not fill the window")
+        return False
+    taken = seq_add(server_next, WINDOW_BYTES)
+    sock.sendto(segment(end, server_next, FLAG_ACK, WINDOW_BYTES),
+                (QEMU_HOST, QEMU_PORT))
+    sock.sendto(segment(start, taken, FLAG_ACK | FLAG_PSH, 0, request),
+                (QEMU_HOST, QEMU_PORT))
+    # The first bytes may come once more; what lies behind them may not. A
+    # question about the closed window has no bytes.
+    beyond = recv_matching(
+        sock, lambda c: of_guest(c) and len(payload_of(c)) != 0 and
+        struct.unpack("!I", c[38:42])[0] == taken, timeout=1.0)
+    sock.sendto(segment(end, taken, FLAG_RST | FLAG_ACK, 0),
+                (QEMU_HOST, QEMU_PORT))
+    print("  HTTP window of an old segment:      %s" %
+          ("PASS" if beyond is None else "FAIL"))
+    return beyond is None
+
+
 def send_until_reply(sock: socket.socket, frame: bytes, check) -> bool:
     for _attempt in range(RETRIES):
         sock.sendto(frame, (QEMU_HOST, QEMU_PORT))
@@ -1161,13 +1287,13 @@ def main() -> int:
             lambda r: check_icmp_reply(r, payload, ident, seq))
     print("  ping 192.168.20.2 (ours):           %s" % ("PASS" if icmp_ok else "FAIL"))
 
-    # kernel_tcp_echo_check() only starts listening once ICMP has replied,
-    # so every TCP step below depends on the two above.
+    # kernel_tcp_echo_check() runs once ICMP has replied, so every TCP step
+    # below depends on the two above.
     ok_wrong_port = (icmp_ok if FAST_MODE else
-                     icmp_ok and test_syn_wrong_port_silent(sock))
+                     icmp_ok and test_syn_wrong_port_reset(sock))
     wrong_port_result = "SKIP (fast shell mode)" if FAST_MODE else (
         "PASS" if ok_wrong_port else "FAIL")
-    print("  SYN to wrong port (silent):         %s" % wrong_port_result)
+    print("  SYN to a port of nobody (reset):    %s" % wrong_port_result)
 
     ok_bad_csum = (ok_wrong_port if FAST_MODE else
                    ok_wrong_port and test_syn_bad_checksum_silent(sock))
@@ -1267,6 +1393,12 @@ def main() -> int:
                     interactive_ok = False
                     break
                 phase_note("interactive-http:" + path, "passed")
+        if interactive_ok:
+            phase_note("interactive-window", "begin")
+            guard_httpd_peer(12.0)
+            interactive_ok = http_window_of_old_segment(sock)
+            phase_note("interactive-window",
+                       "passed" if interactive_ok else "failed")
         phase_note("peer", "passed" if interactive_ok else "failed")
         sock.close()
         return 0 if interactive_ok else 1

@@ -88,12 +88,13 @@ GENERIC_ASM = ("auxvec", "errno", "fcntl", "ioctl", "ioctls", "mman", "param",
                "stat", "statfs", "termbits", "termios", "unistd")
 HEADERS = (
     "linux/types.h", "linux/auxvec.h", "linux/elf.h", "linux/errno.h",
-    "linux/eventpoll.h", "linux/fb.h", "linux/fcntl.h", "linux/fs.h",
-    "linux/futex.h", "linux/limits.h", "linux/magic.h", "linux/membarrier.h",
-    "linux/mman.h", "linux/poll.h", "linux/prctl.h", "linux/random.h",
-    "linux/reboot.h", "linux/resource.h", "linux/sched.h", "linux/signal.h",
-    "linux/stat.h", "linux/sysinfo.h", "linux/time.h", "linux/time_types.h",
-    "linux/uio.h", "linux/utsname.h", "linux/wait.h", "asm/ioctls.h",
+    "linux/eventfd.h", "linux/eventpoll.h", "linux/fb.h", "linux/fcntl.h",
+    "linux/fs.h", "linux/futex.h", "linux/in.h", "linux/in6.h",
+    "linux/limits.h", "linux/magic.h", "linux/membarrier.h", "linux/mman.h",
+    "linux/poll.h", "linux/prctl.h", "linux/random.h", "linux/reboot.h",
+    "linux/resource.h", "linux/sched.h", "linux/signal.h", "linux/stat.h",
+    "linux/sysinfo.h", "linux/time.h", "linux/time_types.h", "linux/uio.h",
+    "linux/utsname.h", "linux/wait.h", "asm/ioctls.h", "asm/socket.h",
     "asm/statfs.h", "asm/termbits.h",
 )
 # struct stat is not asked of the host view: its asm/stat.h has another, and
@@ -110,6 +111,9 @@ EXPRESSION = {
     "LINUX_CLONE_THREAD_MAY": CLONE_THREAD_SHARES + " | CLONE_SYSVSEM | "
         "CLONE_DETACHED | CLONE_SETTLS | CLONE_PARENT_SETTID | "
         "CLONE_CHILD_CLEARTID",
+    # x86-64 alone packs struct epoll_event, to 12 bytes.
+    "LINUX_EPOLL_EVENT_BYTES":
+        "sizeof(struct { __poll_t events; __u64 data; })",
     "LINUX_ID_KEEP": "(unsigned int)-1",
     "LINUX_MAP_PRIVATE_ANONYMOUS": "MAP_PRIVATE | MAP_ANONYMOUS",
     "LINUX_MEMBARRIER_GLOBAL": "MEMBARRIER_CMD_GLOBAL",
@@ -120,8 +124,11 @@ EXPRESSION = {
     "LINUX_O_CREAT_WRONLY": "O_CREAT | O_WRONLY",
     "LINUX_O_MUTATING": "O_CREAT | O_TRUNC",
     "LINUX_PROT_READ_WRITE": "PROT_READ | PROT_WRITE",
+    "LINUX_SETFL_UNSERVED": "O_APPEND | FASYNC | O_DIRECT | O_NOATIME",
+    "LINUX_SIGINFO_BYTES": "sizeof(siginfo_t)",
     # An int of siginfo, written as a 32-bit word.
     "LINUX_SI_TKILL": "(unsigned int)SI_TKILL",
+    "LINUX_SOCK_FLAGS": "O_CLOEXEC | O_NONBLOCK",
     "SI_TKILL": "(unsigned int)SI_TKILL",
     "LINUX_STATX_RESERVED": "STATX__RESERVED",
     "ELF32_EM_RISCV": "EM_RISCV",
@@ -154,9 +161,21 @@ EXPRESSION = {
     "UTSNAME_FIELD_SIZE": "__NEW_UTS_LEN + 1",
 }
 NOT_IN_UAPI = {
+    "LINUX_AF_INET": "include/linux/socket.h",
+    "LINUX_AF_INET6": "include/linux/socket.h",
+    "LINUX_AF_UNIX": "include/linux/socket.h",
+    "LINUX_DT_LNK": "include/linux/fs_types.h",
+    "LINUX_EPOLL_MAXEVENTS": "EP_MAX_EVENTS, fs/eventpoll.c",
     "LINUX_ERRNO_FLOOR": "MAX_ERRNO, include/linux/err.h",
+    "LINUX_MSG_CMSG_CLOEXEC": "include/linux/socket.h",
+    "LINUX_MSG_DONTWAIT": "include/linux/socket.h",
     "LINUX_MSG_NOSIGNAL": "include/linux/socket.h",
+    "LINUX_MSG_PEEK": "include/linux/socket.h",
+    "LINUX_MSG_WAITALL": "include/linux/socket.h",
     "LINUX_R_OK": "unistd.h of the C library",
+    "LINUX_SOCK_DGRAM": "include/linux/net.h",
+    "LINUX_SOCK_MAX": "include/linux/net.h",
+    "LINUX_SOMAXCONN": "include/linux/socket.h",
     "LINUX_ST_VALID": "include/linux/statfs.h",
     "LINUX_SYSLOG_ACTION_READ_ALL": "include/linux/syslog.h",
     "LINUX_SYSLOG_ACTION_SIZE_BUFFER": "include/linux/syslog.h",
@@ -164,6 +183,7 @@ NOT_IN_UAPI = {
 }
 # A name of a Linux macro that the kernel uses for something else.
 NOT_LINUX = {
+    "LINUX_MSG_RECEIVE_SERVED": "the flags that a receive takes here",
     "IP_TTL": "an offset in the IPv4 header, not the socket option",
     "IP_PROTOCOL": "an offset in the IPv4 header, not the socket option",
     "IP_CHECKSUM": "an offset in the IPv4 header, not the socket option",

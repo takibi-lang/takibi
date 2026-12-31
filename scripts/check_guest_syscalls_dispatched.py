@@ -276,7 +276,6 @@ RV32_ABSENT: dict = {
     11: "listxattr: no program has tried it on riscv32 (#2585)",
     12: "llistxattr: as listxattr (#2585)",
     13: "flistxattr: as listxattr (#2585)",
-    21: "epoll_ctl in both ABIs; the arm answers access, for arm64's own programs",
     38: "renameat: rv32 Linux lacks it; its libcs call renameat2 (276)",
     52: "fchmod: the riscv32 root is read only, and no program has tried it (#2585)",
     53: "fchmodat: as fchmod (#2585)",

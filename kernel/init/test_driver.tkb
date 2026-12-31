@@ -125,8 +125,7 @@ private fn dead_slot_fallback_uses() -> usize {
         + process_image_root_stale_fallback_uses()
         + address_space_backing_missing_uses()
         + unified_fd_record_missing_uses()
-        + scheduled_process_record_missing_uses()
-        + tcp_absent_fallback_uses();
+        + scheduled_process_record_missing_uses();
 }
 
 fn kernel_init_boot_fixture_reaped(reaper_pid: usize, status: ProcessEnd) {
@@ -535,14 +534,16 @@ fn kernel_init_boot_fixture_poll(current_authority: borrow ProcessCurrent[curren
     kernel_log_ring_report();
     // The stacks that reaps listed are pages that are owed (#2738).
     kernel_process_retired_stacks_drain();
+    // So are the pages of connections in TIME_WAIT (#1957).
+    tcp_lingering_end();
     let process_pool_pages: usize = kernel_retained_process_pool_pages();
     let live_pages: usize = page_allocator_live_count();
     let spare_pages: usize = kernel_process_spare_stack_run_pages();
     let init_mmap_pages: usize = kernel_init_mmap_region_pages(current_authority);
-    let fd_block_pages: usize = fd_block_pool_empty_pages();
+    let fd_pool_pages: usize = fd_pools_empty_pages();
     let baseline_pages: usize = atomic_word_load(&page_baseline);
     if (live_pages == baseline_pages + spare_pages + init_mmap_pages +
-            process_pool_pages + fd_block_pages) {
+            process_pool_pages + fd_pool_pages) {
         kernel_boot_log(bs"resources: pages=0\n");
         // GitHub issue #376: reported beside the other
         // end-of-run resource facts, and for the same
@@ -562,8 +563,8 @@ fn kernel_init_boot_fixture_poll(current_authority: borrow ProcessCurrent[curren
         uart_put_udec(init_mmap_pages);
         kernel_boot_log(bs" process_pool=");
         uart_put_udec(process_pool_pages);
-        kernel_boot_log(bs" fd_block_empty=");
-        uart_put_udec(fd_block_pages);
+        kernel_boot_log(bs" fd_pools_empty=");
+        uart_put_udec(fd_pool_pages);
         kernel_boot_log(bs" baseline=");
         uart_put_udec(baseline_pages);
         kernel_boot_log(bs" abandoned=");
@@ -578,12 +579,19 @@ fn kernel_init_boot_fixture_poll(current_authority: borrow ProcessCurrent[curren
 fn kernel_init_script_socket_evidence() {
     if (kernel_syscall_socket_evidence()) {
         kernel_boot_log(bs"linux socket syscalls: two overlapping connections fd=5,6 independent ok port=8080\n");
+        return;
     }
-    // GitHub issue #740 step 2: a socket segment was queued for
-    // retransmission from the driver's kept buffer, not a copy.
-    if (atomic_word_load(&tcp_kept_segments) > 0) {
-        kernel_boot_log(bs"linux socket retransmit queue: a sent segment kept in its driver buffer ok\n");
-    }
+    kernel_boot_log(bs"linux socket syscalls: FAILED listen=");
+    uart_put_udec(syscall_test_evidence_listen_calls());
+    kernel_boot_log(bs" accept=");
+    uart_put_udec(syscall_test_evidence_accept_calls());
+    kernel_boot_log(bs" read=");
+    uart_put_udec(syscall_test_evidence_connected_read_calls());
+    kernel_boot_log(bs" write=");
+    uart_put_udec(syscall_test_evidence_connected_write_calls());
+    kernel_boot_log(bs" close=");
+    uart_put_udec(syscall_test_evidence_connected_close_calls());
+    kernel_boot_log(bs"\n");
 }
 
 fn kernel_init_script_success_evidence(current_authority: borrow ProcessCurrent[current_process, ProcessState::Running]) {
@@ -902,39 +910,15 @@ fn kernel_test_common_probes() {
     } else {
         kernel_boot_log(bs"asid pool: failed\n");
     }
-    // GitHub issue #837: both probes free connections, and a free walks the
-    // stack-wide retransmit chain under a borrow of the network capability.
-    // The link is up before these run (kernel_platform_net_link_up), so they
-    // take it like any other caller.
-    match network_capability_take_waiting() {
-        NetworkCapabilityWaitResult::NeverInstalled => {
-            kernel_boot_log(bs"tcp connection pool: failed, no network capability\n");
-            kernel_boot_log(bs"tcp listen route: failed, no network capability\n");
-            kernel_boot_log(bs"tcp retransmit queue: failed, no network capability\n");
-        }
-        NetworkCapabilityWaitResult::Ready(ready) => {
-            if (tcp_connection_pool_probe(ready)) {
-                kernel_boot_log(bs"tcp connection pool: five concurrent connections past the old ceiling of 2, each its own storage, stale address refused, everything given back ok\n");
-            } else {
-                kernel_boot_log(bs"tcp connection pool: failed\n");
-            }
-            if (tcp_listen_route_probe(ready)) {
-                kernel_boot_log(bs"tcp listen route: a SYN another waiter holds starts the handshake on the port's listener, a repeat and a second client are left to retransmission ok\n");
-            } else {
-                kernel_boot_log(bs"tcp listen route: failed\n");
-            }
-            if (pending_tcp_chain_probe(ready)) {
-                kernel_boot_log(bs"tcp retransmit queue: five outstanding segments past the old ceiling of 4, records intact and in order, one reset leaves another's, empty queue keeps chunk ok\n");
-            } else {
-                kernel_boot_log(bs"tcp retransmit queue: failed\n");
-            }
-            match network_capability_put(ready) {
-                NetworkCapabilityPutResult::Stored => {}
-                NetworkCapabilityPutResult::Conflict => {
-                    kernel_boot_log(bs"tcp retransmit queue: network capability conflict\n");
-                }
-            }
-        }
+    if (tcp_connection_pool_probe()) {
+        kernel_boot_log(bs"tcp connection pool: five concurrent connections past the old ceiling of 2, each its own storage, stale address refused, everything given back ok\n");
+    } else {
+        kernel_boot_log(bs"tcp connection pool: failed\n");
+    }
+    if (tcp_segment_queue_probe()) {
+        kernel_boot_log(bs"tcp segment queue: five segments past the old ceiling of 4 in order, one connection's end leaves another's, everything given back ok\n");
+    } else {
+        kernel_boot_log(bs"tcp segment queue: failed\n");
     }
 }
 
@@ -1129,7 +1113,7 @@ fn kernel_test_driver_run(kernel_test_init_script: bool) {
     kernel_process_retired_stacks_drain();
     atomic_word_store(&page_baseline, page_allocator_live_count() -
         kernel_process_spare_stack_run_pages() - kernel_retained_process_pool_pages() -
-        fd_block_pool_empty_pages());
+        fd_pools_empty_pages());
     kernel_test_platform_network(driver_phase);
     nic_irq_evidence_unpin();
     kernel_test_platform_storage(driver_phase);
@@ -1212,17 +1196,13 @@ irq_uart_rx_unmask();
     // -- shell_read's own ppoll()-based UART wait needs them
     // already active, not re-armed here; only the ring itself is
     // reset again, to clear whatever shell_read left behind.
-    // GitHub issue #180: drop the large body, after writev's two header
-    // segments (indices 0 and 1). Index 2 is the 1460-byte body; the final
-    // byte is index 3. Keep the genuine body drop as the vector shape changes.
-    kernel_tcp_inject_drop_data_segment(2);
-    // GitHub issue #846: then A's one-byte 'p' (index 4, after the final
-    // byte at 3), sent while the fixture blocks reading connection B, so
-    // only the stack-wide retransmit pass can resend it.
-    kernel_tcp_inject_drop_data_segment_again(4);
-    // ...and keep the stack-wide pass off the first drop, so #842's blocked
-    // read on A is still what must resend it.
-    kernel_tcp_hold_retransmit_pass_until_recovered();
+    // GitHub issue #180: drop the large body, connection A's second data
+    // segment (index 1), after its header. The final byte is index 2.
+    kernel_tcp_inject_drop_data_segment(1);
+    // GitHub issue #846: then A's one-byte 'p' (index 3), sent while the
+    // fixture blocks reading connection B: a connection that nobody waits
+    // for is resent all the same.
+    kernel_tcp_inject_drop_data_segment_again(3);
     kernel_tcp_inject_drop_next_fin();
     let rx_guard = process_run_lock();
     terminal_rx_reset(rx_guard);
@@ -1251,7 +1231,7 @@ irq_uart_rx_unmask();
                     atomic_word_store(&page_baseline, page_allocator_live_count() -
                         kernel_process_spare_stack_run_pages() -
                         kernel_retained_process_pool_pages() -
-                        fd_block_pool_empty_pages());
+                        fd_pools_empty_pages());
                     atomic_word_fetch_add(&address_space_baseline, 1);
                     atomic_word_fetch_add(&image_record_baseline, 1);
                     kernel_process_boot_handoff(driver_phase);

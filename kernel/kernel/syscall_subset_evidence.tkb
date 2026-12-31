@@ -16,20 +16,22 @@
 use "kernel/kernel/syscall.tkb";
 use "kernel/kernel/process.tkb";
 use "kernel/net/tcp.tkb";
+use "kernel/kernel/tcp_evidence.tkb";
 use "kernel/mm/address_space.tkb";
 use "kernel/mm/user_memory.tkb";
 
-// With the network capability held by the caller (or absent at boot), the
-// second read cannot acquire it. It must return its already copied prefix
-// without installing NetRx as this process's pending wait.
+// One byte has come and the call asks for two, in two vectors. It must return
+// the prefix without naming a wait for the rest.
 fn syscall_vectored_prefix_wait_probe(address: usize, slot: usize,
                                       generation: usize) -> bool {
     match tcp_connection_take(slot, generation) {
         TcpConnectionTakeResult::Missing => { return false; }
         TcpConnectionTakeResult::Ready(owner) => {
-            tcp_connection_of(owner).socket_buffer_length = 1;
-            tcp_connection_of(owner).socket_buffer_offset = 0;
-            tcp_connection_put(owner);
+            let mut seed: [u8; 1];
+            seed[0] = 0x63;
+            let filled: bool = tcp_probe_ring_fill(tcp_connection_of(owner), seed as []const u8);
+            tcp_connection_release(owner);
+            if (filled == false) { return false; }
         }
     }
     let ProcessRunningHere::Running(probe_current) = process_running_here() else {
@@ -69,6 +71,13 @@ fn syscall_vectored_prefix_wait_probe(address: usize, slot: usize,
     return action == 1 && count == 1 && after_wait == prior_wait;
 }
 
+private fn syscall_probe_fd_close(process: usize, fd: usize) {
+    match unified_fd_close(process, fd) {
+        UnifiedFdResult::Invalid => {}
+        UnifiedFdResult::Ok => {}
+    }
+}
+
 // Exercise readv on a connected descriptor without a live network exchange.
 // The caller owns a mapped scratch page; this probe restores its stdout and
 // frees its private transport before returning, including on refusals.
@@ -95,32 +104,29 @@ fn syscall_vectored_connected_read_probe(address: usize) -> bool {
     if (had_stdout && kernel_fd_replace(1, saved_fd, false) != saved_fd) {
         return false;
     }
-    let owner = match tcp_connection_alloc() {
+    let owner = match tcp_probe_connection() {
         TcpConnectionAllocResult::Full => {
-            kernel_connected_fd_clear(saved_fd);
+            syscall_probe_fd_close(process, saved_fd);
             return false;
         }
         TcpConnectionAllocResult::Allocated(found) => { found }
     };
     let slot: usize = tcp_connection_of(owner).self_address;
     let generation: usize = tcp_connection_identity(owner);
-    tcp_connection_of(owner).connection_open = true;
     let mut seed: [u8; 2];
     seed[0] = 0x61;
     seed[1] = 0x62;
-    match tcp_connection_frame_fill(owner, seed as []const u8) {
-        TcpFrameFill::NotFilled => {
-            kernel_connection_free_capped(owner);
-            kernel_connected_fd_clear(saved_fd);
-            return false;
-        }
-        TcpFrameFill::Filled => {}
+    if (tcp_probe_ring_fill(tcp_connection_of(owner), seed as []const u8) == false) {
+        tcp_connection_free(owner);
+        syscall_probe_fd_close(process, saved_fd);
+        return false;
     }
-    tcp_connection_of(owner).socket_buffer_length = 2;
-    tcp_connection_put(owner);
-    kernel_connected_fd_clear(1);
+    tcp_connection_release(owner);
+    syscall_probe_fd_close(process, 1);
     let mut ok: bool = true;
-    match unified_connection_create(unified_fd_place(process, 1), slot, generation) {
+    let mut unnamed: SocketName = { 0, {0, 0, 0, 0}, false, false };
+    match unified_socket_accepted(unified_fd_place(process, 1), slot, generation, false,
+                                    unnamed, false) {
         UnifiedOpenResult::Invalid => { ok = false; }
         UnifiedOpenResult::Full => { ok = false; }
         UnifiedOpenResult::Ok => {
@@ -158,33 +164,18 @@ fn syscall_vectored_connected_read_probe(address: usize) -> bool {
                 }
             }
             process_current_end(probe_current);
-            match network_capability_take() {
-                NetworkCapabilityTakeResult::Empty => {
-                    if (syscall_vectored_prefix_wait_probe(address, slot, generation) == false) {
-                        ok = false;
-                    }
-                }
-                NetworkCapabilityTakeResult::Ready(ready) => {
-                    if (syscall_vectored_prefix_wait_probe(address, slot, generation) == false) {
-                        ok = false;
-                    }
-                    match network_capability_put(ready) {
-                        NetworkCapabilityPutResult::Conflict => { ok = false; }
-                        NetworkCapabilityPutResult::Stored => {}
-                    }
-                }
-            }
+            if (syscall_vectored_prefix_wait_probe(address, slot, generation) == false) { ok = false; }
         }
     }
     match tcp_connection_take(slot, generation) {
         TcpConnectionTakeResult::Missing => { ok = false; }
-        TcpConnectionTakeResult::Ready(after) => { kernel_connection_free_capped(after); }
+        TcpConnectionTakeResult::Ready(after) => { tcp_connection_free(after); }
     }
-    kernel_connected_fd_clear(1);
+    syscall_probe_fd_close(process, 1);
     if (had_stdout && kernel_fd_replace(saved_fd, 1, false) != 1) {
         ok = false;
     }
-    kernel_connected_fd_clear(saved_fd);
+    syscall_probe_fd_close(process, saved_fd);
     return ok;
 }
 
@@ -315,7 +306,7 @@ fn syscall_ext2_reader_gate_probe() -> bool {
         UnifiedFdAllocResult::Refused(_) => { return false; }
     };
     let directory: usize = unified_fd_place_number(directory_place);
-    match unified_directory_open(directory_place, EXT2_ROOT_INODE) {
+    match unified_directory_open(directory_place, EXT2_ROOT_INODE, false) {
         UnifiedOpenResult::Invalid => { return false; }
         UnifiedOpenResult::Full => { return false; }
         UnifiedOpenResult::Ok => {}
@@ -327,7 +318,6 @@ fn syscall_ext2_reader_gate_probe() -> bool {
     ok = syscall_ext2_reader_counted(43, 0, 0) && ok; // statfs
     ok = syscall_ext2_reader_counted(48, 0, 0) && ok; // faccessat
     ok = syscall_ext2_reader_counted(439, 0, 0) && ok; // faccessat2
-    ok = syscall_ext2_reader_counted(21, 0, 0) && ok; // access
     ok = syscall_ext2_reader_counted(221, 0, 0) && ok; // execve
     ok = syscall_ext2_reader_counted(281, 0, 0) && ok; // execveat
     ok = syscall_ext2_reader_counted(71, 1, 0) && ok; // sendfile

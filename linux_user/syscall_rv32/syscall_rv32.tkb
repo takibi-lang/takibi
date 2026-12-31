@@ -30,8 +30,8 @@ fn duplicates(planted_row: usize, planted: usize) -> usize {
     for i: usize in 0..<SYSCALL_RV32_ENTRIES {
         let mut raw_i: usize = syscall_rv32_entry_raw(i);
         if (i == planted_row) { raw_i = planted; }
-        for j: usize in 0..<SYSCALL_RV32_ENTRIES {
-            if (i < j) {
+        for j: usize in i + 1..<SYSCALL_RV32_ENTRIES {
+            if (j < SYSCALL_RV32_ENTRIES) {
                 let mut raw_j: usize = syscall_rv32_entry_raw(j);
                 if (j == planted_row) { raw_j = planted; }
                 if (raw_i == raw_j ||
@@ -86,7 +86,8 @@ fn app_main() {
     expect(bs"tkill, tgkill, prctl and membarrier served: ",
            maps_to(130, 130) && maps_to(131, 131) && maps_to(167, 167) &&
            maps_to(283, 283));
-    expect(bs"epoll_ctl is not access, and no renameat: ", absent(21) && absent(38));
+    expect(bs"epoll served, and no renameat: ",
+           maps_to(20, 20) && maps_to(21, 21) && maps_to(22, 22) && absent(38));
     // Not served on any architecture; 58 and 107 are no fork calls (#1725).
     expect(bs"vhangup, timer_create and clone3 absent: ",
            absent(58) && absent(107) && absent(435));

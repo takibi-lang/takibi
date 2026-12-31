@@ -26,6 +26,16 @@ use "kernel/kernel/wait_status.tkb";
 use "kernel/mm/page.tkb";
 use "kernel/lib/execution_model.tkb";
 use "kernel/lib/mutex.tkb";
+use "kernel/lib/syscall_call.tkb";
+
+// GitHub issue #2599: an execve that a thread leaves to the leader, whose record
+// the new program goes on with: the call, the address after it, and the thread's
+// signal mask.
+struct ThreadGroupExec {
+    call: SyscallRegisters;
+    after: usize;
+    mask: u64;
+}
 
 struct ThreadGroup {
     // The records that name this group. The last one frees it.
@@ -43,6 +53,11 @@ struct ThreadGroup {
     // 0022, which a zeroed group therefore has. execve keeps it.
     private umask_from_default: usize;
     private signals: ProcessSignals;
+    // Left for the leader, or taken by it and not over: it cannot fail any
+    // more, for the thread that made the call has ended.
+    private exec_left: bool;
+    private exec_taken: bool;
+    private exec: ThreadGroupExec;
 }
 
 // One page holds two groups and a part of a third.
@@ -428,6 +443,42 @@ fn thread_group_exit_status(guard: borrow ProcessRunGuard[&scheduled_process_run
 fn thread_group_is_exiting(guard: borrow ProcessRunGuard[&scheduled_process_run_lock],
                            member: ProcessHandle) -> bool {
     return thread_group_locked(guard, member).exiting;
+}
+
+// False when the group ends, or another thread's execve is on its way.
+fn thread_group_exec_leave(guard: borrow ProcessRunGuard[&scheduled_process_run_lock],
+                           member: ProcessHandle, exec: borrow &ThreadGroupExec) -> bool {
+    let group: &mut ThreadGroup = thread_group_locked(guard, member);
+    if (group.exiting || group.exec_left || group.exec_taken) { return false; }
+    group.exec = *exec;
+    group.exec_left = true;
+    return true;
+}
+
+// A SIGKILL to the process ends it all the same.
+fn thread_group_exec_take(guard: borrow ProcessRunGuard[&scheduled_process_run_lock],
+                          member: ProcessHandle, exec: borrow &mut ThreadGroupExec) -> bool {
+    let group: &mut ThreadGroup = thread_group_locked(guard, member);
+    if (group.exec_left == false || group.exiting ||
+        (group.signals.pending_signals[0] & PROCESS_SIGKILL_BIT) != 0) { return false; }
+    *exec = group.exec;
+    group.exec_left = false;
+    group.exec_taken = true;
+    return true;
+}
+
+fn thread_group_exec_is_left(guard: borrow ProcessRunGuard[&scheduled_process_run_lock],
+                             member: ProcessHandle) -> bool {
+    return thread_group_locked(guard, member).exec_left;
+}
+
+// Whether the leader's execve is another thread's, which is over with this.
+fn thread_group_exec_end(guard: borrow ProcessRunGuard[&scheduled_process_run_lock],
+                         member: ProcessHandle) -> bool {
+    let group: &mut ThreadGroup = thread_group_locked(guard, member);
+    let taken: bool = group.exec_taken;
+    group.exec_taken = false;
+    return taken;
 }
 
 variant ThreadGroupStep {

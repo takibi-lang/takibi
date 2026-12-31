@@ -33,8 +33,8 @@
 //   compile error. Linux checks neither; a missed remove_wait_queue there is
 //   a use-after-free once the poller's stack frame is gone.
 //
-// WAIT_QUEUE_ENTRIES = 4. One entry is two words here (tag, used), so four
-// are one 64-byte cache line per record. The common pollers of one record
+// WAIT_QUEUE_ENTRIES = 4. One entry is three words here (tag, generation,
+// used), so four are 96 bytes per record. The common pollers of one record
 // are its reader and its writer (a pipe's two ends, a terminal's shell and a
 // job writing to it), each polled by one task; four leave room for two more
 // before the tick floor takes over. Raising it costs every pollable record
@@ -45,9 +45,8 @@
 //
 // Current limitations (2026-12-22). Keep this list current as call sites
 // change; a stale limitation is worse than none.
-// - PIPES ONLY. Slice 2b (kernel/kernel/pipe.tkb) embeds a head in every
-//   pipe and walks it on every change; terminals and sockets add theirs in
-//   later slices, and until then ppoll's per-tick wake is their only one.
+// - PIPES, TCP CONNECTIONS AND EPOLL INSTANCES embed a head. The terminal has
+//   none, and ppoll's per-tick wake is its only one.
 // - THE CALLER SERIALIZES. Every add, remove and walk on one head must hold
 //   the lock of the record that embeds it; this file takes none.
 // - THE HEAD MUST OUTLIVE ITS REGISTRATIONS. Linearity proves each
@@ -65,6 +64,8 @@ const WAIT_QUEUE_ENTRIES: usize = 4;
 
 struct WaitQueueEntry {
     private waiter: usize;
+    // An epoll instance's, which its address alone does not name; 0 for a task.
+    private generation: usize;
     private used: bool;
 }
 
@@ -88,7 +89,8 @@ must_use variant WaitQueueAdd[head: addr] {
 // asked for, and the index to ask for next.
 must_use variant WaitQueueWakeStep {
     Done;
-    Wake((usize, usize));
+    // The waiter, its generation, and where to go on.
+    Wake((usize, usize, usize));
 }
 
 // Adds an entry naming `waiter`. Several entries may name one waiter (two
@@ -98,6 +100,7 @@ fn wait_queue_add(head: &mut WaitQueueHead @ h, waiter: usize) -> WaitQueueAdd[h
         if ((*head).entries[slot].used == false) {
             (*head).entries[slot].used = true;
             (*head).entries[slot].waiter = waiter;
+            (*head).entries[slot].generation = 0;
             let mut registration: WaitQueueRegistration[h] = { slot };
             return WaitQueueAdd::Added(registration);
         }
@@ -121,10 +124,35 @@ fn wait_queue_remove(head: &mut WaitQueueHead @ h, registration: sink WaitQueueR
 fn wait_queue_wake_from(head: &WaitQueueHead, from: usize) -> WaitQueueWakeStep {
     for slot: usize in 0..<WAIT_QUEUE_ENTRIES {
         if (slot >= from && (*head).entries[slot].used) {
-            return WaitQueueWakeStep::Wake(((*head).entries[slot].waiter, slot + 1));
+            return WaitQueueWakeStep::Wake(((*head).entries[slot].waiter,
+                                            (*head).entries[slot].generation, slot + 1));
         }
     }
     return WaitQueueWakeStep::Done;
+}
+
+// GitHub issue #2381: an entry that stays between the calls, for an epoll
+// instance, whose item keeps the answer: the slot plus one, 0 when the head is
+// full. No linear value can lie in that item, so the removal checks the entry
+// against the waiter it was made for instead.
+fn wait_queue_watch_add(head: &mut WaitQueueHead, waiter: usize, generation: usize) -> usize {
+    for slot: usize in 0..<WAIT_QUEUE_ENTRIES {
+        if ((*head).entries[slot].used == false) {
+            (*head).entries[slot].used = true;
+            (*head).entries[slot].waiter = waiter;
+            (*head).entries[slot].generation = generation;
+            return slot + 1;
+        }
+    }
+    return 0;
+}
+
+fn wait_queue_watch_remove(head: &mut WaitQueueHead, held: usize, waiter: usize, generation: usize) {
+    if (held == 0 || held > WAIT_QUEUE_ENTRIES) { return; }
+    let slot: {0..<WAIT_QUEUE_ENTRIES as usize} = held - 1;
+    if ((*head).entries[slot].waiter != waiter || (*head).entries[slot].generation != generation) { return; }
+    (*head).entries[slot].used = false;
+    (*head).entries[slot].waiter = 0;
 }
 
 // Entries in use (linux_user/wait_queue).

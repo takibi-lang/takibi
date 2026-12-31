@@ -24,7 +24,7 @@ private fn procfs_clock_ticks(ticks: usize) -> usize {
 // one writable node. /proc/takibi/security lists every security property
 // this boot took degraded through security_floor (GitHub issue #1245).
 
-enum ProcfsNodeKind: u8 { Root; ProcessDirectory; Stat; Cmdline; Meminfo; Mounts; Uptime; SystemStat; Loadavg; Version; TakibiDirectory; TakibiProfile; TakibiSecurity; TakibiFan; TakibiThermal; TakibiFanRpm; TakibiClock; }
+enum ProcfsNodeKind: u8 { Root; ProcessDirectory; Stat; Cmdline; Descriptors; Meminfo; Mounts; Uptime; SystemStat; Loadavg; Version; TakibiDirectory; TakibiProfile; TakibiSecurity; TakibiFan; TakibiThermal; TakibiFanRpm; TakibiClock; }
 
 // GitHub issue #1666: the platform's fan and temperature sensor, answered by
 // kernel/platform/rpi5/fan.tkb or kernel/platform/qemu/fan_absent.tkb.
@@ -90,8 +90,13 @@ fn procfs_inode(pid: usize, suffix: usize) -> usize {
     return PROCFS_PID_INODE_BASE + pid * 4 + suffix;
 }
 
+// The caller's own process for `self`, which is no link here and in no listing.
 private fn procfs_parse_pid(component: borrow []const u8) -> ProcfsPidResult {
     if (component.len == 0) { return ProcfsPidResult::Invalid; }
+    match component[0..<component.len] {
+        bs"self" => { return ProcfsPidResult::Parsed(kernel_process_self_pid()); }
+        _ => {}
+    }
     let mut pid: usize = 0;
     for index: usize in 0..<component.len {
         let byte: u8 = component[index];
@@ -265,6 +270,15 @@ private fn procfs_lookup_name(path: borrow []const u8) -> ProcfsLookupResult {
             };
             return ProcfsLookupResult::Found(cmdline);
         }
+        bs"fd" => {
+            // Only the caller's own: another process's is EACCES on Linux
+            // without the right to trace it, and is not here at all.
+            if (pid != kernel_process_self_pid()) { return ProcfsLookupResult::Missing; }
+            let mut descriptors: ProcfsNode = {
+                ProcfsNodeKind::Descriptors, pid, procfs_inode(pid, 3)
+            };
+            return ProcfsLookupResult::Found(descriptors);
+        }
         _ => {}
     }
     return ProcfsLookupResult::Missing;
@@ -312,7 +326,8 @@ fn procfs_inode_kind(inode: usize) -> ProcfsNodeKind {
     let suffix: usize = (inode - PROCFS_PID_INODE_BASE) % 4;
     if (suffix == 0) { return ProcfsNodeKind::ProcessDirectory; }
     if (suffix == 1) { return ProcfsNodeKind::Stat; }
-    return ProcfsNodeKind::Cmdline;
+    if (suffix == 2) { return ProcfsNodeKind::Cmdline; }
+    return ProcfsNodeKind::Descriptors;
 }
 
 fn procfs_inode_pid(inode: usize) -> usize {
@@ -323,6 +338,7 @@ fn procfs_inode_pid(inode: usize) -> usize {
 fn procfs_node_is_directory(node: ProcfsNode) -> bool {
     return node.kind == ProcfsNodeKind::Root ||
            node.kind == ProcfsNodeKind::ProcessDirectory ||
+           node.kind == ProcfsNodeKind::Descriptors ||
            node.kind == ProcfsNodeKind::TakibiDirectory;
 }
 
@@ -795,7 +811,10 @@ fn procfs_render_file(inode: usize, output: borrow uninit [u8; 1024..])
     offset = procfs_put_byte(output, offset, 0x20);
     offset = procfs_put_usize(output, offset, procfs_clock_ticks(snapshot.cpu_children.system_ticks));
     offset = procfs_put_text(output, offset,
-        bs" 0 0 1 0 ");
+        bs" 0 0 ");
+    offset = procfs_put_usize(output, offset, snapshot.threads);
+    offset = procfs_put_text(output, offset,
+        bs" 0 ");
     offset = procfs_put_u64(output, offset, snapshot.start_time_ticks);
     offset = procfs_put_byte(output, offset, 0x20);
     offset = procfs_put_usize(output, offset,

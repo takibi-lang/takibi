@@ -18,7 +18,6 @@ from pathlib import Path
 
 from build_qemu_net_wake_control import AFTER as NET_WAKE_AFTER
 from build_qemu_net_wake_control import BEFORE as NET_WAKE_BEFORE
-from build_qemu_race_window import RACE_1481_PUBLISH, RACE_1481R_RESTORE
 from build_qemu_race_window import WINDOWS
 from kernel_compile_flags import kernel_compile_flags
 from layout_text import layout_replace_once
@@ -107,27 +106,6 @@ private fn reverted_control_603(
             "            kernel_process_terminal_settings_wake(guard, owed);\n",
             "            terminal_wake_owed_settle(owed);\n"),
         ("terminal-wake-owed-settle-callers: kernel/kernel/syscall.tkb",)))
-
-    # GitHub issue #1481: a parked retry of a connection lock that did not
-    # publish itself, so the holder's release wakes nobody. The retry takes
-    # the publication.
-    tcp = Path("kernel/net/tcp.tkb")
-    _, published, _ = WINDOWS["1481-selected-busy"]["check"]
-    cases.append((
-        "1481: a parked retry that did not publish the waiter", tcp,
-        layout_replace_once(read(tcp), published,
-                            published.replace(RACE_1481_PUBLISH, "")),
-        ("Unbound variable: published",)))
-
-    # GitHub issue #1481: a refused wait registration that consumes the fatal
-    # signal it held. The retry of the exit takes evidence that the signal is
-    # pending again.
-    cases.append((
-        "1481: a refused registration that consumes the fatal signal", syscall,
-        layout_replace_once(
-            read(syscall), RACE_1481R_RESTORE,
-            "                    let lost: usize = taken_signal_delivered(ending);\n"),
-        ("Unbound variable: rearmed",)))
 
     def judge(case, result):
         name, _, _, expected = case

@@ -5,6 +5,7 @@ use "kernel/platform/rpi5/boot.tkb";
 use "kernel/init/test_driver.tkb";
 use "kernel/init/ext2_fixture.tkb";
 use "kernel/init/contention_probes.tkb";
+use "kernel/net/icmp.tkb";
 
 fn kernel_test_platform_network(phase: borrow TestDriverPhase[driver]) {
     // GitHub issue #830: ARP and ICMP run with the NIC SPI pinned to one
@@ -33,23 +34,20 @@ fn kernel_test_platform_network(phase: borrow TestDriverPhase[driver]) {
                         KernelIcmpResult::Replied(icmp_ready) => {
                             kernel_boot_log(bs"rp1 gem: icmp echo reply ok ip=192.168.20.2\n");
                             nic_irq_evidence_pin_end();
-                            match kernel_tcp_echo_check(icmp_ready) {
-                                KernelTcpResult::TimedOut(tcp_ready) => {
-                                    kernel_boot_log(bs"rp1 gem: tcp timeout\n");
-                                    kernel_platform_net_capability_return(tcp_ready);
+                            // The exchange uses the kernel's own TCP, which
+                            // takes the capability from the store.
+                            match network_capability_install(icmp_ready) {
+                                NetworkCapabilityInstallResult::Installed => {}
+                                NetworkCapabilityInstallResult::AlreadyInstalled(incoming) => {
+                                    net_shutdown(incoming);
                                 }
-                                KernelTcpResult::Verified(tcp_ready) => {
-                                    kernel_boot_log(bs"rp1 gem: tcp handshake echo close reconnect ok\n");
-                                    nic_irq_evidence_rotation_report();
-                                    match network_capability_install(tcp_ready) {
-                                        NetworkCapabilityInstallResult::Installed => {
-                                            kernel_boot_log(bs"rp1 gem: rx capability stored for sockets\n");
-                                        }
-                                        NetworkCapabilityInstallResult::AlreadyInstalled(incoming) => {
-                                            net_shutdown(incoming);
-                                        }
-                                    }
-                                }
+                            }
+                            if (kernel_tcp_echo_check()) {
+                                kernel_boot_log(bs"rp1 gem: tcp handshake echo close reconnect ok\n");
+                                nic_irq_evidence_rotation_report();
+                                kernel_boot_log(bs"rp1 gem: rx capability stored for sockets\n");
+                            } else {
+                                kernel_boot_log(bs"rp1 gem: tcp timeout\n");
                             }
                         }
                     }

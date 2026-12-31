@@ -36,8 +36,12 @@ use "kernel/kernel/wait_status.tkb";
 use "kernel/lib/occupancy.tkb";
 
 // GitHub issue #629: the standard Linux signals 1..31 each have an action.
-// Real-time signals (32..64) have none; rt_sigaction refuses them.
-const PROCESS_SIGNAL_ACTIONS: usize = 31;
+// So do 32, 33 and 34 (GitHub issue #2602), which musl keeps for itself: its
+// timers, pthread_cancel, and the function that setuid runs in every thread.
+// It never has two of one number pending for a thread, so one is enough. A
+// program can tell for the other real-time signals, which Linux queues:
+// rt_sigaction and kill refuse those.
+const PROCESS_SIGNAL_ACTIONS: usize = 34;
 
 // rt_sigaction's action. handler 0 is SIG_DFL and 1 SIG_IGN; anything larger
 // is an EL0 entry point, reached at a syscall return.

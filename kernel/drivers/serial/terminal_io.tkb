@@ -1,4 +1,5 @@
-// UART line discipline shared by the two platform RX handlers.
+// The line discipline: of the UART, shared by the two platform RX handlers, and
+// of a pseudo terminal's input (GitHub issue #2655, kernel/kernel/pty.tkb).
 // The core that took the UART interrupt receives and echoes (any core since
 // GitHub issue #830, one at a time). The process-run guard serializes editing
 // and settings against readers on every CPU; its IRQ masking also protects TX.
@@ -7,21 +8,69 @@ use "kernel/drivers/serial/uart_rx_ring.tkb";
 use "kernel/drivers/serial/terminal_state.tkb";
 use "kernel/printk/log.tkb";
 use "kernel/kernel/process.tkb";
+use "kernel/mm/memory_map.tkb";
+use "kernel/mm/page.tkb";
 
-private fn terminal_io_echo(settings: borrow &mut TerminalSettings, value: u8) -> {0..<9 as u8} {
+private fn terminal_out_column(out: borrow &mut TerminalOut) -> usize {
+    if (out.page == 0) { return uart_terminal_column(); }
+    return out.column;
+}
+
+// An echo that the page has no room for is lost, as in Linux.
+private fn terminal_out_byte(out: borrow &mut TerminalOut, value: u8) {
+    let at = out.pending;
+    if (at >= PAGE_SIZE) { return; }
+    // The echo page of the pseudo terminal whose record's lock is held.
+    let bytes: []u8 = unsafe { memory_map_transferred_page_bytes(out.page) };
+    if (at < bytes.len) { bytes[at] = value; }
+    out.pending = at + 1;
+    if (value == 10 || value == 13) { out.column = 0; }
+    else if (value == 9) { out.column = out.column + 8 - (out.column % 8); }
+    else if (value == 8) { if (out.column > 0) { out.column = out.column - 1; } }
+    else if (value >= 32 && value != 127) { out.column = out.column + 1; }
+}
+
+private fn terminal_out_echo(out: borrow &mut TerminalOut, operation: TerminalEchoOperation) {
+    if (out.page == 0) {
+        uart_terminal_echo(operation);
+        return;
+    }
+    match operation {
+        TerminalEchoOperation::Byte(value) => { terminal_out_byte(out, value); }
+        TerminalEchoOperation::Control(value) => {
+            terminal_out_byte(out, 94);
+            terminal_out_byte(out, value);
+        }
+        TerminalEchoOperation::Erase(columns) => {
+            for step: usize in 0..<KERNEL_UART_RX_CAPACITY {
+                if (step >= columns) { break; }
+                terminal_out_byte(out, 8);
+                terminal_out_byte(out, 32);
+                terminal_out_byte(out, 8);
+            }
+        }
+        TerminalEchoOperation::Newline => {
+            terminal_out_byte(out, 13);
+            terminal_out_byte(out, 10);
+        }
+    }
+}
+
+private fn terminal_io_echo(settings: borrow &mut TerminalSettings, out: borrow &mut TerminalOut,
+                            value: u8) -> {0..<9 as u8} {
     match terminal_echo(settings, value) {
         TerminalEcho::None => { return 0; }
         TerminalEcho::Control(mapped) => {
-            uart_terminal_echo(TerminalEchoOperation::Control(mapped));
+            terminal_out_echo(out, TerminalEchoOperation::Control(mapped));
             return 2;
         }
         TerminalEcho::Byte(byte) => {
             let mut width: usize = 0;
-            if (byte == 9) { width = 8 - (uart_terminal_column() % 8); }
+            if (byte == 9) { width = 8 - (terminal_out_column(out) % 8); }
             else if (byte >= 32 && byte != 127) { width = 1; }
             if (byte == 10 && (terminal_output_flags(settings) & 5) == 5) {
-                uart_terminal_echo(TerminalEchoOperation::Newline);
-            } else { uart_terminal_echo(TerminalEchoOperation::Byte(byte)); }
+                terminal_out_echo(out, TerminalEchoOperation::Newline);
+            } else { terminal_out_echo(out, TerminalEchoOperation::Byte(byte)); }
             if (width < 9) { return width as u8; }
             return 0;
         }
@@ -29,14 +78,14 @@ private fn terminal_io_echo(settings: borrow &mut TerminalSettings, value: u8) -
 }
 
 private fn terminal_io_store(settings: borrow &mut TerminalSettings,
-        rx: borrow &mut UartRxState,
+        rx: borrow &mut UartRxState, out: borrow &mut TerminalOut,
         buf: borrow [u8; KERNEL_UART_RX_CAPACITY..],
         marks: borrow [u8; KERNEL_UART_RX_CAPACITY..],
         columns_of: borrow [u8; KERNEL_UART_RX_CAPACITY..],
         value: u8, mark: {0..<3 as u8}) {
     if (terminal_canonical(settings) == false) {
         match kernel_uart_rx_push(rx, buf, marks, columns_of, value) {
-            UartRxPushResult::Stored => { let echoed: u8 = terminal_io_echo(settings, value); }
+            UartRxPushResult::Stored => { let echoed: u8 = terminal_io_echo(settings, out, value); }
             UartRxPushResult::Dropped => { }
         }
         return;
@@ -48,7 +97,7 @@ private fn terminal_io_store(settings: borrow &mut TerminalSettings,
         TerminalEcho::Control(mapped) => { width = 2; }
         TerminalEcho::Byte(byte) => {
             if (byte == 9) {
-                let columns: usize = 8 - (uart_terminal_column() % 8);
+                let columns: usize = 8 - (terminal_out_column(out) % 8);
                 if (columns < 9) { width = columns as u8; }
             } else if (byte >= 32 && byte != 127) { width = 1; }
         }
@@ -56,7 +105,7 @@ private fn terminal_io_store(settings: borrow &mut TerminalSettings,
     let columns: u8 = width;
     if (columns < 9) {
         match kernel_uart_rx_terminal_push(rx, buf, marks, columns_of, value, mark, columns) {
-            UartRxPushResult::Stored => { let echoed: u8 = terminal_io_echo(settings, value); }
+            UartRxPushResult::Stored => { let echoed: u8 = terminal_io_echo(settings, out, value); }
             UartRxPushResult::Dropped => { }
         }
     }
@@ -101,16 +150,22 @@ private fn terminal_io_erase_word(
 // be handed on while the terminal state is borrowed.
 variant TerminalIoAfter { Nothing; WakeWriters; Signal(usize); }
 
+private fn terminal_io_meaning(settings: borrow &mut TerminalSettings, out: borrow &mut TerminalOut,
+                               received: u8) -> TerminalInput {
+    if (out.page == 0) { return terminal_input_decode(settings, received); }
+    return terminal_input_meaning(settings, received);
+}
+
 fn terminal_io_edit(settings: borrow &mut TerminalSettings,
-        rx: borrow &mut UartRxState,
+        rx: borrow &mut UartRxState, out: borrow &mut TerminalOut,
         buf: borrow [u8; KERNEL_UART_RX_CAPACITY..],
         marks: borrow [u8; KERNEL_UART_RX_CAPACITY..],
         columns_of: borrow [u8; KERNEL_UART_RX_CAPACITY..],
         received: u8) -> TerminalIoAfter {
     let mut after: TerminalIoAfter = TerminalIoAfter::Nothing;
-    match terminal_input_decode(settings, received) {
-        TerminalInput::Byte(value) => { terminal_io_store(settings, rx, buf, marks, columns_of, value, 0); }
-        TerminalInput::EndLine(value) => { terminal_io_store(settings, rx, buf, marks, columns_of, value, 1); }
+    match terminal_io_meaning(settings, out, received) {
+        TerminalInput::Byte(value) => { terminal_io_store(settings, rx, out, buf, marks, columns_of, value, 0); }
+        TerminalInput::EndLine(value) => { terminal_io_store(settings, rx, out, buf, marks, columns_of, value, 1); }
         TerminalInput::EndFile => {
             match kernel_uart_rx_terminal_push(rx, buf, marks, columns_of, 0, 2, 0) {
                 UartRxPushResult::Stored => { }
@@ -123,8 +178,8 @@ fn terminal_io_edit(settings: borrow &mut TerminalSettings,
                 UartRxEditResult::Erased(pair) => {
                     let (value, columns) = pair;
                     if (terminal_echo_erasure(settings)) {
-                        uart_terminal_echo(TerminalEchoOperation::Erase(columns));
-                    } else { let echoed: u8 = terminal_io_echo(settings, received); }
+                        terminal_out_echo(out, TerminalEchoOperation::Erase(columns));
+                    } else { let echoed: u8 = terminal_io_echo(settings, out, received); }
                 }
             }
         }
@@ -139,21 +194,21 @@ fn terminal_io_edit(settings: borrow &mut TerminalSettings,
                 }
             }
             if (terminal_echo_kill_erasure(settings)) {
-                uart_terminal_echo(TerminalEchoOperation::Erase(columns));
+                terminal_out_echo(out, TerminalEchoOperation::Erase(columns));
             } else {
-                let echoed: u8 = terminal_io_echo(settings, received);
-                if (terminal_echo_kill_newline(settings)) { let width: u8 = terminal_io_echo(settings, 10); }
+                let echoed: u8 = terminal_io_echo(settings, out, received);
+                if (terminal_echo_kill_newline(settings)) { let width: u8 = terminal_io_echo(settings, out, 10); }
             }
         }
         TerminalInput::WordErase => {
             let columns: usize = terminal_io_erase_word(rx, buf, marks, columns_of);
             if (terminal_echo_enabled(settings)) {
-                uart_terminal_echo(TerminalEchoOperation::Erase(columns));
-            } else { let echoed: u8 = terminal_io_echo(settings, received); }
+                terminal_out_echo(out, TerminalEchoOperation::Erase(columns));
+            } else { let echoed: u8 = terminal_io_echo(settings, out, received); }
         }
         TerminalInput::Reprint => {
-            let echoed: u8 = terminal_io_echo(settings, received);
-            let newline: u8 = terminal_io_echo(settings, 10);
+            let echoed: u8 = terminal_io_echo(settings, out, received);
+            let newline: u8 = terminal_io_echo(settings, out, 10);
             let mut line: UartRxLine = kernel_uart_rx_unfinished_snapshot(rx, marks);
             for offset: usize in 0..<KERNEL_UART_RX_CAPACITY {
                 if (offset < line.length) {
@@ -161,20 +216,30 @@ fn terminal_io_edit(settings: borrow &mut TerminalSettings,
                         UartRxReadResult::EndFile => { }
                         UartRxReadResult::Byte(pair) => {
                             let (value, end) = pair;
-                            let width: u8 = terminal_io_echo(settings, value);
+                            let width: u8 = terminal_io_echo(settings, out, value);
                             if (width < 9) { kernel_uart_rx_reprint_width(rx, columns_of, line, offset, width); }
                         }
                     }
                 }
             }
         }
-        TerminalInput::StopOutput => { uart_terminal_stop_output(); }
-        TerminalInput::StartOutput => { after = TerminalIoAfter::WakeWriters; }
+        TerminalInput::StopOutput => {
+            out.stopped = true;
+            if (out.page == 0) { uart_terminal_stop_output(); }
+        }
+        TerminalInput::StartOutput => {
+            out.stopped = false;
+            after = TerminalIoAfter::WakeWriters;
+        }
         TerminalInput::Signal(signum) => {
-            kernel_uart_rx_ring_reset(rx);
-            terminal_input_cancel_literal();
-            uart_terminal_flush_output();
-            let echoed: u8 = terminal_io_echo(settings, received);
+            if (terminal_signal_flushes(settings)) {
+                kernel_uart_rx_ring_reset(rx);
+                terminal_input_cancel_literal(settings);
+                out.pending = 0;
+                if (out.page == 0) { uart_terminal_flush_output(); }
+            }
+            if (terminal_signal_resumes(settings)) { out.stopped = false; }
+            let echoed: u8 = terminal_io_echo(settings, out, received);
             after = TerminalIoAfter::Signal(signum);
         }
         TerminalInput::LiteralNext => {
@@ -182,13 +247,12 @@ fn terminal_io_edit(settings: borrow &mut TerminalSettings,
                 TerminalEcho::None => { }
                 TerminalEcho::Byte(value) => { }
                 TerminalEcho::Control(value) => {
-                    uart_terminal_echo(TerminalEchoOperation::Byte(94));
-                    uart_terminal_echo(TerminalEchoOperation::Byte(8));
+                    terminal_out_echo(out, TerminalEchoOperation::Byte(94));
+                    terminal_out_echo(out, TerminalEchoOperation::Byte(8));
                 }
             }
         }
     }
-    terminal_input_flow_update(settings, kernel_uart_rx_queued(rx));
     return after;
 }
 

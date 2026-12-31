@@ -120,6 +120,7 @@ const WNOHANG: usize = 1;
 const EINTR_RC: usize = 0xFFFFFFFFFFFFFFFC;
 const EPIPE_RC: usize = 0xFFFFFFFFFFFFFFE0;
 const ENOTCONN_RC: usize = 0xFFFFFFFFFFFFFF95;
+const ECONNREFUSED_RC: usize = 0xFFFFFFFFFFFFFF91;
 const ENOTSOCK_RC: usize = 0xFFFFFFFFFFFFFFA8;
 const ECONNRESET_RC: usize = 0xFFFFFFFFFFFFFF98;
 const SIGCHLD: usize = 17;
@@ -238,26 +239,26 @@ fn initial_user_payload() {
     }
     fail_if(src_loc(), svc5_plain(57, fd4, 0, 0, 0, 0) != 0);
 
-    /* access and faccessat must inspect inode mode. /hello.txt is 0644,
+    /* faccessat must inspect inode mode. /hello.txt is 0644,
      * /etc is a searchable directory, /etc/not-a-program is an executable
      * non-program, and /etc/interp-absent is an execute-only fixture. */
     let hello_path: usize = "/hello.txt" as *u8 as usize;
     let etc_path: usize = "/etc" as *u8 as usize;
     let nonprogram_path: usize = "/etc/not-a-program" as *u8 as usize;
     let execute_only_path: usize = "/etc/interp-absent" as *u8 as usize;
-    fail_if(src_loc(), unsafe { svc5(21, hello_path, 0, 0, 0, 0) } != 0);
-    fail_if(src_loc(), unsafe { svc5(21, hello_path, 1, 0, 0, 0) } != EACCES_RC);
-    fail_if(src_loc(), unsafe { svc5(21, hello_path, 2, 0, 0, 0) } != 0);
-    fail_if(src_loc(), unsafe { svc5(21, hello_path, 4, 0, 0, 0) } != 0);
-    fail_if(src_loc(), unsafe { svc5(21, etc_path, 1, 0, 0, 0) } != 0);
-    fail_if(src_loc(), unsafe { svc5(21, nonprogram_path, 1, 0, 0, 0) } != 0);
-    fail_if(src_loc(), unsafe { svc5(21, execute_only_path, 0, 0, 0, 0) } != 0);
-    fail_if(src_loc(), unsafe { svc5(21, execute_only_path, 1, 0, 0, 0) } != 0);
-    fail_if(src_loc(), unsafe { svc5(21, execute_only_path, 2, 0, 0, 0) } != EACCES_RC);
-    fail_if(src_loc(), unsafe { svc5(21, execute_only_path, 4, 0, 0, 0) } != EACCES_RC);
-    fail_if(src_loc(), unsafe { svc5(21, execute_only_path, 5, 0, 0, 0) } != EACCES_RC);
-    fail_if(src_loc(), unsafe { svc5(21, "hello.txt" as *u8 as usize, 4, 0, 0, 0) } != 0);
-    fail_if(src_loc(), unsafe { svc5(21, hello_path, 8, 0, 0, 0) } != EINVAL_RC);
+    fail_if(src_loc(), unsafe { svc5(48, AT_FDCWD_WORD, hello_path, 0, 0, 0) } != 0);
+    fail_if(src_loc(), unsafe { svc5(48, AT_FDCWD_WORD, hello_path, 1, 0, 0) } != EACCES_RC);
+    fail_if(src_loc(), unsafe { svc5(48, AT_FDCWD_WORD, hello_path, 2, 0, 0) } != 0);
+    fail_if(src_loc(), unsafe { svc5(48, AT_FDCWD_WORD, hello_path, 4, 0, 0) } != 0);
+    fail_if(src_loc(), unsafe { svc5(48, AT_FDCWD_WORD, etc_path, 1, 0, 0) } != 0);
+    fail_if(src_loc(), unsafe { svc5(48, AT_FDCWD_WORD, nonprogram_path, 1, 0, 0) } != 0);
+    fail_if(src_loc(), unsafe { svc5(48, AT_FDCWD_WORD, execute_only_path, 0, 0, 0) } != 0);
+    fail_if(src_loc(), unsafe { svc5(48, AT_FDCWD_WORD, execute_only_path, 1, 0, 0) } != 0);
+    fail_if(src_loc(), unsafe { svc5(48, AT_FDCWD_WORD, execute_only_path, 2, 0, 0) } != EACCES_RC);
+    fail_if(src_loc(), unsafe { svc5(48, AT_FDCWD_WORD, execute_only_path, 4, 0, 0) } != EACCES_RC);
+    fail_if(src_loc(), unsafe { svc5(48, AT_FDCWD_WORD, execute_only_path, 5, 0, 0) } != EACCES_RC);
+    fail_if(src_loc(), unsafe { svc5(48, AT_FDCWD_WORD, "hello.txt" as *u8 as usize, 4, 0, 0) } != 0);
+    fail_if(src_loc(), unsafe { svc5(48, AT_FDCWD_WORD, hello_path, 8, 0, 0) } != EINVAL_RC);
     fail_if(src_loc(), unsafe { svc5(48, 0xFFFFFFFFFFFFFF9C, hello_path, 1, 0, 0) } != EACCES_RC);
     fail_if(src_loc(), unsafe { svc5(439, 0xFFFFFFFFFFFFFF9C, hello_path, 1, 0x200, 0) } != EACCES_RC);
     fail_if(src_loc(), unsafe { svc5(439, 0xFFFFFFFFFFFFFF9C, hello_path, 0, 0x100, 0) } != 0);
@@ -516,10 +517,11 @@ fn initial_user_payload() {
     peer[2] = 0x1f;
     peer[3] = 0x90;
     // GitHub issue #1910: socket() takes SOCK_CLOEXEC and marks the
-    // descriptor; SOCK_NONBLOCK and any other type bit are EINVAL, since
-    // no socket here is non-blocking (#1901 decision A).
-    fail_if(src_loc(), svc5_plain(198, 2, 0x801, 0, 0, 0) != EINVAL_RC);
-    fail_if(src_loc(), svc5_plain(198, 2, 0x80801, 0, 0, 0) != EINVAL_RC);
+    // descriptor. SOCK_NONBLOCK is the open file's O_NONBLOCK (#2378), and
+    // any other type bit is EINVAL.
+    fail_if(src_loc(), svc5_plain(198, 2, 0x801, 0, 0, 0) != 4);
+    fail_if(src_loc(), svc5_plain(25, 4, F_GETFL_COMMAND, 0, 0, 0) != 0x802 || svc5_plain(25, 4, 1, 0, 0, 0) != 0);
+    fail_if(src_loc(), svc5_plain(57, 4, 0, 0, 0, 0) != 0);
     fail_if(src_loc(), svc5_plain(198, 2, 0x101, 0, 0, 0) != EINVAL_RC);
     fail_if(src_loc(), svc5_plain(198, 2, 0x80001, 0, 0, 0) != 4);
     fail_if(src_loc(), svc5_plain(25, 4, 1, 0, 0, 0) != 1);
@@ -635,8 +637,7 @@ fn initial_user_payload() {
     for index: usize in 8..<16 {
         fail_if(src_loc(), user_payload_rx_buf[index] != 0xA5);
     }
-    // Connection A's peer collects a byte stream, so split its header into
-    // two real TCP writev segments and retain the exact response content.
+    // Connection A's peer collects a byte stream: a header from two vectors.
     let header_first = io_write_span(socket_response[0..<9]);
     let header_last = io_write_span(socket_response[9..<19]);
     let header_written: usize = unsafe { io_writev(5, header_first, header_last) };
@@ -649,14 +650,14 @@ fn initial_user_payload() {
     for i in 0..<LARGE_LEN {
         user_payload_large_buf[i] = 0x5a;
     }
-    // A partial TCP segment ends writev before the following sentinel.
-    let large_body = io_write_span(user_payload_large_buf as []u8);
-    let large_sentinel = io_write_span(connection_b_response[0..<1]);
-    let large_written: usize = unsafe { io_writev(5, large_body, large_sentinel) };
-    io_span_end(large_sentinel);
+    // One call takes all that the peer's window has room for, though it is
+    // more than one segment (GitHub issue #1957).
+    let large_body = io_write_span(user_payload_large_buf[0..<1460]);
+    let large_tail = io_write_span(user_payload_large_buf[1460..<LARGE_LEN]);
+    let large_written: usize = unsafe { io_writev(5, large_body, large_tail) };
+    io_span_end(large_tail);
     io_span_end(large_body);
-    fail_if(src_loc(), large_written != 1460);
-    fail_if(src_loc(), svc5_buffer(64, 5, user_payload_large_buf[1460..<LARGE_LEN], 1, 0, 0) != 1);
+    fail_if(src_loc(), large_written != LARGE_LEN);
     // GitHub issue #1112: a zero-length write on a connected TCP socket
     // returns 0 and sends nothing, as on Linux; it was EINVAL.
     fail_if(src_loc(), svc5_buffer(64, 5, user_payload_large_buf[0..<LARGE_LEN], 0, 0, 0) != 0);
@@ -688,7 +689,7 @@ fn initial_user_payload() {
     fail_if(src_loc(), listener_answer != ENOTCONN_RC);
     fail_if(src_loc(), svc5_buffer(63, 5, user_payload_rx_buf[0..<8], 0, 0, 0) != 0);
     let socket_write_success: []const u8 =
-        bs"userspace socket partial write: 1460+1, empty ok\nuserspace socket write on a listener: EPIPE, SIGPIPE, MSG_NOSIGNAL ok\nuserspace socket read on a listener: ENOTCONN, empty read ok\nuserspace socket vectored io: split, empty, short ok\n";
+        bs"userspace socket write: 1460+1 in one call, empty ok\nuserspace socket write on a listener: EPIPE, SIGPIPE, MSG_NOSIGNAL ok\nuserspace socket read on a listener: ENOTCONN, empty read ok\nuserspace socket vectored io: split, empty, short ok\n";
     fail_if(src_loc(), el0_write(1, socket_write_success) !=
                        socket_write_success.len);
     // GitHub issue #842: the first segment of that response was dropped
@@ -732,6 +733,14 @@ fn initial_user_payload() {
     for i in 0..<RX_STALE_LONG_LEN {
         fail_if(src_loc(), user_payload_large_buf[i] != (0x40 + i % 31) as u8);
     }
+    // GitHub issues #1122, #2378: the peer has nothing more to send yet, so a
+    // read that may not sleep is EAGAIN, by the call (with MSG_PEEK too, #2384) or
+    // by the open file.
+    fail_if(src_loc(), svc5_buffer(207, 6, user_payload_large_buf[0..<LARGE_LEN], 8, 0x40, 0) != EAGAIN_RC);
+    fail_if(src_loc(), svc5_buffer(207, 6, user_payload_large_buf[0..<LARGE_LEN], 8, 0x42, 0) != EAGAIN_RC);
+    fail_if(src_loc(), descriptor_fionbio(6, 1) != 0);
+    fail_if(src_loc(), svc5_buffer(63, 6, user_payload_large_buf[0..<LARGE_LEN], 8, 0, 0) != EAGAIN_RC);
+    fail_if(src_loc(), descriptor_fionbio(6, 0) != 0);
     fail_if(src_loc(), el0_write(6, rx_stale_ready) != 1);
     for i in 0..<LARGE_LEN {
         user_payload_large_buf[i] = 0x5a;
@@ -759,7 +768,7 @@ fn initial_user_payload() {
     let unread_byte: []const u8 = bs"p";
     fail_if(src_loc(), el0_write(5, unread_byte) != 1);
     user_payload_rx_buf[0] = 0;
-    fail_if(src_loc(), svc5_buffer(63, 6, user_payload_rx_buf[0..<8], 1, 0, 0) != 1);
+    fail_if(src_loc(), svc5_buffer(207, 6, user_payload_rx_buf[0..<8], 1, 0, 0) != 1);
     fail_if(src_loc(), user_payload_rx_buf[0] != 0x71);
     let unread_success: []const u8 =
         bs"userspace socket retransmit: a connection nobody reads resends its dropped segment ok\n";
@@ -822,13 +831,15 @@ fn initial_user_payload() {
     // GitHub issue #1908 (decision B): shutdown on any connected socket.
     // B took the peer's FIN: SHUT_RD is 0 and reads stay EOF; SHUT_WR
     // sends this side's FIN and releases the connection, after which a
-    // second shutdown is 0, a read EOF and a write EPIPE (MSG_NOSIGNAL
-    // here, so no SIGPIPE). A, reset by the peer, is Linux's TCP_CLOSE:
-    // ENOTCONN.
+    // second shutdown is 0, or ENOTCONN once the peer has acknowledged that
+    // FIN and nothing is left of the connection, a read EOF and a write
+    // EPIPE (MSG_NOSIGNAL here, so no SIGPIPE). A, reset by the peer, is
+    // Linux's TCP_CLOSE: ENOTCONN.
     fail_if(src_loc(), svc5_plain(210, 6, 0, 0, 0, 0) != 0);
     fail_if(src_loc(), svc5_buffer(63, 6, user_payload_rx_buf[0..<8], 8, 0, 0) != 0);
     fail_if(src_loc(), svc5_plain(210, 6, 1, 0, 0, 0) != 0);
-    fail_if(src_loc(), svc5_plain(210, 6, 2, 0, 0, 0) != 0);
+    let again: usize = svc5_plain(210, 6, 2, 0, 0, 0);
+    fail_if(src_loc(), again != 0 && again != ENOTCONN_RC);
     fail_if(src_loc(), svc5_buffer(63, 6, user_payload_rx_buf[0..<8], 8, 0, 0) != 0);
     fail_if(src_loc(), svc5_buffer(206, 6, user_payload_rx_buf[0..<8], 1, 0x4000, 0) != EPIPE_RC);
     // GitHub issue #1923: poll on the released fd. Linux's tcp_poll with
@@ -844,34 +855,40 @@ fn initial_user_payload() {
     fail_if(src_loc(), svc5_plain(57, 6, 0, 0, 0, 0) != 0);
     fail_if(src_loc(), svc5_plain(57, 5, 0, 0, 0, 0) != 0);
 
-    // GitHub issue #1901: accept4 refuses SOCK_NONBLOCK and any unknown
-    // flag with EINVAL before a handshake, and takes SOCK_CLOEXEC.
-    fail_if(src_loc(), svc5_plain(242, 4, 0, 0, 0x800, 0) != EINVAL_RC);
-    fail_if(src_loc(), svc5_plain(242, 4, 0, 0, 0x80800, 0) != EINVAL_RC);
+    // GitHub issues #1901, #2378: accept4 refuses an unknown flag with
+    // EINVAL before a handshake, and takes SOCK_CLOEXEC and SOCK_NONBLOCK.
     fail_if(src_loc(), svc5_plain(242, 4, 0, 0, 1, 0) != EINVAL_RC);
     // Reuse fd 5, read one byte, then close with the second byte still queued.
-    fail_if(src_loc(), svc5_plain(242, 4, 0, 0, 0x80000, 0) != 5);
+    fail_if(src_loc(), svc5_plain(242, 4, 0, 0, 0x80800, 0) != 5);
     accept4_cloexec_flag_probe();
+    // The listener's own flag stays off, and F_SETFL takes the new one's off
+    // before a read that has to sleep.
+    fail_if(src_loc(), svc5_plain(25, 4, F_GETFL_COMMAND, 0, 0, 0) != 2 ||
+                       svc5_plain(25, 5, F_GETFL_COMMAND, 0, 0, 0) != 0x802);
+    fail_if(src_loc(), svc5_plain(25, 5, F_SETFL_COMMAND, 0, 0, 0) != 0);
+    fail_if(src_loc(), svc5_plain(25, 5, F_GETFL_COMMAND, 0, 0, 0) != 2);
     fail_if(src_loc(), svc5_buffer(63, 5, user_payload_rx_buf[0..<8], 1, 0, 0) != 1);
     fail_if(src_loc(), user_payload_rx_buf[0] != 0x75);
     // GitHub issue #1901: the close is exec's. A forked child holds the
-    // last reference when it execs, and the peer's wait for the FIN
+    // last reference when it execs, and the peer's wait for the reset that
+    // tells it of the unread byte (Linux's tcp_close)
     // (kernel_net_test.py's init_close_with_unread_data) fails if exec
     // dropped the descriptor without closing the transport.
     accept4_cloexec_exec_probe();
-    // GitHub issue #1954: backlog overflow. listen(4, 1) above allows one
-    // queued connection. The host (kernel_net_test.py's
+    // GitHub issue #1954: backlog overflow. A second listen sets the backlog
+    // to 0, which allows one queued connection, as Linux's does. The host (kernel_net_test.py's
     // init_listener_queue_reset) opens C1 and, while C1's handshake
     // holds the one entry, sends C2's SYN: C2 must get no SYN-ACK. This
     // untimed ppoll drives both handshakes and returns once C1 is queued.
+    fail_if(src_loc(), svc5_plain(201, 4, 0, 0, 0, 0) != 0);
     payload_write_u64(signal_base, 0, 4 | (0x1 << 32));
     fail_if(src_loc(), unsafe { svc5(73, ptr_of(signal_base, 0), 1, 0, 0, 0) } != 1);
     fail_if(src_loc(), (payload_read_u64(signal_base, 0) >> 48) != 0x1);
     payload_write_u64(signal_base, 0, 0);
     // GitHub issue #1908 (decision B): on a listener SHUT_WR is 0 and
     // changes nothing; SHUT_RD stops listening (Linux's tcp_disconnect),
-    // so accept is EINVAL and another shutdown ENOTCONN. (The second
-    // listen below is #1953's; the fixture pins the count at 2, #1897.)
+    // so accept is EINVAL and another shutdown ENOTCONN. (The third
+    // listen below is #1953's; the fixture pins the count at 3, #1897.)
     // GitHub issue #1953: SHUT_RD also resets C1, still queued unaccepted
     // (tcp_disconnect -> inet_csk_listen_stop); the host waits for the RST.
     fail_if(src_loc(), svc5_plain(210, 4, 1, 0, 0, 0) != 0);
@@ -901,6 +918,16 @@ fn initial_user_payload() {
     fail_if(src_loc(), (payload_read_u64(signal_base, 0) >> 48) != 0x1);
     payload_write_u64(signal_base, 0, 0);
     fail_if(src_loc(), svc5_plain(57, 7, 0, 0, 0, 0) != 0);
+    // GitHub issue #2379: a connect over the wire, to a port of the machine at
+    // the other end of the link (192.168.20.1) where nobody listens. ARP finds
+    // its hardware address, and its reset is ECONNREFUSED. The names within
+    // this machine are /bin/socket-probe's.
+    let caller: usize = svc5_plain(198, 2, 1, 0, 0, 0);
+    payload_write_u64(signal_base, 0, 0x0114A8C007000002);
+    payload_write_u64(signal_base, 8, 0);
+    fail_if(src_loc(), unsafe { svc5(203, caller, ptr_of(signal_base, 0), 16, 0, 0) } != ECONNREFUSED_RC);
+    payload_write_u64(signal_base, 0, 0);
+    fail_if(src_loc(), svc5_plain(57, caller, 0, 0, 0, 0) != 0);
 
 
     /* GitHub issue #241 hardware finding: SCHEDULER_PROBE_VA used to be
@@ -2270,6 +2297,77 @@ private fn maps_probe_child(child: usize, status: usize) {
     fail_if(src_loc(), (payload_read_u64(base, 0) & 0xFFFFFF7F) != status);
 }
 
+const MREMAP_SYSCALL: usize = 216;
+const MREMAP_MAY_MOVE: usize = 1;
+
+private fn maps_probe_remap(address: usize, old: usize, new: usize, flags: usize) -> usize {
+    return unsafe { svc5(MREMAP_SYSCALL, address, old * MAPS_PAGE, new * MAPS_PAGE, flags, 0) };
+}
+
+// Whether `count` pages at `address` hold what maps_probe_fill put there.
+private fn maps_probe_filled(address: usize, count: usize) -> bool {
+    let base: *u8 = unsafe { address as *u8 };
+    for page: usize in 0..<count {
+        if (payload_read_u64(base, page * MAPS_PAGE + 8) != 0x26190 + page) { return false; }
+    }
+    return true;
+}
+
+// #2619: mremap, inside a reservation, so that no other map is next to it.
+fn maps_probe_remaps() {
+    let around: usize = shared_probe_mmap(16 * MAPS_PAGE, 0, MAP_PRIVATE_ANONYMOUS);
+    fail_if(src_loc(), around >= 0xFFFFFFFFFFFFF000);
+    let own: usize = around + MAPS_PAGE;
+    fail_if(src_loc(), unsafe { svc5(MPROTECT_SYSCALL, own, 8 * MAPS_PAGE, PROT_READ_WRITE, 0, 0) } != 0);
+    let base: *u8 = unsafe { own as *u8 };
+    for page: usize in 0..<8 { payload_write_u64(base, page * MAPS_PAGE + 8, 0x26190 + page); }
+
+    // Shrunk, and grown where it is into what it gave up, now zeros.
+    fail_if(src_loc(), maps_probe_remap(own, 8, 4, 0) != own);
+    fail_if(src_loc(), maps_probe_allows(own + 4 * MAPS_PAGE, false));
+    fail_if(src_loc(), maps_probe_remap(own, 4, 4, 0) != own);
+    fail_if(src_loc(), maps_probe_remap(own, 4, 8, 0) != own);
+    fail_if(src_loc(), maps_probe_filled(own, 4) == false);
+    fail_if(src_loc(), payload_read_u64(base, 4 * MAPS_PAGE + 8) != 0);
+
+    // The reservation is above it: no room, unless it may move. A child does
+    // it to its own copy first.
+    fail_if(src_loc(), maps_probe_remap(own, 8, 32, 0) != ENOMEM_RC);
+    let child: usize = svc5_plain(220, SIGCHLD, 0, 0, 0, 0);
+    if (child == 0) {
+        let moved: usize = maps_probe_remap(own, 8, 32, MREMAP_MAY_MOVE);
+        let mut wrong: usize = (maps_probe_filled(moved, 4) == false) as usize;
+        payload_write_u64(unsafe { moved as *u8 }, 8, 0);
+        wrong = wrong + (maps_probe_allows(own, false) as usize);
+        svc5_plain(93, wrong, 0, 0, 0, 0);
+    }
+    maps_probe_child(child, 0);
+    fail_if(src_loc(), maps_probe_filled(own, 4) == false);
+    let moved: usize = maps_probe_remap(own, 8, 32, MREMAP_MAY_MOVE);
+    fail_if(src_loc(), moved >= 0xFFFFFFFFFFFFF000 || moved == own);
+    fail_if(src_loc(), maps_probe_allows(own, false) || maps_probe_allows(own + 7 * MAPS_PAGE, false));
+    let there: *u8 = unsafe { moved as *u8 };
+    fail_if(src_loc(), maps_probe_filled(moved, 4) == false);
+    fail_if(src_loc(), payload_read_u64(there, 31 * MAPS_PAGE) != 0);
+    payload_write_u64(there, 31 * MAPS_PAGE, 0x26191);
+
+    // Part of a map leaves the rest, and takes its protection along.
+    fail_if(src_loc(), unsafe { svc5(MPROTECT_SYSCALL, moved, 4 * MAPS_PAGE, PROT_READ_ONLY, 0, 0) } != 0);
+    let part: usize = maps_probe_remap(moved, 2, 3, MREMAP_MAY_MOVE);
+    fail_if(src_loc(), part >= 0xFFFFFFFFFFFFF000 || part == moved);
+    fail_if(src_loc(), maps_probe_filled(part, 2) == false);
+    fail_if(src_loc(), maps_probe_allows(part, true) || maps_probe_allows(moved, false));
+    fail_if(src_loc(), payload_read_u64(there, 3 * MAPS_PAGE + 8) != 0x26193);
+
+    fail_if(src_loc(), maps_probe_remap(moved, 1, 1, 0) != EFAULT_RC);
+    fail_if(src_loc(), maps_probe_remap(part, 3, 3, 2) != EINVAL_RC);
+    fail_if(src_loc(), maps_probe_remap(part, 3, 3, 8) != EINVAL_RC);
+    fail_if(src_loc(), maps_probe_remap(part + 8, 3, 3, 0) != EINVAL_RC);
+    fail_if(src_loc(), unsafe { svc5(MUNMAP_SYSCALL, part, 3 * MAPS_PAGE, 0, 0, 0) } != 0);
+    fail_if(src_loc(), unsafe { svc5(MUNMAP_SYSCALL, moved, 32 * MAPS_PAGE, 0, 0, 0) } != 0);
+    fail_if(src_loc(), unsafe { svc5(MUNMAP_SYSCALL, around, 16 * MAPS_PAGE, 0, 0, 0) } != 0);
+}
+
 fn maps_probe() {
     // A thread's stack: a reservation, and all of it but the first page made
     // usable before anything touches it.
@@ -2347,13 +2445,15 @@ fn maps_probe() {
     fail_if(src_loc(), unsafe { svc5(MUNMAP_SYSCALL, elsewhere, 2 * MAPS_PAGE, 0, 0, 0) } != 0);
     fail_if(src_loc(), unsafe { svc5(MUNMAP_SYSCALL, own, MAPS_LENGTH, 0, 0, 0) } != 0);
 
+    maps_probe_remaps();
+
     // clock_gettime is the first to touch the stack 256 KiB below.
     let mut here: [u8; 8];
     payload_put_u64(here[0..<8], 0);
     let below: usize = ptr_of(here as *u8, 0) - 0x40000;
     fail_if(src_loc(), maps_probe_allows(below & ~(7 as usize), true) == false);
     let message: []const u8 =
-        bs"userspace maps: mprotect NONE, R and RW on parts, bytes kept, copies stay private and shared pages shared, a hole ENOMEM, hints and fixed shared mappings, a syscall grows the stack ok\n";
+        bs"userspace maps: mprotect NONE, R and RW on parts, bytes kept, copies stay private and shared pages shared, a hole ENOMEM, hints and fixed shared mappings, mremap shrinks, grows in place and moves, a syscall grows the stack ok\n";
     fail_if(src_loc(), el0_write(1, message) != message.len);
 }
 
@@ -2395,7 +2495,13 @@ const SI_TKILL: usize = 0xFFFFFFFA;
 const THREAD_BROKEN_PIPE: usize = 8;
 const THREAD_SIGNAL_WAITS: usize = 9;
 const THREAD_IGNORED: usize = 10;
+const THREAD_SPIN: usize = 11;
+const THREAD_PAUSE: usize = 12;
+const THREAD_REPLACED: usize = 13;
+const THREAD_REPLACED_ROUNDS: usize = 20000;
+const SIGUSR2: usize = 12;
 const SIGPIPE: usize = 13;
+const SIGSYNCCALL: usize = 34;
 
 private inline fn thread_word(address: usize) -> usize {
     return payload_read_u64(unsafe { address as *u8 }, 0) & 0xFFFFFFFF;
@@ -2486,6 +2592,17 @@ fn thread_probe_run(block: usize) -> usize {
         thread_put(block, THREAD_RESULT, 1);
         while (thread_word(word) == 0) { unsafe { svc5(FUTEX_SYSCALL, word, FUTEX_WAIT_PRIVATE, 0, 0, 0) }; }
         el0_sigmask_set(1, set[0..<8]);
+    } else if (operation == THREAD_PAUSE) {
+        thread_put(block, THREAD_RESULT, unsafe { svc5(73, 0, 0, 0, 0, 0) });
+    } else if (operation == THREAD_REPLACED) {
+        // The descriptor is open all the time, whatever it names.
+        while (thread_word(shared + THREAD_WORD) == 0) {
+            if (svc5_plain(25, thread_get(block, 72), 1, 0, 0, 0) != 0) {
+                thread_put(block, THREAD_RESULT, thread_get(block, THREAD_RESULT) + 1);
+            }
+        }
+    } else if (operation == THREAD_SPIN) {
+        clock_probe_spin(CLOCK_PROBE_SPIN_NS);
     } else if (operation == THREAD_NAME) {
         thread_put(block, THREAD_RESULT, unsafe { svc5(167, 16, block + 80, 0, 0, 0) });
         thread_put(block, 104, unsafe { svc5(167, 15, block + 72, 0, 0, 0) });
@@ -2523,8 +2640,28 @@ private fn thread_probe_area() -> usize {
     return shared;
 }
 
+// #2621: dup3 puts another file in the place of an open one in one step. Only a
+// run on several cores can see it do otherwise, so it is not in thread_probe,
+// which also runs while there is one.
+private fn thread_replaced_probe() {
+    let shared: usize = thread_probe_area();
+    fail_if(src_loc(), unsafe { svc5(59, shared + 96, 0, 0, 0, 0) } != 0);
+    let reader: usize = thread_word(shared + 96);
+    let writer: usize = thread_word(shared + 100);
+    thread_put(shared, 72, writer);
+    thread_probe_start(shared, 0, THREAD_REPLACED);
+    for round: usize in 0..<THREAD_REPLACED_ROUNDS {
+        fail_if(src_loc(), svc5_plain(24, reader, writer, 0, 0, 0) != writer);
+    }
+    thread_put(shared + THREAD_WORD, 0, 1);
+    thread_probe_join(shared, 0);
+    fail_if(src_loc(), thread_get(shared, THREAD_RESULT) != 0);
+    fail_if(src_loc(), unsafe { svc5(MUNMAP_SYSCALL, shared, THREAD_AREA, 0, 0, 0) } != 0);
+}
+
 fn thread_probe_alone() {
     thread_probe();
+    thread_replaced_probe();
     svc5_plain(93, 0, 0, 0, 0, 0);
 }
 
@@ -2690,6 +2827,25 @@ fn thread_signal_probe() {
     fail_if(src_loc(), thread_get(shared, 0) != 0 || thread_get(shared + THREAD_BLOCK, 0) != 1);
     fail_if(src_loc(), thread_get(shared + THREAD_BLOCK, 16) != SI_TKILL ||
                        thread_get(shared + THREAD_BLOCK, 24) != my_pid);
+    // 34 is musl's, for a function that every thread is to run (#2602).
+    fail_if(src_loc(), svc5_buffer(134, SIGSYNCCALL, action[0..<32], 0, 8, 0) != 0);
+    let third: usize = thread_probe_start(shared, 2, THREAD_WAIT);
+    fail_if(src_loc(), svc5_plain(130, third, SIGSYNCCALL, 0, 0, 0) != 0);
+    while (thread_word(shared + THREAD_TID_WORDS + 16) != 0) {
+        thread_nap(1);
+        unsafe { svc5(FUTEX_SYSCALL, word, FUTEX_WAKE_PRIVATE, 1, 0, 0) };
+    }
+    fail_if(src_loc(), thread_get(shared + 2 * THREAD_BLOCK, 0) != 1 ||
+                       thread_get(shared + 2 * THREAD_BLOCK, 8) != SIGSYNCCALL);
+    // A handler that a thread gets while it is in pause ends the pause, as
+    // musl's pthread_cancel needs (#2602).
+    let paused: usize = thread_probe_start(shared, 3, THREAD_PAUSE);
+    thread_nap(60);
+    fail_if(src_loc(), svc5_buffer(134, SIGUSR2, action[0..<32], 0, 8, 0) != 0);
+    fail_if(src_loc(), svc5_plain(130, paused, SIGUSR2, 0, 0, 0) != 0);
+    thread_probe_join(shared, 3);
+    fail_if(src_loc(), thread_get(shared + 3 * THREAD_BLOCK, THREAD_RESULT) != EINTR_RC ||
+                       thread_get(shared + 3 * THREAD_BLOCK, 0) != 1);
     // The end of a timed futex wait is not that of the next wait.
     thread_put(shared, THREAD_RESULT, THREAD_COUNT);
     let waiter: usize = thread_probe_start(shared, 0, THREAD_SIGNAL_WAITS);
@@ -2735,13 +2891,22 @@ fn thread_signal_probe() {
     fail_if(src_loc(), thread_get(shared, 80) != 0x742D6962696B6174);
     fail_if(src_loc(), unsafe { svc5(167, 16, 0, 0, 0, 0) } != EFAULT_RC);
 
+    // #2603: what a thread has used stays in the process's clock.
+    let process_before: usize = realtime_probe_read_ns(CLOCK_PROBE_PROCESS);
+    let own_before: usize = realtime_probe_read_ns(CLOCK_PROBE_THREAD);
+    thread_probe_start(shared, 0, THREAD_SPIN);
+    thread_probe_join(shared, 0);
+    let own_used: usize = realtime_probe_read_ns(CLOCK_PROBE_THREAD) - own_before;
+    let process_used: usize = realtime_probe_read_ns(CLOCK_PROBE_PROCESS) - process_before;
+    fail_if(src_loc(), process_used < own_used + CLOCK_PROBE_SPIN_NS);
+
     // GLOBAL, PRIVATE_EXPEDITED and its registration.
     fail_if(src_loc(), (svc5_plain(283, 0, 0, 0, 0, 0) & 25) != 25);
     fail_if(src_loc(), svc5_plain(283, 16, 0, 0, 0, 0) != 0 || svc5_plain(283, 8, 0, 0, 0, 0) != 0);
     fail_if(src_loc(), svc5_plain(283, 3, 0, 0, 0, 0) != EINVAL_RC);
     fail_if(src_loc(), unsafe { svc5(MUNMAP_SYSCALL, shared, THREAD_AREA, 0, 0, 0) } != 0);
     let message: []const u8 =
-        bs"userspace thread signals: tgkill ends one thread's wait with SI_TKILL, a timed futex wait leaves no deadline, SIGPIPE goes to the thread that wrote, tkill ESRCH and EINVAL, names of 15 bytes for each thread, membarrier ok\n";
+        bs"userspace thread signals: tgkill ends one thread's wait with SI_TKILL, signal 34 too, a handler set during a pause runs, a timed futex wait leaves no deadline, SIGPIPE goes to the thread that wrote, tkill ESRCH and EINVAL, names of 15 bytes for each thread, the CPU time of an ended one kept, membarrier ok\n";
     fail_if(src_loc(), el0_write(1, message) != message.len);
 }
 
@@ -2819,6 +2984,22 @@ const CLOCK_GETTIME_SYSCALL: usize = 113;
 const REALTIME_PROBE_SLEEP_NS: usize = 20000000;
 const REALTIME_PROBE_MIN_NS: usize = 10000000;
 
+const CLOCK_PROBE_PROCESS: usize = 2;
+const CLOCK_PROBE_THREAD: usize = 3;
+const CLOCK_PROBE_SPIN_NS: usize = 5000000;
+
+// Uses the CPU for `ns` of this thread's clock.
+private fn clock_probe_spin(ns: usize) {
+    let before: usize = realtime_probe_read_ns(CLOCK_PROBE_THREAD);
+    while (realtime_probe_read_ns(CLOCK_PROBE_THREAD) - before < ns) {}
+}
+
+// The clock id that clock_getcpuclockid (kind 2) or pthread_getcpuclockid
+// (kind 6) makes of `id`.
+private fn clock_probe_id(id: usize, kind: usize) -> usize {
+    return ((0xFFFFFFFF - id) * 8 + kind) & 0xFFFFFFFF;
+}
+
 fn realtime_clock_probe_alone() {
     realtime_clock_probe();
     svc5_plain(93, 0, 0, 0, 0, 0);
@@ -2841,6 +3022,7 @@ fn realtime_probe_read_ns(clock: usize) -> usize {
 fn realtime_clock_probe() {
     let real_before: usize = realtime_probe_read_ns(0);
     let mono_before: usize = realtime_probe_read_ns(1);
+    let thread_before: usize = realtime_probe_read_ns(CLOCK_PROBE_THREAD);
     fail_if(src_loc(), real_before < 1000000000 * 1000000000);
     let mut request: [u8; 16];
     payload_put_u64(request[0..<8], 0);
@@ -2851,14 +3033,27 @@ fn realtime_clock_probe() {
     let mono_after: usize = realtime_probe_read_ns(1);
     fail_if(src_loc(), real_after < real_before + REALTIME_PROBE_MIN_NS);
     fail_if(src_loc(), mono_after < mono_before + REALTIME_PROBE_MIN_NS);
+    // #2603: a sleep uses no CPU time, and work does.
+    let process_before: usize = realtime_probe_read_ns(CLOCK_PROBE_PROCESS);
+    let me: usize = svc5_plain(178, 0, 0, 0, 0, 0);
+    fail_if(src_loc(), realtime_probe_read_ns(clock_probe_id(me, 6)) - thread_before >=
+                       REALTIME_PROBE_MIN_NS);
+    clock_probe_spin(CLOCK_PROBE_SPIN_NS);
+    fail_if(src_loc(), realtime_probe_read_ns(clock_probe_id(me, 2)) <
+                       process_before + CLOCK_PROBE_SPIN_NS);
     // An unknown clock is EINVAL.
     let mut ts: [u8; 16];
     match payload_clock_output(0x7FFF, ts as []u8) {
         PayloadClockResult::Ready => { fail_halt_at(src_loc()); }
         PayloadClockResult::Failed(code) => { fail_if(src_loc(), code != EINVAL_RC); }
     }
+    // So is the clock of a thread that is not there.
+    match payload_clock_output(clock_probe_id(0x0FFFFFFF, 6), ts as []u8) {
+        PayloadClockResult::Ready => { fail_halt_at(src_loc()); }
+        PayloadClockResult::Failed(code) => { fail_if(src_loc(), code != EINVAL_RC); }
+    }
     let message: []const u8 =
-        bs"userspace clocks: CLOCK_REALTIME and CLOCK_MONOTONIC advance across a 20 ms nanosleep, unknown clock EINVAL ok\n";
+        bs"userspace clocks: CLOCK_REALTIME and CLOCK_MONOTONIC advance across a 20 ms nanosleep, the CPU-time clocks do not and advance with work, unknown clock EINVAL ok\n";
     fail_if(src_loc(), el0_write(1, message) != message.len);
 }
 
@@ -4211,6 +4406,96 @@ private fn lock_probe_from_end(area: usize, fd: usize) {
     fail_if(src_loc(), lock_probe_call(area, fd, F_SETLK, F_UNLCK, 0, 0) != 0);
 }
 
+/* GitHub issue #2652: flock(2). A lock is an open file's: a copy shares it, a
+ * second open does not, and the last copy to go drops it. */
+const FLOCK_SYSCALL: usize = 32;
+const LOCK_SH: usize = 1;
+const LOCK_EX: usize = 2;
+const LOCK_NB: usize = 4;
+const LOCK_UN: usize = 8;
+
+private fn flock_probe_call(fd: usize, operation: usize) -> usize {
+    return unsafe { svc5(FLOCK_SYSCALL, fd, operation, 0, 0, 0) };
+}
+
+// A child that keeps the parent's descriptors until 200 ms after it has set
+// flag INDEX; just before the exit it sets the next flag.
+private fn flock_probe_keeper(area: usize, index: usize) -> usize {
+    let child: usize = svc5_plain(220, SIGCHLD, 0, 0, 0, 0);
+    if (child == 0) {
+        lock_probe_flag_set(area, index);
+        for round: usize in 0..<4 { lock_probe_pause(); }
+        lock_probe_flag_set(area, index + 1);
+        svc5_plain(93, 0, 0, 0, 0, 0);
+    }
+    fail_if(src_loc(), child >= 0x8000000000000000);
+    lock_probe_flag_wait(area, index);
+    return child;
+}
+
+private fn flock_probe(area: usize) {
+    let path: []const u8 = bs"flock-probe\0";
+    let first: usize = positioned_probe_open(path, 0xC2);
+    let second: usize = positioned_probe_open(path, 0);
+    fail_if(src_loc(), el0_unlinkat(0xFFFFFFFFFFFFFF9C, path, 0) != 0);
+    let copy: usize = svc5_plain(25, first, 0, 0, 0, 0);
+    fail_if(src_loc(), copy >= 0x8000000000000000);
+
+    fail_if(src_loc(), flock_probe_call(first, LOCK_UN) != 0);
+    fail_if(src_loc(), flock_probe_call(first, LOCK_EX) != 0);
+    fail_if(src_loc(), flock_probe_call(copy, LOCK_EX | LOCK_NB) != 0);
+    fail_if(src_loc(), flock_probe_call(second, LOCK_SH | LOCK_NB) != EAGAIN_RC);
+    // A record lock does not see it.
+    let other: usize = svc5_plain(220, SIGCHLD, 0, 0, 0, 0);
+    if (other == 0) {
+        svc5_plain(93, (lock_probe_call(area, first, F_SETLK, F_WRLCK, 0, 0) != 0) as usize, 0, 0, 0, 0);
+    }
+    lock_probe_end(other);
+    // A change that is refused has given the old lock up.
+    fail_if(src_loc(), flock_probe_call(copy, LOCK_SH) != 0);
+    fail_if(src_loc(), flock_probe_call(second, LOCK_SH | LOCK_NB) != 0);
+    fail_if(src_loc(), flock_probe_call(first, LOCK_EX | LOCK_NB) != EAGAIN_RC);
+    fail_if(src_loc(), flock_probe_call(second, LOCK_EX | LOCK_NB) != 0);
+    fail_if(src_loc(), flock_probe_call(second, LOCK_UN) != 0);
+
+    // The child's copies hold the lock after the parent has closed its own.
+    fail_if(src_loc(), flock_probe_call(first, LOCK_SH) != 0);
+    let keeper: usize = flock_probe_keeper(area, 8);
+    fail_if(src_loc(), svc5_plain(57, first, 0, 0, 0, 0) != 0);
+    fail_if(src_loc(), svc5_plain(57, copy, 0, 0, 0, 0) != 0);
+    fail_if(src_loc(), flock_probe_call(second, LOCK_EX | LOCK_NB) != EAGAIN_RC);
+    fail_if(src_loc(), flock_probe_call(second, LOCK_EX) != 0 || lock_probe_flag(area, 9) == false);
+    lock_probe_end(keeper);
+    fail_if(src_loc(), flock_probe_call(second, LOCK_UN) != 0);
+
+    // A handler ends the wait; with SA_RESTART it goes on.
+    let mut record: [u8; 40];
+    for index: usize in 0..<40 { record[index] = 0; }
+    let record_base: *u8 = record as *u8;
+    unsafe { sigchld_probe_arm(ptr_of(record_base, 0)); }
+    let third: usize = el0_openat(0xFFFFFFFFFFFFFF9C, bs".\0", 0, 0);
+    let fourth: usize = el0_openat(0xFFFFFFFFFFFFFF9C, bs".\0", 0, 0);
+    fail_if(src_loc(), third >= 0x8000000000000000 || fourth >= 0x8000000000000000);
+    fail_if(src_loc(), flock_probe_call(third, LOCK_EX) != 0);
+    let holder: usize = flock_probe_keeper(area, 10);
+    fail_if(src_loc(), svc5_plain(57, third, 0, 0, 0, 0) != 0);
+    signal_conformance_alarm_action(0);
+    signal_conformance_alarm(20000);
+    fail_if(src_loc(), flock_probe_call(fourth, LOCK_SH) != EINTR_RC);
+    signal_conformance_alarm_action(SA_RESTART);
+    signal_conformance_alarm(20000);
+    fail_if(src_loc(), flock_probe_call(fourth, LOCK_SH) != 0 || lock_probe_flag(area, 11) == false);
+    fail_if(src_loc(), payload_read_u64(record_base, 0) != 2);
+    lock_probe_end(holder);
+
+    fail_if(src_loc(), flock_probe_call(fourth, LOCK_SH | LOCK_EX) != EINVAL_RC);
+    fail_if(src_loc(), flock_probe_call(fourth, LOCK_NB) != EINVAL_RC);
+    fail_if(src_loc(), svc5_plain(57, second, 0, 0, 0, 0) != 0 || svc5_plain(57, fourth, 0, 0, 0, 0) != 0);
+    fail_if(src_loc(), flock_probe_call(fourth, 0) != EINVAL_RC);
+    fail_if(src_loc(), flock_probe_call(fourth, 32) != 0);
+    fail_if(src_loc(), flock_probe_call(fourth, LOCK_UN) != EBADF_RC);
+}
+
 fn file_lock_probe() {
     let area: usize = shared_probe_mmap(4096, PROT_READ_WRITE, MAP_SHARED_ANONYMOUS);
     fail_if(src_loc(), area >= 0xFFFFFFFFFFFFF000);
@@ -4247,6 +4532,7 @@ fn file_lock_probe() {
 
     lock_probe_waits(area, fd);
     lock_probe_from_end(area, fd);
+    flock_probe(area);
 
     fail_if(src_loc(), lock_probe_call(area, fd, F_SETLK, 3, 0, 1) != EINVAL_RC);
     fail_if(src_loc(), lock_probe_call(area, fd, F_GETLK, F_UNLCK, 0, 1) != EINVAL_RC);
@@ -4261,7 +4547,7 @@ fn file_lock_probe() {
     fail_if(src_loc(), lock_probe_call(area, fd, F_SETLK, F_RDLCK, 0, 1) != EBADF_RC);
     fail_if(src_loc(), unsafe { svc5(215, area, 4096, 0, 0, 0) } != 0);
     let message: []const u8 =
-        bs"userspace record locks: another process gets EAGAIN and F_GETLK's answer, locks join and split, a close and an exit drop them, F_SETLKW waits for an unlock, a read lock and an exit, EINTR, EDEADLK, SEEK_END, EINVAL, EOVERFLOW, EBADF, EFAULT ok\n";
+        bs"userspace record locks: another process gets EAGAIN and F_GETLK's answer, locks join and split, a close and an exit drop them, F_SETLKW waits for an unlock, a read lock and an exit, EINTR, EDEADLK, SEEK_END, EINVAL, EOVERFLOW, EBADF, EFAULT; flock is the open file's, with copies, a change of kind, waits and EINTR ok\n";
     fail_if(src_loc(), el0_write(1, message) != message.len);
 }
 
@@ -4367,6 +4653,10 @@ const DUP3_SYSCALL: usize = 24;
 const O_CLOEXEC_FLAG: usize = 0x80000;
 const O_NONBLOCK_FLAG: usize = 0x800;
 
+const F_GETFL_COMMAND: usize = 3;
+const F_SETFL_COMMAND: usize = 4;
+const FIONBIO_REQUEST: usize = 0x5421;
+
 fn descriptor_flags_probe_alone() {
     descriptor_flags_probe();
     svc5_plain(93, 0, 0, 0, 0, 0);
@@ -4400,7 +4690,83 @@ private fn descriptor_probe_survives_exec() -> bool {
     return status == 0;
 }
 
+private fn descriptor_fionbio(fd: usize, on: usize) -> usize {
+    let mut word: [u8; 8];
+    payload_put_u64(word[0..<8], on);
+    return unsafe { svc5(29, fd, FIONBIO_REQUEST, ptr_of(word as *u8, 0), 0, 0) };
+}
+
+// The access mode and O_NONBLOCK. qemu-user adds a flag to those of a pipe.
+private fn descriptor_status(fd: usize) -> usize {
+    return svc5_plain(25, fd, F_GETFL_COMMAND, 0, 0, 0) & 0x803;
+}
+
+// GitHub issue #2378: O_NONBLOCK, from pipe2, F_SETFL, FIONBIO and socket. It
+// is the open file's, so a dup and a fork child share it.
+private fn descriptor_nonblocking_probe() {
+    let mut area: [u8; 32];
+    for index: usize in 0..<32 { area[index] = 0; }
+    let base: usize = ptr_of(area as *u8, 0);
+    fail_if(src_loc(), unsafe { svc5(59, base, O_NONBLOCK_FLAG, 0, 0, 0) } != 0);
+    let read_fd: usize = payload_get_u64(area[0..<8]) & 0xFFFFFFFF;
+    let write_fd: usize = payload_get_u64(area[0..<8]) >> 32;
+    fail_if(src_loc(), descriptor_status(read_fd) != 0x800 ||
+                       descriptor_status(write_fd) != 0x801);
+    // One vector of 8 bytes at 16, whose array is at 0.
+    payload_put_u64(area[0..<8], base + 16);
+    payload_put_u64(area[8..<16], 8);
+    payload_put_u64(area[16..<24], 0x3837363534333231);
+    fail_if(src_loc(), unsafe { svc5(63, read_fd, base + 24, 8, 0, 0) } != EAGAIN_RC);
+    fail_if(src_loc(), unsafe { svc5(65, read_fd, base, 1, 0, 0) } != EAGAIN_RC);
+    let mut wrote: usize = 8;
+    let mut held: usize = 0;
+    while (wrote == 8) {
+        wrote = unsafe { svc5(64, write_fd, base + 16, 8, 0, 0) };
+        if (wrote == 8) { held = held + 8; }
+    }
+    fail_if(src_loc(), wrote != EAGAIN_RC || held < 4096);
+    fail_if(src_loc(), unsafe { svc5(66, write_fd, base, 1, 0, 0) } != EAGAIN_RC);
+    payload_put_u64(area[24..<32], 0);
+    fail_if(src_loc(), unsafe { svc5(63, read_fd, base + 24, 8, 0, 0) } != 8);
+    fail_if(src_loc(), payload_get_u64(area[24..<32]) != 0x3837363534333231);
+
+    // Off by a child's F_SETFL and on by a dup's FIONBIO. The access mode and
+    // the flags of the open change nothing.
+    let child: usize = svc5_plain(220, SIGCHLD, 0, 0, 0, 0);
+    if (child == 0) {
+        svc5_plain(93, (svc5_plain(25, read_fd, F_SETFL_COMMAND, 0x80042, 0, 0) != 0) as usize, 0, 0, 0, 0);
+    }
+    fail_if(src_loc(), unsafe { svc5(260, child, base + 24, 0, 0, 0) } != child);
+    fail_if(src_loc(), (payload_get_u64(area[24..<32]) & 0xFFFFFFFF) != 0);
+    fail_if(src_loc(), descriptor_status(read_fd) != 0);
+    fail_if(src_loc(), svc5_plain(DUP3_SYSCALL, read_fd, 9, 0, 0, 0) != 9);
+    fail_if(src_loc(), descriptor_fionbio(9, 1) != 0);
+    fail_if(src_loc(), descriptor_status(read_fd) != 0x800);
+    fail_if(src_loc(), descriptor_fionbio(9, 0) != 0);
+    fail_if(src_loc(), descriptor_status(read_fd) != 0);
+    fail_if(src_loc(), svc5_plain(57, 9, 0, 0, 0, 0) != 0);
+    fail_if(src_loc(), descriptor_fionbio(9, 1) != EBADF_RC);
+    fail_if(src_loc(), svc5_plain(25, 9, F_SETFL_COMMAND, 0, 0, 0) != EBADF_RC);
+    fail_if(src_loc(), unsafe { svc5(29, read_fd, FIONBIO_REQUEST, 0, 0, 0) } != EFAULT_RC);
+    fail_if(src_loc(), unsafe { svc5(207, read_fd, base, 8, 0, 0) } != ENOTSOCK_RC);
+    fail_if(src_loc(), unsafe { svc5(207, 9, base, 8, 0, 0) } != EBADF_RC);
+    fail_if(src_loc(), svc5_plain(57, read_fd, 0, 0, 0, 0) != 0);
+    fail_if(src_loc(), svc5_plain(57, write_fd, 0, 0, 0, 0) != 0);
+
+    let sock: usize = svc5_plain(198, 2, 0x80801, 0, 0, 0);
+    fail_if(src_loc(), descriptor_status(sock) != 0x802 || svc5_plain(25, sock, 1, 0, 0, 0) != 1);
+    fail_if(src_loc(), unsafe { svc5(207, sock, base, 8, 0, 0) } != ENOTCONN_RC);
+    // Every address, port 28378, which nobody connects to.
+    payload_put_u64(area[0..<8], 0xDA6E0002);
+    payload_put_u64(area[8..<16], 0);
+    fail_if(src_loc(), unsafe { svc5(200, sock, base, 16, 0, 0) } != 0);
+    fail_if(src_loc(), svc5_plain(201, sock, 1, 0, 0, 0) != 0);
+    fail_if(src_loc(), svc5_plain(202, sock, 0, 0, 0, 0) != EAGAIN_RC);
+    fail_if(src_loc(), svc5_plain(57, sock, 0, 0, 0, 0) != 0);
+}
+
 fn descriptor_flags_probe() {
+    descriptor_nonblocking_probe();
     let mut fds: [u8; 8];
     payload_pipe(src_loc(), fds as []u8);
     let read_fd: usize = payload_get_u64(fds[0..<8]) & 0xFFFFFFFF;
@@ -4419,7 +4785,7 @@ fn descriptor_flags_probe() {
     fail_if(src_loc(), svc5_plain(57, read_fd, 0, 0, 0, 0) != 0);
     fail_if(src_loc(), svc5_plain(57, write_fd, 0, 0, 0, 0) != 0);
     let message: []const u8 =
-        bs"userspace descriptor flags: dup3 with O_CLOEXEC is closed by an exec and without it stays open, EINVAL for other flags ok\n";
+        bs"userspace descriptor flags: dup3 with O_CLOEXEC is closed by an exec and without it stays open, EINVAL for other flags, O_NONBLOCK of an open file by pipe2, F_SETFL, FIONBIO and socket ok\n";
     fail_if(src_loc(), el0_write(1, message) != message.len);
 }
 
@@ -4682,6 +5048,7 @@ fn signal_conformance_probe() {
     fail_if(src_loc(), (signal_conformance_status(signal_conformance_fault_child(2)) & 0x7F) != SIGILL);
     fail_if(src_loc(), (signal_conformance_status(signal_conformance_fault_child(3)) & 0x7F) != SIGBUS);
     fail_if(src_loc(), (signal_conformance_status(signal_conformance_fault_child(4)) & 0x7F) != SIGTRAP);
+    fail_if(src_loc(), signal_conformance_timedwait_filled() == false);
     let message: []const u8 =
         bs"userspace signal conformance: wait4 killed status, spinning child killed, ppoll pause EINTR, pipe read EINTR and SA_RESTART, rt_sigpending of the process and the thread, a frame grows the stack, a frame at an interrupt's return and in a forked child, fault kills SIGSEGV SIGSEGV SIGILL SIGBUS SIGTRAP ok\n";
     fail_if(src_loc(), el0_write(1, message) != message.len);
@@ -4749,7 +5116,7 @@ fn signal_xfail_fault_handled() -> bool {
 // sent itself while blocked. Linux fills si_signo, si_code SI_USER and
 // si_pid the sender. The signal is then drained with no buffer and a zero
 // timeout, whichever answer the first call gave.
-fn signal_xfail_timedwait_filled() -> bool {
+fn signal_conformance_timedwait_filled() -> bool {
     let mut set: [u8; 8];
     payload_put_u64(set[0..<8], 1 << (SIGUSR1 - 1));
     let set_base: *u8 = set as *u8;
@@ -4783,11 +5150,6 @@ fn signal_xfail_probe(run_fault: bool) {
         signal_xfail_line(bs"userspace signal xfail #946: fault SIGSEGV ran the SA_SIGINFO handler with SEGV_MAPERR and si_addr\n");
     } else {
         signal_xfail_line(bs"userspace signal xfail #946: fault SIGSEGV killed without running the handler\n");
-    }
-    if (signal_xfail_timedwait_filled()) {
-        signal_xfail_line(bs"userspace signal xfail #911: rt_sigtimedwait filled siginfo with SI_USER and the sender\n");
-    } else {
-        signal_xfail_line(bs"userspace signal xfail #911: rt_sigtimedwait did not fill siginfo\n");
     }
 }
 

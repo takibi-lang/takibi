@@ -7,13 +7,20 @@
 // reader and writer counts Linux keeps are never kept twice: an end is open
 // while its SharedObject exists.
 //
-// The buffer is PIPE_BUFFER_BYTES, which is PIPE_BUF: a write of at most that
-// many bytes is atomic (it waits until the whole of it fits), as POSIX
-// requires. Linux's default capacity is sixteen pages; one is the least that
-// keeps PIPE_BUF atomic, and the measured users (an ash pipeline, hackbench's
-// 100-byte messages) never fill more.
+// The buffer is a ByteRing (kernel/mm/byte_ring.tkb): 64 KiB, Linux's
+// default, of pages that are taken as bytes are written. A write of at most
+// PIPE_ATOMIC_BYTES, which is PIPE_BUF, is atomic: it waits until the whole of
+// it fits, as POSIX requires.
 //
-// Current limitations (2026-10-25). Keep this list current as call sites
+// An eventfd and a timerfd (GitHub issue #2385) are records of this pool too,
+// with a number in place of the bytes: they have a pipe's lock, waiters,
+// pollers and epoll entries. One descriptor is both of its ends.
+//
+// A pseudo terminal (GitHub issue #2655, kernel/kernel/pty.tkb) is one too: its
+// ring is what the slave wrote, so the master is its reader and the slave its
+// writer, of which there can be several open files or, for a while, none.
+//
+// Current limitations (2026-12-27). Keep this list current as call sites
 // change; a limitation that goes stale here is worse than none.
 // - EVERY FIELD IS UNDER THE PIPE'S OWN TaskMutex, through a linear
 //   PipeOwner minted by pipe_take and discharged by pipe_put or the free in
@@ -22,33 +29,53 @@
 //   take it, and nothing here is reached from one. A preempted holder and a
 //   same-core waiter both make progress under preemption: since #1586 the
 //   waiter sleeps instead of spinning (the review at the end, #1626 S5).
-// - A WRITE LARGER THAN THE ROOM IS SHORT. A write of more than
-//   PIPE_BUFFER_BYTES writes what fits and returns that count, where Linux
-//   blocks until the whole of it is written; musl's stdio, BusyBox's
-//   full_write and hackbench all loop on a short count. A write of at most
-//   PIPE_BUFFER_BYTES that does not fit waits instead, as Linux's does.
+// - WRITERS ARE WOKEN AT PIPE_ATOMIC_BYTES OF ROOM, as Linux wakes them when a
+//   page of the pipe is free: not for each byte that a reader takes.
 // - ppoll's in-place sleep (#1957 slice 2b) registers in poll_head under
 //   the lock (pipe_poll_register) and removes its entry under it again
-//   (pipe_poll_unregister); every change walks the head and wakes the
-//   pollers before it lets the lock go (pipe_put_changed).
-// - THE WAIT IS THE CALLER'S. Nothing here sleeps: a read or write that must
-//   wait names the pipe in its process record under the pipe lock
-//   (kernel_process_pipe_wait_prepare) and the syscall blocks on
-//   ProcessWaitReason::Pipe after letting go; every change wakes the pipe's
-//   waiters after it (kernel_process_pipe_wake). The decisive re-check is in
-//   the Blocked publication (kernel/models/PipeWait.tla).
-// - O_NONBLOCK, F_SETPIPE_SZ, splice and FIONREAD are not implemented; the
+//   (pipe_poll_unregister); every change that can make an end ready walks
+//   the head and wakes the pollers before it lets the lock go
+//   (pipe_put_changed).
+// - THE WAIT IS THE CALLER'S. Nothing here sleeps: a call that must wait
+//   names the pipe in its process record under the pipe lock
+//   (kernel_process_pipe_wait_prepare) and sleeps after letting go; a change
+//   that it may wait for wakes the pipe's waiters after it
+//   (kernel_process_pipe_wake). The decisive re-check is in the Blocked
+//   publication (kernel/models/PipeWait.tla).
+// - A pipe holds at most BYTE_RING_BYTES: F_SETPIPE_SZ only makes it smaller
+//   and back.
+// - splice, FIONREAD and O_DIRECT are not implemented; the
 //   syscall layer refuses the flag with EINVAL.
 
+use "kernel/kernel/epoll.tkb";
 use "kernel/kernel/pool_lock_wait.tkb";
 use "kernel/kernel/process.tkb";
+use "kernel/kernel/pty.tkb";
+use "kernel/mm/byte_ring.tkb";
 use "kernel/mm/page.tkb";
 use "kernel/lib/execution_model.tkb";
 use "kernel/lib/mutex.tkb";
 use "kernel/lib/task_mutex.tkb";
 use "kernel/lib/wait_queue.tkb";
 
-const PIPE_BUFFER_BYTES: usize = 4096;
+// Linux's PIPE_BUF.
+const PIPE_ATOMIC_BYTES: usize = 4096;
+
+// What a record holds. Set before anyone can name it, and never changed.
+enum PipeContent: u8 {
+    Bytes;
+    // An eventfd: a count, which a read takes whole, or one of under
+    // EFD_SEMAPHORE.
+    Count;
+    Semaphore;
+    // A timerfd: how often `due` and its repeats have come.
+    Timer;
+    // A pseudo terminal: bytes, with `terminal` between them and the slave.
+    Terminal;
+}
+
+// The largest count of an eventfd.
+const PIPE_COUNT_MAX: u64 = 0xFFFFFFFFFFFFFFFE;
 
 struct Pipe {
     // Set by the free before it lets go of the lock, so a taker that waited
@@ -56,17 +83,26 @@ struct Pipe {
     retired: bool;
     reader_open: bool;
     writer_open: bool;
+    // A shutdown of a socketpair's direction, from either side: no more goes in,
+    // and a reader finds the end of file once it is empty. The ends stay open.
+    shut: bool;
     // Whether a reader or writer named this pipe for a wait since the last
     // change (pipe_put_waiting); the change that finds it set wakes them
     // (pipe_put_changed). A change nobody waits for walks no process.
     waiting: bool;
-    // The ring: `length` bytes starting at `start`, wrapping at the end.
-    start: {0..<PIPE_BUFFER_BYTES as usize};
-    length: {0..<PIPE_BUFFER_BYTES + 1 as usize};
-    buffer: [u8; PIPE_BUFFER_BYTES];
+    ring: ByteRing;
+    // F_SETPIPE_SZ's size: at most what the ring holds, which is 0 here.
+    private size: usize;
+    private content: PipeContent;
+    private count: u64;
+    // A timerfd's next expiry, 0 for none, and its repeat, 0 for once, in
+    // nanoseconds since the start of the counter.
+    private due: u64;
+    private interval: u64;
+    terminal: PtyTerminal;
     // GitHub issue #1957 slice 2b: the pollers sleeping on this pipe
     // (kernel/lib/wait_queue.tkb), under the pipe lock like every field
-    // above. Every change walks it (pipe_put_changed). Zeroed is empty.
+    // above. pipe_put_changed walks it. Zeroed is empty.
     poll_head: WaitQueueHead;
 }
 
@@ -93,25 +129,29 @@ const PIPE_POLL_READABLE: usize = 1;
 const PIPE_POLL_WRITER_CLOSED: usize = 2;
 const PIPE_POLL_FULL: usize = 4;
 const PIPE_POLL_READER_CLOSED: usize = 8;
+// A pseudo terminal: the slave has something to read, and the master would wait
+// to write. The four above are its ring's, so the reader is the master.
+const PIPE_POLL_SLAVE_READABLE: usize = 32;
+const PIPE_POLL_MASTER_FULL: usize = 64;
+// A timerfd, for pipe_poll_state alone.
+const PIPE_POLL_TIMER: usize = 16;
 private let mut pipe_pool: RegionPool(PipeRecord);
 
-// Three pages hold two pipes, where two pages would hold one: a pipe is a
-// page of buffer plus a few words, so a chunk of two pages leaves most of
-// its second page empty.
-const PIPE_CHUNK_PAGES: usize = 3;
+const PIPE_CHUNK_PAGES: usize = 1;
 
 linear struct PipeOwner[pool: addr, pipe: usize] {
     private pin: RegionPin(PipeRecord)[pool, pipe] owns_lock(region_pin_record, lock);
 }
 
-// A change a reader or writer may be waiting for: bytes consumed, bytes
-// produced, an end closed. Minted only by the changes below and discharged
-// only by pipe_put_changed, which wakes the pipe's waiters, so a change that
-// forgot its wake does not compile: the token cannot be dropped, and
-// pipe_put does not take it. Indexed by the pipe, so a change to one pipe
-// cannot be discharged by releasing another.
+// Bytes consumed, bytes produced, an end closed: a change that a reader or a
+// writer may be waiting for, and whether it is one that ends their wait.
+// Minted only by the changes below and discharged only by pipe_put_changed,
+// which wakes the pipe's waiters, so a change that forgot its wake does not
+// compile: the token cannot be dropped, and pipe_put does not take it.
+// Indexed by the pipe, so a change to one pipe cannot be discharged by
+// releasing another.
 linear struct PipeChange[pipe: usize] {
-    private changed: bool;
+    private wakes: bool;
 }
 
 must_use variant PipeTakeResult {
@@ -269,7 +309,7 @@ private inline fn pipe_lock(mutex: &TaskMutex @ id)
 }
 
 // The parking take (maintainer D31): read, write and the ppoll
-// wait with a frame, reached through syscall_pipe_parked.
+// wait with a frame, reached through syscall_pipe_io.
 private inline fn pipe_lock_parked(mutex: &TaskMutex @ id,
         frame: borrow FrameRef[process, ExceptionLevel::El0], original: ProcessWaitIdentity)
         !{locks, may_block, requires_irq_unmasked, acquires_lock_30_connection,
@@ -298,13 +338,36 @@ private inline fn pipe_owner_release(owner: sink PipeOwner[p, k]) -> RegionPin(P
 }
 
 private fn pipe_poll_publish(record: borrow &mut PipeRecord) {
+    if (record.pipe.content == PipeContent::Terminal) {
+        let seen: usize = pipe_terminal_poll(&record.pipe);
+        atomic_word_store(&record.poll_state, seen);
+        return;
+    }
     let pipe: &Pipe = &record.pipe;
     let mut state: usize = 0;
-    if (pipe.length != 0) { state = state | PIPE_POLL_READABLE; }
-    if (pipe.writer_open == false) { state = state | PIPE_POLL_WRITER_CLOSED; }
-    if (pipe.length >= PIPE_BUFFER_BYTES) { state = state | PIPE_POLL_FULL; }
-    if (pipe.reader_open == false) { state = state | PIPE_POLL_READER_CLOSED; }
+    if (pipe.content != PipeContent::Bytes) {
+        if (pipe_number_waits(pipe)) { state = PIPE_POLL_READABLE; }
+        if (pipe.content == PipeContent::Timer) { state = state | PIPE_POLL_FULL | PIPE_POLL_TIMER; }
+        else if (pipe.count == PIPE_COUNT_MAX) { state = state | PIPE_POLL_FULL; }
+        atomic_word_store(&record.poll_state, state);
+        return;
+    }
+    if (byte_ring_length(&pipe.ring) != 0) { state = state | PIPE_POLL_READABLE; }
+    if (pipe_writer_gone(pipe)) { state = state | PIPE_POLL_WRITER_CLOSED; }
+    if (pipe_writable(pipe) == false) { state = state | PIPE_POLL_FULL; }
+    if (pipe_reader_gone(pipe)) { state = state | PIPE_POLL_READER_CLOSED; }
     atomic_word_store(&record.poll_state, state);
+}
+
+private fn pipe_terminal_poll(pipe: borrow &mut Pipe) -> usize {
+    let mut state: usize = 0;
+    if (byte_ring_length(&pipe.ring) != 0) { state = PIPE_POLL_READABLE; }
+    if (pipe_terminal_left(pipe)) { state = state | PIPE_POLL_WRITER_CLOSED; }
+    if (pty_writable(&pipe.terminal, &pipe.ring) == false) { state = state | PIPE_POLL_FULL; }
+    if (pipe.reader_open == false) { state = state | PIPE_POLL_READER_CLOSED; }
+    if (pty_readable(&pipe.terminal)) { state = state | PIPE_POLL_SLAVE_READABLE; }
+    if (pty_input_room(&pipe.terminal) == false) { state = state | PIPE_POLL_MASTER_FULL; }
+    return state;
 }
 
 must_use variant PipePollState {
@@ -322,13 +385,31 @@ fn pipe_poll_state(address: usize, generation: usize) -> PipePollState {
     };
     let state: usize = atomic_word_load(&region_pin_record(pin).poll_state);
     pipe_unpin(pin);
+    // Nobody publishes that a timer's time has come.
+    if ((state & (PIPE_POLL_TIMER | PIPE_POLL_READABLE)) == PIPE_POLL_TIMER) {
+        return pipe_timer_poll_state(address, generation);
+    }
     return PipePollState::State(state);
+}
+
+private fn pipe_timer_poll_state(address: usize, generation: usize) -> PipePollState {
+    match pipe_take(address, generation) {
+        PipeTakeResult::Missing => { return PipePollState::Missing; }
+        PipeTakeResult::Ready(owner) => {
+            let mut state: usize = PIPE_POLL_FULL;
+            if (pipe_number_waits(pipe_of(owner))) { state = state | PIPE_POLL_READABLE; }
+            pipe_put(owner);
+            return PipePollState::State(state);
+        }
+    }
 }
 
 fn pipe_poll_readable(state: usize) -> bool { return (state & PIPE_POLL_READABLE) != 0; }
 fn pipe_poll_writer_closed(state: usize) -> bool { return (state & PIPE_POLL_WRITER_CLOSED) != 0; }
 fn pipe_poll_writable(state: usize) -> bool { return (state & PIPE_POLL_FULL) == 0; }
 fn pipe_poll_reader_closed(state: usize) -> bool { return (state & PIPE_POLL_READER_CLOSED) != 0; }
+fn pipe_poll_slave_readable(state: usize) -> bool { return (state & PIPE_POLL_SLAVE_READABLE) != 0; }
+fn pipe_poll_master_writable(state: usize) -> bool { return (state & PIPE_POLL_MASTER_FULL) == 0; }
 
 // The pipe an owner holds; it dies with the borrow of the owner.
 fn pipe_of(owner: borrow PipeOwner[p, pipe]) -> &mut Pipe @ pipe {
@@ -375,38 +456,43 @@ fn pipe_put(owner: sink PipeOwner[p, pipe]) {
     pipe_unpin(pin);
 }
 
-// The release after a change: whoever waited on this pipe looks again. The
-// waiting flag is read and cleared under the lock, so a waiter that named
-// the pipe before this change is woken by this call, and one that names it
-// after is seen by the next change.
+// The release after a change. When the change ends a wait, whoever waited on
+// this pipe looks again. The waiting flag is read and cleared under the lock,
+// so a waiter that named the pipe before this change is woken by this call,
+// and one that names it after is seen by the next change. A change that ends
+// no wait leaves the flag as it is (GitHub issue #2270).
 //
-// GitHub issue #1957 slice 2b: a change also walks poll_head and wakes each
-// poller it names, under the pipe lock as Linux's pipe_write wakes
-// pipe->rd_wait under the queue's lock (the run lock nests inside the pipe
-// lock, as kernel_process_pipe_wait_prepare's does). A poller that
-// registered before this change is found; one that registers after looks
-// at the pipe under the lock first.
+// GitHub issue #1957 slice 2b: it also walks poll_head and wakes each poller
+// it names, under the pipe lock as Linux's pipe_write wakes pipe->rd_wait
+// under the queue's lock (the run lock nests inside the pipe lock, as
+// kernel_process_pipe_wait_prepare's does). A poller that registered before
+// this change is found; one that registers after looks at the pipe under the
+// lock first. An epoll instance that has its entry already looks at poll_state
+// alone, so the new state is there before the walk (kernel/models/EpollWait.tla).
 fn pipe_put_changed(owner: sink PipeOwner[p, pipe], change: sink PipeChange[pipe]) {
-    let changed: bool = change.changed;
+    let wakes: bool = change.wakes;
+    if (wakes == false) {
+        pipe_put(owner);
+        return;
+    }
     let address: usize = region_pin_address(owner.pin);
-    let wake: bool = changed && pipe_of(owner).waiting;
+    let named: bool = pipe_of(owner).waiting;
     pipe_of(owner).waiting = false;
-    if (changed) {
-        let record: &mut Pipe = pipe_of(owner);
-        let mut from: usize = 0;
-        for step: usize in 0..<WAIT_QUEUE_ENTRIES {
-            match wait_queue_wake_from(&record.poll_head, from) {
-                WaitQueueWakeStep::Done => { from = WAIT_QUEUE_ENTRIES; }
-                WaitQueueWakeStep::Wake(found) => {
-                    let (waiter, next) = found;
-                    kernel_process_poll_wake(waiter);
-                    from = next;
-                }
+    pipe_poll_publish(region_pin_record(owner.pin));
+    let record: &mut Pipe = pipe_of(owner);
+    let mut from: usize = 0;
+    for step: usize in 0..<WAIT_QUEUE_ENTRIES {
+        match wait_queue_wake_from(&record.poll_head, from) {
+            WaitQueueWakeStep::Done => { from = WAIT_QUEUE_ENTRIES; }
+            WaitQueueWakeStep::Wake(found) => {
+                let (waiter, generation, next) = found;
+                epoll_waiter_wake(waiter, generation);
+                from = next;
             }
         }
     }
     pipe_put(owner);
-    if (wake) { kernel_process_pipe_wake(address); }
+    if (named) { kernel_process_pipe_wake(address); }
 }
 
 // GitHub issue #1957 slice 2b: ppoll's registration on this pipe, under its
@@ -420,6 +506,15 @@ fn pipe_poll_register(owner: borrow PipeOwner[p, pipe], table: sink PollTable[wa
     let (added, after) = poll_table_add(table, entries, &record.poll_head,
                                         address, generation);
     return after;
+}
+
+// An epoll instance's entry on this pipe (GitHub issue #2381).
+fn pipe_watch_add(owner: borrow PipeOwner[p, pipe], waiter: usize, generation: usize) -> usize {
+    return wait_queue_watch_add(&pipe_of(owner).poll_head, waiter, generation);
+}
+
+fn pipe_watch_remove(owner: borrow PipeOwner[p, pipe], held: usize, waiter: usize, generation: usize) {
+    wait_queue_watch_remove(&pipe_of(owner).poll_head, held, waiter, generation);
 }
 
 // Removes entry `index` of the table from its pipe's head, under the pipe's
@@ -442,27 +537,11 @@ fn pipe_poll_unregister(table: sink PollTable[waiter], entries: borrow [usize; P
 
 // The release after a look that must wait: this process names the pipe in
 // its record while the lock is still held, so any change after the look
-// finds the name (kernel/models/PipeWait.tla). The syscall then blocks on
-// ProcessWaitReason::Pipe.
+// finds the name (kernel/models/PipeWait.tla). The caller then sleeps.
 fn pipe_put_waiting(owner: sink PipeOwner[p, pipe]) {
     pipe_of(owner).waiting = true;
     kernel_process_pipe_wait_prepare(region_pin_address(owner.pin));
     pipe_put(owner);
-}
-
-// The release of a readv or writev that found nothing to move: when no
-// segment before changed the pipe, this is pipe_put_waiting and answers
-// true; otherwise it is pipe_put_changed and answers false -- a vector
-// never waits after a partial transfer (maintainer D31).
-fn pipe_put_waiting_unchanged(owner: sink PipeOwner[p, pipe], change: sink PipeChange[pipe])
-        -> bool {
-    if (change.changed) {
-        pipe_put_changed(owner, change);
-        return false;
-    }
-    let unchanged: bool = change.changed;
-    pipe_put_waiting(owner);
-    return true;
 }
 
 // The release after a look that found what a ppoll asked for after all:
@@ -473,7 +552,8 @@ fn pipe_put_ready(owner: sink PipeOwner[p, pipe]) {
 }
 
 private fn pipe_free(owner: sink PipeOwner[p, pipe], change: sink PipeChange[pipe]) {
-    let changed: bool = change.changed;
+    let wakes: bool = change.wakes;
+    byte_ring_free(&pipe_of(owner).ring);
     pipe_of(owner).retired = true;
     let pin = pipe_owner_release(owner);
     match region_retire(pin) {
@@ -509,85 +589,246 @@ private fn pipe_end_mark(owner: borrow PipeOwner[p, pipe], reader: bool)
     return closed;
 }
 
-// Where the next `wanted` bytes to read are: the offset of the first run,
-// its length, and the length of the wrapped second run from offset 0.
-// `wanted` is clamped to what is buffered.
-fn pipe_read_plan(pipe: borrow &mut Pipe, wanted: usize) -> (usize, usize, usize) {
-    let mut amount: usize = wanted;
-    if (amount > pipe.length) { amount = pipe.length; }
-    let start: usize = pipe.start;
-    if (start >= PIPE_BUFFER_BYTES) { return (0, 0, 0); }
-    let to_end: usize = PIPE_BUFFER_BYTES - start;
-    if (amount <= to_end) { return (start, amount, 0); }
-    return (start, to_end, amount - to_end);
+// GitHub issue #2384: shutdown(2) of one direction of a socketpair.
+fn pipe_shut(address: usize, generation: usize) {
+    match pipe_take(address, generation) {
+        PipeTakeResult::Missing => {}
+        PipeTakeResult::Ready(owner) => {
+            let ended = pipe_shut_mark(owner);
+            pipe_put_changed(owner, ended);
+        }
+    }
 }
 
-// The bytes the plan above named were copied out: drop them.
+private fn pipe_shut_mark(owner: borrow PipeOwner[p, pipe]) -> PipeChange[pipe] {
+    pipe_of(owner).shut = true;
+    let mut ended: PipeChange[pipe] = { true };
+    return ended;
+}
+
+// ---- Numbers: eventfd and timerfd (GitHub issue #2385) ----
+
+// Nanoseconds since the start of the counter, which is CLOCK_MONOTONIC.
+fn pipe_clock_now() -> u64 {
+    let ticks: u64 = counter_read();
+    let frequency: u64 = counter_frequency();
+    if (frequency == 0) { return 0; }
+    return (ticks / frequency) * 1000000000 + ((ticks % frequency) * 1000000000) / frequency;
+}
+
+// The content of a new record, before it has a descriptor.
+fn pipe_number_begin(owner: borrow PipeOwner[p, pipe], content: PipeContent, count: u64) {
+    pipe_of(owner).content = content;
+    pipe_of(owner).count = count;
+}
+
+// How often a timer's time has come since the last read.
+private fn pipe_timer_expiries(pipe: borrow &Pipe) -> u64 {
+    if (pipe.due == 0) { return 0; }
+    let now: u64 = pipe_clock_now();
+    if (now < pipe.due) { return 0; }
+    let interval: u64 = pipe.interval;
+    if (interval == 0) { return 1; }
+    return 1 + (now - pipe.due) / interval;
+}
+
+private fn pipe_number_waits(pipe: borrow &Pipe) -> bool {
+    if (pipe.content == PipeContent::Timer) { return pipe_timer_expiries(pipe) != 0; }
+    return pipe.count != 0;
+}
+
+// What a read gets, 0 when it has to wait.
+fn pipe_number_take(owner: borrow PipeOwner[p, pipe]) -> u64 {
+    let record: &mut Pipe = pipe_of(owner);
+    if (record.content == PipeContent::Timer) {
+        let expiries: u64 = pipe_timer_expiries(record);
+        if (expiries == 0) { return 0; }
+        if (record.interval == 0) { record.due = 0; }
+        else { record.due = record.due + expiries * record.interval; }
+        return expiries;
+    }
+    let count: u64 = record.count;
+    if (count == 0) { return 0; }
+    if (record.content == PipeContent::Semaphore) {
+        record.count = count - 1;
+        return 1;
+    }
+    record.count = 0;
+    return count;
+}
+
+// Whether the count has room for `more`, which it then takes.
+fn pipe_count_add(owner: borrow PipeOwner[p, pipe], more: u64) -> bool {
+    let record: &mut Pipe = pipe_of(owner);
+    if (more > PIPE_COUNT_MAX - record.count) { return false; }
+    record.count = record.count + more;
+    return true;
+}
+
+fn pipe_number_changed(owner: borrow PipeOwner[p, pipe]) -> PipeChange[pipe] {
+    let mut changed: PipeChange[pipe] = { true };
+    return changed;
+}
+
+// A timer's next expiry, 0 for none.
+fn pipe_timer_due(owner: borrow PipeOwner[p, pipe]) -> u64 { return pipe_of(owner).due; }
+
+// The time until the next expiry, 0 for none, and the repeat.
+fn pipe_timer_left(owner: borrow PipeOwner[p, pipe]) -> (u64, u64) {
+    let record: &mut Pipe = pipe_of(owner);
+    let interval: u64 = record.interval;
+    let expiries: u64 = pipe_timer_expiries(record);
+    if (record.due == 0 || (expiries != 0 && interval == 0)) { return (0, interval); }
+    let next: u64 = record.due + expiries * interval;
+    let now: u64 = pipe_clock_now();
+    if (next <= now) { return (0, interval); }
+    return (next - now, interval);
+}
+
+// The clock that timerfd_create named, in the count, which a timer does not use.
+fn pipe_timer_clock(owner: borrow PipeOwner[p, pipe]) -> u64 { return pipe_of(owner).count; }
+
+// Expiries that nobody has read are forgotten.
+fn pipe_timer_set(owner: borrow PipeOwner[p, pipe], due: u64, interval: u64) {
+    pipe_of(owner).due = due;
+    pipe_of(owner).interval = interval;
+}
+
+// ---- Pseudo terminals (GitHub issue #2655) ----
+
+// Makes a new record one, before it has a descriptor: its master is the end that
+// reads, and no slave is open yet. False: no memory.
+fn pipe_terminal_begin(owner: borrow PipeOwner[p, pipe], number: usize) -> bool !{allocates} {
+    let record: &mut Pipe = pipe_of(owner);
+    record.content = PipeContent::Terminal;
+    record.writer_open = false;
+    return pty_begin(&record.terminal, number);
+}
+
+// The slave was open and is not any more: the master reads EIO until it opens
+// again (Linux's TTY_OTHER_CLOSED).
+fn pipe_terminal_left(pipe: borrow &mut Pipe) -> bool {
+    return pipe.terminal.opened && pipe.terminal.slaves == 0;
+}
+
+fn pipe_terminal_slave_open(owner: borrow PipeOwner[p, pipe]) -> PipeChange[pipe] {
+    let record: &mut Pipe = pipe_of(owner);
+    record.terminal.slaves = record.terminal.slaves + 1;
+    record.terminal.opened = true;
+    record.writer_open = true;
+    let mut opened: PipeChange[pipe] = { true };
+    return opened;
+}
+
+// One open file of the pseudo terminal is gone. The master's end hangs the slave
+// up: its reads end, and the session whose terminal it was gets SIGHUP and
+// SIGCONT, as from Linux's __tty_hangup.
+fn pipe_terminal_close(address: usize, generation: usize, master: bool) {
+    let PipeTakeResult::Ready(owner) = pipe_take(address, generation) else {
+        PipeTakeResult::Missing => {
+            kernel_boot_log(bs"pty: an end closed on a pseudo terminal already freed\n");
+            return;
+        }
+    };
+    let mut session: usize = 0;
+    let slaves: usize = pipe_of(owner).terminal.slaves;
+    if (master) {
+        pipe_of(owner).reader_open = false;
+        session = pipe_of(owner).terminal.session;
+        pipe_of(owner).terminal.session = 0;
+        // Its name goes with the master.
+        pty_number_unname(pipe_of(owner).terminal.number);
+    } else if (slaves > 0) {
+        pipe_of(owner).terminal.slaves = slaves - 1;
+        if (slaves == 1) { pipe_of(owner).writer_open = false; }
+    }
+    let closed = pipe_changed(owner);
+    if (pipe_of(owner).reader_open == false && pipe_of(owner).writer_open == false) {
+        pty_end(&pipe_of(owner).terminal);
+        pipe_free(owner, closed);
+    } else {
+        pipe_put_changed(owner, closed);
+    }
+    if (session != 0) { pipe_terminal_hangup(session); }
+}
+
+// A session has lost its controlling terminal.
+fn pipe_terminal_hangup(session: usize) {
+    kernel_process_session_signal(session, PIPE_SIGHUP);
+    kernel_process_session_signal(session, PIPE_SIGCONT);
+}
+
+const PIPE_SIGHUP: usize = 1;
+const PIPE_SIGCONT: usize = 18;
+
+// A change that whoever waits on the record has to look at.
+fn pipe_changed(owner: borrow PipeOwner[p, pipe]) -> PipeChange[pipe] {
+    let mut changed: PipeChange[pipe] = { true };
+    return changed;
+}
+
+// Nothing more will come in, and nobody will read what does.
+fn pipe_writer_gone(pipe: borrow &Pipe) -> bool { return pipe.shut || pipe.writer_open == false; }
+fn pipe_reader_gone(pipe: borrow &Pipe) -> bool { return pipe.shut || pipe.reader_open == false; }
+
+fn pipe_length(pipe: borrow &Pipe) -> usize { return byte_ring_length(&pipe.ring); }
+
+fn pipe_size(pipe: borrow &Pipe) -> usize {
+    if (pipe.size == 0) { return BYTE_RING_BYTES; }
+    return pipe.size;
+}
+
+private fn pipe_room(pipe: borrow &Pipe) -> usize {
+    let room: usize = byte_ring_room(&pipe.ring);
+    let kept: usize = BYTE_RING_BYTES - min(pipe_size(pipe), BYTE_RING_BYTES);
+    if (room <= kept) { return 0; }
+    return room - kept;
+}
+
+// F_SETPIPE_SZ (Linux's pipe_set_size, fs/pipe.c): no less than what the pipe
+// has in it. Answers whether it is so now, and the change for the writers.
+fn pipe_resize(owner: borrow PipeOwner[p, pipe], size: usize) -> (bool, PipeChange[pipe]) {
+    let record: &mut Pipe = pipe_of(owner);
+    let before: bool = pipe_writable(record);
+    let fits: bool = size <= BYTE_RING_BYTES && byte_ring_length(&record.ring) <= size;
+    if (fits) { record.size = size; }
+    let mut change: PipeChange[pipe] = { before == false && pipe_writable(record) };
+    return (fits, change);
+}
+
+// POLLOUT, and what ends a writer's wait: a write of PIPE_ATOMIC_BYTES would
+// not wait. Linux's is that a page of the pipe is free (GitHub issue #2149).
+fn pipe_writable(pipe: borrow &Pipe) -> bool {
+    return pipe_room(pipe) >= PIPE_ATOMIC_BYTES;
+}
+
+// The first `amount` bytes were copied out: drop them. Only writers can be
+// waiting on a pipe that has bytes in it.
 fn pipe_consume(owner: borrow PipeOwner[p, pipe], amount: usize) -> PipeChange[pipe] {
     let record: &mut Pipe = pipe_of(owner);
-    let mut change: PipeChange[pipe] = { amount != 0 };
-    let length = record.length;
-    let head = record.start;
-    if (amount > length) { return change; }
-    record.length = length - amount;
-    let moved: usize = head + amount;
-    if (moved >= PIPE_BUFFER_BYTES) {
-        record.start = moved - PIPE_BUFFER_BYTES;
-    } else {
-        record.start = moved;
-    }
-    if (record.length == 0) { record.start = 0; }
+    let before: bool = pipe_writable(record);
+    byte_ring_consume(&record.ring, amount);
+    let mut change: PipeChange[pipe] = { before == false && pipe_writable(record) };
     return change;
 }
 
-// No change yet: the start of a readv or writev, which merges the change
-// of each segment it moves under the one lock (maintainer D31).
-fn pipe_change_none(owner: borrow PipeOwner[p, pipe]) -> PipeChange[pipe] {
-    let mut change: PipeChange[pipe] = { false };
-    return change;
+// How much of a write to do now, with `left` bytes to go: all of it when it
+// fits, else what fits once that is PIPE_ATOMIC_BYTES, else none of it.
+fn pipe_write_amount(pipe: borrow &Pipe, left: usize) -> usize {
+    let room: usize = pipe_room(pipe);
+    if (left <= room) { return left; }
+    if (left <= PIPE_ATOMIC_BYTES || room < PIPE_ATOMIC_BYTES) { return 0; }
+    return room;
 }
 
-fn pipe_change_merge(first: sink PipeChange[pipe], second: sink PipeChange[pipe])
-        -> PipeChange[pipe] {
-    let mut change: PipeChange[pipe] = { first.changed || second.changed };
-    return change;
-}
-
-fn pipe_room(pipe: borrow &mut Pipe) -> usize {
-    if (pipe.length >= PIPE_BUFFER_BYTES) { return 0; }
-    return PIPE_BUFFER_BYTES - pipe.length;
-}
-
-// Where `amount` new bytes go, as pipe_read_plan's three numbers. The caller
-// has already clamped `amount` to pipe_room.
-fn pipe_write_plan(pipe: borrow &mut Pipe, amount: usize) -> (usize, usize, usize) {
-    if (amount > pipe_room(pipe)) { return (0, 0, 0); }
-    let mut tail: usize = pipe.start + pipe.length;
-    if (tail >= PIPE_BUFFER_BYTES) { tail = tail - PIPE_BUFFER_BYTES; }
-    if (tail >= PIPE_BUFFER_BYTES) { return (0, 0, 0); }
-    let to_end: usize = PIPE_BUFFER_BYTES - tail;
-    if (amount <= to_end) { return (tail, amount, 0); }
-    return (tail, to_end, amount - to_end);
-}
-
-// The bytes the plan above named were copied in: keep them.
+// `amount` bytes, which pipe_write_amount allowed and which were copied in
+// behind the others: keep them. Only readers can be waiting on an empty pipe.
 fn pipe_produce(owner: borrow PipeOwner[p, pipe], amount: usize) -> PipeChange[pipe] {
     let record: &mut Pipe = pipe_of(owner);
-    let mut change: PipeChange[pipe] = { amount != 0 };
-    let length = record.length;
-    if (amount > PIPE_BUFFER_BYTES - length) { return change; }
-    record.length = length + amount;
+    let before: usize = byte_ring_length(&record.ring);
+    byte_ring_produce(&record.ring, amount);
+    let mut change: PipeChange[pipe] = { before == 0 && amount != 0 };
     return change;
-}
-
-// How much of a write of `requested` bytes to do now: all of it, none of it
-// (a write of at most PIPE_BUFFER_BYTES that does not fit waits whole), or
-// what fits of a larger one.
-fn pipe_write_amount(pipe: borrow &mut Pipe, requested: usize) -> usize {
-    let room: usize = pipe_room(pipe);
-    if (requested <= room) { return requested; }
-    if (requested <= PIPE_BUFFER_BYTES) { return 0; }
-    return room;
 }
 
 // GitHub issue #1626 S5 (2026-12-13): the preemption review the #638 stage 9

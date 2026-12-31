@@ -46,7 +46,7 @@ NO_PROCESS = ("no current process slot (a boot probe), so no process is "
 # same CPU, #1677)
 ALLOWED = {
     "kernel_syscall_dispatch_action": (
-        6, "transient: ext2 mutation in flight (including getdents without an "
+        5, "transient: ext2 mutation in flight (including getdents without an "
            "ordinary EL0 frame), listener claim busy, and the pass-through of "
            "an exit with no successor (#638 R2, D31)",
         "ext2 NoFrame: boot probes only, read once; listener claim: its "
@@ -58,6 +58,11 @@ ALLOWED = {
            "or another thread reaped the child first (#2373)",
         "zombie stack: released at the owning CPU's switch before this CPU "
         "runs the parent; zombie pick race and lost child: wait on nothing"),
+    "syscall_connect": (
+        1, "transient: another call has the socket claimed for a moment, as "
+           "at bind (#2379)",
+        "socket claim: its holder's claimed call has no may_block and "
+        "releases on its own CPU"),
     "syscall_ppoll_rewound": (
         1, "pass-through: hands syscall_ppoll_dispatch's own WaitInterrupt "
            "on unchanged (#1957 slice 2b moved it out of "
@@ -75,9 +80,6 @@ ALLOWED = {
     "syscall_finish_write": (
         1, "pass-through: hands a write's own WaitInterrupt on unchanged "
            "(#1042)", PASS_THROUGH),
-    "syscall_io_action_nosignal": (
-        1, "pass-through: hands a send's own InterruptWait to "
-           "syscall_io_action unchanged (#1113)", PASS_THROUGH),
     "syscall_readv_current": (
         1, "pass-through: hands a segment's own InterruptWait to "
            "syscall_io_action unchanged", PASS_THROUGH),

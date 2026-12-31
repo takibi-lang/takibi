@@ -81,6 +81,7 @@ pipe-probe
 ppoll-probe
 protocol-trace
 ps
+pty-probe
 rm
 rmdir
 script-interpreter-argument.sh
@@ -91,6 +92,7 @@ signal-boundary
 signal-terminal
 signal-terminal-skip
 sleep
+socket-probe
 spread
 stress-ng
 taskset
@@ -267,6 +269,7 @@ affinity: the napping spinner took the SIGTERM
 affinity: every cpu the kernel reports online ran this process, each confirmed by getcpu
 affinity: a spinner napping on cpu 1 took a SIGTERM sent from core 0
 affinity: a process on cpu 1 whose mask another process narrowed to cpu 0 was handed back at its next syscall
+affinity: a wake reaches an idle cpu before its next tick
 spread: two unpinned compute-bound processes ended on different cpus
 spread: a Ready process was refused while another cpu owned its stack, and taken once it was released
 spread: a child spinning without a syscall left the cpu its mask stopped naming
@@ -275,6 +278,7 @@ uart-rx-ring-0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef012
 pipe-probe: pipe2 refuses an unknown flag (EINVAL) and a null array (EFAULT)
 pipe-probe: lowest free descriptors, POLLOUT and POLLIN, EBADF on the wrong end, ESPIPE, POLLHUP and end of file after the last writer
 pipe-probe: EPIPE and POLLERR with no reader, and SIGPIPE ends a writer that does not ignore it
+pipe-probe: 64 KiB fit, POLLOUT is a free page, a longer writev is whole, one of nothing takes no wake
 pipe-probe: 12000 bytes written on cpu 1 in 100-byte writes were read on cpu 0 whole and in order
 pipe-probe: a ppoll with no timeout slept on an empty pipe until cpu 1 wrote
 ppoll: a pipe write woke a two-pipe ppoll before the next tick
@@ -284,6 +288,24 @@ fd-status: open and duplicate share flags, pipe ends and sockets report access, 
 fd-kinds: fstat, lseek and close of the terminal, /dev/zero, /dev/null, /bin and /proc match Linux
 file-times: a new file and directory carry the clock's time, a device and their blocks; the image's keep theirs
 pipe-cloexec: execve closed the O_CLOEXEC pair at 5 and 6 and kept the plain pair at 3 and 4
+socket-probe: bind takes port 0 and a loopback address, EADDRNOTAVAIL, EAFNOSUPPORT, EFAULT and EINVAL otherwise; getsockname gives the name
+socket-probe: a port and an address have one socket, EADDRINUSE for the next; SO_REUSEADDR shares it until one listens
+socket-probe: listen gives a socket a port, a second one a backlog, and a close gives the port back
+socket-probe: an IPv6 socket has IPv4's port too, unless IPV6_V6ONLY is set before bind
+socket-probe: getsockopt gives the type, the domain, the protocol, no error and the options set, ENOPROTOOPT for one it does not know
+socket-probe: connect reaches a listener of the same process; data, shutdown and close cross, and a listener's close resets who waits
+socket-probe: connect is ECONNREFUSED where nobody listens, and the socket may try again
+socket-probe: a connect that does not wait is EINPROGRESS; poll and SO_ERROR tell how it ended, and a full connection is EAGAIN
+socket-probe: a socketpair carries bytes both ways; shutdown ends one way and close both, as poll, read and write tell
+socket-probe: sendmsg and recvmsg move what several buffers hold, MSG_PEEK leaves it, MSG_WAITALL waits for all of it, and a message that is not one is refused
+socket-probe: epoll tells what is ready until it is read, or once, of sockets and pairs, in turn when there are many, and forgets a closed file
+socket-probe: an eventfd counts, a timerfd tells its times and a pidfd tells that its process has ended, to read, poll, epoll and waitid
+pty-probe: a slave opens once it is unlocked; its number, path, stat and link agree, and go with the master
+pty-probe: the slave reads whole lines, edited with DEL, ^W, ^U and ^V, and ^D ends one; the master reads their echo
+pty-probe: the settings start as Linux's and keep what is set; without ICANON bytes pass as they are, VMIN of them at least
+pty-probe: the master reads what the slave writes, a newline as CR LF; a stopped or a full terminal makes the writer wait
+pty-probe: a session leader takes the terminal, as /dev/tty too; ^C, ^\ and ^Z, a new window size and the master's end signal its session
+pty-probe: without a slave the master reads what is left, then EIO, until one opens; without the master the slave is hung up
 3000
 y
 y

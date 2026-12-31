@@ -1,0 +1,147 @@
+use "kernel/arch/@/kernel/cpu_stop_extern.tkb";
+use "kernel/mm/memory_map.tkb";
+use "kernel/mm/page.tkb";
+
+// GitHub issue #2320: a queue of up to 64 KiB of bytes, Linux's default for a
+// pipe (PIPE_DEF_BUFFERS pages). Its pages are taken when bytes are written
+// and given back when they have been read, so a queue that a slow reader does
+// not fill costs what it holds. An empty one keeps the page it used last, for
+// the next small message.
+//
+// Current limitations (2026-12-27):
+// - The caller serializes: every call is made under the lock of the record
+//   that embeds the ring.
+// - A page is known by its address, so the record that ends must give its
+//   pages back with byte_ring_free. Nothing checks that it does.
+
+const BYTE_RING_BYTES: usize = 65536;
+const BYTE_RING_PAGES: usize = BYTE_RING_BYTES / PAGE_SIZE;
+
+// Zeroed is an empty ring with no page.
+struct ByteRing {
+    // The page of each part of the ring, 0 for none. Every part that has a
+    // byte in it has a page.
+    private pages: [usize; BYTE_RING_PAGES];
+    // One page that was given back last, for the next part.
+    private spare: usize;
+    private start: {0..<BYTE_RING_BYTES as usize};
+    private length: {0..<BYTE_RING_BYTES + 1 as usize};
+}
+
+// Bytes in one page of the ring: which page, where in it, how many.
+struct ByteRingSpan {
+    page: {0..<BYTE_RING_PAGES as usize};
+    offset: {0..<PAGE_SIZE as usize};
+    length: usize;
+}
+
+fn byte_ring_length(ring: borrow &ByteRing) -> usize { return ring.length; }
+
+fn byte_ring_room(ring: borrow &ByteRing) -> usize {
+    if (ring.length >= BYTE_RING_BYTES) { return 0; }
+    return BYTE_RING_BYTES - ring.length;
+}
+
+private fn byte_ring_page_new() -> usize !{allocates} {
+    match page_alloc(PageOwnerTag::ByteRing) {
+        PageAllocResult::OutOfMemory => { return 0; }
+        PageAllocResult::Allocated(owner) => {
+            let physical: usize = page_physical_address(owner);
+            page_owner_transfer(owner);
+            return physical;
+        }
+    }
+}
+
+private fn byte_ring_page_drop(ring: &mut ByteRing, page: usize) {
+    if (page == 0) { return; }
+    if (ring.spare == 0) { ring.spare = page; return; }
+    // page_alloc gave it and its owner was transferred to the ring, which has
+    // forgotten it now; so for each page that goes back here.
+    unsafe { page_run_transferred_release_physical(page, 1); }
+}
+
+// Pages for the next `wanted` bytes, which are at most byte_ring_room.
+// Answers how many of them there is a page for.
+fn byte_ring_reserve(ring: &mut ByteRing, wanted: usize) -> usize !{allocates} {
+    let mut ready: usize = 0;
+    while (ready < wanted) {
+        let mut span: ByteRingSpan = byte_ring_span(ring, ring.length + ready, wanted - ready);
+        if (span.length == 0) { return ready; }
+        if (ring.pages[span.page] == 0) {
+            let mut page: usize = ring.spare;
+            ring.spare = 0;
+            if (page == 0) { page = byte_ring_page_new(); }
+            if (page == 0) { return ready; }
+            ring.pages[span.page] = page;
+        }
+        ready = ready + span.length;
+    }
+    return ready;
+}
+
+// The part of one page that holds the bytes from `at` after the start, no
+// more than `wanted` of them. The caller has `at + wanted` within the ring's
+// size.
+fn byte_ring_span(ring: borrow &ByteRing, at: usize, wanted: usize) -> ByteRingSpan {
+    let place: {0..<BYTE_RING_BYTES as usize} = (ring.start + at) % BYTE_RING_BYTES;
+    let offset: {0..<PAGE_SIZE as usize} = place % PAGE_SIZE;
+    let page: {0..<BYTE_RING_PAGES as usize} = (place / PAGE_SIZE) % BYTE_RING_PAGES;
+    let mut found: ByteRingSpan = { page, offset, min(wanted, PAGE_SIZE - offset) };
+    return found;
+}
+
+// The page of a span of bytes that were written or reserved.
+fn byte_ring_bytes(ring: borrow &ByteRing, page: {0..<BYTE_RING_PAGES as usize})
+        -> []u8 {
+    let address: usize = ring.pages[page];
+    if (address == 0) { kernel_invariant_stop(); }
+    // The ring's own page, which only its record's lock holder reaches.
+    return unsafe { memory_map_transferred_page_bytes(address) };
+}
+
+// The next `amount` bytes, which were reserved and copied in, are in.
+fn byte_ring_produce(ring: &mut ByteRing, amount: usize) {
+    let length = ring.length;
+    if (amount > BYTE_RING_BYTES - length) { return; }
+    ring.length = length + amount;
+}
+
+// The first `amount` bytes were read. The pages behind them go back.
+fn byte_ring_consume(ring: &mut ByteRing, amount: usize) {
+    let mut left: usize = amount;
+    if (left > ring.length) { return; }
+    while (left != 0) {
+        let mut span: ByteRingSpan = byte_ring_span(ring, 0, left);
+        let length = ring.length;
+        let taken: usize = span.length;
+        if (taken == 0 || taken > length) { return; }
+        left = left - taken;
+        ring.length = length - taken;
+        if (ring.length == 0) {
+            // The page stays, and the next bytes start at its start.
+            ring.start = span.page * PAGE_SIZE;
+            return;
+        }
+        ring.start = (ring.start + taken) % BYTE_RING_BYTES;
+        // The end of a ring that is nearly full can be in the same page.
+        if (ring.start % PAGE_SIZE == 0 && ring.length <= BYTE_RING_BYTES - PAGE_SIZE) {
+            let page: usize = ring.pages[span.page];
+            ring.pages[span.page] = 0;
+            byte_ring_page_drop(ring, page);
+        }
+    }
+}
+
+fn byte_ring_free(ring: &mut ByteRing) {
+    for index: usize in 0..<BYTE_RING_PAGES {
+        let page: usize = ring.pages[index];
+        ring.pages[index] = 0;
+        if (page != 0) { unsafe { page_run_transferred_release_physical(page, 1); } }
+    }
+    let spare: usize = ring.spare;
+    ring.spare = 0;
+    if (spare != 0) { unsafe { page_run_transferred_release_physical(spare, 1); } }
+    ring.start = 0;
+    ring.length = 0;
+}

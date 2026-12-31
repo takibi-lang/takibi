@@ -5,6 +5,7 @@ use "kernel/platform/qemu/boot.tkb";
 use "kernel/init/test_driver.tkb";
 use "kernel/init/ext2_fixture.tkb";
 use "kernel/init/contention_probes.tkb";
+use "kernel/net/icmp.tkb";
 use "kernel/lib/wall_clock.tkb";
 
 // GitHub issue #2656: scripts/qemu.sh gives QEMU the fixed RTC base
@@ -76,30 +77,20 @@ fn kernel_test_platform_network(phase: borrow TestDriverPhase[driver]) {
                         KernelIcmpResult::Replied(icmp_ready) => {
                             kernel_boot_log(bs"virtio net: icmp echo reply ok ip=192.168.20.2\n");
                             nic_irq_evidence_pin_end();
-                            match kernel_tcp_echo_check(icmp_ready) {
-                                KernelTcpResult::TimedOut(tcp_ready) => {
-                                    kernel_boot_log(bs"virtio net: tcp timeout\n");
-                                    match network_capability_install(tcp_ready) {
-                                        NetworkCapabilityInstallResult::Installed => {
-                                            kernel_boot_log(bs"virtio net: rx capability stored after tcp timeout\n");
-                                        }
-                                        NetworkCapabilityInstallResult::AlreadyInstalled(incoming) => {
-                                            net_shutdown(incoming);
-                                        }
-                                    }
+                            // The exchange uses the kernel's own TCP, which
+                            // takes the capability from the store.
+                            match network_capability_install(icmp_ready) {
+                                NetworkCapabilityInstallResult::Installed => {}
+                                NetworkCapabilityInstallResult::AlreadyInstalled(incoming) => {
+                                    net_shutdown(incoming);
                                 }
-                                KernelTcpResult::Verified(tcp_ready) => {
-                                    kernel_boot_log(bs"virtio net: tcp handshake echo close reconnect ok\n");
-                                    nic_irq_evidence_rotation_report();
-                                    match network_capability_install(tcp_ready) {
-                                        NetworkCapabilityInstallResult::Installed => {
-                                            kernel_boot_log(bs"virtio net: rx capability stored for sockets\n");
-                                        }
-                                        NetworkCapabilityInstallResult::AlreadyInstalled(incoming) => {
-                                            net_shutdown(incoming);
-                                        }
-                                    }
-                                }
+                            }
+                            if (kernel_tcp_echo_check()) {
+                                kernel_boot_log(bs"virtio net: tcp handshake echo close reconnect ok\n");
+                                nic_irq_evidence_rotation_report();
+                                kernel_boot_log(bs"virtio net: rx capability stored for sockets\n");
+                            } else {
+                                kernel_boot_log(bs"virtio net: tcp timeout\n");
                             }
                         }
                     }

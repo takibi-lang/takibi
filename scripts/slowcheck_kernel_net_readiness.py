@@ -205,7 +205,7 @@ def main() -> int:
         exchange = Mock(side_effect=AssertionError(
             "init exchange started without its listener"))
         replacements = {name: probe for name in (
-            "send_until_reply", "test_syn_wrong_port_silent",
+            "send_until_reply", "test_syn_wrong_port_reset",
             "test_syn_bad_checksum_silent",
             "test_data_echo")}
         replacements["do_handshake"] = handshake

@@ -2733,7 +2733,7 @@ private fn kernel_log_terminal_flow_probe(phase: borrow BootPhase[boot]) -> bool
     let mut ok: bool = clean && storage_clean && armed_before == 0;
 
     if (clean == false || storage_clean == false || armed_before != 0) { return false; }
-    let mut settings: TerminalSettings = { 0, 0, 0, 0, 0, false };
+    let mut settings: TerminalSettings = { 0, 0, 0, 0, 0, false, false };
     let mut bytes: [u8; TERMINAL_TERMIOS_BYTES];
     for index: usize in 0..<TERMINAL_TERMIOS_BYTES {
         bytes[index] = terminal_settings_byte(&settings, index);

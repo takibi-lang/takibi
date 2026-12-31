@@ -660,7 +660,10 @@ KERNEL_UNUSED_CHECKED := \
 	kernel/kernel/occupancy_drain_evidence.tkb \
 	kernel/kernel/page_contention_evidence.tkb \
 	kernel/kernel/pid_contention_evidence.tkb \
+	kernel/kernel/epoll.tkb \
+	kernel/kernel/epoll_watch.tkb \
 	kernel/kernel/pipe.tkb \
+	kernel/kernel/pty.tkb \
 	kernel/kernel/pool_lock_wait.tkb \
 	kernel/lib/slot_pool_wait.tkb \
 	kernel/lib/wall_clock.tkb \
@@ -725,6 +728,7 @@ KERNEL_UNUSED_CHECKED := \
 	kernel/mm/boot_root_storage.tkb \
 	kernel/mm/process_image.tkb \
 	kernel/mm/exec_args.tkb \
+	kernel/mm/byte_ring.tkb \
 	kernel/mm/vma.tkb \
 	kernel/mm/memory_map.tkb \
 	kernel/mm/user_access.tkb \
@@ -733,8 +737,8 @@ KERNEL_UNUSED_CHECKED := \
 	kernel/net/checksum.tkb \
 	kernel/net/icmp.tkb \
 	kernel/net/socket_capability.tkb \
-	kernel/net/listener_queue.tkb \
 	kernel/net/tcp.tkb \
+	kernel/net/tcp_pump.tkb \
 	kernel/net/tcp_isn.tkb \
 	kernel/lib/siphash.tkb \
 	kernel/lib/chacha20.tkb \
@@ -1649,6 +1653,14 @@ KERNEL_PPOLL_PROBE_ELF   := $(KERNEL_BUILD_DIR)/ppoll_probe.elf
 KERNEL_PIPE_PROBE_TKB    := $(KERNEL_DIR)/arch/arm64/kernel/pipe_probe.tkb
 KERNEL_PIPE_PROBE_O      := $(KERNEL_BUILD_DIR)/pipe_probe.o
 KERNEL_PIPE_PROBE_ELF    := $(KERNEL_BUILD_DIR)/pipe_probe.elf
+# GitHub issue #2170: names, ports and options of sockets from EL0. Linked
+# without symbols, as pipe_probe and ppoll_probe: the image is short of blocks.
+KERNEL_SOCKET_PROBE_TKB  := $(KERNEL_DIR)/arch/arm64/kernel/socket_probe.tkb
+KERNEL_SOCKET_PROBE_O    := $(KERNEL_BUILD_DIR)/socket_probe.o
+KERNEL_SOCKET_PROBE_ELF  := $(KERNEL_BUILD_DIR)/socket_probe.elf
+KERNEL_PTY_PROBE_TKB     := $(KERNEL_DIR)/arch/arm64/kernel/pty_probe.tkb
+KERNEL_PTY_PROBE_O       := $(KERNEL_BUILD_DIR)/pty_probe.o
+KERNEL_PTY_PROBE_ELF     := $(KERNEL_BUILD_DIR)/pty_probe.elf
 # GitHub issue #1801 S3: the EL0 syscall-result fixture, /lib/syscall-fixture.
 KERNEL_SYSCALL_FIXTURE_TKB := $(KERNEL_DIR)/arch/arm64/kernel/syscall_fixture.tkb
 KERNEL_SYSCALL_FIXTURE_O   := $(KERNEL_BUILD_DIR)/syscall_fixture.o
@@ -1813,7 +1825,7 @@ KERNEL_EXT2_IMAGES := $(KERNEL_EXT2_IMAGE) $(KERNEL_SHELL_EXT2_IMAGE)
 MAKE_PID := $(shell echo $$PPID)
 $(KERNEL_EXT2_IMAGES): export E2FSPROGS_FAKE_TIME := $(KERNEL_EXT2_FAKE_TIME)
 
-$(KERNEL_EXT2_IMAGE): Makefile $(KERNEL_EXT2_FIXTURE_DIR)/hello.txt $(KERNEL_EXT2_FIXTURE_DIR)/mutable.txt $(KERNEL_EXT2_FIXTURE_DIR)/index.html $(KERNEL_EXT2_FIXTURE_DIR)/about.html $(KERNEL_EXT2_FIXTURE_DIR)/icon.png $(KERNEL_EXT2_FIXTURE_DIR)/init.sh $(KERNEL_EXT2_FIXTURE_DIR)/fixtures.sh $(KERNEL_EXT2_FIXTURE_DIR)/httpd.sh $(KERNEL_EXT2_FIXTURE_DIR)/churn.sh $(KERNEL_EXT2_FIXTURE_DIR)/script-shebang.sh $(KERNEL_EXT2_FIXTURE_DIR)/script-interpreter-argument.sh $(KERNEL_EXT2_FIXTURE_DIR)/not-a-program $(KERNEL_EXT2_FIXTURE_DIR)/bad-interpreter.sh $(KERNEL_EXT2_FIXTURE_DIR)/crlf.sh $(KERNEL_EXT2_FIXTURE_DIR)/no-newline.sh $(KERNEL_EXT2_FIXTURE_DIR)/long-shebang.sh $(KERNEL_EXT2_FIXTURE_DIR)/inittab $(KERNEL_EXT2_FIXTURE_DIR)/large.txt $(KERNEL_EXT2_EQ_SH) $(KERNEL_USER_PAYLOAD_STRIPPED_ELF) $(KERNEL_BUSY_LOOP_A_ELF) $(KERNEL_BUSY_LOOP_B_ELF) $(KERNEL_BUSY_LOOP_PLACEMENT_REPORT_ELF) $(KERNEL_BUSY_LOOP_PLACEMENT_GUARD_ELF) $(KERNEL_BUSY_LOOP_PEER_SPIN_ELF) $(KERNEL_BUSY_LOOP_PEER_NET_WAKE_ELF) $(KERNEL_PEER_READ_ELF) $(KERNEL_CORE_READ_ELF) $(KERNEL_PEER_CONSOLE_ELF) $(KERNEL_PEER_TTY_ELF) $(KERNEL_PEER_SETTINGS_ELF) $(KERNEL_CLOEXEC_ELF) $(KERNEL_CLOEXEC_CHECK_ELF) $(KERNEL_PPOLL_PROBE_ELF) $(KERNEL_PIPE_PROBE_ELF) $(KERNEL_PIPE_CLOEXEC_CHECK_ELF) $(KERNEL_SYSCALL_FIXTURE_ELF) $(KERNEL_AFFINITY_ELF) $(KERNEL_SPREAD_ELF) $(KERNEL_MOVECOST_ELF) $(KERNEL_PEER_MUTATE_ELF) $(KERNEL_PROTOCOL_TRACE_ELF) $(KERNEL_PEER_EXEC_ELF) $(KERNEL_PEER_EXEC_IMAGE_ELF) $(KERNEL_PEER_FORK_ELF) $(KERNEL_PEER_SLEEP_ELF) $(KERNEL_SIGNAL_BOUNDARY_ELF) $(KERNEL_SIGNAL_TERMINAL_ELF) $(KERNEL_SIGNAL_TERMINAL_SKIP_ELF) $(KERNEL_NESTED_EXEC_ELF) $(KERNEL_NESTED_WRONG_IMAGE_ELF) $(KERNEL_FIXED_ADDRESS_ELFS) $(KERNEL_EXEC_ENOMEM_ELFS) $(KERNEL_SESSION_ELF) $(KERNEL_SESSION_CHECK_ELF) $(KERNEL_TERMINAL_ELF) $(KERNEL_NESTED_FIXTURES) $(KERNEL_BUSYBOX_STATIC) $(KERNEL_HTTPD_ELF_SHAPES_O) scripts/buildcheck_httpd_elf_shapes.py $(KERNEL_BUSYBOX_EXTRAS) $(KERNEL_MUSL_LOADER) $(KERNEL_TASKSET) $(KERNEL_LOAD_PROGRAMS)/stress-ng $(KERNEL_LOAD_PROGRAMS)/hackbench scripts/make_interp_probe_elf.py scripts/make_wide_span_elf.py | $(KERNEL_USER_BUILD_DIR)
+$(KERNEL_EXT2_IMAGE): Makefile $(KERNEL_EXT2_FIXTURE_DIR)/hello.txt $(KERNEL_EXT2_FIXTURE_DIR)/mutable.txt $(KERNEL_EXT2_FIXTURE_DIR)/index.html $(KERNEL_EXT2_FIXTURE_DIR)/about.html $(KERNEL_EXT2_FIXTURE_DIR)/icon.png $(KERNEL_EXT2_FIXTURE_DIR)/init.sh $(KERNEL_EXT2_FIXTURE_DIR)/fixtures.sh $(KERNEL_EXT2_FIXTURE_DIR)/httpd.sh $(KERNEL_EXT2_FIXTURE_DIR)/churn.sh $(KERNEL_EXT2_FIXTURE_DIR)/script-shebang.sh $(KERNEL_EXT2_FIXTURE_DIR)/script-interpreter-argument.sh $(KERNEL_EXT2_FIXTURE_DIR)/not-a-program $(KERNEL_EXT2_FIXTURE_DIR)/bad-interpreter.sh $(KERNEL_EXT2_FIXTURE_DIR)/crlf.sh $(KERNEL_EXT2_FIXTURE_DIR)/no-newline.sh $(KERNEL_EXT2_FIXTURE_DIR)/long-shebang.sh $(KERNEL_EXT2_FIXTURE_DIR)/inittab $(KERNEL_EXT2_FIXTURE_DIR)/large.txt $(KERNEL_EXT2_EQ_SH) $(KERNEL_USER_PAYLOAD_STRIPPED_ELF) $(KERNEL_BUSY_LOOP_A_ELF) $(KERNEL_BUSY_LOOP_B_ELF) $(KERNEL_BUSY_LOOP_PLACEMENT_REPORT_ELF) $(KERNEL_BUSY_LOOP_PLACEMENT_GUARD_ELF) $(KERNEL_BUSY_LOOP_PEER_SPIN_ELF) $(KERNEL_BUSY_LOOP_PEER_NET_WAKE_ELF) $(KERNEL_PEER_READ_ELF) $(KERNEL_CORE_READ_ELF) $(KERNEL_PEER_CONSOLE_ELF) $(KERNEL_PEER_TTY_ELF) $(KERNEL_PEER_SETTINGS_ELF) $(KERNEL_CLOEXEC_ELF) $(KERNEL_CLOEXEC_CHECK_ELF) $(KERNEL_PPOLL_PROBE_ELF) $(KERNEL_PIPE_PROBE_ELF) $(KERNEL_SOCKET_PROBE_ELF) $(KERNEL_PTY_PROBE_ELF) $(KERNEL_PIPE_CLOEXEC_CHECK_ELF) $(KERNEL_SYSCALL_FIXTURE_ELF) $(KERNEL_AFFINITY_ELF) $(KERNEL_SPREAD_ELF) $(KERNEL_MOVECOST_ELF) $(KERNEL_PEER_MUTATE_ELF) $(KERNEL_PROTOCOL_TRACE_ELF) $(KERNEL_PEER_EXEC_ELF) $(KERNEL_PEER_EXEC_IMAGE_ELF) $(KERNEL_PEER_FORK_ELF) $(KERNEL_PEER_SLEEP_ELF) $(KERNEL_SIGNAL_BOUNDARY_ELF) $(KERNEL_SIGNAL_TERMINAL_ELF) $(KERNEL_SIGNAL_TERMINAL_SKIP_ELF) $(KERNEL_NESTED_EXEC_ELF) $(KERNEL_NESTED_WRONG_IMAGE_ELF) $(KERNEL_FIXED_ADDRESS_ELFS) $(KERNEL_EXEC_ENOMEM_ELFS) $(KERNEL_SESSION_ELF) $(KERNEL_SESSION_CHECK_ELF) $(KERNEL_TERMINAL_ELF) $(KERNEL_NESTED_FIXTURES) $(KERNEL_BUSYBOX_STATIC) $(KERNEL_HTTPD_ELF_SHAPES_O) scripts/buildcheck_httpd_elf_shapes.py $(KERNEL_BUSYBOX_EXTRAS) $(KERNEL_MUSL_LOADER) $(KERNEL_TASKSET) $(KERNEL_LOAD_PROGRAMS)/stress-ng $(KERNEL_LOAD_PROGRAMS)/hackbench scripts/make_interp_probe_elf.py scripts/make_wide_span_elf.py | $(KERNEL_USER_BUILD_DIR)
 	$(record_inputs)
 	python3 scripts/buildcheck_httpd_elf_shapes.py $(KERNEL_HTTPD_ELF_SHAPES_O) $(KERNEL_BUSYBOX_EXTRAS) $(KERNEL_MUSL_LOADER)
 	rm -f $@.$(MAKE_PID).tmp
@@ -1889,6 +1901,8 @@ $(KERNEL_EXT2_IMAGE): Makefile $(KERNEL_EXT2_FIXTURE_DIR)/hello.txt $(KERNEL_EXT
 	E2FSPROGS_FAKE_TIME=1700000000 e2cp $(KERNEL_CLOEXEC_CHECK_ELF) $@.$(MAKE_PID).tmp:/bin/cloexec-check
 	E2FSPROGS_FAKE_TIME=1700000000 e2cp $(KERNEL_PPOLL_PROBE_ELF) $@.$(MAKE_PID).tmp:/bin/ppoll-probe
 	E2FSPROGS_FAKE_TIME=1700000000 e2cp $(KERNEL_PIPE_PROBE_ELF) $@.$(MAKE_PID).tmp:/bin/pipe-probe
+	E2FSPROGS_FAKE_TIME=1700000000 e2cp $(KERNEL_SOCKET_PROBE_ELF) $@.$(MAKE_PID).tmp:/bin/socket-probe
+	E2FSPROGS_FAKE_TIME=1700000000 e2cp $(KERNEL_PTY_PROBE_ELF) $@.$(MAKE_PID).tmp:/bin/pty-probe
 	E2FSPROGS_FAKE_TIME=1700000000 e2cp $(KERNEL_SYSCALL_FIXTURE_ELF) $@.$(MAKE_PID).tmp:/lib/syscall-fixture
 	E2FSPROGS_FAKE_TIME=1700000000 e2cp $(KERNEL_PIPE_CLOEXEC_CHECK_ELF) $@.$(MAKE_PID).tmp:/bin/pipe-cloexec-check
 	E2FSPROGS_FAKE_TIME=1700000000 e2cp $(KERNEL_AFFINITY_ELF) $@.$(MAKE_PID).tmp:/bin/affinity
@@ -1943,9 +1957,9 @@ $(KERNEL_EXT2_IMAGE): Makefile $(KERNEL_EXT2_FIXTURE_DIR)/hello.txt $(KERNEL_EXT
 	# The 8 MiB extent is one full block group (#1998). /pad holds what the content does not need, because the boot
 	# fixture fills every free block before its ENOSPC checks: it refuses more
 	# than 540, and each one costs boot time. /pad is the room for new
-	# programs: shrink it by the blocks that one takes. Its 2122 data blocks
+	# programs: shrink it by the blocks that one takes. Its 2077 data blocks
 	# need 10 pointer blocks.
-	head -c 2172928 /dev/zero >$@.$(MAKE_PID).pad.tmp
+	head -c 2126848 /dev/zero >$@.$(MAKE_PID).pad.tmp
 	E2FSPROGS_FAKE_TIME=1700000000 e2cp $@.$(MAKE_PID).pad.tmp $@.$(MAKE_PID).tmp:/pad
 	rm -f $@.$(MAKE_PID).pad.tmp
 	# Execute-only file for the maintained access/faccessat R_OK and W_OK checks.
@@ -1984,6 +1998,8 @@ $(KERNEL_EXT2_IMAGE): Makefile $(KERNEL_EXT2_FIXTURE_DIR)/hello.txt $(KERNEL_EXT
 	debugfs -w -R 'set_inode_field /bin/cloexec-check mode 0100755' $@.$(MAKE_PID).tmp >/dev/null 2>&1
 	debugfs -w -R 'set_inode_field /bin/ppoll-probe mode 0100755' $@.$(MAKE_PID).tmp >/dev/null 2>&1
 	debugfs -w -R 'set_inode_field /bin/pipe-probe mode 0100755' $@.$(MAKE_PID).tmp >/dev/null 2>&1
+	debugfs -w -R 'set_inode_field /bin/socket-probe mode 0100755' $@.$(MAKE_PID).tmp >/dev/null 2>&1
+	debugfs -w -R 'set_inode_field /bin/pty-probe mode 0100755' $@.$(MAKE_PID).tmp >/dev/null 2>&1
 	debugfs -w -R 'set_inode_field /lib/syscall-fixture mode 0100755' $@.$(MAKE_PID).tmp >/dev/null 2>&1
 	debugfs -w -R 'set_inode_field /bin/pipe-cloexec-check mode 0100755' $@.$(MAKE_PID).tmp >/dev/null 2>&1
 	debugfs -w -R 'set_inode_field /bin/affinity mode 0100755' $@.$(MAKE_PID).tmp >/dev/null 2>&1
@@ -2350,7 +2366,7 @@ $(KERNEL_PPOLL_PROBE_O): $(KERNEL_PPOLL_PROBE_TKB) $(TAKIBI) $(KERNEL_RAW_DEREF_
 -include $(KERNEL_PPOLL_PROBE_O).facts/deps.d
 
 $(KERNEL_PPOLL_PROBE_ELF): $(KERNEL_PPOLL_PROBE_O)
-	$(LLD) -pie --no-dynamic-linker -e ppoll_probe $< -o $@
+	$(LLD) -pie --no-dynamic-linker --strip-all -e ppoll_probe $< -o $@
 	$(record_inputs)
 	python3 scripts/buildcheck_user_payload_no_rw_globals.py $@
 
@@ -2366,6 +2382,26 @@ $(KERNEL_PIPE_PROBE_ELF): $(KERNEL_PIPE_PROBE_O)
 	$(record_inputs)
 	python3 scripts/buildcheck_user_payload_no_rw_globals.py $@
 
+$(KERNEL_SOCKET_PROBE_O): $(KERNEL_SOCKET_PROBE_TKB) $(TAKIBI) $(KERNEL_RAW_DEREF_DEPS) | $(KERNEL_BUILD_DIR)
+	$(call KERNEL_EL0_COMPILE,socket_probe)
+
+-include $(KERNEL_SOCKET_PROBE_O).facts/deps.d
+
+$(KERNEL_SOCKET_PROBE_ELF): $(KERNEL_SOCKET_PROBE_O)
+	$(LLD) -pie --no-dynamic-linker --strip-all -e socket_probe $< -o $@
+	$(record_inputs)
+	python3 scripts/buildcheck_user_payload_no_rw_globals.py $@
+
+$(KERNEL_PTY_PROBE_O): $(KERNEL_PTY_PROBE_TKB) $(TAKIBI) $(KERNEL_RAW_DEREF_DEPS) | $(KERNEL_BUILD_DIR)
+	$(call KERNEL_EL0_COMPILE,pty_probe)
+
+-include $(KERNEL_PTY_PROBE_O).facts/deps.d
+
+$(KERNEL_PTY_PROBE_ELF): $(KERNEL_PTY_PROBE_O)
+	$(LLD) -pie --no-dynamic-linker --strip-all -e pty_probe $< -o $@
+	$(record_inputs)
+	python3 scripts/buildcheck_user_payload_no_rw_globals.py $@
+
 $(KERNEL_PIPE_CLOEXEC_CHECK_ELF): $(KERNEL_PIPE_PROBE_O)
 	$(LLD) -pie --no-dynamic-linker --strip-all -e pipe_cloexec_check $< -o $@
 	$(record_inputs)
@@ -2377,7 +2413,7 @@ $(KERNEL_SYSCALL_FIXTURE_O): $(KERNEL_SYSCALL_FIXTURE_TKB) $(TAKIBI) $(KERNEL_RA
 -include $(KERNEL_SYSCALL_FIXTURE_O).facts/deps.d
 
 $(KERNEL_SYSCALL_FIXTURE_ELF): $(KERNEL_SYSCALL_FIXTURE_O)
-	$(LLD) -pie --no-dynamic-linker -e syscall_fixture $< -o $@
+	$(LLD) -pie --no-dynamic-linker --strip-all -e syscall_fixture $< -o $@
 	$(record_inputs)
 	python3 scripts/buildcheck_user_payload_no_rw_globals.py $@
 
@@ -2394,7 +2430,7 @@ $(KERNEL_AFFINITY_O): $(KERNEL_AFFINITY_TKB) $(TAKIBI) $(KERNEL_RAW_DEREF_DEPS) 
 -include $(KERNEL_AFFINITY_O).facts/deps.d
 
 $(KERNEL_AFFINITY_ELF): $(KERNEL_AFFINITY_O)
-	$(LLD) -pie --no-dynamic-linker -e affinity_probe $< -o $@
+	$(LLD) -pie --no-dynamic-linker --strip-all -e affinity_probe $< -o $@
 	$(record_inputs)
 	python3 scripts/buildcheck_user_payload_no_rw_globals.py $@
 
@@ -2461,7 +2497,7 @@ $(KERNEL_TERMINAL_O): $(KERNEL_TERMINAL_TKB) $(TAKIBI) $(KERNEL_RAW_DEREF_DEPS) 
 -include $(KERNEL_TERMINAL_O).facts/deps.d
 
 $(KERNEL_TERMINAL_ELF): $(KERNEL_TERMINAL_O) $(KERNEL_RPI5_USER_PAYLOAD_ASM_O)
-	$(LLD) -pie --no-dynamic-linker -e terminal_probe $^ -o $@
+	$(LLD) -pie --no-dynamic-linker --strip-all -e terminal_probe $^ -o $@
 	$(record_inputs)
 	python3 scripts/buildcheck_user_payload_no_rw_globals.py $@
 
@@ -2689,9 +2725,9 @@ KERNEL_QEMU_RACE_CONTROLS := 633 678 1211 635 705 705-missed-arrival 651-no-peer
 # every land (scripts/buildcheck_reverted_controls.py; 609 by
 # scripts/check_stack_proof_states.py). A land neither builds nor boots them;
 # the weekly full set does (kernelcheck-reverted-boots-qemu).
-KERNEL_QEMU_RACE_WEEKLY := 603 609 651 638-no-consult 1481-selected-busy 1481-selected-refused 1481-landed-refused
-# Armed on a land. The 1481 kernels' reverted halves are weekly.
-KERNEL_QEMU_RACE_ARMED_ONLY := 1481-selected-busy 1481-selected-refused 1481-landed-refused
+KERNEL_QEMU_RACE_WEEKLY := 603 609 651 638-no-consult
+# Armed on a land, with no reverted kernel in the list above it. None now.
+KERNEL_QEMU_RACE_ARMED_ONLY :=
 # GitHub issue #1802 (slice 4): armed in one shared kernel, not one each.
 KERNEL_QEMU_RACE_SHARED_ARMED := 603 609 633 678 651 1211 1517-admitted-drain 2181
 # GitHub issue #1802 (slice 5): these shared windows are armed together in
@@ -3146,6 +3182,8 @@ USE_CLOSURE_OBJS = $(KERNEL_QEMU_MAIN_O) $(KERNEL_RPI5_MAIN_O) \
 	$(KERNEL_CLOEXEC_O) \
 	$(KERNEL_PPOLL_PROBE_O) \
 	$(KERNEL_PIPE_PROBE_O) \
+	$(KERNEL_SOCKET_PROBE_O) \
+	$(KERNEL_PTY_PROBE_O) \
 	$(KERNEL_SYSCALL_FIXTURE_O) \
 	$(KERNEL_AFFINITY_O) \
 	$(KERNEL_SPREAD_O) \
@@ -3514,10 +3552,6 @@ kernelcheck-ddb-qemu: kernelbuild-check
 _kernelcheck-ddb-qemu:
 	@bash scripts/run_line_locked.sh "$(KERNEL_CHECK_OUTPUT_LOCK)" env KERNEL_QEMU_DDB_ELF="$(KERNEL_QEMU_DEBUG_ELF)" bash scripts/run_kernel_ddb_qemutest.sh
 	@bash scripts/run_line_locked.sh "$(KERNEL_CHECK_OUTPUT_LOCK)" env KERNEL_QEMU_DDB_ELF="$(KERNEL_QEMU_DEBUG_ELF)" KERNEL_QEMU_DDB_BREAK_SOURCE=software KERNEL_QEMU_DDB_SERIAL_PORT=18704 KERNEL_QEMU_DDB_QMP_PORT=18705 KERNEL_QEMU_DDB_GDB_PORT=18706 KERNEL_QEMU_DDB_NETDEV_LOCAL_PORT=18709 KERNEL_QEMU_DDB_NETDEV_REMOTE_PORT=18710 KERNEL_QEMU_DDB_ARTIFACT_DIR="$(TAKIBI_LANE_ARTIFACT_ROOT)/kernel-ddb-qemu-software" bash scripts/run_kernel_ddb_qemutest.sh
-	@# GitHub issue #1678: a #1481 pair moved here from the 761 lane, so no lane
-	@# runs seven guests in a row; same command, ports and signature.
-	@# The same refusal after a reserved park has landed (#1481, D1).
-	@bash scripts/run_line_locked.sh "$(KERNEL_CHECK_OUTPUT_LOCK)" env KERNEL_QEMU_RACE_WINDOW=1481-landed-refused KERNEL_QEMU_RACE_WINDOW_REVERTED=skip KERNEL_QEMU_SERIAL_PORT=18549 KERNEL_QEMU_QMP_PORT=18550 KERNEL_QEMU_NETDEV_LOCAL_PORT=18551 KERNEL_QEMU_NETDEV_REMOTE_PORT=18552 bash scripts/run_kernel_race_window_qemutest.sh
 
 ## Issue #377 regression: the exception-entry stack guard.  Deliberately
 ## separate from the ordinary QEMU suite for the same reason as
@@ -3530,12 +3564,6 @@ kernelcheck-stack-overflow-qemu: kernelbuild-check
 
 _kernelcheck-stack-overflow-qemu:
 	@bash scripts/run_line_locked.sh "$(KERNEL_CHECK_OUTPUT_LOCK)" bash scripts/run_kernel_stack_overflow_qemutest.sh
-	@# GitHub issue #1678: a #1481 pair moved here from the 761 lane, so no lane
-	@# runs seven guests in a row; same commands, ports and signature.
-	@# GitHub issue #1481 (D1): the same reap with its first registration
-	@# refused must leave SIGKILL pending and the fd attached and end the
-	@# child cleanly; consuming the signal instead is stopped and named.
-	@bash scripts/run_line_locked.sh "$(KERNEL_CHECK_OUTPUT_LOCK)" env KERNEL_QEMU_RACE_WINDOW=1481-selected-refused KERNEL_QEMU_RACE_WINDOW_REVERTED=skip KERNEL_QEMU_SERIAL_PORT=18545 KERNEL_QEMU_QMP_PORT=18546 KERNEL_QEMU_NETDEV_LOCAL_PORT=18547 KERNEL_QEMU_NETDEV_REMOTE_PORT=18548 bash scripts/run_kernel_race_window_qemutest.sh
 
 ## Issues #546/#547/#587: deterministic UART and NetRx publication windows.
 ## GDB holds the guest at each cross-core race point. The generated lockless
@@ -3569,7 +3597,9 @@ kernelcheck-race-window-633-qemu: kernelbuild-check
 	@bash scripts/run_lane.sh $@ $(MAKE) _kernelcheck-race-window-633-qemu
 
 _kernelcheck-race-window-633-qemu:
-	@bash scripts/run_line_locked.sh "$(KERNEL_CHECK_OUTPUT_LOCK)" env KERNEL_QEMU_RACE_WINDOW=633 KERNEL_QEMU_RACE_WINDOW_WORKLOAD=churn KERNEL_QEMU_RACE_WINDOW_SIGNATURE='^ddb: wait pid=([3-9]|[1-9][0-9]+) state=blocked waits-for event=signal' KERNEL_QEMU_SERIAL_PORT=18636 KERNEL_QEMU_QMP_PORT=18637 KERNEL_QEMU_NETDEV_LOCAL_PORT=18638 KERNEL_QEMU_NETDEV_REMOTE_PORT=18639 bash scripts/run_kernel_race_window_qemutest.sh
+	@# The shell that lost a child asks for it for good, and wait4 answers ECHILD
+	@# (the trace's peer), as on Linux (#2150). While WNOHANG answered 0 it slept.
+	@bash scripts/run_line_locked.sh "$(KERNEL_CHECK_OUTPUT_LOCK)" env KERNEL_QEMU_RACE_WINDOW=633 KERNEL_QEMU_RACE_WINDOW_WORKLOAD=churn KERNEL_QEMU_RACE_WINDOW_SIGNATURE='^ddb: trace seq=[0-9]+ cpu=[0-9]+ event=13 pid=[0-9]+ gen=[0-9]+ peer=18446744073709551606 ' KERNEL_QEMU_SERIAL_PORT=18636 KERNEL_QEMU_QMP_PORT=18637 KERNEL_QEMU_NETDEV_LOCAL_PORT=18638 KERNEL_QEMU_NETDEV_REMOTE_PORT=18639 bash scripts/run_kernel_race_window_qemutest.sh
 
 kernelcheck-race-window-635-qemu: kernelbuild-check
 	@bash scripts/run_lane.sh $@ $(MAKE) _kernelcheck-race-window-635-qemu
@@ -3624,10 +3654,6 @@ kernelcheck-race-window-761-qemu: kernelbuild-check
 
 _kernelcheck-race-window-761-qemu:
 	@bash scripts/run_line_locked.sh "$(KERNEL_CHECK_OUTPUT_LOCK)" env KERNEL_QEMU_RACE_WINDOW=761-unbounded KERNEL_QEMU_RACE_WINDOW_ARMED=skip KERNEL_QEMU_RACE_WINDOW_REQUIRE_FAILURE=1 KERNEL_QEMU_RACE_WINDOW_SIGNATURE='^userspace syscall fixture: failed' KERNEL_QEMU_SERIAL_PORT=18622 KERNEL_QEMU_QMP_PORT=18623 KERNEL_QEMU_NETDEV_LOCAL_PORT=18624 KERNEL_QEMU_NETDEV_REMOTE_PORT=18625 bash scripts/run_kernel_race_window_qemutest.sh
-	@# GitHub issue #1481: a peer holds an inherited connection while the
-	@# selected EL0 fatal reap takes it; without the waiter's wake publication
-	@# the killed child is never woken and the holder stops naming it.
-	@bash scripts/run_line_locked.sh "$(KERNEL_CHECK_OUTPUT_LOCK)" env KERNEL_QEMU_RACE_WINDOW=1481-selected-busy KERNEL_QEMU_RACE_WINDOW_REVERTED=skip KERNEL_QEMU_SERIAL_PORT=18541 KERNEL_QEMU_QMP_PORT=18542 KERNEL_QEMU_NETDEV_LOCAL_PORT=18543 KERNEL_QEMU_NETDEV_REMOTE_PORT=18544 bash scripts/run_kernel_race_window_qemutest.sh
 
 # GitHub issue #830: a functional negative control. The NIC fixture pinned
 # to core 0 must fail the pinned-phase check.
@@ -3816,8 +3842,8 @@ CPYTHON_CANARY_DIR := _build/cpython-canary
 CPYTHON_CANARY_IMAGE := $(CPYTHON_CANARY_DIR)/ext2.img
 CPYTHON_CANARY_KERNEL ?=
 CPYTHON_CANARY_FLAGS ?=
-$(CPYTHON_CANARY_IMAGE): scripts/cpython_canary_image.py scripts/cpython_canary_packages.mk kernel/tests/cpython/checks.py $(KERNEL_BUSYBOX_STATIC)
-	python3 scripts/cpython_canary_image.py --busybox $(KERNEL_BUSYBOX_STATIC) --out $@ --stage $(CPYTHON_CANARY_DIR)/stage
+$(CPYTHON_CANARY_IMAGE): scripts/cpython_canary_image.py scripts/cpython_canary_packages.mk kernel/tests/cpython/checks.py $(KERNEL_BUSYBOX_STATIC) $(KERNEL_THREAD_LINUX_ELF)
+	python3 scripts/cpython_canary_image.py --busybox $(KERNEL_BUSYBOX_STATIC) --thread-probe $(KERNEL_THREAD_LINUX_ELF) --out $@ --stage $(CPYTHON_CANARY_DIR)/stage
 .PHONY: cpython-canary-packages cpython-canary-image cpython-canary-host cpython-canary-qemu
 cpython-canary-packages:
 	@python3 scripts/cpython_canary_image.py --fetch-only
@@ -4691,7 +4717,7 @@ riscv-tier-full:
 ## scripts/check_stack_proof_states.py). They still show that the runtime
 ## evidence notices the defect: #603's idle starvation report, #609's
 ## start-on-owned-stack stop, #638's preempt scenario, #651's probe entry
-## hold, #829's NetRx GDB stage and #1481's lost wake and consumed signal.
+## hold and #829's NetRx GDB stage.
 ## Weekly, by make fullcheck.
 ## scripts/check_race_window_builds.py holds this wiring on every land.
 .PHONY: kernelcheck-reverted-boots-qemu _kernelcheck-reverted-boots-qemu
@@ -4702,9 +4728,6 @@ _kernelcheck-reverted-boots-qemu:
 	@bash scripts/run_line_locked.sh "$(KERNEL_CHECK_OUTPUT_LOCK)" env KERNEL_QEMU_RACE_WINDOW=603 KERNEL_QEMU_RACE_WINDOW_ARMED=skip KERNEL_QEMU_RACE_WINDOW_SIGNATURE='^sched: STARVED cpu=[0-9]+ idled beside Ready pid=' KERNEL_QEMU_SERIAL_PORT=18570 KERNEL_QEMU_QMP_PORT=18571 KERNEL_QEMU_NETDEV_LOCAL_PORT=18572 KERNEL_QEMU_NETDEV_REMOTE_PORT=18573 bash scripts/run_kernel_race_window_qemutest.sh
 	@bash scripts/run_line_locked.sh "$(KERNEL_CHECK_OUTPUT_LOCK)" env KERNEL_QEMU_RACE_WINDOW=638-no-consult KERNEL_QEMU_RACE_WINDOW_ARMED=skip KERNEL_QEMU_RACE_WINDOW_REQUIRE_FAILURE=1 KERNEL_QEMU_RACE_WINDOW_SIGNATURE='^(protocol-trace: el1 preempt|oops:|scheduler: el1 preempt: failed)' KERNEL_QEMU_SERIAL_PORT=18529 KERNEL_QEMU_QMP_PORT=18530 KERNEL_QEMU_NETDEV_LOCAL_PORT=18531 KERNEL_QEMU_NETDEV_REMOTE_PORT=18532 bash scripts/run_kernel_race_window_qemutest.sh
 	@bash scripts/run_line_locked.sh "$(KERNEL_CHECK_OUTPUT_LOCK)" env KERNEL_QEMU_RACE_WINDOW=651 KERNEL_QEMU_RACE_WINDOW_ARMED=skip KERNEL_QEMU_RACE_WINDOW_REQUIRE_FAILURE=1 KERNEL_QEMU_RACE_WINDOW_SIGNATURE='^console contention stage: secondary-never-ready$$' KERNEL_QEMU_SERIAL_PORT=18513 KERNEL_QEMU_QMP_PORT=18514 KERNEL_QEMU_NETDEV_LOCAL_PORT=18515 KERNEL_QEMU_NETDEV_REMOTE_PORT=18516 bash scripts/run_kernel_race_window_qemutest.sh
-	@bash scripts/run_line_locked.sh "$(KERNEL_CHECK_OUTPUT_LOCK)" env KERNEL_QEMU_RACE_WINDOW=1481-selected-busy KERNEL_QEMU_RACE_WINDOW_ARMED=skip KERNEL_QEMU_RACE_WINDOW_REQUIRE_FAILURE=1 KERNEL_QEMU_RACE_WINDOW_SIGNATURE='^race-window 1481: no same-task wake after the release$$' KERNEL_QEMU_SERIAL_PORT=18578 KERNEL_QEMU_QMP_PORT=18579 KERNEL_QEMU_NETDEV_LOCAL_PORT=18580 KERNEL_QEMU_NETDEV_REMOTE_PORT=18581 bash scripts/run_kernel_race_window_qemutest.sh
-	@bash scripts/run_line_locked.sh "$(KERNEL_CHECK_OUTPUT_LOCK)" env KERNEL_QEMU_RACE_WINDOW=1481-selected-refused KERNEL_QEMU_RACE_WINDOW_ARMED=skip KERNEL_QEMU_RACE_WINDOW_REQUIRE_FAILURE=1 KERNEL_QEMU_RACE_WINDOW_SIGNATURE='^race-window 1481: refused registration consumed the fatal signal$$' KERNEL_QEMU_SERIAL_PORT=18582 KERNEL_QEMU_QMP_PORT=18583 KERNEL_QEMU_NETDEV_LOCAL_PORT=18584 KERNEL_QEMU_NETDEV_REMOTE_PORT=18585 bash scripts/run_kernel_race_window_qemutest.sh
-	@bash scripts/run_line_locked.sh "$(KERNEL_CHECK_OUTPUT_LOCK)" env KERNEL_QEMU_RACE_WINDOW=1481-landed-refused KERNEL_QEMU_RACE_WINDOW_ARMED=skip KERNEL_QEMU_RACE_WINDOW_REQUIRE_FAILURE=1 KERNEL_QEMU_RACE_WINDOW_SIGNATURE='^race-window 1481: refused registration consumed the fatal signal$$' KERNEL_QEMU_SERIAL_PORT=18586 KERNEL_QEMU_QMP_PORT=18587 KERNEL_QEMU_NETDEV_LOCAL_PORT=18588 KERNEL_QEMU_NETDEV_REMOTE_PORT=18589 bash scripts/run_kernel_race_window_qemutest.sh
 	@bash scripts/run_line_locked.sh "$(KERNEL_CHECK_OUTPUT_LOCK)" env KERNEL_QEMU_RACE_WINDOW=609 KERNEL_QEMU_RACE_WINDOW_ARMED=skip KERNEL_QEMU_RACE_WINDOW_SIGNATURE='^oops: activity=start-on-owned-stack$$' KERNEL_QEMU_SERIAL_PORT=18668 KERNEL_QEMU_QMP_PORT=18669 KERNEL_QEMU_NETDEV_LOCAL_PORT=18670 KERNEL_QEMU_NETDEV_REMOTE_PORT=18675 bash scripts/run_kernel_race_window_qemutest.sh
 	@bash scripts/run_line_locked.sh "$(KERNEL_CHECK_OUTPUT_LOCK)" env KERNEL_QEMU_UART_WAKE_MODE=peer-net-control KERNEL_QEMU_UART_WAKE_ELF="$(KERNEL_QEMU_NET_WAKE_CONTROL_ELF)" KERNEL_QEMU_UART_WAKE_SERIAL_PORT=18574 KERNEL_QEMU_UART_WAKE_GDB_PORT=18575 KERNEL_QEMU_UART_WAKE_NETDEV_LOCAL_PORT=18576 KERNEL_QEMU_UART_WAKE_NETDEV_REMOTE_PORT=18577 KERNEL_QEMU_UART_WAKE_ARTIFACT_DIR="$(TAKIBI_LANE_ARTIFACT_ROOT)/kernel-reverted-boots-netrx" bash scripts/run_kernel_uart_wake_qemutest.sh
 # On demand, the production boot alone; every land runs it inside

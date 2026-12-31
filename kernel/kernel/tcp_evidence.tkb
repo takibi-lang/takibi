@@ -2,19 +2,18 @@
 // only by the test root (kernel/init/test_driver.tkb and
 // kernel/init/contention_probes.tkb).
 //
-// GitHub issue #1638: these lived in tcp.tkb, so the production image
-// carried them unused: the connection-pool probe, the legacy echo exchange
-// the boot self-test runs (with the two reply builders only it uses), and
-// the current-read cost line. They moved here, a kernel-test file only the
-// test root links.
+// GitHub issue #1638: these are here, and not in tcp.tkb, so that the
+// production image does not carry them: the connection pool's and the segment
+// queues' probes, the first exchange with the host peer, the arming of the
+// drops, and the current-read cost line.
 //
 // Current limitations:
-// - The echo exchange and the pool probe reinitialise or allocate from
-//   tcp.tkb's connection pool, so they rely on the test driver running
-//   them on the boot path before any user socket exists.
+// - The probes count every connection and segment, so they run on the boot
+//   path before any user socket exists.
+use "kernel/mm/byte_ring.tkb";
 use "kernel/net/tcp.tkb";
+use "kernel/net/tcp_pump.tkb";
 use "kernel/kernel/process.tkb";
-use "kernel/net/netconfig.tkb";
 use "kernel/printk/number.tkb";
 
 // GitHub issue #1321: what one read of current costs, the preempt_off region
@@ -43,537 +42,346 @@ fn kernel_process_current_read_cost_log() {
     kernel_boot_log(bs"\n");
 }
 
-// GitHub issue #2267: what ppoll's lockless look answers for a connection.
-private fn tcp_ready_hint_is(address: usize, generation: usize,
-                             read: TcpReadReady, write: TcpWriteReady) -> bool {
-    let (seen_read, seen_write) = tcp_connection_ready_hint(address, generation);
-    return seen_read == read && seen_write == write;
+// A connection of no peer, for a probe. Established and open, so that the pump
+// neither sends for it nor frees it.
+fn tcp_probe_connection() -> TcpConnectionAllocResult {
+    let TcpConnectionAllocResult::Allocated(owner) =
+            tcp_connection_new(tcp_name_blank(ConnState::Established)) else {
+        TcpConnectionAllocResult::Full => { return TcpConnectionAllocResult::Full; }
+    };
+    tcp_connection_of(owner).connection_open = true;
+    return TcpConnectionAllocResult::Allocated(owner);
 }
 
-// The same after an owner left these fields and let go.
-private fn tcp_ready_hint_after(address: usize, generation: usize, buffered: u16,
-                                fin: bool, reset: bool, reset_pending: bool,
-                                read: TcpReadReady, write: TcpWriteReady) -> bool {
+// The bits that a poll sees after an owner left these fields and let go
+// (GitHub issue #2267: published at the release, read without the lock).
+private fn tcp_ready_hint_after(address: usize, generation: usize, seed: borrow []const u8,
+                                fin: bool, error: TcpError, state: ConnState) -> usize {
+    let TcpConnectionTakeResult::Ready(owner) = tcp_connection_take(address, generation) else {
+        TcpConnectionTakeResult::Missing => { return 0; }
+    };
+    let conn: &mut TcpConnection = tcp_connection_of(owner);
+    byte_ring_consume(&conn.ring, byte_ring_length(&conn.ring));
+    tcp_probe_ring_fill(conn, seed);
+    conn.peer_fin = fin;
+    conn.error = error;
+    conn.state = state;
+    tcp_connection_release(owner);
+    return tcp_connection_ready_hint(address, generation);
+}
+
+// Puts bytes into the receive ring as if the peer had sent them; false without
+// memory for them.
+fn tcp_probe_ring_fill(conn: borrow &mut TcpConnection, bytes: borrow []const u8) -> bool {
+    let ready: usize = byte_ring_reserve(&conn.ring, bytes.len);
+    if (ready < bytes.len) { return false; }
+    for index: usize in 0..<bytes.len {
+        let mut span: ByteRingSpan = byte_ring_span(&conn.ring, byte_ring_length(&conn.ring), 1);
+        let page: []u8 = byte_ring_bytes(&conn.ring, span.page);
+        let at: usize = span.offset;
+        if (span.length == 0 || at >= page.len) { return false; }
+        page[at] = bytes[index];
+        byte_ring_produce(&conn.ring, 1);
+    }
+    return true;
+}
+
+private fn tcp_pool_probe_open(port: u16) -> (usize, usize) {
+    match tcp_probe_connection() {
+        TcpConnectionAllocResult::Full => { return (0, 0); }
+        TcpConnectionAllocResult::Allocated(owner) => {
+            let address: usize = tcp_connection_slot(owner);
+            let generation: usize = tcp_connection_identity(owner);
+            tcp_connection_of(owner).snd_nxt = port as u32;
+            tcp_connection_release(owner);
+            return (address, generation);
+        }
+    }
+}
+
+private fn tcp_pool_probe_mark(address: usize, generation: usize) -> usize {
+    match tcp_connection_take(address, generation) {
+        TcpConnectionTakeResult::Missing => { return 0; }
+        TcpConnectionTakeResult::Ready(owner) => {
+            let mark: usize = tcp_connection_of(owner).snd_nxt as usize;
+            tcp_connection_release(owner);
+            return mark;
+        }
+    }
+}
+
+private fn tcp_pool_probe_close(address: usize, generation: usize) {
+    match tcp_connection_take(address, generation) {
+        TcpConnectionTakeResult::Missing => {}
+        TcpConnectionTakeResult::Ready(owner) => { tcp_connection_free(owner); }
+    }
+}
+
+// GitHub issue #257: the pool has no ceiling to reach, so the claim worth
+// testing is the one that the old ceiling of 2 existed to deny: more
+// connections than it at once, each its own storage, and closing them gives
+// everything back. Five, because three would pass on a pool that had merely
+// been raised to 4.
+fn tcp_connection_pool_probe() -> bool {
+    let pages_before: usize = page_allocator_live_count();
+    let live_before: usize = tcp_connection_live_count();
+    let mut addresses: [usize; 5];
+    let mut generations: [usize; 5];
+    let mut good: bool = true;
+    for index: usize in 0..<5 {
+        let (address, generation) = tcp_pool_probe_open(1001 + (index as u16));
+        addresses[index] = address;
+        generations[index] = generation;
+        if (address == 0) { good = false; }
+        for other: usize in 0..<5 {
+            if (other < index && addresses[other] == address) { good = false; }
+        }
+    }
+    // Each is its own: what was written through one is there, and only there.
+    for index: usize in 0..<5 {
+        if (tcp_pool_probe_mark(addresses[index], generations[index]) != 1001 + index) { good = false; }
+    }
+    if (tcp_connection_live_count() != live_before + 5) { good = false; }
+
+    // A freed connection's address is refused afterwards, on the generation
+    // rather than on the address: the address is real, and is what an fd table
+    // entry outliving its connection presents.
+    tcp_pool_probe_close(addresses[0], generations[0]);
+    if (tcp_pool_probe_mark(addresses[0], generations[0]) != 0) { good = false; }
+    let (reused, generation) = tcp_pool_probe_open(1006);
+    if (reused != addresses[0] || generation == generations[0]) { good = false; }
+    if (tcp_ready_probe(reused, generation, generations[0]) == false) { good = false; }
+    tcp_pool_probe_close(reused, generation);
+    if (tcp_connection_ready_hint(reused, generation) != TCP_READY_GONE) { good = false; }
+
+    for index: usize in 1..<5 { tcp_pool_probe_close(addresses[index], generations[index]); }
+    return good && tcp_connection_live_count() == live_before && tcp_segment_live_count() == 0 &&
+        page_allocator_live_count() == pages_before;
+}
+
+// GitHub issue #2267: a poll sees what an owner published when it let go, not
+// the record: each state in turn. GitHub issue #1939: a stale generation reads
+// as gone, never as the reused record.
+private fn tcp_ready_probe(address: usize, generation: usize, stale: usize) -> bool {
+    let mut none: [u8; 1];
+    let mut one: [u8; 1];
+    one[0] = 0x61;
+    let nothing: []const u8 = none[0..<0];
+    let open: usize = TCP_READY_OUT;
+    let shut: usize = TCP_READY_IN + TCP_READY_OUT + TCP_READY_RDHUP;
+    // The window of a connection that has no peer is 0: give it one.
     match tcp_connection_take(address, generation) {
         TcpConnectionTakeResult::Missing => { return false; }
         TcpConnectionTakeResult::Ready(owner) => {
-            tcp_connection_of(owner).socket_buffer_offset = 0;
-            tcp_connection_of(owner).socket_buffer_length = buffered;
-            tcp_connection_of(owner).peer_fin = fin;
-            tcp_connection_of(owner).peer_reset = reset;
-            tcp_connection_of(owner).reset_error_pending = reset_pending;
-            tcp_connection_put(owner);
-        }
-    }
-    return tcp_ready_hint_is(address, generation, read, write);
-}
-
-// The port the listen-route probe listens on. Nothing else runs yet.
-const TCP_ROUTE_PROBE_PORT: u16 = 8081;
-
-// A SYN from 192.168.20.55:`src_port` to `dst_port`, with a client's header
-// length (40 bytes of TCP header, the options zero) and correct checksums.
-private fn tcp_route_probe_syn(frame: borrow [u8; 1514..], src_port: u16,
-                               dst_port: u16) {
-    for index: usize in 0..<74 { frame[index] = 0; }
-    let eth: &mut EthHdr = frame as &mut EthHdr;
-    eth.ethertype = ETHERTYPE_IPV4;
-    let ip = frame[14..<34];
-    ip[IP_SRC] = 192;
-    ip[IP_SRC + 1] = 168;
-    ip[IP_SRC + 2] = 20;
-    ip[IP_SRC + 3] = 55;
-    slice_copy(ip[IP_DST..<20], OUR_IP as []u8);
-    let ip_hdr: &mut Ipv4Hdr = ip as &mut Ipv4Hdr;
-    ip_hdr.version_ihl = 0x45;
-    ip_hdr.ttl = 64;
-    ip_hdr.protocol = PROTO_TCP;
-    ip_hdr.total_len = 60;
-    let ip_sum: i32 = inet_checksum(ip[0..<20]);
-    let ip_out: &mut Ipv4Hdr = ip as &mut Ipv4Hdr;
-    ip_out.checksum = (ip_sum as u16) as u16be;
-    let tcp_hdr: &mut TcpHdr = frame[34..<54] as &mut TcpHdr;
-    tcp_hdr.src_port = src_port as u16be;
-    tcp_hdr.dst_port = dst_port as u16be;
-    tcp_hdr.seq = 1000;
-    tcp_hdr.data_offset = (10 << 4) as u8;
-    tcp_hdr.flags = TCP_FLAG_SYN;
-    tcp_hdr.window = 1024;
-    fix_tcp_checksum(ip, frame[34..<74]);
-}
-
-// Hands one SYN to the router as the waiter owning `taker` would.
-private fn tcp_route_probe_answer(
-        taker: borrow TcpConnectionOwner[connection_pool, connection],
-        frame: borrow [u8; 1514..], src_port: u16, dst_port: u16)
-        -> TcpReceiveRouteResult {
-    tcp_route_probe_syn(frame, src_port, dst_port);
-    match tcp_parse_segment(frame, 74) {
-        TcpSegmentParseResult::Reject => {
-            return TcpReceiveRouteResult::NoReceiver;
-        }
-        TcpSegmentParseResult::Parsed(header) => {
-            return tcp_route_received_segment(
-                tcp_connection_of(taker), frame, header);
-        }
-    }
-}
-
-// GitHub issue #2030: a SYN another waiter holds starts the listener's
-// handshake. `taker` stands for a read, a close or another port's accept: it
-// does not listen on the SYN's port. Before the fix every one of these SYNs
-// was dropped, so which waiter the tick woke first decided whether a client
-// ever connected.
-fn tcp_listen_route_probe(ready: borrow NetRxCanAcquire[net]) -> bool {
-    let taker: exists t_pool: addr. exists t: usize. TcpConnectionOwner[t_pool, t] =
-            match tcp_connection_alloc() {
-        TcpConnectionAllocResult::Full => { return false; }
-        TcpConnectionAllocResult::Allocated(owner) => { owner }
-    };
-    let listener: exists l_pool: addr. exists l: usize. TcpConnectionOwner[l_pool, l] =
-            match tcp_connection_alloc() {
-        TcpConnectionAllocResult::Full => {
-            tcp_connection_free(ready, taker);
-            return false;
-        }
-        TcpConnectionAllocResult::Allocated(owner) => { owner }
-    };
-    kernel_tcp_accept_begin(ready, listener, TCP_ROUTE_PROBE_PORT);
-    let address: usize = tcp_connection_slot(listener);
-    let generation: usize = tcp_connection_identity(listener);
-    tcp_connection_put(listener);
-
-    let mut frame: [u8; 1514];
-    for index: usize in 0..<1514 { frame[index] = 0; }
-    let bytes: [u8; 1514..] = frame as [u8; 1514..];
-    // No listener on that port: nothing to answer.
-    let mut ok: bool = match tcp_route_probe_answer(taker, bytes, 40001, 8082) {
-        TcpReceiveRouteResult::NoReceiver => { true }
-        TcpReceiveRouteResult::Routed => { false }
-        TcpReceiveRouteResult::Ack => { false }
-    };
-    // The listener's port: the frame becomes its SYN-ACK.
-    match tcp_route_probe_answer(taker, bytes, 40001, TCP_ROUTE_PROBE_PORT) {
-        TcpReceiveRouteResult::NoReceiver => { ok = false; }
-        TcpReceiveRouteResult::Routed => { ok = false; }
-        TcpReceiveRouteResult::Ack => {
-            let reply: &mut TcpHdr = bytes[34..<54] as &mut TcpHdr;
-            if (reply.flags != (TCP_FLAG_SYN | TCP_FLAG_ACK) ||
-                (reply.dst_port as u16) != 40001 ||
-                (reply.ack as u32) != 1001) {
-                ok = false;
+            let conn: &mut TcpConnection = tcp_connection_of(owner);
+            conn.snd_una = conn.snd_nxt;
+            conn.snd_wnd = 65535;
+            if (tcp_connection_ready_hint(address, generation) != 0) {
+                tcp_connection_release(owner);
+                return false;
             }
+            tcp_connection_release(owner);
         }
     }
-    // The same SYN again, and a second client while this handshake is half
-    // open with no other Listen connection: both are left to retransmission.
-    for src_port: u16 in 40001..<40003 {
-        match tcp_route_probe_answer(taker, bytes, src_port,
-                                     TCP_ROUTE_PROBE_PORT) {
-            TcpReceiveRouteResult::NoReceiver => {}
-            TcpReceiveRouteResult::Routed => { ok = false; }
-            TcpReceiveRouteResult::Ack => { ok = false; }
-        }
-    }
-    match tcp_connection_take(address, generation) {
-        TcpConnectionTakeResult::Missing => { ok = false; }
-        TcpConnectionTakeResult::Ready(owner) => {
-            if (tcp_connection_of(owner).state != ConnState::SynRcvd ||
-                tcp_connection_of(owner).remote_port != 40001) {
-                ok = false;
-            }
-            tcp_connection_free(ready, owner);
-        }
-    }
-    tcp_connection_free(ready, taker);
-    return ok;
+    if (tcp_connection_ready_hint(address, stale) != TCP_READY_GONE) { return false; }
+    if (tcp_connection_ready_hint(address, generation) != open) { return false; }
+    if (tcp_ready_hint_after(address, generation, one as []const u8, false, TcpError::None,
+                             ConnState::Established) != TCP_READY_IN + TCP_READY_OUT) { return false; }
+    if (tcp_ready_hint_after(address, generation, nothing, false, TcpError::Reset,
+                             ConnState::Closed) != TCP_READY_GONE + TCP_READY_ERR) { return false; }
+    if (tcp_ready_hint_after(address, generation, nothing, false, TcpError::None,
+                             ConnState::Closed) != TCP_READY_GONE) { return false; }
+    return tcp_ready_hint_after(address, generation, nothing, true, TcpError::None,
+                                ConnState::CloseWait) == shut;
 }
 
-// GitHub issue #257: what this probe used to prove was that the pool
-// reported Full at exactly TCP_CONNECTION_MAX = 2 concurrently held
-// connections (issue #295's boundary test). There is no such number to
-// reach, so the claim worth testing is the one that number existed to
-// deny: that a connection past the old ceiling can be opened at all, that
-// each is its own storage, and that closing them gives everything back.
-//
-// Eight rather than three, and held all at once: three would pass on a
-// pool that had merely been bumped to 4, which is the outcome this issue
-// exists to rule out. Names each owner explicitly for the same reason the
-// old probe did -- there is no transfer-to-usize helper for
-// TcpConnectionOwner -- which is also why the count is a literal here
-// rather than a loop bound.
-fn tcp_connection_pool_probe(ready: borrow NetRxCanAcquire[net]) -> bool {
-    tcp_connection_pool_init(ready);
-    let pages_before: usize = page_allocator_live_count();
-
-    let owner_a: exists a_pool: addr. exists a: usize. TcpConnectionOwner[a_pool, a] =
-            match tcp_connection_alloc() {
-        TcpConnectionAllocResult::Full => { return false; }
-        TcpConnectionAllocResult::Allocated(owner) => { owner }
+private fn tcp_queue_probe_push(address: usize, generation: usize, count: usize) -> bool {
+    let TcpConnectionTakeResult::Ready(owner) = tcp_connection_take(address, generation) else {
+        TcpConnectionTakeResult::Missing => { return false; }
     };
-    let owner_b: exists b_pool: addr. exists b: usize. TcpConnectionOwner[b_pool, b] =
-            match tcp_connection_alloc() {
-        TcpConnectionAllocResult::Full => { tcp_connection_free(ready, owner_a); return false; }
-        TcpConnectionAllocResult::Allocated(owner) => { owner }
-    };
-    let owner_c: exists c_pool: addr. exists c: usize. TcpConnectionOwner[c_pool, c] =
-            match tcp_connection_alloc() {
-        TcpConnectionAllocResult::Full => {
-            tcp_connection_free(ready, owner_a);
-            tcp_connection_free(ready, owner_b);
-            return false;
-        }
-        TcpConnectionAllocResult::Allocated(owner) => { owner }
-    };
-    let owner_d: exists d_pool: addr. exists d: usize. TcpConnectionOwner[d_pool, d] =
-            match tcp_connection_alloc() {
-        TcpConnectionAllocResult::Full => {
-            tcp_connection_free(ready, owner_a);
-            tcp_connection_free(ready, owner_b);
-            tcp_connection_free(ready, owner_c);
-            return false;
-        }
-        TcpConnectionAllocResult::Allocated(owner) => { owner }
-    };
-    let owner_e: exists e_pool: addr. exists e: usize. TcpConnectionOwner[e_pool, e] =
-            match tcp_connection_alloc() {
-        TcpConnectionAllocResult::Full => {
-            tcp_connection_free(ready, owner_a);
-            tcp_connection_free(ready, owner_b);
-            tcp_connection_free(ready, owner_c);
-            tcp_connection_free(ready, owner_d);
-            return false;
-        }
-        TcpConnectionAllocResult::Allocated(owner) => { owner }
-    };
-
-    // Each is its own connection: distinct addresses, and a field written
-    // through one is not readable through another.
-    let slot_a: usize = tcp_connection_slot(owner_a);
-    let slot_e: usize = tcp_connection_slot(owner_e);
-    tcp_connection_of(owner_a).local_port = 1111;
-    tcp_connection_of(owner_e).local_port = 5555;
-    let distinct: bool =
-        slot_a != slot_e &&
-        tcp_connection_of(owner_a).local_port == 1111 &&
-        tcp_connection_of(owner_e).local_port == 5555 &&
-        tcp_connection_live_count() == 5;
-
-    // A freed connection's address is refused afterwards, on the
-    // generation rather than on the address -- the address is perfectly
-    // real, and is exactly what an fd table entry outliving its connection
-    // presents.
-    let stale_generation: usize = tcp_connection_identity(owner_a);
-    tcp_connection_free(ready, owner_a);
-    let stale_refused: bool =
-        match tcp_connection_take(slot_a, stale_generation) {
-            TcpConnectionTakeResult::Missing => { true }
-            TcpConnectionTakeResult::Ready(owner) => {
-                tcp_connection_put(owner);
-                false
-            }
-        };
-
-    let reused_ready: bool = match tcp_connection_alloc() {
-        TcpConnectionAllocResult::Full => { false }
-        TcpConnectionAllocResult::Allocated(reused) => {
-            let address: usize = tcp_connection_slot(reused);
-            let generation: usize = tcp_connection_identity(reused);
-            // GitHub issue #2267: ppoll sees what an owner published when
-            // it let go, not the record: still "gone" under this owner,
-            // then each state in turn.
-            tcp_connection_of(reused).connection_open = true;
-            let unpublished: bool = tcp_ready_hint_is(address, generation,
-                tcp_gone_read_ready(), tcp_gone_write_ready());
-            tcp_connection_put(reused);
-            let states: bool =
-                tcp_ready_hint_is(address, generation,
-                                  TcpReadReady::Open, TcpWriteReady::Open) &&
-                tcp_ready_hint_after(address, generation, 1, false, false, false,
-                                     TcpReadReady::Data, TcpWriteReady::Open) &&
-                tcp_ready_hint_after(address, generation, 0, false, true, true,
-                                     TcpReadReady::Reset, TcpWriteReady::Reset) &&
-                tcp_ready_hint_after(address, generation, 0, false, true, false,
-                                     TcpReadReady::Eof, TcpWriteReady::Broken) &&
-                tcp_ready_hint_after(address, generation, 0, true, false, false,
-                                     TcpReadReady::Eof, TcpWriteReady::Open);
-            // GitHub issue #1939: the live generation reads the peer FIN;
-            // the stale one reads as gone, never as the reused record.
-            let stale: bool = tcp_ready_hint_is(address, stale_generation,
-                tcp_gone_read_ready(), tcp_gone_write_ready());
-            let freed: bool = match tcp_connection_take(address, generation) {
-                TcpConnectionTakeResult::Missing => { false }
-                TcpConnectionTakeResult::Ready(again) => {
-                    tcp_connection_free(ready, again);
-                    tcp_ready_hint_is(address, generation,
-                        tcp_gone_read_ready(), tcp_gone_write_ready())
+    for index: usize in 0..<8 {
+        if (index < count) {
+            match tcp_segment_new() {
+                Place::Empty => {}
+                Place::Full(slot) => {
+                    tcp_segment_of(slot).seq = (100 + index) as u32;
+                    segment_queue_push(owner, SegmentQueue::Unacked, slot);
                 }
-            };
-            address == slot_a && unpublished && states && stale && freed
+            }
         }
-    };
-
-    tcp_connection_free(ready, owner_b);
-    tcp_connection_free(ready, owner_c);
-    tcp_connection_free(ready, owner_d);
-    tcp_connection_free(ready, owner_e);
-
-    // Everything back: no connection, no frame, no retransmit entry, and
-    // no page any of them stood on.
-    let drained: bool =
-        tcp_connection_live_count() == 0 &&
-        tcp_frame_live_count() == 0 &&
-        tcp_retx_live_count() == 0 &&
-        page_allocator_live_count() == pages_before;
-    return distinct && stale_refused && reused_ready && drained;
-}
-
-// Rewrites a received data segment into an ACK|PSH reply. The caller only
-// admits a 20-byte incoming TCP header and places the response at the fixed
-// payload offset before calling this helper.
-// Only called from TCP_ESTABLISHED after the caller has already validated
-// the request. received_len is nonzero for the legacy echo path, which has
-// not advanced rcv_nxt yet; the Linux stream path advances on receive
-// and passes zero. Returns true on success.
-// if data_len somehow exceeded TCP_MAX_PAYLOAD (never actually happens
-// given the caller's own tcp_len bound, but see the explicit check below
-// for why this needs to be enforced, not assumed, to construct tcp_seg
-// with a proven minimum).
-fn build_data_reply(conn: borrow &mut TcpConnection,
-        eth: borrow [u8; 1514..], ihl: {20..<21 as u16},
-        tcp_length: {20..<1481 as usize}, response_len: u16,
-        received_len: u16) -> bool {
-    // Snapshot into an immutable local after an explicit bound check: a
-    // PLAIN u16 PARAMETER carries no range at all (unlike a refined local,
-    // parameters can't cross a function boundary with a refined type
-    // except by exact match -- see http_server.tkb's
-    // `ihl: {20..<21 as u16}`
-    // comment for why). This mirrors http_server's HTTP_MAX_PAYLOAD
-    // pattern: the check fails safe if data_len is ever larger than this
-    // responder's single-segment design supports. data_len is u16,
-    // so a hi-only condition is enough to narrow (GitHub issue #99).
-    if (response_len <= TCP_MAX_PAYLOAD) {
-        let n: u16 = response_len;
-        slice_copy(eth[0..<6], eth[6..<12]);
-        let mut frame_mac: TcpMacAddress = boot_once_get(&our_mac);
-        slice_copy(eth[6..<12], frame_mac.bytes as []u8);
-
-        let ip = eth[14..<34];
-
-        slice_copy(ip[IP_DST..<20],     ip[IP_SRC..<IP_DST]);
-        slice_copy(ip[IP_SRC..<IP_DST], OUR_IP as []u8);
-        let ip_hdr: &mut Ipv4Hdr = ip as &mut Ipv4Hdr;
-        ip_hdr.ttl = 64;
-        ip_hdr.total_len = (ihl + 20 + n) as u16be;
-        ip_hdr.checksum = 0;
-        let ip_sum: i32 = inet_checksum(ip[0..<ihl as usize]);
-        let ip_out: &mut Ipv4Hdr = ip as &mut Ipv4Hdr;
-        ip_out.checksum = (ip_sum as u16) as u16be;
-
-        let tcp_seg = eth[34..<34 + tcp_length];
-        let tcp_hdr: &mut TcpHdr = tcp_seg as &mut TcpHdr;
-        let client_port: u16 = tcp_hdr.src_port as u16;
-        tcp_hdr.src_port = conn.local_port as u16be;
-        tcp_hdr.dst_port = client_port as u16be;
-        tcp_hdr.seq = conn.snd_nxt as u32be;
-        tcp_hdr.ack = (conn.rcv_nxt +
-                       (received_len as u32)) as u32be;
-        tcp_hdr.data_offset = (5 << 4) as u8;
-        tcp_hdr.flags = TCP_FLAG_ACK | TCP_FLAG_PSH;
-        tcp_hdr.window = 65535;
-        tcp_hdr.urgent = 0;
-
-        fix_tcp_checksum(ip, tcp_seg);
-        return true;
     }
-    return false;
+    let queued: usize = segment_queue_count(owner, SegmentQueue::Unacked);
+    tcp_connection_release(owner);
+    return queued == count;
 }
 
-// Rewrites a received FIN into a combined FIN|ACK reply: ACKs the
-// client's FIN (which consumes one sequence number, already folded into
-// rcv_nxt by the caller) and sends our own FIN in the same segment.
-// Only called from TCP_ESTABLISHED after the caller has already validated
-// the request and confirmed seq == rcv_nxt (before incrementing it).
-fn build_fin_ack(conn: borrow &mut TcpConnection,
-                 eth: borrow [u8; 54..], ihl: {20..<21 as u16}) {
-    slice_copy(eth[0..<6], eth[6..<12]);
-    let mut frame_mac: TcpMacAddress = boot_once_get(&our_mac);
-    slice_copy(eth[6..<12], frame_mac.bytes as []u8);
-
-    let ip  = eth[14..<34];
-    let tcp = eth[34..<54];
-
-    slice_copy(ip[IP_DST..<20],     ip[IP_SRC..<IP_DST]);
-    slice_copy(ip[IP_SRC..<IP_DST], OUR_IP as []u8);
-    let ip_hdr: &mut Ipv4Hdr = ip as &mut Ipv4Hdr;
-    ip_hdr.ttl = 64;
-    ip_hdr.total_len = (ihl + 20) as u16be;
-    ip_hdr.checksum = 0;
-    let ip_sum: i32 = inet_checksum(ip[0..<ihl as usize]);
-    let ip_out: &mut Ipv4Hdr = ip as &mut Ipv4Hdr;
-    ip_out.checksum = (ip_sum as u16) as u16be;
-
-    let tcp_hdr: &mut TcpHdr = tcp as &mut TcpHdr;
-    let client_port: u16 = tcp_hdr.src_port as u16;
-    tcp_hdr.src_port = conn.local_port as u16be;
-    tcp_hdr.dst_port = client_port as u16be;
-    tcp_hdr.seq = conn.snd_nxt as u32be;
-    tcp_hdr.ack = conn.rcv_nxt as u32be;
-    tcp_hdr.data_offset = (5 << 4) as u8;
-    tcp_hdr.flags = TCP_FLAG_FIN | TCP_FLAG_ACK;
-    tcp_hdr.window = TCP_ADVERTISED_WINDOW as u16be;
-    tcp_hdr.urgent = 0;
-
-    fix_tcp_checksum(ip, tcp);
-}
-
-// GitHub issue #257 step 5: this legacy echo path used to work directly on
-// connection slot 0, which existed whether anyone had allocated it or not.
-// A connection is an allocation now, so it takes one out and gives it back
-// -- the same thing accept() does, and the reason the pool needs no
-// special case for "the connection nobody asked for".
-fn kernel_tcp_echo_check(ready_in: sink NetRxCanAcquire[net])
-        -> KernelTcpResult[net] !{may_block} {
-    let mut ready = ready_in;
-    let echo_owner: exists e_pool: addr. exists e: usize. TcpConnectionOwner[e_pool, e] =
-            match tcp_connection_alloc() {
-        TcpConnectionAllocResult::Full => {
-            return KernelTcpResult::TimedOut(ready);
-        }
-        TcpConnectionAllocResult::Allocated(owner) => { owner }
+// Takes `count` segments off the front; true when they are the ones from
+// `first`, in order.
+private fn tcp_queue_probe_pop(address: usize, generation: usize, first: usize, count: usize) -> bool {
+    let TcpConnectionTakeResult::Ready(owner) = tcp_connection_take(address, generation) else {
+        TcpConnectionTakeResult::Missing => { return false; }
     };
-    let conn: &mut TcpConnection = tcp_connection_of(echo_owner);
-    conn.state = ConnState::Listen;
-    conn.local_port = TCP_ECHO_PORT;
-    atomic_word_store(&tcp_completed_handshakes, 0);
-    atomic_word_store(&tcp_completed_echoes, 0);
-    atomic_word_store(&tcp_completed_closes, 0);
-    let start: u64 = counter_read();
-    let deadline_ticks: u64 = counter_frequency() * 30;
-    #[expect(wall_clock_hold, reason = "network timeout: the host peer's echo exchange must finish within 30 seconds")]
-    while ((counter_read() - start) < deadline_ticks) {
-                net_rx_wait();
-                match net_rx_acquire(ready) {
-                    NetRxAcquire::None(next) => { ready = next; }
-                    NetRxAcquire::Acquired(acquired) => {
-                        let len: i32 = net_rx_len(acquired);
-                        // The disposition variant replaces the old
-                        // should_tx/tx_len integer flag pair: a reply and
-                        // its length are now one value, so "flagged but no
-                        // length" is unrepresentable.
-                        let mut plan: TcpRxPlan = TcpRxPlan::ProtocolDrop;
-                        let frame = net_rx_frame(acquired);   // only read when len proves acquisition
-
-                        match tcp_parse_segment(frame, len) {
-                            TcpSegmentParseResult::Reject => { }
-                            TcpSegmentParseResult::Parsed(header) => {
-                                if (header.dst_port == conn.local_port) {
-                                    let ip = frame[14..<34];
-                                    if (conn.state == ConnState::Listen) {
-                                        if ((header.flags & TCP_FLAG_SYN) != 0) {
-                                            slice_copy(conn.remote_ip[0..<4],
-                                                ip[IP_SRC..<IP_DST]);
-                                            conn.remote_port = header.src_port;
-                                            conn.rcv_nxt = header.seq + 1;
-                                            conn.snd_nxt = tcp_isn_for_syn(ip,
-                                                conn.local_port, header.src_port) + 1;
-
-                                            build_syn_ack(conn, frame, header.ihl);
-                                            plan = TcpRxPlan::Send(14 + (header.ihl as i32) + 20);
-                                            conn.state = ConnState::SynRcvd;
-                                        }
-                                    } else {
-                                        // SYN_RCVD, ESTABLISHED, or LAST_ACK: only the
-                                        // recorded connection's segments matter.
-                                        if (slice_eq(ip[IP_SRC..<IP_DST],
-                                                conn.remote_ip[0..<4]) &&
-                                            header.src_port == conn.remote_port) {
-                                            if ((header.flags & TCP_FLAG_RST) != 0) {
-                                                // Abrupt close from the client: drop the
-                                                // connection with no reply and free the slot.
-                                                conn.state = ConnState::Listen;
-                                            } else if (conn.state == ConnState::SynRcvd) {
-                                                if ((header.flags & TCP_FLAG_ACK) != 0 &&
-                                                    (header.flags & TCP_FLAG_SYN) == 0 &&
-                                                    header.ack == conn.snd_nxt &&
-                                                    header.seq == conn.rcv_nxt) {
-                                                    conn.state = ConnState::Established;
-                                                    atomic_word_fetch_add(&tcp_completed_handshakes, 1);
-                                                }
-                                            } else if (conn.state == ConnState::Established) {
-                                                if ((header.flags & TCP_FLAG_FIN) != 0 &&
-                                                    header.seq == conn.rcv_nxt) {
-                                                    conn.rcv_nxt =
-                                                        conn.rcv_nxt + 1;
-                                                    build_fin_ack(conn, frame, header.ihl);
-                                                    plan = TcpRxPlan::Send(14 + (header.ihl as i32) + 20);
-                                                    conn.snd_nxt =
-                                                        conn.snd_nxt + 1;
-                                                    conn.state = ConnState::LastAck;
-                                                } else {
-                                                    // tcp_len >= tcp_hdr_len holds: the header parser
-                                                    // only builds a TcpHeader after checking it, so this
-                                                    // u16 subtraction cannot wrap. (It used to read
-                                                    // max(.., 0), which on an unsigned base is no clamp
-                                                    // at all -- issue #935.)
-                                                    let data_len: u16 = header.tcp_len - header.tcp_hdr_len;
-                                                    if (data_len > 0 &&
-                                                        header.tcp_hdr_len == 20 &&
-                                                        (header.flags & TCP_FLAG_ACK) != 0 &&
-                                                        header.seq == conn.rcv_nxt) {
-                                                        let tcp_len_idx: usize = header.tcp_len as usize;
-                                                        if (build_data_reply(conn, frame, header.ihl, tcp_len_idx,
-                                                                data_len, data_len)) {
-                                                            plan = TcpRxPlan::Send(14 + (header.ihl as i32) + 20 + (data_len as i32));
-                                                            // rcv_nxt/snd_nxt are u32
-                                                            // (sequence numbers), data_len is u16 --
-                                                            // the widening cast here is harmless
-                                                            // (loses data_len's own refined range,
-                                                            // but neither counter is ever used as a
-                                                            // slice bound/index, so no proof depends
-                                                            // on their refined-ness).
-                                                            conn.rcv_nxt =
-                                                                conn.rcv_nxt + (data_len as u32);
-                                                            conn.snd_nxt =
-                                                                conn.snd_nxt + (data_len as u32);
-                                                            atomic_word_fetch_add(&tcp_completed_echoes, 1);
-                                                        }
-                                                    }
-                                                }
-                                            } else if (conn.state == ConnState::LastAck) {
-                                                if ((header.flags & TCP_FLAG_ACK) != 0 &&
-                                                    header.ack == conn.snd_nxt) {
-                                                    // Close complete; ready for a new client.
-                                                    conn.state = ConnState::Listen;
-                                                    atomic_word_fetch_add(&tcp_completed_closes, 1);
-                                                }
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                        }
-
-                        match plan {
-                            TcpRxPlan::ProtocolDrop => {
-                                ready = net_rx_release(acquired);
-                            }
-                            TcpRxPlan::Send(reply_len) => {
-                                ready = net_rx_send_reply(
-                                    net_rx_reply_ready(acquired, reply_len));
-                            }
-                        }
-                        if (atomic_word_load(&tcp_completed_handshakes) >= 2 &&
-                            atomic_word_load(&tcp_completed_echoes) >= 1 &&
-                            atomic_word_load(&tcp_completed_closes) >= 1) {
-                            tcp_connection_free(ready, echo_owner);
-                            return KernelTcpResult::Verified(ready);
+    let mut good: bool = true;
+    for index: usize in 0..<8 {
+        if (index < count) {
+            match segment_queue_pop(owner, SegmentQueue::Unacked) {
+                Place::Empty => { good = false; }
+                Place::Full(slot) => {
+                    if (tcp_segment_of(slot).seq != (100 + first + index) as u32) { good = false; }
+                    // Back as the first, as a partial acknowledgement leaves it.
+                    segment_queue_unpop(owner, SegmentQueue::Unacked, slot);
+                    match segment_queue_pop(owner, SegmentQueue::Unacked) {
+                        Place::Empty => { good = false; }
+                        Place::Full(again) => {
+                            if (tcp_segment_of(again).seq != (100 + first + index) as u32) { good = false; }
+                            tcp_segment_free(again);
                         }
                     }
                 }
+            }
+        }
     }
-    tcp_connection_free(ready, echo_owner);
-    return KernelTcpResult::TimedOut(ready);
+    tcp_connection_release(owner);
+    return good;
+}
+
+// The queues that a connection keeps its segments in: more than the old
+// ceiling of 4 at once, in order whatever is taken, pushed or put back in
+// between, one connection's apart from another's, and nothing kept afterwards.
+fn tcp_segment_queue_probe() -> bool {
+    let pages_before: usize = page_allocator_live_count();
+    let segments_before: usize = tcp_segment_live_count();
+    let (a, a_generation) = tcp_pool_probe_open(1);
+    let (b, b_generation) = tcp_pool_probe_open(2);
+    let mut good: bool = a != 0 && b != 0;
+    if (tcp_queue_probe_push(a, a_generation, 5) == false) { good = false; }
+    if (tcp_queue_probe_push(b, b_generation, 3) == false) { good = false; }
+    if (tcp_queue_probe_pop(a, a_generation, 0, 2) == false) { good = false; }
+    if (tcp_segment_live_count() != segments_before + 6) { good = false; }
+    // The end of a connection takes its own segments only.
+    tcp_pool_probe_close(b, b_generation);
+    if (tcp_segment_live_count() != segments_before + 3) { good = false; }
+    if (tcp_queue_probe_pop(a, a_generation, 2, 3) == false) { good = false; }
+    if (tcp_segment_live_count() != segments_before) { good = false; }
+    tcp_pool_probe_close(a, a_generation);
+    return good && page_allocator_live_count() == pages_before;
+}
+
+// ---- The first exchange with the host peer ----
+
+// What the kernel's own listener does for the peer: takes a connection, sends
+// back what comes, and closes after the peer's FIN. It uses the same calls as
+// a socket does, without a descriptor. The peer's side is
+// scripts/kernel_net_test.py and scripts/eth_tcp_echo_test.py. Returns true
+// after an echo, a close and a second connection.
+fn kernel_tcp_echo_check() -> bool !{may_block} {
+    let mut name: TcpName = tcp_name_blank(ConnState::Listen);
+    name.local_port = TCP_ECHO_PORT;
+    let TcpConnectionAllocResult::Allocated(owner) = tcp_connection_new(name) else {
+        TcpConnectionAllocResult::Full => { return false; }
+    };
+    tcp_connection_of(owner).connection_open = true;
+    let listener: usize = tcp_connection_slot(owner);
+    let listener_generation: usize = tcp_connection_identity(owner);
+    tcp_connection_put(owner);
+    let mut child: usize = 0;
+    let mut child_generation: usize = 0;
+    let mut handshakes: usize = 0;
+    let mut echoes: usize = 0;
+    let mut closes: usize = 0;
+    let mut verified: bool = false;
+    let start: u64 = counter_read();
+    let deadline_ticks: u64 = counter_frequency() * 30;
+    #[expect(wall_clock_hold, reason = "network timeout: the host peer's echo exchange must finish within 30 seconds")]
+    while (verified == false && counter_read() - start < deadline_ticks) {
+        net_rx_wait();
+        tcp_pump();
+        if (child == 0) {
+            let (address, generation) = tcp_echo_accept(listener, listener_generation);
+            child = address;
+            child_generation = generation;
+            if (child != 0) { handshakes = handshakes + 1; }
+        } else {
+            match tcp_echo_serve(child, child_generation) {
+                TcpEchoStep::Nothing => {}
+                TcpEchoStep::Echoed => { echoes = echoes + 1; }
+                // The peer has acknowledged our FIN, and the pool has it back.
+                TcpEchoStep::Gone => { closes = closes + 1; child = 0; }
+            }
+        }
+        verified = handshakes >= 2 && echoes >= 1 && closes >= 1;
+    }
+    // The peer goes on without this connection: it hears nothing more of it.
+    match tcp_connection_take(child, child_generation) {
+        TcpConnectionTakeResult::Missing => {}
+        TcpConnectionTakeResult::Ready(last) => { tcp_connection_free(last); }
+    }
+    tcp_connection_close_ask(listener, listener_generation);
+    tcp_pump();
+    return verified;
+}
+
+private fn tcp_echo_accept(listener: usize, listener_generation: usize) -> (usize, usize) !{may_block} {
+    let TcpConnectionTakeResult::Ready(owner) = tcp_connection_take(listener, listener_generation) else {
+        TcpConnectionTakeResult::Missing => { return (0, 0); }
+    };
+    let (address, generation) = tcp_listener_oldest(owner);
+    tcp_connection_put(owner);
+    if (address == 0) { return (0, 0); }
+    let TcpConnectionTakeResult::Ready(taken) = tcp_connection_take(address, generation) else {
+        TcpConnectionTakeResult::Missing => { return (0, 0); }
+    };
+    tcp_child_leave(taken);
+    tcp_connection_of(taken).connection_open = true;
+    tcp_connection_put(taken);
+    return (address, generation);
+}
+
+enum TcpEchoStep: u8 { Nothing; Echoed; Gone; }
+
+// Sends back what has come, and asks for the close after the peer's FIN.
+private fn tcp_echo_serve(address: usize, generation: usize) -> TcpEchoStep !{may_block} {
+    let TcpConnectionTakeResult::Ready(owner) = tcp_connection_take(address, generation) else {
+        TcpConnectionTakeResult::Missing => { return TcpEchoStep::Gone; }
+    };
+    let conn: &mut TcpConnection = tcp_connection_of(owner);
+    let mut step: TcpEchoStep = TcpEchoStep::Nothing;
+    let mut ended: bool = false;
+    match tcp_connection_read_ready(conn) {
+        TcpReadReady::Open => {}
+        TcpReadReady::Data => {
+            if (tcp_echo_segment(owner)) { step = TcpEchoStep::Echoed; }
+        }
+        TcpReadReady::Eof => { ended = conn.orphan == false; }
+        TcpReadReady::Error => { ended = conn.orphan == false; }
+    }
+    tcp_connection_put(owner);
+    if (ended) {
+        tcp_connection_close_ask(address, generation);
+        tcp_pump();
+    }
+    return step;
+}
+
+private fn tcp_echo_segment(owner: borrow TcpConnectionOwner[p, connection]) -> bool {
+    let conn: &mut TcpConnection = tcp_connection_of(owner);
+    let amount: usize = min(byte_ring_length(&conn.ring), TCP_MAX_PAYLOAD);
+    let Place::Full(slot) = tcp_segment_new() else { Place::Empty => { return false; } };
+    let segment: &mut TcpSegment = tcp_segment_of(slot);
+    for index: usize in 0..<TCP_MAX_PAYLOAD {
+        if (index < amount) {
+            let mut span: ByteRingSpan = byte_ring_span(&conn.ring, index, 1);
+            let page: []u8 = byte_ring_bytes(&conn.ring, span.page);
+            let at: usize = span.offset;
+            if (at < page.len) { segment.frame[TCP_HEADERS + index] = page[at]; }
+        }
+    }
+    byte_ring_consume(&conn.ring, amount);
+    segment.length = amount;
+    segment.seq = conn.snd_nxt;
+    conn.snd_nxt = conn.snd_nxt + (amount as u32);
+    segment_queue_push(owner, SegmentQueue::Unsent, slot);
+    return true;
 }
 
 // GitHub issue #1691: the fixture drop injections, the contention probe's
@@ -603,7 +411,7 @@ fn tcp_connection_probe_step(slot_value: usize, generation: usize)
         TcpConnectionTryTakeResult::Ready(owner) => {
             let previous: u32 = tcp_connection_of(owner).snd_nxt;
             tcp_connection_of(owner).snd_nxt = previous + 1;
-            tcp_connection_put(owner);
+            tcp_connection_release(owner);
             return TcpConnectionProbeStep::Advanced;
         }
     }
@@ -612,9 +420,6 @@ fn tcp_connection_probe_step(slot_value: usize, generation: usize)
 fn kernel_tcp_inject_drop_data_segment(index: usize) {
     atomic_word_store(&tcp_drop_data_segment_index, index + 1);
     atomic_word_store(&tcp_drop_data_segment_rearm, 0);
-    kernel_tcp_clear_injection_markers();
-    atomic_word_store(&tcp_injected_data_retransmitted, 0);
-    atomic_word_store(&tcp_injected_data_recovery_observed, 0);
 }
 
 fn tcp_fixture_claims_arm() {
@@ -635,13 +440,6 @@ fn kernel_tcp_inject_drop_data_segment_again(index: usize) {
     atomic_word_store(&tcp_drop_data_segment_rearm, index + 1);
 }
 
-// GitHub issue #846: hold the stack-wide pass off until the armed drop's
-// recovery has been observed (see tcp_retx_pass_hold_until_recovered).
-fn kernel_tcp_hold_retransmit_pass_until_recovered() {
-    atomic_word_store(&tcp_retx_pass_hold_until_recovered, 1);
-}
-
 fn kernel_tcp_inject_drop_next_fin() {
     atomic_word_store(&tcp_drop_next_fin, 1);
-    kernel_tcp_clear_injection_markers();
 }

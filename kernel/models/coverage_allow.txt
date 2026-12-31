@@ -42,9 +42,13 @@ PipeWait poll Name: only the unlocked naming of variants unlocked and pollnorech
 OrphanReap fixed ParentDrainEnd: the unfixed drain's own hold, which DRAIN_IN_HOLD removes
 OrphanReap fixed ParentExit: the unfixed exit's later hold, which DRAIN_IN_HOLD removes
 
-# GitHub issue #1399: the busy variant checks liveness without network loss.
-TcpAccept busy LoseToL: NETLOSS = FALSE by design; fixed takes it
-TcpAccept busy LoseToP: NETLOSS = FALSE by design; fixed takes it
+# GitHub issues #1371 and #1957: the liveness variants lose nothing on the
+# network, and a kernel that keeps segments has no BusyDrop.
+TcpAccept fixed BusyDrop: only the KEEP = FALSE variants drop a segment for a held connection
+TcpAccept live BusyDrop: only the KEEP = FALSE variants drop a segment for a held connection
+TcpAccept live LoseToL: NETLOSS = FALSE by design; fixed takes it
+TcpAccept live LoseToP: NETLOSS = FALSE by design; fixed takes it
+TcpConn fixed Probe: its one segment always fits; live has a writer that asks
 
 # A disabled STOP and START acknowledge state without any physical control.
 ConsoleTx flowbothdisabled FlowTake: both configured controls are disabled; the ordinary queue, auxiliary work and request/coalescing actions remain reachable
@@ -112,6 +116,7 @@ FdCall fixed Look: only variant pinlater separates the lookup from the hold
 FdCall fixed Pin: only variant pinlater takes the hold in a step of its own
 FdCall fixed LookFirst: only variant perlookup looks the number up per question
 FdCall fixed LookSecond: only variant perlookup looks the number up per question
+IdleKick fixed Taken: a kick goes to a core behind its mask, so only nomask takes one before the wfi ends
 
 # The reap asks nobody in one form of it and asks every CPU in the other.
 TlbShootdown fixed ReapLocal: only the form that asks nobody (variant localreap) takes it

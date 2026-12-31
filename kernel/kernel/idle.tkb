@@ -7,8 +7,10 @@
 // and in its user_entry.S the kernel_idle_*_enter leaves, which move sp to
 // this CPU's idle stack and come here.
 //
-// Current limitations (2026-12-25):
+// Current limitations (2026-12-27):
 // - On riscv32 hart 0 alone idles here.
+// - A process that became Ready on a core which computes on waits for a tick
+//   when it is the only one there (process_wake_spreads in process.tkb).
 use "kernel/lib/execution_model.tkb";
 use "kernel/arch/@/kernel/idle_wait.tkb";
 use "kernel/arch/@/boot/cpu.tkb";
@@ -18,13 +20,15 @@ use "kernel/kernel/process.tkb";
 use "kernel/kernel/stall_probe.tkb";
 use "kernel/kernel/syscall.tkb";
 use "kernel/kernel/workload_profile.tkb";
+use "kernel/net/tcp_pump.tkb";
 use "kernel/printk/log.tkb";
 
 // Every core's idle loop (GitHub issue #821; core 0 had its own before).
 // An arm64 secondary reaches it from its PSCI boot; any core reaches it from
 // the reenters below once it has left a process's stack for its idle stack
 // (user_entry.S, .Lidle_stack). It leaves as soon as a process this core may
-// run is Ready: every IRQ still arrives here, and each wake re-asks.
+// run is Ready: every IRQ still arrives here, and each wake re-asks. A wake on
+// another core sends this one an interrupt while it waits (GitHub issue #2321).
 fn kernel_idle_loop(clean: sink IdleStackClean[0]) {
     idle_stack_clean_enter(clean);
     let core_id: {0..<KERNEL_MAX_CORES as usize} = cpu_id();
@@ -58,10 +62,9 @@ fn kernel_idle_loop(clean: sink IdleStackClean[0]) {
                 ordinary_resume_from_process(next);
             }
         }
-        // GitHub issue #846: an idle CPU retransmits what nobody
-        // reading or closing a connection would; nothing due costs a
-        // load and a branch.
-        kernel_net_retransmit_pass();
+        // GitHub issues #846, #1957: an idle CPU runs the network's pass;
+        // nothing to do costs a few loads and a branch.
+        tcp_pump();
         // GitHub issue #1626: inode reclaim deferred by a retirement
         // that ran with no task; nothing queued costs one pool lock.
         kernel_ext2_reclaim_idle_pass();
@@ -72,8 +75,16 @@ fn kernel_idle_loop(clean: sink IdleStackClean[0]) {
         // listed costs a load.
         kernel_process_retired_stacks_drain();
         kernel_activity_set(KernelActivity::IdleLoop);
-        if (KERNEL_STALL_PROBES != 0) { stall_probe_note(STALL_PROBE_WFI); }
-        idle_wait();
+        // GitHub issue #2321: from the last look until the wait, an
+        // interrupt only becomes pending, which ends the wait at once.
+        idle_look_mask();
+        let waits: bool = kernel_process_idle_wait_begin();
+        idle_wait_mask();
+        if (waits) {
+            if (KERNEL_STALL_PROBES != 0) { stall_probe_note(STALL_PROBE_WFI); }
+            idle_wait();
+        }
+        enable_irq();
     }
 }
 

@@ -163,16 +163,15 @@ was still open. The later RX contracts are described below.
 The linked QEMU and RPi5 compiler call graphs agree on the callers of
 the two bulk copy-out entries. `copy_to_user` is reached from
 `copy_to_user_span`, `syscall_prlimit64_with`, `syscall_syslog_copy`,
-`syscall_terminal_ioctl`, `syscall_uname_with`, `syscall_getrandom`,
-`linux_stat_write` and the `getcwd` arm of `kernel_syscall_dispatch_action`.
-`copy_to_user_span` is reached from `syscall_pipe_copy_out`,
+`syscall_terminal_ioctl`, `syscall_pty_ioctl`, `syscall_uname_with`,
+`syscall_getrandom`, `linux_stat_write` and the `getcwd` arm of
+`kernel_syscall_dispatch_action`.
+`copy_to_user_span` is reached from `syscall_buffer_copy`,
 `syscall_read_procfs`, `syscall_ext2_read_chunk`,
-`syscall_readlinkat_with`, `syscall_write_sockaddr_in`,
-`net_rx_retained_copy_span`, `tcp_rx_copy`.
-The retained TCP read path reaches the span entry through the network
-driver: `tcp_retained_rx_read` calls the driver's `net_rx_copy_to_user`,
-which checks the payload window and calls `net_rx_retained_copy_span`,
-which makes the direct call.
+`syscall_link_write`, `syscall_write_sockaddr`,
+`syscall_getsockopt`.
+Reads of a pipe and of a TCP connection go through `syscall_buffer_copy`,
+which copies from the pages of the ring that holds what has arrived.
 The inventory covers these direct calls; scalar writes, mapped pages
 and external stores have separate boundaries below.
 `scripts/buildcheck_copyout_caller_inventory.py` compares the two caller
@@ -186,11 +185,10 @@ For regular ext2 files with a retained position, the vector keeps the
 same position guard and uses `syscall_read_position` per element.
 Scalar and vectored ext2 reads then share `syscall_ext2_read_chunk`,
 whose copyout uses the initialized prefix returned by the ext2 reader.
-Ordinary connected TCP vector reads check the user iovec before any wait
-for the connection owner. Only the element's numeric address and length
-survive from the iovec check. The wait keeps the connection pin and the
-original process identity. The resumed process witness is used to check and write the destination
-in the same owner-based read body as scalar `read`. Other backends use
+Reads and writes of a pipe and of a TCP connection check the user iovec
+before any wait, and look at the record again after it. The original process
+identity is kept across the wait, and the resumed process witness is used to
+check and write the destination. Other backends use
 `syscall_read_segment` as scalar `read` does. Empty segments do no writes,
 short transfers stop the vector, and a later fault returns any completed
 prefix. The vector loops delegate payload stores to the selected backend,
@@ -216,17 +214,15 @@ and the caller check above does not recompute it. Both builds emit
 caller initialization obligations for readlink, getpeername, ext2 chunk
 reads, procfs segment reads and pooled TCP copyout. That audit also
 found three untracked source views. The two Pipe ring segments still
-rely on the locked ring cursor and its written ranges. The retained TCP
-RX call now checks its copy against the initialized prefix of the exact
-driver RX owner on both targets. The receiver supplies the reported DMA
-extent and the completion and cache transition remain trusted premises.
+rely on the locked ring cursor and its written ranges, and so does a TCP
+read since #1957, whose bytes come from the same kind of ring.
 
 | Boundary / consumers | Current check | Remaining audit |
 | --- | --- | --- |
 | copy_to_user | borrow init []const u8; length check, COW resolution, UserAccessWindow | Source construction/provenance and actual source lifetime; destination mapping/assembly are trusted |
 | copy_to_user_span | borrow uninit source with requires init(source[offset..<offset + length]); checked tail forwards to copy_to_user | Untracked source ranges and the alias or lease identity each path relies on |
 | Pipe reads (two wrap segments) | Projected lock identity, bounded cursor stores, and copy_to_user_span from pipe_of(owner).buffer | Written ring ranges across wrap/reuse and exact consumption of the successful prefix from the same locked cursor across VM and COW |
-| TCP reads (pooled frame or retained DMA buffer) | The pooled path checks offset and count against the initialized prefix carried by `TcpRxPacket`. The retained path checks that the saved payload window fits in the driver's initialized view, then bounds offset and count within that window. Both use `copy_to_user_span` | Raw pooled frame view, incoming packet provenance, and DMA completion and cache visibility for the retained view |
+| TCP reads (the connection's receive ring) | `tcp_ring_append` stores the accepted bytes of a segment from the bounds-checked frame and then advances the ring's length. The read copies at most that length from the ring's pages with `copy_to_user_span`, and consumes what it copied | Written ring ranges across wrap and reuse, as for a pipe; the frame's bytes are the peer's, and the driver's reported DMA extent, completion and cache transition remain trusted premises |
 | procfs file reads | `procfs_render_file` initializes `[0, total)`. With `offset < total`, the read copies `min(total - offset, requested)` bytes from the selected scratch slot and then updates the offset | Renderer input provenance, destination faults and file-offset semantics |
 | ext2 file reads | `Ext2ReadResult::Read(n)` establishes the initialized prefix `[0, n)` of the supplied output slice. Each syscall iteration copies that prefix before updating the file offset and delivered count. The initial EL0 fixture checks that a five-byte read at file EOF returns zero and preserves all five prefilled destination bytes | Under the same `Ext2Slot`, the reader fills a hole with a block of zeros or requires `block_read` to return `Ok` for an allocated block. The read clips the source span to the block boundary and inode EOF before copying. Actual byte fulfillment on successful block reads, destination faults and partial-result semantics remain separate premises |
 | syslog snapshot reads | `kernel_log_snapshot_copy` initializes the prefix it returns. The syscall holds one snapshot guard and passes the same scratch slice to `copy_to_user` after checking `staged == chunk` | The builder resets the snapshot length to zero, stores each byte before increasing the length, and restores the saved length if it discards a record. The same guard protects construction and copying. This source invariant relies on the guard implementation. Destination faults and partial-result semantics are separate. |
@@ -243,7 +239,7 @@ extent and the completion and cache transition remain trusted premises.
 | Retained fork/COW mappings and shared backing | Existing-page reference paths | Reference and teardown lifetimes |
 | Raw/assembly/device output paths | Named mint files and external contracts | Audit bypasses of the typed entry set; confinement is not initialization proof |
 
-The normal QEMU and RPi5 call graphs agree on 58 direct edges into
+The normal QEMU and RPi5 call graphs agree on 72 direct edges into
 `user_write_byte`, `user_write_byte_in_range`, `user_write_u16`,
 `user_write_u32`, `user_write_u64` and `user_zero_fill`, with no
 function-value references to these entries. The inventory includes
@@ -1006,11 +1002,11 @@ on either side of the result.
 Neither fixture checks partial-store behavior.
 
 `accept`, `accept4` and `getpeername` write the peer address through
-`syscall_write_sockaddr_in` (#1794, #1864). It reads the caller's
+`syscall_write_sockaddr` (#1794, #1864). It reads the caller's
 four-byte capacity, rejects a negative Linux capacity, copies at most
-that many bytes of the 16-byte `AF_INET` address into a checked span,
-then writes the full length 16 to the checked length destination. A
-zero capacity skips address access. A length fault can follow a
+that many bytes of the address (16 for `AF_INET`, 28 for `AF_INET6`) into a
+checked span, then writes the address's full length to the checked length
+destination. A zero capacity skips address access. A length fault can follow a
 successful address copy, and if the destinations overlap the length
 store overwrites part of the address. `accept` skips both pointers for
 a null address; `getpeername` does not. `getpeername` decides `EBADF`,

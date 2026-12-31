@@ -306,6 +306,22 @@ no current process and makes the process Ready under the run lock. It
 acknowledges the interrupt, and only then leaves the IRQ stack for the
 idle loop (`kernel_timer_tick_leave`).
 
+## An idle core and a process that becomes Ready
+
+A core in the idle loop looks for a process it may run, masks its interrupts,
+looks once more and waits. The second look also marks the core as one that waits,
+in the same hold of the run lock (`kernel_process_idle_wait_begin`). Whoever makes
+a process Ready sends one core that waits and may run it an SGI, whose handler does
+nothing: that the wait ends is all (GitHub issue #2321). Before it, the core saw the
+process after its next tick, 7.8 ms later on average.
+
+The core that makes the process Ready keeps it when it may run it itself and has no
+other Ready process. Whoever writes to a pipe, unlocks or forks mostly waits next, and
+its core then takes the process. Sending each of these to another core made a hand-over
+between two CPython threads take twice as long on QEMU. A process kept by a core that
+computes on instead waits for the next tick, its own or an idle core's, as before.
+`kernel/models/IdleKick.tla` is the model.
+
 ## Core roles
 
 Every core's role should be as equal as possible, and wherever one core
@@ -651,7 +667,7 @@ A futex waiter is a bit and a key in the thread's record
 (`kernel/kernel/futex.tkb`, #2374), and there is no queue beside it: a wake
 walks the threads of the group, or for a word in a shared page every record,
 under the run lock. `kernel/models/Futex.tla` is the model.
-A wait for a record lock (`F_SETLKW`, #2377) is the same wait with a key for
+A wait for a record lock (`F_SETLKW`, #2377) or a flock (#2652) is the same wait with a key for
 the file: the thread queues, then tries the lock under the table's lock, then
 sleeps, and whoever gives a lock of the file up wakes all of its waiters.
 
@@ -874,7 +890,7 @@ The rest of the group, and what each relies on (GitHub issue #598):
   write does. A holder that closes afterwards finds the connection gone
   and only clears its descriptor.
 - **`bind`, `listen`, `accept`, `accept4`** run while holding the
-  listener's claim (`unified_listener_claim` in
+  listener's claim (`unified_socket_claim` in
   `kernel/kernel/fd_table.tkb`): one call at a time per listener, for one
   syscall and never across a Block. A second CPU that finds the claim held
   waits for an interrupt and reruns. The claim covers the listener's port,
@@ -900,28 +916,33 @@ from any CPU, and a pipeline's reader and writer usually run on two. Every
 field of a pipe -- the ring, both ends' open flags and the waiting flag -- is
 read and written under the pipe's own `TaskMutex`, taken through a linear
 `PipeOwner` that a pin and the lock make together, and held across the user
-copy. A readv or writev holds it once for the whole vector and waits only
-when nothing has moved, as Linux's pipe_read and pipe_write (#638 R2,
-maintainer D31). ppoll's scan reads no field: it loads `poll_state`, a
+copy. A readv or writev holds it for all that it moves at once, as Linux's
+pipe_read and pipe_write (#638 R2, maintainer D31). A read waits only while
+the pipe is empty; a write longer than the room goes on after each wait until
+all of it is in (#1625). ppoll's scan reads no field: it loads `poll_state`, a
 word every holder publishes before it lets go, as Linux's pipe_poll reads
 head and tail; a scan that finds the pipe not ready waits only through the
 locked look (`PipeWait.tla`, variant `poll`). The wait is the decide-then-sleep shape of #550, closed the same way:
 
 - A read that finds nothing, or a write that finds no room, names the pipe in
   its own process record and sets the pipe's waiting flag while it still
-  holds the pipe lock (`pipe_put_waiting`), then lets go and blocks on
-  `ProcessWaitReason::Pipe`.
+  holds the pipe lock (`pipe_put_waiting`), then lets go and sleeps in place
+  (`kernel_process_pipe_park`, `ProcessWaitReason::PipeIo`). A ppoll without
+  a frame blocks on `ProcessWaitReason::Pipe` and runs again instead.
 - Every change -- bytes consumed or produced, an end closed -- returns a
   linear `PipeChange` that only `pipe_put_changed` discharges, so a change
-  that skips its wake does not compile. It reads and clears the waiting flag
-  under the pipe lock and, when it was set, walks the process records under
-  the run lock (`kernel_process_pipe_wake`): each record naming the pipe
-  loses the name, and one Blocked on it becomes Ready and reruns its call.
+  that skips its wake does not compile. The changes that end a wait are the
+  first byte into an empty pipe, a page of room in one that had less, and a
+  close. Such a change reads and clears the waiting flag under the pipe lock
+  and, when it was set, walks the process records under the run lock
+  (`kernel_process_pipe_wake`): each record naming the pipe loses the name,
+  and one Blocked on it becomes Ready and looks again. Another change leaves
+  the flag alone (#2270).
 - The Blocked publication asks whether a wake already took the name
-  (`kernel_process_block_would_miss`); if it did, the call reruns instead of
-  sleeping. `kernel/models/PipeWait.tla` checks this, and each of the two
-  defects -- naming after the lock is let go, and no re-check -- loses a
-  wake there.
+  (`kernel_process_block_would_miss`); if it did, the call looks again
+  instead of sleeping. `kernel/models/PipeWait.tla` checks this, and each of
+  the three defects -- naming after the lock is let go, no re-check, and a
+  flag that another change clears -- loses a wake there.
 
 Lock order: the pipe lock (rank 30, the TaskMutex class) is taken before the
 run lock and the pool locks (the IRQ level, 40), never under them, and no interrupt handler

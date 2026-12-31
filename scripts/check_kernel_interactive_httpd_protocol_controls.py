@@ -64,16 +64,12 @@ def main() -> int:
               "# LISTENER_MARKERS = (b"), "exact listener readiness"),
         "idle sleep only in a Python comment":
             (("scripts/kernel_net_test.py", "time.sleep(HTTPD_IDLE_SECONDS)",
-              "pass  # time.sleep(HTTPD_IDLE_SECONDS)"), "after the accept deadline"),
+              "pass  # time.sleep(HTTPD_IDLE_SECONDS)"), "of idle accept"),
         "runner listener argument only in a shell comment":
             (("scripts/run_kernel_qemutest.sh",
               '    --interactive-httpd-listener-file "$INTERACTIVE_HTTPD_LISTENER" \\',
               '    \\\n    # --interactive-httpd-listener-file "$INTERACTIVE_HTTPD_LISTENER" \\'),
              "missing init-managed HTTPd protocol step"),
-        "accept deadline only in a .tkb comment":
-            (("kernel/net/tcp.tkb", "accept_deadline_ticks = frequency",
-              "// accept_deadline_ticks = frequency"),
-             "after the accept deadline"),
     }
     for name, (plant, want) in refused.items():
         CASES.note()
@@ -84,9 +80,9 @@ def main() -> int:
             failures.append(f"{name}: reported {report.strip()!r}, not {want!r}")
     CASES.note()
     status, report = verdict((("kernel/kernel/syscall.tkb",
-                               "KernelTcpAcceptStep::GaveUp(next) => {",
-                               "KernelTcpAcceptStep::GaveUp(next) => { "
-                               "// foreground_server_should_bound"),))
+                               "private fn syscall_listener_transport(",
+                               "// foreground_server_should_bound\n"
+                               "private fn syscall_listener_transport("),))
     if status != 0:
         failures.append(f"a forbidden name mentioned only in a comment was "
                         f"refused: {report.strip()!r}")

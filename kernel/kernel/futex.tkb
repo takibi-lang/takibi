@@ -167,10 +167,17 @@ private fn futex_wake_locked(guard: borrow ProcessRunGuard[&scheduled_process_ru
     return woken;
 }
 
-// The key of a wait for a record lock of a file (kernel/kernel/file_lock.tkb).
-// A futex word is at a multiple of 4, so no word has it.
-fn futex_key_file_lock(inode: usize) -> FutexKey {
-    let mut key: FutexKey = { true, inode * 4 + 1 };
+// The key of a wait for a lock of a file: FILE says which file and which sort
+// of lock (kernel/kernel/file_lock.tkb). A futex word is at a multiple of 4, so
+// no word has it.
+fn futex_key_file_lock(file: usize) -> FutexKey {
+    let mut key: FutexKey = { true, file * 2 + 1 };
+    return key;
+}
+
+// The key of a wait for a record of the kernel, by its address.
+fn futex_key_record(record: usize) -> FutexKey {
+    let mut key: FutexKey = { true, record + 2 };
     return key;
 }
 

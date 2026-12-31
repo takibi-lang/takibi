@@ -344,6 +344,13 @@ fn workload_busy_starve_skips(pid: usize) -> bool {
     return pid != 0 && pid == workload_busy_worker_pid(worker);
 }
 
+// The debugger's injection has not run its course: no wait has taken it yet,
+// or the wait that did still has ticks to spend.
+private fn workload_busy_starve_pending() -> bool {
+    return atomic_word_load(&workload_busy_starve_injection_ticks) != 0 ||
+        atomic_word_load(&workload_busy_starve_remaining) != 0;
+}
+
 private fn workload_busy_worker_pid(worker: {0..<2 as usize}) -> usize {
     if (worker == 0) { return atomic_word_load(&workload_busy_pair.a_pid); }
     return atomic_word_load(&workload_busy_pair.b_pid);
@@ -909,6 +916,17 @@ private fn workload_busy_record_progress_locked(
         return WorkloadBusyProgressResult::Value(0);
     }
     workload_profile_capture_current_pid(pid);
+    // An injection needs a wait to act on, and a worker with its CPU to itself
+    // has none: the boot's other processes may all run elsewhere for the whole
+    // window. So both workers share the profile's CPU, which is core 0, until
+    // one of them waits.
+    let on_profile_cpu: bool =
+        cpu_id() == atomic_word_load(&workload_busy_pair.profile_cpu);
+    if (atomic_word_load(&workload_busy_starve_injection_ticks) != 0 &&
+            atomic_word_load(&workload_busy_pair.both_running) != 0 &&
+            on_profile_cpu == false) {
+        return WorkloadBusyProgressResult::Value(WORKLOAD_BUSY_ANSWER_PIN_CPU0);
+    }
     // Once both tags reached the exact round goal, freeze their counters and
     // let only the CPU that armed the local PMU request the close. Both busy
     // processes keep reporting, so the owner reaches this path without
@@ -922,7 +940,7 @@ private fn workload_busy_record_progress_locked(
             atomic_word_store(&workload_busy_pair.refused, atomic_word_load(&workload_busy_pair.refused) + 1);
             return WorkloadBusyProgressResult::Value(0);
         }
-        if (cpu_id() == atomic_word_load(&workload_busy_pair.profile_cpu)) {
+        if (on_profile_cpu && workload_busy_starve_pending() == false) {
             atomic_word_store(&workload_busy_pair.finish_requested, 1);
             return WorkloadBusyProgressResult::FinishRequested;
         }
@@ -988,7 +1006,8 @@ private fn workload_busy_record_progress_locked(
         return WorkloadBusyProgressResult::Value(0);
     }
     atomic_word_store(&workload_busy_pair.finish_ready, 1);
-    if (cpu_id() != atomic_word_load(&workload_busy_pair.profile_cpu)) {
+    if (cpu_id() != atomic_word_load(&workload_busy_pair.profile_cpu) ||
+            workload_busy_starve_pending()) {
         return WorkloadBusyProgressResult::Value(0);
     }
     // Reserve the close while serialized, then leave the run lock before
@@ -1715,6 +1734,8 @@ fn workload_settings_wake_progress(operation: usize, count: usize,
 // table refused before GitHub issue #581.
 fn workload_peer_socket_served(is_write: bool) {
     if (cpu_id() != SECONDARY_CORE_ID) { return; }
+    // The socket probe talks to itself before there is an httpd (#2379).
+    if (atomic_word_load(&workload_busy_pair.peer_daemon_handoff_reported) == 0) { return; }
     let guard = process_run_lock();
     if (is_write) {
         atomic_word_store(&workload_busy_pair.peer_socket_write, 1);
@@ -1742,6 +1763,7 @@ fn workload_peer_socket_served(is_write: bool) {
 // both have been seen on the secondary, after the read-and-write line.
 fn workload_peer_socket_teardown(is_shutdown: bool) {
     if (cpu_id() != SECONDARY_CORE_ID) { return; }
+    if (atomic_word_load(&workload_busy_pair.peer_daemon_handoff_reported) == 0) { return; }
     let guard = process_run_lock();
     if (is_shutdown) {
         atomic_word_store(&workload_busy_pair.peer_socket_shut_down, 1);

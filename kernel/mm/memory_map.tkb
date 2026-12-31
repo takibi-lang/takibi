@@ -93,6 +93,20 @@ unsafe fn memory_map_copy_managed_page(
     }
 }
 
+// The bytes of a page whose owner its holder transferred away
+// (page_owner_transfer) and knows by address since. That the address names
+// such a page, and that nobody else reaches it, is the holder's to know, as it
+// is when the page is given back.
+unsafe fn memory_map_transferred_page_bytes(physical: usize) -> []u8 {
+    return unsafe { memory_map_transferred_page_array(physical) } as []u8;
+}
+
+// The same page as an array of its size.
+unsafe fn memory_map_transferred_page_array(physical: usize) -> [u8; 4096..] {
+    let base: *u8 = unsafe { physical as *u8 };
+    return unsafe { base[0..<4096] } as [u8; 4096..];
+}
+
 // page_run_probe only: every page of a run it was just given is payload to
 // its last bytes. Writes a pattern at the end of each page and reads it back.
 //

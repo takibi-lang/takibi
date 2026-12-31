@@ -83,29 +83,17 @@ def main(root: Path = ROOT) -> int:
             print(f"ERROR\t{runner} does not select the interactive rootfs")
             failed = True
     syscall = read(root, "kernel/kernel/syscall.tkb")
-    gave_up = re.search(
-        r"KernelTcpAcceptStep::GaveUp\(next\) => \{(?P<body>.*?)"
-        r"KernelTcpAcceptStep::Accepted",
-        syscall,
-        re.DOTALL,
-    )
-    if gave_up is None or "Resume(LINUX_EAGAIN)" in gave_up.group("body"):
-        print("ERROR\tblocking accept exposes handshake expiry as EAGAIN")
-        failed = True
     if "foreground_server_should_bound" in syscall:
         print("ERROR\taccept still contains request-count process termination")
         failed = True
-    deadline = re.search(
-        r"accept_deadline_ticks\s*=\s*frequency\s*\*\s*(\d+)",
-        read(root, "kernel/net/tcp.tkb"),
-    )
     qemu_runner = read(root, "scripts/run_kernel_qemutest.sh")
     idle = re.search(r"KERNEL_HTTPD_IDLE_SECONDS=(\d+)", qemu_runner)
     peer = read(root, "scripts/kernel_net_test.py")
-    if (deadline is None or idle is None or
-            int(idle.group(1)) <= int(deadline.group(1)) or
+    # A blocking accept has no end of its own. It had one of 30 s until #1957,
+    # so the lane leaves the listener idle for longer than that.
+    if (idle is None or int(idle.group(1)) <= 30 or
             "time.sleep(HTTPD_IDLE_SECONDS)" not in peer):
-        print("ERROR\tQEMU does not request HTTP after the accept deadline")
+        print("ERROR\tQEMU does not request HTTP after 30 s of idle accept")
         failed = True
     uart_driver = read(root, "scripts/run_kernel_uart_driver.py")
     guard_arg = '--httpd-peer-guard-file "$HTTPD_GUARD_FILE"'
@@ -113,7 +101,7 @@ def main(root: Path = ROOT) -> int:
             'HTTPD_GUARD_FILE="$ARTIFACT_DIR/httpd-peer-guard.until"' not in qemu_runner or
             '"$HTTPD_GUARD_FILE"' not in qemu_runner.split("rm -f", 1)[1] or
             "guard_httpd_peer(HTTPD_IDLE_SECONDS + 2.0)" not in peer or
-            peer.count("guard_httpd_peer(12.0)") != 2 or
+            peer.count("guard_httpd_peer(12.0)") != 3 or
             "min(peer_guard_until, deadline - GUARD_LAST_SECONDS)" not in uart_driver):
         print("ERROR\tQEMU HTTPd peer deadlines are not shared with the UART watchdog")
         failed = True

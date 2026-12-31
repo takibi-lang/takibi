@@ -282,6 +282,7 @@ fn stack_round(name: []const u8, end: RoundEnd, settled: bool) -> bool {
 fn main(hartid: usize, dtb: usize) {
     let mut phase = boot_phase_mint();
     kernel_platform_boot_start(phase);
+    kernel_platform_net_link_up(phase);
     // No report of this root reads the sampler.
     irqsoff_standing_stop();
     if (fb_standin_attach(phase) == false || fbdev_attach(phase) == false) {

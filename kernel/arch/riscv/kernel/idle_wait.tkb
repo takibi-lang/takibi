@@ -1,13 +1,25 @@
+use "kernel/lib/execution_model.tkb";
+use "kernel/arch/@/boot/cpu.tkb";
 use "kernel/printk/log.tkb";
 
 // How an idle hart waits (kernel/kernel/idle.tkb): interrupt_wait, not wfi. An
 // interrupt that lands after the loop's look at the process table and before a
 // plain wfi leaves the hart asleep with work to do, until the next tick. Every
 // trap return sets this hart's event (event_wait.tkb), so the wait returns at
-// once when anything ran since the look.
+// once when anything ran since the look. One that lands with the caller's mask
+// closed stays pending, and ends the wait too.
+fn idle_look_mask() !{masks_irq} { irq_cpu_mask(); }
+
+// The one mask that there is, closed since the look.
+fn idle_wait_mask() {}
+
 inline fn idle_wait() {
     interrupt_wait();
 }
+
+// Ends the wait of another hart. Hart 0 is the only one that idles here
+// (kernel/kernel/idle.tkb), and none ends its own wait, so nobody calls it.
+fn idle_kick(core: {0..<KERNEL_MAX_CORES as usize}) {}
 
 // What hart 0 does once at the end of its boot, before the idle loop (GitHub
 // issue #2581). From here a logged byte is queued, and the UART's interrupt

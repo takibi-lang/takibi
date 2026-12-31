@@ -1,0 +1,1124 @@
+use "kernel/arch/arm64/kernel/el0_plain.tkb";
+use "kernel/arch/arm64/kernel/el0_write.tkb";
+
+/* Sockets from EL0 (GitHub issues #2051, #2170, #2379 and #2380): a static PIE, kept
+ * free of writable globals and compiled with the trap-site rejection, run from
+ * the shared ash transcript. The same program passes on Linux under
+ * scripts/qemu_user.sh.
+ *
+ * It prints one line per group:
+ *   - names: what bind refuses and why, any free port for port 0, and
+ *     getsockname before and after;
+ *   - sharing: one port and one address have one socket, another loopback
+ *     address has its own, and two with SO_REUSEADDR share a port until one
+ *     listens;
+ *   - listen: a socket with no name gets a port, a second listen is a backlog,
+ *     and a closed socket's port is free;
+ *   - IPv6: `::` keeps the port from IPv4 unless IPV6_V6ONLY is set;
+ *   - options: what getsockopt answers;
+ *   - connect: to a listener of the same process, refused, not waited for, and
+ *     what each end sees of the other's data, shutdown, close and reset;
+ *   - messages: sendmsg, recvmsg and the flags of a receive, on both kinds;
+ *   - events: eventfd, timerfd and pidfd.
+ * A check that fails prints its group and its number and exits 1, so the
+ * transcript differs.
+ */
+const FCNTL_SYSCALL: usize = 25;
+const PPOLL_SYSCALL: usize = 73;
+const READ_SYSCALL: usize = 63;
+const WRITE_SYSCALL: usize = 64;
+const CLOSE_SYSCALL: usize = 57;
+const EXIT_SYSCALL: usize = 93;
+const SOCKET_SYSCALL: usize = 198;
+const EPOLL_CREATE1_SYSCALL: usize = 20;
+const EPOLL_CTL_SYSCALL: usize = 21;
+const EPOLL_PWAIT_SYSCALL: usize = 22;
+const DUP_SYSCALL: usize = 23;
+const EVENTFD2_SYSCALL: usize = 19;
+const TIMERFD_CREATE_SYSCALL: usize = 85;
+const TIMERFD_SETTIME_SYSCALL: usize = 86;
+const TIMERFD_GETTIME_SYSCALL: usize = 87;
+const WAITID_SYSCALL: usize = 95;
+const CLOCK_GETTIME_SYSCALL: usize = 113;
+const GETPID_SYSCALL: usize = 172;
+const PIDFD_SEND_SIGNAL_SYSCALL: usize = 424;
+const PIDFD_OPEN_SYSCALL: usize = 434;
+const NANOSLEEP_SYSCALL: usize = 101;
+const CLONE_SYSCALL: usize = 220;
+const WAIT4_SYSCALL: usize = 260;
+const SOCKETPAIR_SYSCALL: usize = 199;
+const BIND_SYSCALL: usize = 200;
+const LISTEN_SYSCALL: usize = 201;
+const ACCEPT_SYSCALL: usize = 202;
+const CONNECT_SYSCALL: usize = 203;
+const GETSOCKNAME_SYSCALL: usize = 204;
+const GETPEERNAME_SYSCALL: usize = 205;
+const SETSOCKOPT_SYSCALL: usize = 208;
+const GETSOCKOPT_SYSCALL: usize = 209;
+const SENDTO_SYSCALL: usize = 206;
+const RECVFROM_SYSCALL: usize = 207;
+const SHUTDOWN_SYSCALL: usize = 210;
+const SENDMSG_SYSCALL: usize = 211;
+const RECVMSG_SYSCALL: usize = 212;
+const EINVAL: usize = 0xFFFFFFFFFFFFFFEA;
+const EFAULT: usize = 0xFFFFFFFFFFFFFFF2;
+const EBADF: usize = 0xFFFFFFFFFFFFFFF7;
+const ESRCH: usize = 0xFFFFFFFFFFFFFFFD;
+const ECHILD: usize = 0xFFFFFFFFFFFFFFF6;
+const ENOENT: usize = 0xFFFFFFFFFFFFFFFE;
+const EEXIST: usize = 0xFFFFFFFFFFFFFFEF;
+const ENOPROTOOPT: usize = 0xFFFFFFFFFFFFFFA4;
+const EPROTONOSUPPORT: usize = 0xFFFFFFFFFFFFFFA3;
+const ESOCKTNOSUPPORT: usize = 0xFFFFFFFFFFFFFFA2;
+const EOPNOTSUPP: usize = 0xFFFFFFFFFFFFFFA1;
+const EPIPE: usize = 0xFFFFFFFFFFFFFFE0;
+const EAFNOSUPPORT: usize = 0xFFFFFFFFFFFFFF9F;
+const EADDRINUSE: usize = 0xFFFFFFFFFFFFFF9E;
+const EADDRNOTAVAIL: usize = 0xFFFFFFFFFFFFFF9D;
+const EAGAIN: usize = 0xFFFFFFFFFFFFFFF5;
+const ENOTSOCK: usize = 0xFFFFFFFFFFFFFFA8;
+const ENETUNREACH: usize = 0xFFFFFFFFFFFFFF9B;
+const ECONNRESET: usize = 0xFFFFFFFFFFFFFF98;
+const EMSGSIZE: usize = 0xFFFFFFFFFFFFFFA6;
+const EISCONN: usize = 0xFFFFFFFFFFFFFF96;
+const ENOTCONN: usize = 0xFFFFFFFFFFFFFF95;
+const ECONNREFUSED: usize = 0xFFFFFFFFFFFFFF91;
+const EINPROGRESS: usize = 0xFFFFFFFFFFFFFF8D;
+const ERROR_FLOOR: usize = 0xFFFFFFFFFFFFF000;
+const AF_UNIX: usize = 1;
+const AF_INET: usize = 2;
+const AF_INET6: usize = 10;
+const SOL_SOCKET: usize = 1;
+const SO_REUSEADDR: usize = 2;
+const SO_TYPE: usize = 3;
+const SO_ERROR: usize = 4;
+const SO_ACCEPTCONN: usize = 30;
+const SO_PROTOCOL: usize = 38;
+const SO_DOMAIN: usize = 39;
+const IPPROTO_IPV6: usize = 41;
+const IPV6_V6ONLY: usize = 26;
+// The four bytes of an address, first one lowest.
+const ANY: usize = 0;
+const LOOPBACK: usize = 0x0100007F;
+const LOOPBACK_2: usize = 0x0200007F;
+// 203.0.113.1, of a net that is for documentation (RFC 5737).
+const ELSEWHERE: usize = 0x017100CB;
+const FIXED_PORT: usize = 28402;
+const EVERYBODY: usize = 0xFFFFFFFF;
+const F_SETFL: usize = 4;
+const O_NONBLOCK: usize = 0x800;
+const POLLIN: u32 = 1;
+const POLLOUT: u32 = 4;
+const POLLHUP: u32 = 16;
+const POLLRDHUP: u32 = 0x2000;
+const MSG_PEEK: usize = 2;
+const MSG_DONTWAIT: usize = 0x40;
+const MSG_WAITALL: usize = 0x100;
+const MSG_CMSG_CLOEXEC: usize = 0x40000000;
+const MSG_NOSIGNAL: usize = 0x4000;
+
+private fn socket_probe_write(bytes: borrow []const u8) {
+    el0_write(1, bytes);
+}
+
+// `ok`, or a line "GROUP: check NN failed" and the end.
+private fn socket_probe_check(group: borrow []const u8, number: usize, ok: bool) {
+    if (ok) { return; }
+    let mut digits: [u8; 2];
+    digits[0] = (48 + (number / 10) % 10) as u8;
+    digits[1] = (48 + number % 10) as u8;
+    socket_probe_write(group);
+    socket_probe_write(bs": check ");
+    socket_probe_write(digits as []const u8);
+    socket_probe_write(bs" failed\n");
+    svc5_plain(EXIT_SYSCALL, 1, 0, 0, 0, 0);
+}
+
+private fn socket_probe_socket(family: usize) -> usize {
+    let fd: usize = svc5_plain(SOCKET_SYSCALL, family, 1, 0, 0, 0);
+    socket_probe_check(bs"socket-probe socket", 1, fd < ERROR_FLOOR);
+    return fd;
+}
+
+private fn socket_probe_close(fd: usize) { svc5_plain(CLOSE_SYSCALL, fd, 0, 0, 0, 0); }
+
+private fn socket_probe_bind(fd: usize, family: usize, ip: usize, port: usize, length: usize)
+        -> usize {
+    return socket_probe_named(false, fd, family, ip, port, length);
+}
+
+private fn socket_probe_connect(fd: usize, ip: usize, port: usize) -> usize {
+    return socket_probe_named(true, fd, AF_INET, ip, port, 16);
+}
+
+// bind, or connect, with `ip` in an IPv6 address behind ::ffff unless it is 0.
+private fn socket_probe_named(connects: bool, fd: usize, family: usize, ip: usize, port: usize,
+                              length: usize) -> usize {
+    let mut name: [u8; 32];
+    for index: usize in 0..<32 { name[index] = 0; }
+    name[0] = (family & 0xff) as u8;
+    name[2] = ((port >> 8) & 0xff) as u8;
+    name[3] = (port & 0xff) as u8;
+    let mut at: usize = 4;
+    if (length == 28 && ip != 0) {
+        name[18] = 0xff;
+        name[19] = 0xff;
+        at = 20;
+    }
+    for index: usize in 0..<4 {
+        name[(at + index) & 31] = ((ip >> (index * 8)) & 0xff) as u8;
+    }
+    if (connects) { return unsafe { svc5(CONNECT_SYSCALL, fd, name as *u8 as usize, length, 0, 0) }; }
+    return unsafe { svc5(BIND_SYSCALL, fd, name as *u8 as usize, length, 0, 0) };
+}
+
+// The port of a socket's name if the rest of it is `family` and `ip` and its
+// length is `length`; the port plus 65536 if not.
+private fn socket_probe_port(fd: usize, family: usize, ip: usize, length: usize) -> usize {
+    return socket_probe_end(false, fd, family, ip, length);
+}
+
+private fn socket_probe_end(peer: bool, fd: usize, family: usize, ip: usize, length: usize) -> usize {
+    let mut name: [u8; 32];
+    for index: usize in 0..<32 { name[index] = 0xAA; }
+    let mut capacity: [u32; 1];
+    capacity[0] = 32;
+    let mut refused: usize = 0;
+    if (peer) {
+        refused = unsafe { svc5(GETPEERNAME_SYSCALL, fd, name as *u8 as usize, capacity as *u32 as usize, 0, 0) };
+    } else {
+        refused = unsafe { svc5(GETSOCKNAME_SYSCALL, fd, name as *u8 as usize, capacity as *u32 as usize, 0, 0) };
+    }
+    if (refused != 0) { return 65536; }
+    let port: usize = ((name[2] as usize) << 8) | (name[3] as usize);
+    let found: usize = (name[4] as usize) | ((name[5] as usize) << 8) |
+        ((name[6] as usize) << 16) | ((name[7] as usize) << 24);
+    if ((name[0] as usize) != family || name[1] != 0 || found != ip ||
+        (capacity[0] as usize) != length || name[length & 31] != 0xAA) { return port + 65536; }
+    return port;
+}
+
+private fn socket_probe_set(fd: usize, level: usize, option: usize, on: u32) -> usize {
+    let mut value: [u32; 1];
+    value[0] = on;
+    return unsafe { svc5(SETSOCKOPT_SYSCALL, fd, level, option, value as *u32 as usize, 4) };
+}
+
+private fn socket_probe_get(fd: usize, level: usize, option: usize) -> usize {
+    let mut value: [u32; 1];
+    let mut capacity: [u32; 1];
+    value[0] = 0xAAAAAAAA;
+    capacity[0] = 4;
+    let answer: usize = unsafe { svc5(GETSOCKOPT_SYSCALL, fd, level, option, value as *u32 as usize,
+                             capacity as *u32 as usize) };
+    if (answer != 0) { return answer; }
+    if (capacity[0] != 4) { return EINVAL; }
+    return value[0] as usize;
+}
+
+private fn socket_probe_names() {
+    let group = bs"socket-probe names";
+    let fd: usize = socket_probe_socket(AF_INET);
+    socket_probe_check(group, 1, socket_probe_port(fd, AF_INET, ANY, 16) == 0);
+    socket_probe_check(group, 2, unsafe { svc5(BIND_SYSCALL, fd, 8, 16, 0, 0) } == EFAULT);
+    socket_probe_check(group, 3, socket_probe_bind(fd, AF_INET, LOOPBACK, 0, 15) == EINVAL);
+    socket_probe_check(group, 4, socket_probe_bind(fd, AF_INET, LOOPBACK, 0, 129) == EINVAL);
+    socket_probe_check(group, 5, socket_probe_bind(fd, AF_INET6, LOOPBACK, 0, 16) == EAFNOSUPPORT);
+    socket_probe_check(group, 6, socket_probe_bind(fd, AF_INET, ELSEWHERE, 0, 16) == EADDRNOTAVAIL);
+    socket_probe_check(group, 7, socket_probe_bind(fd, AF_INET, LOOPBACK, 0, 16) == 0);
+    let port: usize = socket_probe_port(fd, AF_INET, LOOPBACK, 16);
+    socket_probe_check(group, 8, port >= 32768 && port < 61000);
+    socket_probe_check(group, 9, socket_probe_bind(fd, AF_INET, LOOPBACK, 0, 16) == EINVAL);
+    let next: usize = socket_probe_socket(AF_INET);
+    socket_probe_check(group, 10, socket_probe_bind(next, AF_INET, ANY, 0, 16) == 0);
+    let other: usize = socket_probe_port(next, AF_INET, ANY, 16);
+    socket_probe_check(group, 11, other >= 32768 && other < 61000 && other != port);
+    socket_probe_close(fd);
+    socket_probe_close(next);
+    socket_probe_check(group, 12, socket_probe_port(fd, AF_INET, ANY, 16) == 65536);
+    socket_probe_write(bs"socket-probe: bind takes port 0 and a loopback address, EADDRNOTAVAIL, EAFNOSUPPORT, EFAULT and EINVAL otherwise; getsockname gives the name\n");
+}
+
+private fn socket_probe_sharing() {
+    let group = bs"socket-probe sharing";
+    let first: usize = socket_probe_socket(AF_INET);
+    let second: usize = socket_probe_socket(AF_INET);
+    let third: usize = socket_probe_socket(AF_INET);
+    socket_probe_check(group, 1, socket_probe_bind(first, AF_INET, LOOPBACK, FIXED_PORT, 16) == 0);
+    socket_probe_check(group, 2,
+        socket_probe_bind(second, AF_INET, LOOPBACK, FIXED_PORT, 16) == EADDRINUSE);
+    socket_probe_check(group, 3,
+        socket_probe_bind(second, AF_INET, ANY, FIXED_PORT, 16) == EADDRINUSE);
+    socket_probe_check(group, 4,
+        socket_probe_bind(second, AF_INET, LOOPBACK_2, FIXED_PORT, 16) == 0);
+    socket_probe_check(group, 5,
+        socket_probe_set(third, SOL_SOCKET, SO_REUSEADDR, 1) == 0 &&
+        socket_probe_bind(third, AF_INET, LOOPBACK, FIXED_PORT, 16) == EADDRINUSE);
+    socket_probe_check(group, 6, socket_probe_set(first, SOL_SOCKET, SO_REUSEADDR, 1) == 0 &&
+        socket_probe_bind(third, AF_INET, LOOPBACK, FIXED_PORT, 16) == 0);
+    socket_probe_check(group, 7, svc5_plain(LISTEN_SYSCALL, first, 1, 0, 0, 0) == 0 &&
+        svc5_plain(LISTEN_SYSCALL, third, 1, 0, 0, 0) == EADDRINUSE);
+    let fourth: usize = socket_probe_socket(AF_INET);
+    socket_probe_check(group, 8, socket_probe_set(fourth, SOL_SOCKET, SO_REUSEADDR, 1) == 0 &&
+        socket_probe_bind(fourth, AF_INET, LOOPBACK, FIXED_PORT, 16) == EADDRINUSE);
+    socket_probe_close(first);
+    socket_probe_check(group, 9, svc5_plain(LISTEN_SYSCALL, third, 1, 0, 0, 0) == 0);
+    socket_probe_close(second);
+    socket_probe_close(third);
+    socket_probe_check(group, 10,
+        socket_probe_bind(fourth, AF_INET, ANY, FIXED_PORT, 16) == 0);
+    socket_probe_close(fourth);
+    socket_probe_write(bs"socket-probe: a port and an address have one socket, EADDRINUSE for the next; SO_REUSEADDR shares it until one listens\n");
+}
+
+private fn socket_probe_listens() {
+    let group = bs"socket-probe listen";
+    let fd: usize = socket_probe_socket(AF_INET);
+    socket_probe_check(group, 1, socket_probe_get(fd, SOL_SOCKET, SO_ACCEPTCONN) == 0);
+    socket_probe_check(group, 2, svc5_plain(LISTEN_SYSCALL, fd, 1, 0, 0, 0) == 0);
+    let port: usize = socket_probe_port(fd, AF_INET, ANY, 16);
+    socket_probe_check(group, 3, port >= 32768 && port < 61000);
+    socket_probe_check(group, 4, svc5_plain(LISTEN_SYSCALL, fd, 5, 0, 0, 0) == 0);
+    socket_probe_check(group, 5, socket_probe_get(fd, SOL_SOCKET, SO_ACCEPTCONN) == 1);
+    socket_probe_check(group, 6, socket_probe_bind(fd, AF_INET, ANY, 0, 16) == EINVAL);
+    socket_probe_close(fd);
+    let next: usize = socket_probe_socket(AF_INET);
+    socket_probe_check(group, 7, socket_probe_bind(next, AF_INET, ANY, port, 16) == 0);
+    socket_probe_close(next);
+    socket_probe_write(bs"socket-probe: listen gives a socket a port, a second one a backlog, and a close gives the port back\n");
+}
+
+private fn socket_probe_ipv6() {
+    let group = bs"socket-probe ipv6";
+    let six: usize = svc5_plain(SOCKET_SYSCALL, AF_INET6, 1, 0, 0, 0);
+    // A Linux without IPv6; the kernel under test has the family.
+    if (six == EAFNOSUPPORT) {
+        socket_probe_write(bs"socket-probe: no IPv6 here\n");
+        return;
+    }
+    let four: usize = socket_probe_socket(AF_INET);
+    socket_probe_check(group, 1, socket_probe_bind(six, AF_INET6, 0, FIXED_PORT, 16) == EINVAL);
+    socket_probe_check(group, 2, socket_probe_bind(six, AF_INET6, 0, FIXED_PORT, 28) == 0);
+    socket_probe_check(group, 3, socket_probe_port(six, AF_INET6, 0, 28) == FIXED_PORT);
+    socket_probe_check(group, 4,
+        socket_probe_bind(four, AF_INET, LOOPBACK, FIXED_PORT, 16) == EADDRINUSE);
+    socket_probe_check(group, 5, socket_probe_set(six, IPPROTO_IPV6, IPV6_V6ONLY, 1) == EINVAL);
+    socket_probe_close(six);
+    let alone: usize = socket_probe_socket(AF_INET6);
+    socket_probe_check(group, 6, socket_probe_set(alone, IPPROTO_IPV6, IPV6_V6ONLY, 1) == 0 &&
+        socket_probe_get(alone, IPPROTO_IPV6, IPV6_V6ONLY) == 1);
+    socket_probe_check(group, 7, socket_probe_bind(alone, AF_INET6, 0, FIXED_PORT, 28) == 0);
+    socket_probe_check(group, 8, socket_probe_bind(four, AF_INET, ANY, FIXED_PORT, 16) == 0);
+    socket_probe_close(alone);
+    socket_probe_close(four);
+    let (listener, port) = socket_probe_listener(group, 9);
+    let mapped: usize = socket_probe_socket(AF_INET6);
+    socket_probe_check(group, 10,
+        socket_probe_named(true, mapped, AF_INET6, LOOPBACK, port, 28) == 0);
+    socket_probe_close(mapped);
+    socket_probe_close(listener);
+    socket_probe_write(bs"socket-probe: an IPv6 socket has IPv4's port too, unless IPV6_V6ONLY is set before bind\n");
+}
+
+private fn socket_probe_options() {
+    let group = bs"socket-probe options";
+    let fd: usize = socket_probe_socket(AF_INET);
+    socket_probe_check(group, 1, socket_probe_get(fd, SOL_SOCKET, SO_TYPE) == 1);
+    socket_probe_check(group, 2, socket_probe_get(fd, SOL_SOCKET, SO_ERROR) == 0);
+    socket_probe_check(group, 3, socket_probe_get(fd, SOL_SOCKET, SO_DOMAIN) == AF_INET);
+    socket_probe_check(group, 4, socket_probe_get(fd, SOL_SOCKET, SO_PROTOCOL) == 6);
+    socket_probe_check(group, 5, socket_probe_get(fd, SOL_SOCKET, SO_REUSEADDR) == 0 &&
+        socket_probe_set(fd, SOL_SOCKET, SO_REUSEADDR, 7) == 0 &&
+        socket_probe_get(fd, SOL_SOCKET, SO_REUSEADDR) == 1);
+    socket_probe_check(group, 6, socket_probe_get(fd, SOL_SOCKET, 999) == ENOPROTOOPT);
+    let named: usize = svc5_plain(SOCKET_SYSCALL, AF_INET, 1, 6, 0, 0);
+    socket_probe_check(group, 12, named < ERROR_FLOOR &&
+        svc5_plain(SOCKET_SYSCALL, AF_INET, 1, 17, 0, 0) == EPROTONOSUPPORT &&
+        svc5_plain(SOCKET_SYSCALL, AF_INET, 2, 6, 0, 0) == EPROTONOSUPPORT &&
+        svc5_plain(SOCKET_SYSCALL, AF_INET, 11, 0, 0, 0) == EINVAL);
+    socket_probe_close(named);
+    let mut value: [u32; 1];
+    let mut capacity: [u32; 1];
+    value[0] = 0xAAAAAAAA;
+    capacity[0] = 1;
+    socket_probe_check(group, 7,
+        unsafe { svc5(GETSOCKOPT_SYSCALL, fd, SOL_SOCKET, SO_TYPE, value as *u32 as usize,
+             capacity as *u32 as usize) } == 0 && value[0] == 0xAAAAAA01 && capacity[0] == 1);
+    capacity[0] = 0xFFFFFFFF;
+    socket_probe_check(group, 8,
+        unsafe { svc5(GETSOCKOPT_SYSCALL, fd, SOL_SOCKET, SO_TYPE, value as *u32 as usize,
+             capacity as *u32 as usize) } == EINVAL);
+    socket_probe_check(group, 9,
+        unsafe { svc5(SETSOCKOPT_SYSCALL, fd, SOL_SOCKET, SO_REUSEADDR, value as *u32 as usize, 3) } == EINVAL);
+    socket_probe_check(group, 10,
+        unsafe { svc5(SETSOCKOPT_SYSCALL, fd, SOL_SOCKET, SO_REUSEADDR, 8, 4) } == EFAULT);
+    socket_probe_close(fd);
+    socket_probe_check(group, 11, socket_probe_get(fd, SOL_SOCKET, SO_TYPE) == EBADF);
+    socket_probe_write(bs"socket-probe: getsockopt gives the type, the domain, the protocol, no error and the options set, ENOPROTOOPT for one it does not know\n");
+}
+
+// A socket that listens at a loopback port, and the port.
+private fn socket_probe_listener(group: borrow []const u8, number: usize) -> (usize, usize) {
+    let fd: usize = socket_probe_socket(AF_INET);
+    socket_probe_check(group, number, socket_probe_bind(fd, AF_INET, LOOPBACK, 0, 16) == 0 &&
+        svc5_plain(LISTEN_SYSCALL, fd, 4, 0, 0, 0) == 0);
+    return (fd, socket_probe_port(fd, AF_INET, LOOPBACK, 16));
+}
+
+private fn socket_probe_send(fd: usize, bytes: borrow []const u8) -> usize {
+    return el0_write(fd, bytes);
+}
+
+// Does a read of `fd` give exactly these bytes, or with none its end?
+private fn socket_probe_receives(fd: usize, bytes: borrow []const u8) -> bool {
+    let mut got: [u8; 16];
+    for index: usize in 0..<16 { got[index] = 0; }
+    let count: usize = unsafe { svc5(READ_SYSCALL, fd, got as *u8 as usize, 16, 0, 0) };
+    if (count != bytes.len || count > 16) { return false; }
+    for index: usize in 0..<16 {
+        if (index < bytes.len && got[index] != bytes[index]) { return false; }
+    }
+    return true;
+}
+
+// A read whose bytes do not matter.
+private fn socket_probe_read(fd: usize) -> usize {
+    let mut got: [u8; 16];
+    for index: usize in 0..<16 { got[index] = 0; }
+    return unsafe { svc5(READ_SYSCALL, fd, got as *u8 as usize, 16, 0, 0) };
+}
+
+// What poll says of `fd` within ten seconds, asked for `events`.
+private fn socket_probe_poll(fd: usize, events: u32) -> u32 {
+    let mut entry: [u32; 2];
+    entry[0] = fd as u32;
+    entry[1] = events;
+    let mut limit: [u64; 2];
+    limit[0] = 10;
+    limit[1] = 0;
+    if (unsafe { svc5(PPOLL_SYSCALL, entry as *u32 as usize, 1, limit as *u64 as usize, 0, 0) } != 1) { return 0; }
+    return entry[1] >> 16;
+}
+
+private fn socket_probe_connects() {
+    let group = bs"socket-probe connect";
+    let (listener, port) = socket_probe_listener(group, 1);
+    let client: usize = socket_probe_socket(AF_INET);
+    socket_probe_check(group, 2, socket_probe_connect(99, LOOPBACK, port) == EBADF &&
+        unsafe { svc5(CONNECT_SYSCALL, client, 8, 16, 0, 0) } == EFAULT &&
+        socket_probe_named(true, client, AF_INET, LOOPBACK, port, 15) == EINVAL &&
+        socket_probe_named(true, client, AF_INET6, LOOPBACK, port, 16) == EAFNOSUPPORT);
+    socket_probe_check(group, 3, socket_probe_connect(client, EVERYBODY, port) == ENETUNREACH);
+    socket_probe_check(group, 4, socket_probe_connect(listener, LOOPBACK, port) == EISCONN);
+    socket_probe_check(group, 5, socket_probe_connect(client, LOOPBACK, port) == 0);
+    socket_probe_check(group, 6, socket_probe_connect(client, LOOPBACK, port) == EISCONN);
+    let own: usize = socket_probe_port(client, AF_INET, LOOPBACK, 16);
+    socket_probe_check(group, 7, own >= 32768 && own < 61000 && own != port);
+    socket_probe_check(group, 8, socket_probe_end(true, client, AF_INET, LOOPBACK, 16) == port);
+    socket_probe_check(group, 9, socket_probe_send(client, bs"early") == 5);
+    let server: usize = svc5_plain(ACCEPT_SYSCALL, listener, 0, 0, 0, 0);
+    socket_probe_check(group, 10, server < ERROR_FLOOR &&
+        socket_probe_end(true, server, AF_INET, LOOPBACK, 16) == own &&
+        socket_probe_port(server, AF_INET, LOOPBACK, 16) == port);
+    socket_probe_check(group, 11, socket_probe_receives(server, bs"early") &&
+        socket_probe_send(server, bs"answer") == 6 && socket_probe_receives(client, bs"answer"));
+    // One side has said all it will; the other has not.
+    socket_probe_check(group, 12, svc5_plain(SHUTDOWN_SYSCALL, client, 1, 0, 0, 0) == 0 &&
+        socket_probe_receives(server, bs"") && socket_probe_send(server, bs"late") == 4 &&
+        socket_probe_receives(client, bs"late"));
+    socket_probe_close(server);
+    socket_probe_check(group, 13, socket_probe_receives(client, bs""));
+    socket_probe_close(client);
+    // No address means this machine, and a socket keeps the name it has.
+    let bound: usize = socket_probe_socket(AF_INET);
+    socket_probe_check(group, 14, socket_probe_bind(bound, AF_INET, LOOPBACK_2, 0, 16) == 0);
+    let kept: usize = socket_probe_port(bound, AF_INET, LOOPBACK_2, 16);
+    socket_probe_check(group, 15, socket_probe_connect(bound, LOOPBACK, port) == 0 &&
+        socket_probe_port(bound, AF_INET, LOOPBACK_2, 16) == kept);
+    let unnamed: usize = socket_probe_socket(AF_INET);
+    socket_probe_check(group, 16, socket_probe_connect(unnamed, ANY, port) == 0 &&
+        socket_probe_end(true, unnamed, AF_INET, LOOPBACK, 16) == port);
+    // Nobody accepted these two.
+    socket_probe_close(listener);
+    socket_probe_check(group, 17, socket_probe_read(bound) == ECONNRESET);
+    socket_probe_check(group, 18, socket_probe_read(unnamed) == ECONNRESET);
+    socket_probe_close(bound);
+    socket_probe_close(unnamed);
+    socket_probe_write(bs"socket-probe: connect reaches a listener of the same process; data, shutdown and close cross, and a listener's close resets who waits\n");
+}
+
+private fn socket_probe_refused() {
+    let group = bs"socket-probe refused";
+    let (listener, port) = socket_probe_listener(group, 1);
+    let client: usize = socket_probe_socket(AF_INET);
+    socket_probe_check(group, 2, socket_probe_connect(client, LOOPBACK_2, port) == ECONNREFUSED);
+    socket_probe_check(group, 3,
+        socket_probe_end(true, client, AF_INET, ANY, 16) == 65536 &&
+        socket_probe_get(client, SOL_SOCKET, SO_ERROR) == 0);
+    socket_probe_check(group, 4, socket_probe_connect(client, LOOPBACK, port) == 0);
+    let server: usize = svc5_plain(ACCEPT_SYSCALL, listener, 0, 0, 0, 0);
+    // A close that leaves something unread is a reset.
+    socket_probe_check(group, 5, server < ERROR_FLOOR && socket_probe_send(client, bs"unread") == 6 &&
+        (socket_probe_poll(server, POLLIN) & POLLIN) != 0);
+    socket_probe_close(server);
+    socket_probe_check(group, 6, socket_probe_read(client) == ECONNRESET);
+    socket_probe_close(client);
+    socket_probe_close(listener);
+    socket_probe_write(bs"socket-probe: connect is ECONNREFUSED where nobody listens, and the socket may try again\n");
+}
+
+private fn socket_probe_unwaited() {
+    let group = bs"socket-probe unwaited";
+    let (listener, port) = socket_probe_listener(group, 1);
+    let client: usize = socket_probe_socket(AF_INET);
+    socket_probe_check(group, 2, svc5_plain(FCNTL_SYSCALL, client, F_SETFL, O_NONBLOCK, 0, 0) == 0);
+    socket_probe_check(group, 3, socket_probe_connect(client, LOOPBACK, port) == EINPROGRESS);
+    socket_probe_check(group, 4, (socket_probe_poll(client, POLLOUT) & POLLOUT) != 0 &&
+        socket_probe_get(client, SOL_SOCKET, SO_ERROR) == 0);
+    socket_probe_check(group, 5, socket_probe_connect(client, LOOPBACK, port) == 0 &&
+        socket_probe_connect(client, LOOPBACK, port) == EISCONN);
+    socket_probe_check(group, 6, socket_probe_read(client) == EAGAIN);
+    // Fills both ends without a reader, and then all of it comes out.
+    let server: usize = svc5_plain(ACCEPT_SYSCALL, listener, 0, 0, 0, 0);
+    let mut block: [u8; 1000];
+    for index: usize in 0..<1000 { block[index] = 0; }
+    let mut sent: usize = 0;
+    let mut more: bool = true;
+    while (more) {
+        for index: usize in 0..<1000 { block[index] = (((sent + index) * 7) & 0xff) as u8; }
+        let count: usize = unsafe { svc5(WRITE_SYSCALL, client, block as *u8 as usize, 1000, 0, 0) };
+        if (count >= ERROR_FLOOR) { more = false; socket_probe_check(group, 7, count == EAGAIN); }
+        else { sent = sent + count; }
+    }
+    socket_probe_check(group, 8, sent >= 30000 && svc5_plain(SHUTDOWN_SYSCALL, client, 1, 0, 0, 0) == 0);
+    let mut received: usize = 0;
+    more = true;
+    while (more) {
+        let count: usize = unsafe { svc5(READ_SYSCALL, server, block as *u8 as usize, 1000, 0, 0) };
+        if (count == 0 || count > 1000) { more = false; }
+        for index: usize in 0..<1000 {
+            if (index < count && count <= 1000 && block[index] != (((received + index) * 7) & 0xff) as u8) {
+                socket_probe_check(group, 9, false);
+            }
+        }
+        if (count <= 1000) { received = received + count; }
+    }
+    socket_probe_check(group, 10, received == sent);
+    socket_probe_close(server);
+    socket_probe_close(client);
+    socket_probe_close(listener);
+    // The refusal is SO_ERROR's, once, and then connect's.
+    let late: usize = socket_probe_socket(AF_INET);
+    socket_probe_check(group, 11, svc5_plain(FCNTL_SYSCALL, late, F_SETFL, O_NONBLOCK, 0, 0) == 0 &&
+        socket_probe_connect(late, LOOPBACK, port) == EINPROGRESS);
+    socket_probe_check(group, 12, (socket_probe_poll(late, POLLOUT) & POLLOUT) != 0 &&
+        socket_probe_get(late, SOL_SOCKET, SO_ERROR) == 0 - ECONNREFUSED &&
+        socket_probe_get(late, SOL_SOCKET, SO_ERROR) == 0);
+    socket_probe_close(late);
+    socket_probe_write(bs"socket-probe: a connect that does not wait is EINPROGRESS; poll and SO_ERROR tell how it ended, and a full connection is EAGAIN\n");
+}
+
+// socketpair (GitHub issue #2384): the two ends, or the errno in the first.
+private fn socket_probe_pair(family: usize, kind: usize, protocol: usize) -> (usize, usize) {
+    let mut fds: [u32; 2] = { 0, 0 };
+    let answer: usize = unsafe { svc5(SOCKETPAIR_SYSCALL, family, kind, protocol, fds as *u32 as usize, 0) };
+    if (answer != 0) { return (answer, 0); }
+    return (fds[0] as usize, fds[1] as usize);
+}
+
+private fn socket_probe_pair_refusal(family: usize, kind: usize, protocol: usize) -> usize {
+    let (answer, other) = socket_probe_pair(family, kind, protocol);
+    return answer;
+}
+
+private fn socket_probe_pair_send(fd: usize, bytes: borrow []const u8) -> usize {
+    return unsafe { svc5(SENDTO_SYSCALL, fd, (unsafe { bytes as *u8 }) as usize, bytes.len, MSG_NOSIGNAL, 0) };
+}
+
+private fn socket_probe_pairs() {
+    let group = bs"pair";
+    socket_probe_check(group, 1, socket_probe_pair_refusal(AF_INET, 1, 0) == EOPNOTSUPP &&
+        socket_probe_pair_refusal(99, 1, 0) == EAFNOSUPPORT &&
+        socket_probe_pair_refusal(AF_UNIX, 1, 6) == EPROTONOSUPPORT &&
+        socket_probe_pair_refusal(AF_UNIX, 4, 0) == ESOCKTNOSUPPORT);
+    socket_probe_check(group, 2, unsafe { svc5(SOCKETPAIR_SYSCALL, AF_UNIX, 1, 0, 8, 0) } == EFAULT);
+    let (left, right) = socket_probe_pair(AF_UNIX, 1, 0);
+    socket_probe_check(group, 3, left < 1000 && right > left);
+    // Both ways at once.
+    socket_probe_check(group, 4, socket_probe_send(left, bs"to the right") == 12 &&
+        socket_probe_send(right, bs"to the left") == 11 &&
+        socket_probe_receives(right, bs"to the right") && socket_probe_receives(left, bs"to the left"));
+    socket_probe_check(group, 5, socket_probe_get(left, SOL_SOCKET, SO_TYPE) == 1 &&
+        socket_probe_get(left, SOL_SOCKET, SO_DOMAIN) == AF_UNIX &&
+        socket_probe_get(left, SOL_SOCKET, SO_PROTOCOL) == 0 &&
+        socket_probe_get(left, SOL_SOCKET, SO_ERROR) == 0 &&
+        socket_probe_get(left, 6, 1) == EOPNOTSUPP && socket_probe_set(left, 6, 1, 1) == EOPNOTSUPP &&
+        socket_probe_set(left, SOL_SOCKET, SO_REUSEADDR, 1) == 0);
+    let mut name: [u8; 16] = { 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9 };
+    let mut length: u32 = 16;
+    socket_probe_check(group, 6,
+        unsafe { svc5(GETPEERNAME_SYSCALL, left, name as *u8 as usize, &length as usize, 0, 0) } == 0 &&
+        length == 2 && name[0] == 1 && name[1] == 0 && name[2] == 9);
+    socket_probe_check(group, 7, svc5_plain(LISTEN_SYSCALL, left, 1, 0, 0, 0) == EINVAL &&
+        svc5_plain(ACCEPT_SYSCALL, left, 0, 0, 0, 0) == EINVAL);
+    let mut byte: [u8; 1] = { 0 };
+    socket_probe_check(group, 8, unsafe { svc5(RECVFROM_SYSCALL, left, byte as *u8 as usize, 1,
+                                      MSG_DONTWAIT, 0) } == EAGAIN);
+    let every: u32 = POLLIN | POLLOUT | POLLRDHUP;
+    socket_probe_check(group, 9, socket_probe_poll(left, every) == POLLOUT);
+    // One direction ends: what is in it comes out first, and the other goes on.
+    socket_probe_check(group, 10, socket_probe_send(left, bs"last") == 4 &&
+        svc5_plain(SHUTDOWN_SYSCALL, left, 1, 0, 0, 0) == 0 &&
+        socket_probe_poll(right, every) == every && socket_probe_poll(left, every) == POLLOUT);
+    socket_probe_check(group, 11, socket_probe_pair_send(left, bs"more") == EPIPE &&
+        socket_probe_receives(right, bs"last") && socket_probe_read(right) == 0 &&
+        socket_probe_send(right, bs"back") == 4 && socket_probe_receives(left, bs"back"));
+    socket_probe_check(group, 12, svc5_plain(SHUTDOWN_SYSCALL, left, 0, 0, 0, 0) == 0 &&
+        socket_probe_read(left) == 0 && socket_probe_pair_send(right, bs"more") == EPIPE &&
+        (socket_probe_poll(right, 0) & POLLHUP) != 0 && (socket_probe_poll(left, 0) & POLLHUP) != 0);
+    socket_probe_close(left);
+    socket_probe_close(right);
+    // A close ends both, once the last bytes are read, and neither end waits.
+    let (one, other) = socket_probe_pair(AF_UNIX, 1 | O_NONBLOCK, 0);
+    socket_probe_check(group, 13, socket_probe_read(one) == EAGAIN && socket_probe_read(other) == EAGAIN);
+    socket_probe_check(group, 14, socket_probe_send(one, bs"bye") == 3);
+    socket_probe_close(one);
+    socket_probe_check(group, 15, socket_probe_poll(other, every) == (every | POLLHUP) &&
+        socket_probe_receives(other, bs"bye") && socket_probe_read(other) == 0 &&
+        socket_probe_pair_send(other, bs"more") == EPIPE);
+    socket_probe_close(other);
+    socket_probe_write(bs"socket-probe: a socketpair carries bytes both ways; shutdown ends one way and close both, as poll, read and write tell\n");
+}
+
+// GitHub issue #2381: epoll. An event is its bits, a hole and its data.
+const EPOLL_ADD: usize = 1;
+const EPOLL_DEL: usize = 2;
+const EPOLL_MOD: usize = 3;
+const EPOLLONESHOT: u32 = 0x40000000;
+const EPOLL_PAIRS: usize = 40;
+const EPOLL_TAKEN: usize = 10;
+
+// A message in two buffers: the first ten bytes, then `second` more. `named` and
+// `controls` say whether the header has a name and control messages.
+struct SocketProbeMessage {
+    named: bool;
+    controls: bool;
+    name_length: u64;
+    count: u64;
+    control_length: u64;
+    flags: u64;
+    second: u64;
+    bytes: [u8; 32];
+    control: [u64; 4];
+}
+
+private fn socket_probe_message_new(second: u64) -> SocketProbeMessage {
+    let mut message: SocketProbeMessage;
+    message.named = false;
+    message.controls = false;
+    message.name_length = 0;
+    message.count = 2;
+    message.control_length = 0;
+    message.flags = 0;
+    message.second = second;
+    for index: usize in 0..<32 { message.bytes[index] = 0; }
+    for index: usize in 0..<4 { message.control[index] = 0; }
+    return message;
+}
+
+private fn socket_probe_message(sends: bool, fd: usize, message: &mut SocketProbeMessage, flags: usize)
+        -> usize {
+    let mut name: [u8; 16] = { 2, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 };
+    let mut area: [u8; 32];
+    let mut control: [u64; 4];
+    for index: usize in 0..<32 { area[index] = message.bytes[index]; }
+    for index: usize in 0..<4 { control[index] = message.control[index]; }
+    let bytes: usize = area as *u8 as usize;
+    let mut vector: [u64; 4] = { bytes as u64, 10, (bytes + 10) as u64, message.second };
+    let mut header: [u64; 7] = { 0, message.name_length, vector as *u64 as usize as u64, message.count,
+                                 0, message.control_length, 0 };
+    if (message.named) { header[0] = name as *u8 as usize as u64; }
+    if (message.controls) { header[4] = control as *u64 as usize as u64; }
+    let mut answer: usize = 0;
+    if (sends) { answer = unsafe { svc5(SENDMSG_SYSCALL, fd, header as *u64 as usize, flags, 0, 0) }; }
+    else { answer = unsafe { svc5(RECVMSG_SYSCALL, fd, header as *u64 as usize, flags, 0, 0) }; }
+    for index: usize in 0..<32 { message.bytes[index] = area[index]; }
+    message.name_length = header[1];
+    message.count = header[3];
+    message.control_length = header[5];
+    message.flags = header[6] & 0xFFFFFFFF;
+    return answer;
+}
+
+private fn socket_probe_message_has(message: &mut SocketProbeMessage, bytes: borrow []const u8) -> bool {
+    if (bytes.len > 32) { return false; }
+    for index: usize in 0..<32 {
+        if (index < bytes.len && message.bytes[index] != bytes[index]) { return false; }
+        if (index >= bytes.len && message.bytes[index] != 0) { return false; }
+    }
+    return true;
+}
+
+// A send of the twelve bytes "0123456789ab" in two pieces.
+private fn socket_probe_message_send(fd: usize) -> usize {
+    let mut message: SocketProbeMessage = socket_probe_message_new(2);
+    slice_copy(message.bytes[0..<12], bs"0123456789ab");
+    return socket_probe_message(true, fd, &message, 0);
+}
+
+// Two ends of one connection, by sendmsg and recvmsg.
+private fn socket_probe_message_ends(number: usize, one: usize, other: usize, unix: bool) {
+    let group = bs"messages";
+    let mut message: SocketProbeMessage = socket_probe_message_new(22);
+    socket_probe_check(group, number, socket_probe_message_send(one) == 12);
+    // The name's length, the control length and the flags are answers, and the
+    // rest of the header stays.
+    message.named = true;
+    message.controls = true;
+    message.name_length = 16;
+    message.control_length = 32;
+    socket_probe_check(group, number + 1,
+        socket_probe_message(false, other, &message, MSG_PEEK | MSG_CMSG_CLOEXEC) == 12 &&
+        socket_probe_message_has(&message, bs"0123456789ab") &&
+        message.name_length == 0 && message.count == 2 && message.control_length == 0 &&
+        message.flags == 0x40000000);
+    // It is still there: seven of it, then the rest by MSG_WAITALL, which waits
+    // for what a child sends later.
+    let mut name_length: u32 = 16;
+    let mut byte: [u8; 8] = { 0, 0, 0, 0, 0, 0, 0, 0 };
+    socket_probe_check(group, number + 2,
+        unsafe { svc5(RECVFROM_SYSCALL, other, byte as *u8 as usize, 7, 0, 0) } == 7 && byte[6] == 54);
+    let child: usize = svc5_plain(CLONE_SYSCALL, 17, 0, 0, 0, 0);
+    if (child == 0) {
+        event_probe_nap(30);
+        socket_probe_message_send(one);
+        svc5_plain(EXIT_SYSCALL, 0, 0, 0, 0, 0);
+    }
+    message = socket_probe_message_new(7);
+    socket_probe_check(group, number + 3,
+        socket_probe_message(false, other, &message, MSG_WAITALL) == 17 &&
+        socket_probe_message_has(&message, bs"789ab0123456789ab") &&
+        svc5_plain(WAIT4_SYSCALL, child, 0, 0, 0, 0) == child);
+    // Nothing more, and a header that is not touched by a call that fails.
+    message.name_length = 16;
+    message.control_length = 32;
+    socket_probe_check(group, number + 4,
+        socket_probe_message(false, other, &message, MSG_DONTWAIT) == EAGAIN &&
+        message.name_length == 16 && message.control_length == 32);
+    // MSG_WAITALL gives what there is at the end of the stream.
+    socket_probe_check(group, number + 5, socket_probe_message_send(one) == 12 &&
+        svc5_plain(SHUTDOWN_SYSCALL, one, 1, 0, 0, 0) == 0);
+    message = socket_probe_message_new(22);
+    socket_probe_check(group, number + 6,
+        socket_probe_message(false, other, &message, MSG_WAITALL) == 12 &&
+        socket_probe_message(false, other, &message, MSG_WAITALL) == 0);
+    message = socket_probe_message_new(2);
+    socket_probe_check(group, number + 7,
+        socket_probe_message(true, one, &message, MSG_NOSIGNAL) == EPIPE);
+    socket_probe_message_refusals(number + 8, other, unix);
+}
+
+// Not here, for qemu-user does its own work on them: a name or control messages
+// of 2 GiB, and a control message that is longer than what holds it.
+private fn socket_probe_message_refusals(number: usize, fd: usize, unix: bool) {
+    let group = bs"messages";
+    let mut message: SocketProbeMessage = socket_probe_message_new(0);
+    message.count = 1025;
+    socket_probe_check(group, number,
+        socket_probe_message(true, fd, &message, 0) == EMSGSIZE &&
+        socket_probe_message(false, fd, &message, 0) == EMSGSIZE);
+    message.count = 0;
+    message.named = true;
+    // A name is nothing to a connected TCP socket.
+    message.name_length = 16;
+    let mut named: usize = 0;
+    if (unix) { named = EISCONN; }
+    socket_probe_check(group, number + 1, socket_probe_message(true, fd, &message, 0) == named);
+    message.name_length = 0;
+    // A control message of no known type, one of another
+    // level, and one with no room for its head.
+    message.controls = true;
+    message.control_length = 24;
+    message.control[0] = 20;
+    message.control[1] = 0x6300000001;
+    socket_probe_check(group, number + 2, socket_probe_message(true, fd, &message, 0) == EINVAL);
+    message.control[1] = 0x6300000006;
+    socket_probe_check(group, number + 3, socket_probe_message(true, fd, &message, 0) == 0);
+    message.control_length = 15;
+    message.control[0] = 99;
+    socket_probe_check(group, number + 4, socket_probe_message(true, fd, &message, 0) == 0);
+}
+
+private fn socket_probe_messages() {
+    let group = bs"messages";
+    let (left, right) = socket_probe_pair(AF_UNIX, 1, 0);
+    socket_probe_message_ends(1, left, right, true);
+    socket_probe_close(left);
+    socket_probe_close(right);
+    let (listener, port) = socket_probe_listener(group, 20);
+    let client: usize = socket_probe_socket(AF_INET);
+    socket_probe_check(group, 21, socket_probe_connect(client, LOOPBACK, port) == 0);
+    let server: usize = svc5_plain(ACCEPT_SYSCALL, listener, 0, 0, 0, 0);
+    socket_probe_message_ends(22, client, server, false);
+    socket_probe_close(client);
+    socket_probe_close(server);
+    socket_probe_close(listener);
+    // What is not connected, and what is not a socket.
+    let lone: usize = socket_probe_socket(AF_INET);
+    let mut message: SocketProbeMessage = socket_probe_message_new(2);
+    socket_probe_check(group, 41, socket_probe_message(false, lone, &message, 0) == ENOTCONN &&
+        socket_probe_message(true, lone, &message, MSG_NOSIGNAL) == EPIPE);
+    socket_probe_close(lone);
+    socket_probe_check(group, 42, socket_probe_message(false, lone, &message, 0) == EBADF &&
+        socket_probe_message(true, 1, &message, 0) == ENOTSOCK);
+    socket_probe_write(bs"socket-probe: sendmsg and recvmsg move what several buffers hold, MSG_PEEK leaves it, MSG_WAITALL waits for all of it, and a message that is not one is refused\n");
+}
+
+private fn socket_probe_epoll_ctl(epoll: usize, operation: usize, fd: usize, events: u32, data: u64)
+        -> usize {
+    let mut event: [u64; 2] = { events as u64, data };
+    return unsafe { svc5(EPOLL_CTL_SYSCALL, epoll, operation, fd, event as *u64 as usize, 0) };
+}
+
+// One wait for one event: how many, its bits and its data.
+private fn socket_probe_epoll_wait(epoll: usize, timeout: usize) -> (usize, usize, u64) {
+    let mut event: [u64; 2] = { 0, 0 };
+    let count: usize = unsafe { svc5(EPOLL_PWAIT_SYSCALL, epoll, event as *u64 as usize, 1, timeout, 0) };
+    return (count, (event[0] & 0xFFFFFFFF) as usize, event[1]);
+}
+
+// The bits of the one event that is ready now, with its data; 0 for none.
+private fn socket_probe_epoll_now(epoll: usize, data: u64) -> usize {
+    let (count, bits, found) = socket_probe_epoll_wait(epoll, 0);
+    if (count == 0) { return 0; }
+    if (count != 1 || found != data) { return ERROR_FLOOR; }
+    return bits;
+}
+
+private fn socket_probe_epoll_errors() {
+    let group = bs"epoll";
+    socket_probe_check(group, 1, unsafe { svc5(EPOLL_CREATE1_SYSCALL, 1, 0, 0, 0, 0) } == EINVAL);
+    let epoll: usize = unsafe { svc5(EPOLL_CREATE1_SYSCALL, 0x80000, 0, 0, 0, 0) };
+    let (left, right) = socket_probe_pair(AF_UNIX, 1, 0);
+    socket_probe_check(group, 2, epoll < 1000 && socket_probe_epoll_ctl(epoll, EPOLL_ADD, left, POLLIN, 7) == 0);
+    socket_probe_check(group, 3, socket_probe_epoll_ctl(epoll, EPOLL_ADD, left, POLLIN, 7) == EEXIST &&
+        socket_probe_epoll_ctl(epoll, EPOLL_MOD, right, POLLIN, 7) == ENOENT &&
+        socket_probe_epoll_ctl(epoll, EPOLL_DEL, right, POLLIN, 7) == ENOENT &&
+        socket_probe_epoll_ctl(epoll, 9, left, POLLIN, 7) == EINVAL);
+    socket_probe_check(group, 4, socket_probe_epoll_ctl(epoll, EPOLL_ADD, 999, POLLIN, 7) == EBADF &&
+        socket_probe_epoll_ctl(999, EPOLL_ADD, left, POLLIN, 7) == EBADF &&
+        socket_probe_epoll_ctl(left, EPOLL_ADD, right, POLLIN, 7) == EINVAL &&
+        socket_probe_epoll_ctl(epoll, EPOLL_ADD, epoll, POLLIN, 7) == EINVAL &&
+        unsafe { svc5(EPOLL_CTL_SYSCALL, epoll, EPOLL_ADD, right, 8, 0) } == EFAULT);
+    let mut event: [u64; 2] = { 0, 0 };
+    let events: usize = event as *u64 as usize;
+    socket_probe_check(group, 5, unsafe { svc5(EPOLL_PWAIT_SYSCALL, epoll, events, 0, 0, 0) } == EINVAL &&
+        unsafe { svc5(EPOLL_PWAIT_SYSCALL, 999, events, 1, 0, 0) } == EBADF &&
+        unsafe { svc5(EPOLL_PWAIT_SYSCALL, left, events, 1, 0, 0) } == EINVAL);
+    socket_probe_check(group, 6, socket_probe_read(epoll) == EINVAL &&
+        socket_probe_epoll_ctl(epoll, EPOLL_DEL, left, 0, 0) == 0);
+    socket_probe_close(left);
+    socket_probe_close(right);
+    socket_probe_close(epoll);
+}
+
+private fn socket_probe_epolls() {
+    let group = bs"epoll";
+    socket_probe_epoll_errors();
+    let epoll: usize = unsafe { svc5(EPOLL_CREATE1_SYSCALL, 0, 0, 0, 0, 0) };
+    let (left, right) = socket_probe_pair(AF_UNIX, 1, 0);
+    // Level-triggered: said again until it is read.
+    socket_probe_check(group, 11, socket_probe_epoll_ctl(epoll, EPOLL_ADD, left, POLLIN | POLLRDHUP, 11) == 0 &&
+        socket_probe_epoll_now(epoll, 11) == 0);
+    socket_probe_check(group, 12, socket_probe_send(right, bs"a") == 1 &&
+        socket_probe_epoll_now(epoll, 11) == 1 && socket_probe_epoll_now(epoll, 11) == 1 &&
+        socket_probe_poll(epoll, POLLIN) == POLLIN);
+    socket_probe_check(group, 13, socket_probe_receives(left, bs"a") && socket_probe_epoll_now(epoll, 11) == 0);
+    // Once, until it is asked for again.
+    let once: u32 = POLLIN | POLLOUT | EPOLLONESHOT;
+    socket_probe_check(group, 14, socket_probe_epoll_ctl(epoll, EPOLL_MOD, left, once, 14) == 0 &&
+        socket_probe_epoll_now(epoll, 14) == 4 && socket_probe_epoll_now(epoll, 14) == 0 &&
+        socket_probe_epoll_ctl(epoll, EPOLL_MOD, left, POLLIN, 15) == 0);
+    // A wait ends by its time, and by what another process does.
+    let (none, bits, data) = socket_probe_epoll_wait(epoll, 20);
+    socket_probe_check(group, 15, none == 0);
+    let child: usize = svc5_plain(CLONE_SYSCALL, 17, 0, 0, 0, 0);
+    if (child == 0) {
+        let mut pause: [u64; 2] = { 0, 20000000 };
+        unsafe { svc5(NANOSLEEP_SYSCALL, pause as *u64 as usize, 0, 0, 0, 0) };
+        socket_probe_send(right, bs"b");
+        svc5_plain(EXIT_SYSCALL, 0, 0, 0, 0, 0);
+    }
+    let (one, woken, which) = socket_probe_epoll_wait(epoll, 0xFFFFFFFF);
+    socket_probe_check(group, 16, one == 1 && woken == 1 && which == 15 &&
+        svc5_plain(WAIT4_SYSCALL, child, 0, 0, 0, 0) == child && socket_probe_receives(left, bs"b"));
+    // A closed descriptor stays while a copy holds the file, and goes with it.
+    let copy: usize = svc5_plain(DUP_SYSCALL, left, 0, 0, 0, 0);
+    socket_probe_close(left);
+    socket_probe_check(group, 17, socket_probe_send(right, bs"c") == 1 &&
+        socket_probe_epoll_now(epoll, 15) == 1 && socket_probe_receives(copy, bs"c"));
+    socket_probe_close(copy);
+    socket_probe_check(group, 18, socket_probe_epoll_now(epoll, 15) == 0);
+    // The peer has gone.
+    socket_probe_check(group, 19, socket_probe_epoll_ctl(epoll, EPOLL_ADD, right, 0, 19) == 0 &&
+        socket_probe_epoll_now(epoll, 19) == 16);
+    socket_probe_close(right);
+    socket_probe_epoll_many(epoll);
+    socket_probe_epoll_listens(epoll);
+    socket_probe_close(epoll);
+    socket_probe_write(bs"socket-probe: epoll tells what is ready until it is read, or once, of sockets and pairs, in turn when there are many, and forgets a closed file\n");
+}
+
+// More than are asked for: each is told in its turn.
+private fn socket_probe_epoll_many(epoll: usize) {
+    let group = bs"epoll";
+    let mut ends: [usize; EPOLL_PAIRS * 2];
+    for index: usize in 0..<EPOLL_PAIRS * 2 { ends[index] = 0; }
+    for index: usize in 0..<EPOLL_PAIRS {
+        let (left, right) = socket_probe_pair(AF_UNIX, 1, 0);
+        ends[index * 2] = left;
+        ends[index * 2 + 1] = right;
+        socket_probe_check(group, 21, left < 1000 && socket_probe_send(right, bs"x") == 1 &&
+            socket_probe_epoll_ctl(epoll, EPOLL_ADD, left, POLLIN, index as u64) == 0);
+    }
+    let mut events: [u64; EPOLL_TAKEN * 2];
+    for index: usize in 0..<EPOLL_TAKEN * 2 { events[index] = 0; }
+    let mut seen: u64 = 0;
+    for turn: usize in 0..<EPOLL_PAIRS / EPOLL_TAKEN {
+        socket_probe_check(group, 22,
+            unsafe { svc5(EPOLL_PWAIT_SYSCALL, epoll, events as *u64 as usize, EPOLL_TAKEN, 0, 0) } == EPOLL_TAKEN);
+        for index: usize in 0..<EPOLL_TAKEN { seen = seen | ((1 as u64) << (events[index * 2 + 1] & 63)); }
+    }
+    socket_probe_check(group, 23, seen == 0xFFFFFFFFFF);
+    for index: usize in 0..<EPOLL_PAIRS * 2 { socket_probe_close(ends[index]); }
+    socket_probe_check(group, 24, socket_probe_epoll_now(epoll, 0) == 0);
+}
+
+private fn socket_probe_epoll_listens(epoll: usize) {
+    let group = bs"epoll";
+    let (listener, port) = socket_probe_listener(group, 31);
+    let client: usize = socket_probe_socket(AF_INET);
+    // Added before it is connected, it is watched as what it becomes.
+    socket_probe_check(group, 32, socket_probe_epoll_ctl(epoll, EPOLL_ADD, client, POLLOUT, 32) == 0 &&
+        socket_probe_epoll_now(epoll, 32) == 20);
+    socket_probe_check(group, 33, socket_probe_epoll_ctl(epoll, EPOLL_ADD, listener, POLLIN, 33) == 0 &&
+        socket_probe_connect(client, LOOPBACK, port) == 0 &&
+        socket_probe_epoll_ctl(epoll, EPOLL_MOD, client, POLLIN, 32) == 0);
+    let (one, bits, data) = socket_probe_epoll_wait(epoll, 1000);
+    socket_probe_check(group, 34, one == 1 && bits == 1 && data == 33);
+    let server: usize = svc5_plain(ACCEPT_SYSCALL, listener, 0, 0, 0, 0);
+    socket_probe_check(group, 35, socket_probe_epoll_now(epoll, 0) == 0 && socket_probe_send(server, bs"d") == 1);
+    let (two, more, from) = socket_probe_epoll_wait(epoll, 1000);
+    socket_probe_check(group, 36, two == 1 && more == 1 && from == 32);
+    socket_probe_close(server);
+    socket_probe_close(client);
+    socket_probe_close(listener);
+}
+
+// GitHub issue #2385: eventfd, timerfd and pidfd.
+private fn event_probe_read(fd: usize) -> (usize, u64) {
+    let mut number: [u64; 1] = { 0 };
+    let count: usize = unsafe { svc5(READ_SYSCALL, fd, number as *u64 as usize, 8, 0, 0) };
+    return (count, number[0]);
+}
+
+private fn event_probe_reads(fd: usize, wanted: u64) -> bool {
+    let (count, number) = event_probe_read(fd);
+    return count == 8 && number == wanted;
+}
+
+private fn event_probe_write(fd: usize, number: u64, length: usize) -> usize {
+    let mut numbers: [u64; 2] = { number, 0 };
+    return unsafe { svc5(WRITE_SYSCALL, fd, numbers as *u64 as usize, length, 0, 0) };
+}
+
+private fn event_probe_nap(milliseconds: u64) {
+    let mut pause: [u64; 2] = { 0, milliseconds * 1000000 };
+    unsafe { svc5(NANOSLEEP_SYSCALL, pause as *u64 as usize, 0, 0, 0, 0) };
+}
+
+// The bits now, without a wait.
+private fn event_probe_poll(fd: usize, events: u32) -> u32 {
+    let mut entry: [u32; 2] = { fd as u32, events };
+    let mut limit: [u64; 2] = { 0, 0 };
+    if (unsafe { svc5(PPOLL_SYSCALL, entry as *u32 as usize, 1, limit as *u64 as usize, 0, 0) } != 1) { return 0; }
+    return entry[1] >> 16;
+}
+
+private fn event_probe_counts() {
+    let group = bs"events";
+    let count: usize = unsafe { svc5(EVENTFD2_SYSCALL, 3, 0x800, 0, 0, 0) };
+    socket_probe_check(group, 1, unsafe { svc5(EVENTFD2_SYSCALL, 0, 2, 0, 0, 0) } == EINVAL && count < 1000);
+    socket_probe_check(group, 2, event_probe_poll(count, POLLIN | POLLOUT) == (POLLIN | POLLOUT) &&
+        event_probe_reads(count, 3) && event_probe_poll(count, POLLIN | POLLOUT) == POLLOUT);
+    let (empty, nothing) = event_probe_read(count);
+    let mut short: [u64; 1] = { 0 };
+    socket_probe_check(group, 3, empty == EAGAIN &&
+        unsafe { svc5(READ_SYSCALL, count, short as *u64 as usize, 7, 0, 0) } == EINVAL);
+    socket_probe_check(group, 4, event_probe_write(count, 1, 7) == EINVAL &&
+        event_probe_write(count, 1, 16) == EINVAL && event_probe_write(count, 1, 0) == EINVAL &&
+        unsafe { svc5(WRITE_SYSCALL, count, 8, 8, 0, 0) } == EFAULT &&
+        event_probe_write(count, 0xFFFFFFFFFFFFFFFF, 8) == EINVAL);
+    socket_probe_check(group, 5, event_probe_write(count, 5, 8) == 8 &&
+        event_probe_write(count, 0xFFFFFFFFFFFFFFF9, 8) == 8 &&
+        event_probe_write(count, 1, 8) == EAGAIN && event_probe_write(count, 0, 8) == 8 &&
+        event_probe_poll(count, POLLIN | POLLOUT) == POLLIN &&
+        event_probe_reads(count, 0xFFFFFFFFFFFFFFFE));
+    socket_probe_close(count);
+    let steps: usize = unsafe { svc5(EVENTFD2_SYSCALL, 2, 0x801, 0, 0, 0) };
+    socket_probe_check(group, 6, event_probe_reads(steps, 1) && event_probe_reads(steps, 1) &&
+        event_probe_poll(steps, POLLIN) == 0);
+    socket_probe_close(steps);
+    // A read waits for a write, and a write for a read.
+    let waits: usize = unsafe { svc5(EVENTFD2_SYSCALL, 0, 0, 0, 0, 0) };
+    let child: usize = svc5_plain(CLONE_SYSCALL, 17, 0, 0, 0, 0);
+    if (child == 0) {
+        event_probe_nap(20);
+        event_probe_write(waits, 0xFFFFFFFFFFFFFFFE, 8);
+        event_probe_write(waits, 9, 8);
+        svc5_plain(EXIT_SYSCALL, 0, 0, 0, 0, 0);
+    }
+    socket_probe_check(group, 7, event_probe_reads(waits, 0xFFFFFFFFFFFFFFFE) && event_probe_reads(waits, 9) &&
+        svc5_plain(WAIT4_SYSCALL, child, 0, 0, 0, 0) == child);
+    socket_probe_close(waits);
+}
+
+private fn event_probe_timer_set(fd: usize, flags: usize, interval: u64, value: u64) -> usize {
+    let mut wanted: [u64; 4] = { 0, interval, 0, value };
+    return unsafe { svc5(TIMERFD_SETTIME_SYSCALL, fd, flags, wanted as *u64 as usize, 0, 0) };
+}
+
+private fn event_probe_timers() {
+    let group = bs"events";
+    let timer: usize = unsafe { svc5(TIMERFD_CREATE_SYSCALL, 1, 0, 0, 0, 0) };
+    socket_probe_check(group, 11, timer < 1000 && unsafe { svc5(TIMERFD_CREATE_SYSCALL, 2, 0, 0, 0, 0) } == EINVAL &&
+        unsafe { svc5(TIMERFD_CREATE_SYSCALL, 1, 1, 0, 0, 0) } == EINVAL);
+    let other: usize = unsafe { svc5(EVENTFD2_SYSCALL, 0, 0, 0, 0, 0) };
+    let mut before: [u64; 4] = { 9, 9, 9, 9 };
+    socket_probe_check(group, 12, event_probe_timer_set(timer, 0, 0, 1000000000) == EINVAL &&
+        event_probe_timer_set(timer, 0, 1000000000, 0) == EINVAL &&
+        event_probe_timer_set(timer, 4, 0, 0) == EINVAL && event_probe_timer_set(other, 0, 0, 0) == EINVAL &&
+        event_probe_timer_set(999, 0, 0, 0) == EBADF &&
+        unsafe { svc5(TIMERFD_SETTIME_SYSCALL, 999, 0, 8, 0, 0) } == EFAULT &&
+        unsafe { svc5(TIMERFD_GETTIME_SYSCALL, timer, 8, 0, 0, 0) } == EFAULT &&
+        unsafe { svc5(TIMERFD_GETTIME_SYSCALL, other, before as *u64 as usize, 0, 0, 0) } == EINVAL &&
+        unsafe { svc5(TIMERFD_GETTIME_SYSCALL, 999, before as *u64 as usize, 0, 0, 0) } == EBADF);
+    socket_probe_close(other);
+    socket_probe_check(group, 13, event_probe_write(timer, 1, 8) == EINVAL &&
+        unsafe { svc5(READ_SYSCALL, timer, before as *u64 as usize, 7, 0, 0) } == EINVAL && event_probe_poll(timer, POLLIN | POLLOUT) == 0);
+    // 30 ms, then each 10 ms. A read tells how many times have come.
+    socket_probe_check(group, 14, event_probe_timer_set(timer, 0, 10000000, 30000000) == 0 &&
+        unsafe { svc5(TIMERFD_GETTIME_SYSCALL, timer, before as *u64 as usize, 0, 0, 0) } == 0 &&
+        before[0] == 0 && before[1] == 10000000 && before[2] == 0 && before[3] != 0 &&
+        before[3] <= 30000000);
+    let (first, once) = event_probe_read(timer);
+    event_probe_nap(50);
+    let (second, more) = event_probe_read(timer);
+    socket_probe_check(group, 15, first == 8 && once >= 1 && second == 8 && more >= 4);
+    // A set gives the old time back and forgets what came.
+    event_probe_nap(20);
+    let mut wanted: [u64; 4] = { 0, 0, 3, 0 };
+    let mut old: [u64; 4] = { 9, 9, 9, 9 };
+    socket_probe_check(group, 16, unsafe { svc5(TIMERFD_SETTIME_SYSCALL, timer, 0, wanted as *u64 as usize,
+                                       old as *u64 as usize, 0) } == 0 &&
+        old[0] == 0 && old[1] == 10000000 && old[2] == 0 && old[3] <= 10000000 &&
+        event_probe_poll(timer, POLLIN) == 0);
+    // A time that is past has come, once. Then there is none.
+    socket_probe_check(group, 17, event_probe_timer_set(timer, 1, 0, 1) == 0);
+    event_probe_nap(1);
+    socket_probe_check(group, 18, event_probe_poll(timer, POLLIN | POLLOUT) == POLLIN &&
+        event_probe_reads(timer, 1) && event_probe_poll(timer, POLLIN) == 0 &&
+        unsafe { svc5(TIMERFD_GETTIME_SYSCALL, timer, old as *u64 as usize, 0, 0, 0) } == 0 &&
+        old[1] == 0 && old[2] == 0 && old[3] == 0);
+    // Another process sets the timer that this one waits for.
+    let child: usize = svc5_plain(CLONE_SYSCALL, 17, 0, 0, 0, 0);
+    if (child == 0) {
+        event_probe_nap(20);
+        event_probe_timer_set(timer, 0, 0, 1000000);
+        svc5_plain(EXIT_SYSCALL, 0, 0, 0, 0, 0);
+    }
+    socket_probe_check(group, 19, event_probe_reads(timer, 1) &&
+        svc5_plain(WAIT4_SYSCALL, child, 0, 0, 0, 0) == child);
+    socket_probe_close(timer);
+    // The time of day.
+    let day: usize = unsafe { svc5(TIMERFD_CREATE_SYSCALL, 0, 0x800, 0, 0, 0) };
+    let mut now: [u64; 2] = { 0, 0 };
+    unsafe { svc5(CLOCK_GETTIME_SYSCALL, 0, now as *u64 as usize, 0, 0, 0) };
+    wanted[2] = now[0] + 100;
+    socket_probe_check(group, 20, unsafe { svc5(TIMERFD_SETTIME_SYSCALL, day, 1, wanted as *u64 as usize, 0, 0) } == 0 &&
+        unsafe { svc5(TIMERFD_GETTIME_SYSCALL, day, old as *u64 as usize, 0, 0, 0) } == 0 && old[2] >= 90 &&
+        old[2] <= 100);
+    socket_probe_close(day);
+}
+
+private fn event_probe_processes() {
+    let group = bs"events";
+    let child: usize = svc5_plain(CLONE_SYSCALL, 17, 0, 0, 0, 0);
+    if (child == 0) {
+        event_probe_nap(30);
+        svc5_plain(EXIT_SYSCALL, 5, 0, 0, 0, 0);
+    }
+    let process: usize = unsafe { svc5(PIDFD_OPEN_SYSCALL, child, 0x800, 0, 0, 0) };
+    socket_probe_check(group, 21, process < 1000 && unsafe { svc5(PIDFD_OPEN_SYSCALL, 0, 0, 0, 0, 0) } == EINVAL &&
+        unsafe { svc5(PIDFD_OPEN_SYSCALL, child, 1, 0, 0, 0) } == EINVAL &&
+        unsafe { svc5(PIDFD_OPEN_SYSCALL, 0x3FFFFFFF, 0, 0, 0, 0) } == ESRCH &&
+        svc5_plain(FCNTL_SYSCALL, process, 1, 0, 0, 0) == 1);
+    let mut info: [u64; 16];
+    for index: usize in 0..<16 { info[index] = 0; }
+    let at: usize = info as *u64 as usize;
+    socket_probe_check(group, 22, unsafe { svc5(READ_SYSCALL, process, at, 8, 0, 0) } == EINVAL &&
+        event_probe_poll(process, POLLIN) == 0 && unsafe { svc5(WAITID_SYSCALL, 3, process, at, 4, 0) } == EAGAIN &&
+        unsafe { svc5(PIDFD_SEND_SIGNAL_SYSCALL, process, 0, 0, 0, 0) } == 0 &&
+        unsafe { svc5(PIDFD_SEND_SIGNAL_SYSCALL, process, 99, 0, 0, 0) } == EINVAL &&
+        unsafe { svc5(PIDFD_SEND_SIGNAL_SYSCALL, process, 0, 0, 1 << 20, 0) } == EINVAL);
+    let epoll: usize = unsafe { svc5(EPOLL_CREATE1_SYSCALL, 0, 0, 0, 0, 0) };
+    let added: usize = socket_probe_epoll_ctl(epoll, EPOLL_ADD, process, POLLIN, 23);
+    let (one, bits, data) = socket_probe_epoll_wait(epoll, 5000);
+    socket_probe_check(group, 23, added == 0 && one == 1 && bits == 1 && data == 23);
+    socket_probe_close(epoll);
+    // si_signo, si_code, then si_pid, si_uid and si_status.
+    socket_probe_check(group, 24, unsafe { svc5(WAITID_SYSCALL, 3, process, at, 4, 0) } == 0 &&
+        (info[0] & 0xFFFFFFFF) == 17 && (info[1] & 0xFFFFFFFF) == 1 &&
+        (info[2] & 0xFFFFFFFF) == child as u64 && (info[3] & 0xFFFFFFFF) == 5);
+    socket_probe_check(group, 25, event_probe_poll(process, POLLIN) == (POLLIN | POLLHUP) &&
+        unsafe { svc5(WAITID_SYSCALL, 3, process, at, 4, 0) } == ECHILD &&
+        unsafe { svc5(PIDFD_SEND_SIGNAL_SYSCALL, process, 0, 0, 0, 0) } == ESRCH &&
+        unsafe { svc5(PIDFD_OPEN_SYSCALL, child, 0, 0, 0, 0) } == ESRCH);
+    socket_probe_close(process);
+    socket_probe_check(group, 26, unsafe { svc5(WAITID_SYSCALL, 3, process, at, 4, 0) } == EBADF &&
+        unsafe { svc5(PIDFD_SEND_SIGNAL_SYSCALL, process, 0, 0, 0, 0) } == EBADF);
+    // A signal through the descriptor ends the process.
+    let sleeper: usize = svc5_plain(CLONE_SYSCALL, 17, 0, 0, 0, 0);
+    if (sleeper == 0) {
+        for round: usize in 0..<100 { event_probe_nap(100); }
+        svc5_plain(EXIT_SYSCALL, 0, 0, 0, 0, 0);
+    }
+    let ended: usize = unsafe { svc5(PIDFD_OPEN_SYSCALL, sleeper, 0, 0, 0, 0) };
+    socket_probe_check(group, 27, unsafe { svc5(PIDFD_SEND_SIGNAL_SYSCALL, ended, 15, 0, 0, 0) } == 0 &&
+        unsafe { svc5(WAITID_SYSCALL, 3, ended, at, 4, 0) } == 0 && (info[1] & 0xFFFFFFFF) == 2 &&
+        (info[3] & 0xFFFFFFFF) == 15);
+    socket_probe_close(ended);
+}
+
+private fn socket_probe_events() {
+    event_probe_counts();
+    event_probe_timers();
+    event_probe_processes();
+    socket_probe_write(bs"socket-probe: an eventfd counts, a timerfd tells its times and a pidfd tells that its process has ended, to read, poll, epoll and waitid\n");
+}
+
+fn socket_probe() {
+    socket_probe_names();
+    socket_probe_sharing();
+    socket_probe_listens();
+    socket_probe_ipv6();
+    socket_probe_options();
+    socket_probe_connects();
+    socket_probe_refused();
+    socket_probe_unwaited();
+    socket_probe_pairs();
+    socket_probe_messages();
+    socket_probe_epolls();
+    socket_probe_events();
+    svc5_plain(EXIT_SYSCALL, 0, 0, 0, 0, 0);
+}

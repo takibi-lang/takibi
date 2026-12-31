@@ -317,8 +317,8 @@ FAMILY_PLANTS = [
      b"family: pselect6 sleeps failed at 7\n"),
     ("late-timeout", "a pselect6 whose timeout does not end its sleep",
      {"kernel/kernel/syscall.tkb": (
-         "if (timeout_address != 0 && counter_read() >= deadline) {",
-         "if (timeout_address != 0 && counter_read() >= deadline + counter_frequency() / 5) {")},
+         "if (timed && counter_read() >= deadline) {",
+         "if (timed && counter_read() >= deadline + counter_frequency() / 5) {")},
      b"family: pselect6 sleeps failed at 11\n"),
     # QEMU itself refuses these two (#2531).
     ("whole-read", "a user word read whole at any address",

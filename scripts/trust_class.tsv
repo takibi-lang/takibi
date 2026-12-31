@@ -19,6 +19,7 @@ test	kernel/kernel/fan_policy_evidence.tkb	boot table of cases for the fan decis
 test	kernel/kernel/fd_call_evidence.tkb	the descriptor changes that /bin/protocol-trace makes between a call's lookup and its use (#2612)
 test	kernel/kernel/fd_table_evidence.tkb	the fd table boot probes (object pool, reference ceiling, descriptor growth, absent publish); moved out of fd_table.tkb (#1638)
 test	kernel/kernel/process_evidence.tkb	process.tkb boot evidence predicates (scheduler acceptance, UART block, clone) and the schedulable-slot count they read; moved out of process.tkb (#1638)
+test	kernel/net/icmp.tkb	the echo reply that the boot probe of the network gives; every function is test-only (#1957: the kernel's own TCP does not use it)
 test	kernel/kernel/tcp_evidence.tkb	TCP boot probes (connection pool, legacy echo exchange, current-read cost line); moved out of tcp.tkb (#1638)
 test	kernel/kernel/syscall_subset_evidence.tkb	the syscall subset boot probe and its vectored-read probes; moved out of syscall.tkb (#1638)
 test	kernel/kernel/task_mutex_spin_evidence.tkb	the test root half of the task mutex no-task spin hook and its counter (#1586, #1638)

@@ -36,6 +36,14 @@ struct SyscallCall {
     arg5: usize;
 }
 
+// GitHub issue #2599: a call in the registers that the architecture's own
+// convention has for it, for another frame to make. Only syscall_entry.tkb
+// fills it in and puts it back; everyone else hands it on.
+struct SyscallRegisters {
+    number: usize;
+    arguments: [usize; 6];
+}
+
 // A call whose number and arguments are already canonical: the boot probes,
 // which have no saved frame, and an architecture whose own are canonical.
 inline fn syscall_call_set(call: borrow uninit &mut SyscallCall, number: usize, arg0: usize,

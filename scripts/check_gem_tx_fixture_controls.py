@@ -11,10 +11,9 @@ for mode in MODES:
     text = f'gem-tx fixture: mode {mode}\n'.encode()
     for authority in ('cpu', 'cpu', last, last):
         text += f'gem-tx fixture: authority {authority}\n'.encode()
-    text += b'gem-tx fixture: keep refused at the reserve ok\n'
     text += PASS + b'\n'
     frame = {'bytes': (bytes.fromhex('ffffffffffff') + BOARD + bytes.fromhex('88b5') + PAYLOAD).hex()}
-    count = 6 if mode == 'window-closed' else 7
+    count = 2 if mode == 'window-closed' else 3
     if mode == 'window-closed':
         text += b'gem-tx fixture: halt tsr=33 ncr=0\n'
         bars = (b'gem-tx fixture: inbound bar 1 lo=4294963228 remap=1245185\n'
@@ -70,7 +69,6 @@ for mode in MODES:
                 raise SystemExit(f'FAIL gem-tx fixture controls: accepted {after!r}')
     for candidate, bodies in ((PASS, frames), (text.replace(PASS, b''), frames),
                               (text + b'FAIL gem-tx: failure\n', frames),
-                              (text.replace(b'keep refused at the reserve ok', b''), frames),
                               (text, frames[:count - 1]), (text, frames + frames[:1]),
                               (text, bad), (wrong_authority, frames)):
         cases.note()

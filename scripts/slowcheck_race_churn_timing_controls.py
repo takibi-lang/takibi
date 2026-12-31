@@ -26,8 +26,9 @@ def runner_controls(log, transcript, observations):
     Port/archive helpers are inert stand-ins: this is a host decision test,
     never a QEMU launch, port-registry access, lease or wall-clock wait.
     """
-    signature = '^ddb: wait pid=([3-9]|[1-9][0-9]+) state=blocked waits-for event=signal'
-    signal_line = b'\nddb: wait pid=4 state=blocked waits-for event=signal\n'
+    signature = '^ddb: trace seq=[0-9]+ cpu=[0-9]+ event=13 pid=[0-9]+ gen=[0-9]+ peer=18446744073709551606 '
+    spin_line = (b'\nddb: trace seq=1 cpu=1 event=13 pid=4 gen=63 peer=18446744073709551606 state=2 wait=0'
+                 b' root=0 sp=0x0 aux=0x0\n')
     cases = [
         ('deadline', log, transcript, observations, 0, 'RECORDED kernel/qemu race-window 633:'),
         ('unrelated', log + '\nFAIL unrelated failure\n', transcript, observations, 1, 'but no line matched'),
@@ -35,10 +36,10 @@ def runner_controls(log, transcript, observations):
         ('eof', log, transcript, [(observations[0][0], dict(observations[0][1], observed_seconds=1))],
          1, 'but no line matched'),
         ('missing', log, None, observations, 1, 'but no line matched'),
-        ('signature', log, transcript + signal_line, observations, 0, 'trace: child 322 exit, reap and wait4 return shown'),
+        ('signature', log, transcript + spin_line, observations, 0, 'trace: child 322 exit, reap and wait4 return shown'),
         # The variant writes no capture; an earlier run's holds the signature.
-        ('stale', log, transcript + signal_line, observations, 1, 'but no line matched'),
-        ('bad-trace', log, transcript.replace(b'event=9 pid=322', b'event=7 pid=322') + signal_line,
+        ('stale', log, transcript + spin_line, observations, 1, 'but no line matched'),
+        ('bad-trace', log, transcript.replace(b'event=9 pid=322', b'event=7 pid=322') + spin_line,
          observations, 1, 'no child with exit, reap and wait4 return'),
     ]
     with tempfile.TemporaryDirectory(prefix='takibi-race633-runner-') as tmp:

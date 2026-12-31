@@ -30,7 +30,6 @@ struct SyscallTestEvidence {
     listen_calls: AtomicWord;
     socket_close_calls: AtomicWord;
     accept_calls: AtomicWord;
-    accept_capability_roundtrips: AtomicWord;
     connected_close_calls: AtomicWord;
     connected_read_calls: AtomicWord;
     connected_write_calls: AtomicWord;
@@ -50,7 +49,6 @@ fn syscall_test_evidence_reset_socket_counters() {
     atomic_word_store(&syscall_test_evidence.listen_calls, 0);
     atomic_word_store(&syscall_test_evidence.socket_close_calls, 0);
     atomic_word_store(&syscall_test_evidence.accept_calls, 0);
-    atomic_word_store(&syscall_test_evidence.accept_capability_roundtrips, 0);
     atomic_word_store(&syscall_test_evidence.connected_close_calls, 0);
     atomic_word_store(&syscall_test_evidence.connected_read_calls, 0);
     atomic_word_store(&syscall_test_evidence.connected_write_calls, 0);
@@ -106,7 +104,19 @@ fn syscall_test_evidence_socket_calls() -> usize {
     return value;
 }
 
-fn syscall_test_evidence_record_bind() {
+// The port that the test sessions' two servers listen on, which the drivers of
+// the lanes wait for. The counts, and the lines that say a listener is ready,
+// are of sockets that have that port, so a probe that runs before the fixture
+// leaves them as they are (GitHub issues #2170 and #2379).
+const WATCHED_LISTENER_PORT: u16 = 8080;
+
+// Does anything count? Asked before the port of a read or write is looked up.
+fn syscall_test_evidence_counts_sockets() -> bool {
+    return atomic_word_load(&syscall_test_evidence.socket_fixture_active) != 0;
+}
+
+fn syscall_test_evidence_record_bind(port: u16) {
+    if (port != WATCHED_LISTENER_PORT) { return; }
     if (atomic_word_load(&syscall_test_evidence.socket_fixture_active) == 0) { return; }
     let guard = process_run_lock();
     atomic_word_fetch_add(&syscall_test_evidence.bind_calls, 1);
@@ -121,7 +131,8 @@ fn syscall_test_evidence_bind_calls() -> usize {
     return value;
 }
 
-fn syscall_test_evidence_record_listen() {
+fn syscall_test_evidence_record_listen(port: u16) {
+    if (port != WATCHED_LISTENER_PORT) { return; }
     if (atomic_word_load(&syscall_test_evidence.socket_fixture_active) == 0) { return; }
     let guard = process_run_lock();
     atomic_word_fetch_add(&syscall_test_evidence.listen_calls, 1);
@@ -136,15 +147,8 @@ fn syscall_test_evidence_listen_calls() -> usize {
     return value;
 }
 
-// Only an endpoint that entered bind/listen belongs to this close evidence.
-// A valid but never-bound socket can be exercised by an independent probe.
-fn syscall_test_evidence_record_socket_close(state: UnifiedListenerState) {
-    match state {
-        UnifiedListenerState::Closed => { return; }
-        UnifiedListenerState::Created => { return; }
-        UnifiedListenerState::Bound => {}
-        UnifiedListenerState::Listening => {}
-    }
+fn syscall_test_evidence_record_socket_close(port: u16) {
+    if (port != WATCHED_LISTENER_PORT) { return; }
     if (atomic_word_load(&syscall_test_evidence.socket_fixture_active) == 0) { return; }
     let guard = process_run_lock();
     atomic_word_fetch_add(&syscall_test_evidence.socket_close_calls, 1);
@@ -159,7 +163,8 @@ fn syscall_test_evidence_socket_close_calls() -> usize {
     return value;
 }
 
-fn syscall_test_evidence_record_accept() {
+fn syscall_test_evidence_record_accept(port: u16) {
+    if (port != WATCHED_LISTENER_PORT) { return; }
     if (atomic_word_load(&syscall_test_evidence.socket_fixture_active) == 0) { return; }
     let guard = process_run_lock();
     atomic_word_fetch_add(&syscall_test_evidence.accept_calls, 1);
@@ -174,22 +179,8 @@ fn syscall_test_evidence_accept_calls() -> usize {
     return value;
 }
 
-fn syscall_test_evidence_record_accept_capability_roundtrip() {
-    if (atomic_word_load(&syscall_test_evidence.socket_fixture_active) == 0) { return; }
-    let guard = process_run_lock();
-    atomic_word_fetch_add(&syscall_test_evidence.accept_capability_roundtrips, 1);
-    process_run_unlock(guard);
-}
-
-#[test_only]
-fn syscall_test_evidence_accept_capability_roundtrips() -> usize {
-    let guard = process_run_lock();
-    let value: usize = atomic_word_load(&syscall_test_evidence.accept_capability_roundtrips);
-    process_run_unlock(guard);
-    return value;
-}
-
-fn syscall_test_evidence_record_connected_close() {
+fn syscall_test_evidence_record_connected_close(port: u16) {
+    if (port != WATCHED_LISTENER_PORT) { return; }
     if (atomic_word_load(&syscall_test_evidence.socket_fixture_active) == 0) { return; }
     let guard = process_run_lock();
     atomic_word_fetch_add(&syscall_test_evidence.connected_close_calls, 1);
@@ -204,7 +195,8 @@ fn syscall_test_evidence_connected_close_calls() -> usize {
     return value;
 }
 
-fn syscall_test_evidence_record_connected_read() {
+fn syscall_test_evidence_record_connected_read(port: u16) {
+    if (port != WATCHED_LISTENER_PORT) { return; }
     if (atomic_word_load(&syscall_test_evidence.socket_fixture_active) == 0) { return; }
     let guard = process_run_lock();
     atomic_word_fetch_add(&syscall_test_evidence.connected_read_calls, 1);
@@ -219,7 +211,8 @@ fn syscall_test_evidence_connected_read_calls() -> usize {
     return value;
 }
 
-fn syscall_test_evidence_record_connected_write() {
+fn syscall_test_evidence_record_connected_write(port: u16) {
+    if (port != WATCHED_LISTENER_PORT) { return; }
     if (atomic_word_load(&syscall_test_evidence.socket_fixture_active) == 0) { return; }
     let guard = process_run_lock();
     atomic_word_fetch_add(&syscall_test_evidence.connected_write_calls, 1);
