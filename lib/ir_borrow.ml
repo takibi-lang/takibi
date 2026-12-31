@@ -61,6 +61,16 @@ and under = Plainly | Guard_held | Token_held
 
 type overlap = Disjoint | Overlaps | Unproven
 
+(* A parameter that holds an owner or witness, in a function that can end a
+   guard it receives (GitHub issue #2596). Its tie is a loan of the guards, and
+   what the parameter holds refers through that loan to no memory: an
+   [Of_result] number that no instruction has. *)
+let tie_base = -2_000_000_000
+let param_tie local_id = tie_base - local_id
+let no_memory base = match base with
+  | Of_result n -> n <= tie_base
+  | Of_local _ | Of_param _ | Of_global _ -> false
+
 (* What a slice that was stored in a global refers to is not known (B7). *)
 let from_global p = match p.base with
   | Of_global _ -> List.exists (function
@@ -115,7 +125,8 @@ let overlap a b =
   (* A local's own storage: nothing stored in a global refers to it (F5). *)
   let own_local p = match p.base with
     | Of_local _ -> not (leads_on p.steps)
-    | Of_param _ | Of_global _ | Of_result _ -> false in
+    | Of_result _ -> no_memory p.base
+    | Of_param _ | Of_global _ -> false in
   if a.base <> b.base then
     (if from_global a && not (own_local b) || from_global b && not (own_local a)
      then Unproven else Disjoint)
@@ -221,6 +232,7 @@ type later = {
   fact : string option;
       (* The type of a witness that was made under a lent guard and does not say
          that it outlives it. *)
+  parameter : bool;            (* [fact] came in as a parameter beside the guard *)
   derived : string;
   what : string;               (* slice, pointer, value *)
   owner : string;              (* or the kind of a witness *)
@@ -820,6 +832,17 @@ let analyse p (f : func) ~ended ~report =
     | guards -> guards @ List.filter (fun o -> not (List.mem o guards)) (tied_result i) in
   let tied = Hashtbl.create 4 and tied_locals = Hashtbl.create 4 in
   let tied_to = Hashtbl.create 4 in   (* the arguments that such a result is tied to *)
+  (* The calls that pass on a tie of what they are given. *)
+  let passed = Hashtbl.create 4 in
+  (* The local that a borrow lends, when what is lent is tied. *)
+  let lent_tie = function
+    | Const _ -> None
+    | Value v -> (match Hashtbl.find_opt defs v with
+        | Some { op = Borrow ((Shared | Exclusive), _,
+                              { root = Local id; path; place_ty }); _ }
+          when Hashtbl.mem tied_locals id
+            && (path = [] || Ir_lower.is_owning place_ty) -> Some id
+        | _ [@catch_all "only a borrow of a local lends a tied local"] -> None) in
   (* The loans that stand for a witness made under a guard, and its type. *)
   let facts = Hashtbl.create 4 in
   (* Those of them that only the type of the witness ties. An owner that is moved
@@ -840,7 +863,32 @@ let analyse p (f : func) ~ended ~report =
             Option.iter (fun name ->
               Hashtbl.replace facts i.id name;
               if spelled_tie i = [] then Hashtbl.replace by_type i.id ()) (fact_of i));
-  let more = ref (Hashtbl.length numbers > 0) in
+  (* A function that can end a guard it receives may not use afterwards what
+     holds an owner or witness among its other parameters: nothing says that it
+     outlives the guard (GitHub issue #2596). A guard that is lent by a shared
+     borrow or a reference cannot end here. *)
+  let param_facts = Hashtbl.create 4 in
+  let bare_type = function
+    | Ast.TypeBorrow t | TypeBorrowMut t | TypeSink t -> t
+    | t [@catch_all "no other mode wraps the type of a value parameter"] -> t in
+  let parameters = List.filter (fun (l : local) -> match l.kind with
+    | Param _ -> true | Binding | Slot -> false) f.locals in
+  let ending_guards = List.filter (fun (l : local) ->
+    let t = bare_type l.local_ty in
+    l.kind <> Param Borrowed && lent t == t && has_guard p t) parameters in
+  let ties = if ending_guards = [] then [] else
+      List.filter_map (fun (l : local) ->
+        if has_guard p l.local_ty then None else
+          Option.map (fun name -> (l, name)) (fact_in p (bare_type l.local_ty)))
+        parameters in
+  List.iter (fun ((l : local), name) ->
+    let id = param_tie l.local_id in
+    Hashtbl.replace facts id name;
+    Hashtbl.replace by_type id ();
+    Hashtbl.replace param_facts id ();
+    Hashtbl.replace number_locals l.local_id ();
+    Hashtbl.replace tied_locals l.local_id ()) ties;
+  let more = ref (Hashtbl.length numbers > 0 || ties <> []) in
   while !more do
     more := false;
     let add table id = if not (Hashtbl.mem table id) then begin
@@ -864,10 +912,12 @@ let analyse p (f : func) ~ended ~report =
       | Call { arguments; _ } | Protocol { arguments; _ }
         when not (Hashtbl.mem tied i.id) && fact_of i <> None ->
           (match List.filter (function
-             | Value v -> Hashtbl.mem tied v | Const _ -> false) arguments with
+             | Value v as o -> Hashtbl.mem tied v || lent_tie o <> None
+             | Const _ -> false) arguments with
            | [] -> ()
            | given ->
                add numbers i.id; add tied i.id;
+               Hashtbl.replace passed i.id ();
                Hashtbl.replace tied_to i.id given;
                Option.iter (fun name -> Hashtbl.replace facts i.id name;
                  Hashtbl.replace by_type i.id ()) (fact_of i))
@@ -1059,13 +1109,15 @@ let analyse p (f : func) ~ended ~report =
       let stored = { r with target = extend { r.target with under = Plainly } deref } in
       match r.target.base with
       | Of_local id ->
-          (match Int_map.find_opt id state.contents with
-           | Some rs when not (Refs.is_empty rs) -> Refs.union rs acc
-           | _ when is_param id ->
-               let target =
-                 extend { r.target with base = Of_param id; under = Plainly } deref in
-               Refs.add { r with target } acc
-           | _ -> acc)
+          let ties, rs = Refs.partition (fun r -> no_memory r.target.base)
+              (Option.value (Int_map.find_opt id state.contents) ~default:Refs.empty) in
+          let acc = Refs.union ties acc in
+          if not (Refs.is_empty rs) then Refs.union rs acc
+          else if is_param id then
+            let target =
+              extend { r.target with base = Of_param id; under = Plainly } deref in
+            Refs.add { r with target } acc
+          else acc
       | Of_param _ | Of_global _ | Of_result _ -> Refs.add stored acc)
       places Refs.empty in
 
@@ -1088,7 +1140,11 @@ let analyse p (f : func) ~ended ~report =
       | Local id when holds p place.place_ty || Hashtbl.mem number_locals id ->
           Ints.add (local_key id) acc
       | _ -> acc in
-    let read = match op with Store _ -> [] | op -> op_places op in
+    let read = match op with
+      | Store (({ root = Local id; path = _ :: _; _ } as place), _, _)
+        when Hashtbl.mem tied_locals id -> [place]
+      | Store _ -> []
+      | op -> op_places op in
     of_operands (op_operands op) (List.fold_left of_place Ints.empty read) in
   let kills op = match op with
     | Store ({ root = Local id; path = []; _ }, _, _) | Storage_live id | Storage_dead id ->
@@ -1324,7 +1380,8 @@ let analyse p (f : func) ~ended ~report =
       | TypeSlice _ -> "slice"
       | TypeNamed name | TypeIndexed (name, _) when List.mem name io_spans -> "guard"
       | _ when is_pointer ty -> "pointer" | _ -> "value" in
-    { fact = Hashtbl.find_opt facts id; derived = name; what; owner; ending; used } in
+    { fact = Hashtbl.find_opt facts id; parameter = Hashtbl.mem param_facts id;
+      derived = name; what; owner; ending; used } in
 
   (* The arguments of the call that takes a value. *)
   let taken_by = lazy (
@@ -1680,7 +1737,8 @@ let analyse p (f : func) ~ended ~report =
                   else plain_name (Hashtbl.find locals (key / 2)).name in
                 let owner = plain_name lent.name in
                 outlives ~loc:instr.loc ~rule:"B9" ~form:ends_record ~certain:false End ""
-                  ~later:{ fact = None; derived = name; what = "value"; owner; used;
+                  ~later:{ fact = None; parameter = false; derived = name;
+                           what = "value"; owner; used;
                            ending = Printf.sprintf "record mutation '%s'"
                              (Ir_ownership.source_name callee) }
                   { loan = None; target = { base = Of_param lent.local_id; exact = true;
@@ -1755,8 +1813,12 @@ let analyse p (f : func) ~ended ~report =
     end in
 
   (* The same for [tied_result]: what it was made from ends with the argument. *)
-  let tied_from (i : instr) arguments =
-    let rs = List.fold_left (fun all o -> Refs.union all (refs o)) Refs.empty arguments in
+  let tied_from state (i : instr) arguments =
+    let of_argument o = match lent_tie o with
+      | Some id when Hashtbl.mem passed i.id -> as_number (held state id)
+      | Some _ | None -> refs o in
+    let rs = List.fold_left (fun all o -> Refs.union all (of_argument o))
+        Refs.empty arguments in
     let given = Refs.map (fun r ->
       { target = extend r.target (Inside { pool = false; key = Any }); loan = None }) rs in
     let targets = Refs.union given (Refs.map (fun r -> { r with loan = None }) rs) in
@@ -1811,7 +1873,8 @@ let analyse p (f : func) ~ended ~report =
           | Deref _ ->
               Refs.fold (fun r acc -> match r.target.base with
                 | Of_local id when own_storage r.target ->
-                    (match Option.bind state (fun s -> Int_map.find_opt id s.contents) with
+                    (match Option.map (Refs.filter (fun r -> not (no_memory r.target.base)))
+                             (Option.bind state (fun s -> Int_map.find_opt id s.contents)) with
                      | Some stored when not (Refs.is_empty stored) ->
                          let one = Refs.cardinal stored = 1 in
                          Refs.union acc (Refs.map (fun s ->
@@ -1832,7 +1895,8 @@ let analyse p (f : func) ~ended ~report =
       (sources : Expr_types.sources) =
     match i.ty with
     | Some ty when holds p ty ->
-        let arg = argument arguments in
+        let arg n = Refs.filter (fun r -> not (no_memory r.target.base))
+            (argument arguments n) in
         let authorities, data = match sources with
           | From { authorities; data } -> (authorities, data)
           | No_borrow -> ([], [])
@@ -1974,6 +2038,7 @@ let analyse p (f : func) ~ended ~report =
     let store (place : Ir.place) places rs state = match place with
       | { root = Local id; path = []; _ } -> { state with contents = update id rs state.contents }
       | _ ->
+          let known = Refs.filter (fun r -> not (no_memory r.target.base)) places in
           Refs.fold (fun r state -> match r.target.base with
             | Of_local id when not (List.exists (function
                 | Deref _ | Inside _ -> true | _ -> false) r.target.steps) -> weak id rs state
@@ -1981,10 +2046,15 @@ let analyse p (f : func) ~ended ~report =
                 leaves ~loc:i.loc place.place_ty (Some r.target) rs;
                 (match r.target.base with
                  | Of_local id -> weak id rs state
-                 | _ -> weak escaped rs state)) places state in
+                 (* What is stored here goes out of the function's sight. That
+                    is no use of a parameter after a release. *)
+                 | _ -> weak escaped (Refs.filter (fun r -> match r.loan with
+                     | Some id -> id > tie_base | None -> true) rs) state))
+            (if Refs.is_empty known then places else known) state in
     let raw_kind (place : Ir.place) places =
       let shared r = match r.loan with
-        | Some id -> not (Hashtbl.find loans id).exclusive
+        | Some id -> not (no_memory r.target.base)
+                     && not (Hashtbl.find loans id).exclusive
         | None -> (match r.target with
             | { base = Of_param id; steps = Deref _ :: _; _ } ->
                 (match Ir_lower.shape (Hashtbl.find locals id).local_ty with
@@ -2008,7 +2078,7 @@ let analyse p (f : func) ~ended ~report =
           if reserve then { state with reserved = Ints.add i.id state.reserved }
           else state in
     let call ?pool ?selects key arguments sources =
-      Option.iter (fun arguments -> set (tied_from i arguments))
+      Option.iter (fun arguments -> set (tied_from state i arguments))
         (Hashtbl.find_opt tied_to i.id);
       let rs, is_loan = call_result ~state ?pool ?selects i key arguments sources in
       let lent = if is_loan then (Hashtbl.find loans i.id).targets else Refs.empty in
@@ -2224,7 +2294,20 @@ let analyse p (f : func) ~ended ~report =
   List.iter (fun b -> Hashtbl.replace blocks b.label b) f.blocks;
   let entry = (List.hd f.blocks).label in
   let incoming = Hashtbl.create 16 in
-  Hashtbl.replace incoming entry { contents = Int_map.empty; reserved = Ints.empty; stale = Ints.empty };
+  let at_entry = List.fold_left (fun contents ((l : local), _) ->
+    let id = param_tie l.local_id in
+    let targets = Refs.of_list (List.map (fun (g : local) ->
+      { target = { base = Of_local g.local_id; steps = []; exact = true; under = Plainly };
+        loan = None }) ending_guards) in
+    Hashtbl.replace loans id { id; exclusive = false; targets; at = l.local_loc;
+      range = false; authority = true; view = true; raw = true; number = true;
+      others = []; spelled = None; owners = [] };
+    Int_map.add l.local_id
+      (Refs.singleton { loan = Some id; target =
+         { base = Of_result id; steps = []; exact = true; under = Plainly } }) contents)
+    Int_map.empty ties in
+  Hashtbl.replace incoming entry
+    { contents = at_entry; reserved = Ints.empty; stale = Ints.empty };
   let no_call _ _ = false in
   (* A block is walked in every round; what is live in it does not change. *)
   let prepared = Hashtbl.create 16 in
@@ -2299,7 +2382,7 @@ let analyse p (f : func) ~ended ~report =
       ignore (walk ~check_calls:true b);
       match b.term with
       | Return (Some o) when holds p (type_of o) ->
-          let rs = refs o in
+          let rs = Refs.filter (fun r -> not (no_memory r.target.base)) (refs o) in
           returns ~loc:b.term_loc rs;
           if Refs.is_empty rs then returned := None
           else Refs.iter (fun r ->
@@ -2540,6 +2623,12 @@ let later_error x (l : later) =
       (if x.access = Give then x.moved ^ " value " else "") l.owner l.ending
       (seen l.used x.loc) (match l.fact with
        | None -> ""
+       | Some name when l.parameter -> Printf.sprintf
+           ". It holds a '%s' that came in as a parameter beside the guard, and \
+            nothing says that it outlives the guard: use it before the release. If \
+            a value of the type '%s' stays good without the lock (an owner, a pin, a \
+            count), its declaration says so with `outlives_guard`"
+           name name
        | Some name -> Printf.sprintf
            ". It holds a '%s' of this hold of the lock, so what it says is known \
             only while the guard is held: make a new one after taking the lock again. If \

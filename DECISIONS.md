@@ -1357,3 +1357,9 @@ condition below applies, and reports the land afterwards.
   (about 5 KB was expected). Text for assembly, a system call or the debugger
   still ends in a NUL. Passing a slice in one register stays open in #1700.
   [active] #2137 #1883 #1700
+- 2026-12-28 #2596 a guard beside a witness in one function (maintainer, option
+  A): in a function that can end a guard it receives, a parameter that holds an
+  owner or witness whose type does not say `outlives_guard` may not be used
+  after that guard is consumed or moved. `FrameRef` is declared
+  `outlives_guard`, a trusted claim. Rejected: a mark on the parameter, `w:
+  InUse[s] @ l` (B), where a forgotten mark is silent. [active] #2596 #2140

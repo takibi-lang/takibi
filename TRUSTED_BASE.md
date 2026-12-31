@@ -259,6 +259,16 @@ index equality alone cannot establish a physical lifetime relationship.
 Existing source aliases do not transfer. The contract adds no runtime pin or
 synchronization; ordinary call overhead depends on inlining.
 
+## A saved frame outlives the guards
+
+`FrameRef` is declared `outlives_guard` on arm64 and riscv32 (GitHub issue
+#2596), so the compiler does not tie a FrameRef to a lock guard, neither one
+that a call returns under a lent guard nor one that arrives as a parameter.
+Trusted: that no lock is what keeps a FrameRef true. Its frame is resumed only
+by whoever holds that process's scheduling, so it stays the same frame after a
+guard is given up. Every mint's condition in `frame_ref.tkb` has to hold without
+a lock.
+
 ## Returned guard loans and synchronous callbacks
 
 The raw void `task_mutex_acquire_boot` leaf is confined by the compiled caller

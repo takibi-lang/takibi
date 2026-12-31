@@ -16580,7 +16580,84 @@ fn finish2140(g: sink G2140[&lock2140], w: sink W2140[s]) { give2140(g); }|}) ~u
       "another word on a view" (program ~decl:"affine view W2140[slot: usize] outlives;" "");
     bad ~fragment:"expected 'guards(Struct.lock)', 'outlives_guard' or '{' here, found 'outlives'"
       "another word on a struct"
-      (program ~decl:"linear struct W2140[slot: usize] outlives { private n: usize; }" "") ]) @ [
+      (program ~decl:"linear struct W2140[slot: usize] outlives { private n: usize; }" "") ]
+  (* A parameter beside a guard that the function can end (#2596). *)
+  @ (let helpers = {|
+fn use2140(g: borrow G2140[&lock2140], w: borrow W2140[s], slot: usize @ s) {
+    guarded_ref(g, state2140.n) = slot;
+}
+fn peek2140(w: borrow W2140[s]) {}
+affine view D2140[slot: usize];
+fn derive2140(w: borrow W2140[s]) -> D2140[s] { return view D2140[s]; }
+fn seen2140(d: borrow D2140[s]) {}
+linear struct Own2140[slot: usize] { private at: usize @ slot; private n: usize; }
+|} in
+  let param ?decl source = program ?decl ~use:(helpers ^ source) "" in
+  [ ok "a parameter used before its guard is given up" (param {|
+fn p2140(g: sink G2140[&lock2140], w: W2140[s], slot: usize @ s) {
+    use2140(g, w, slot);
+    give2140(g);
+}|});
+    bad "a parameter used under a new hold" (param {|
+fn p2140(g: sink G2140[&lock2140], w: W2140[s], slot: usize @ s) {
+    give2140(g);
+    let h = take2140();
+    use2140(h, w, slot);
+    give2140(h);
+}|});
+    bad ~fragment:"came in as a parameter beside the guard"
+      "the message says that the value is a parameter" (param {|
+fn p2140(g: sink G2140[&lock2140], w: W2140[s]) { give2140(g); peek2140(w); }|});
+    ok "a parameter whose type outlives the guard" (param ~decl:marked {|
+fn p2140(g: sink G2140[&lock2140], w: W2140[s]) { give2140(g); peek2140(w); }|});
+    ok "a parameter and its guard go into one call" (param {|
+fn q2140(g: sink G2140[&lock2140], w: sink W2140[s]) { give2140(g); }
+fn p2140(g: sink G2140[&lock2140], w: W2140[s]) { q2140(g, w); }|});
+    ok "a parameter beside a guard that is only lent" (param {|
+fn p2140(g: borrow G2140[&lock2140], w: W2140[s]) { peek2140(w); peek2140(w); }|});
+    bad ~fragment:"cannot be used after 'b' is consumed"
+      "a parameter after the end of the second of two guards" (param {|
+fn p2140(a: sink G2140[&lock2140], b: sink G2140[&lock2140], w: W2140[s]) {
+    give2140(b);
+    peek2140(w);
+    give2140(a);
+}|});
+    bad "a parameter that was moved to another name" (param {|
+fn p2140(g: sink G2140[&lock2140], w: W2140[s]) {
+    let m = w;
+    give2140(g);
+    peek2140(m);
+}|});
+    bad "a payload of a parameter" (param {|
+fn p2140(g: sink G2140[&lock2140], m: Maybe2140(W2140[s])) {
+    give2140(g);
+    match m {
+        Maybe2140::Some(w) => { peek2140(w); }
+        Maybe2140::None => {}
+    }
+}|});
+    bad "what a function made from a parameter that was lent to it" (param {|
+fn p2140(g: sink G2140[&lock2140], w: W2140[s]) {
+    let d = derive2140(w);
+    give2140(g);
+    seen2140(d);
+}|});
+    bad "what a function made from a witness that was lent to it"
+      (program ~make:bare ~use:helpers
+         ("let w = check2140(g, slot); let d = derive2140(w); " ^ again ^ " seen2140(d);"));
+    bad "a write into a part of a parameter" (param {|
+fn p2140(g: sink G2140[&lock2140], w: borrow mut Own2140[s]) {
+    give2140(g);
+    w.n = 1;
+}|});
+    ok "a number that was read from a parameter" (param {|
+fn p2140(g: sink G2140[&lock2140], w: borrow Own2140[s]) {
+    let n = w.n;
+    give2140(g);
+    let h = take2140();
+    guarded_ref(h, state2140.n) = n;
+    give2140(h);
+}|}) ])) @ [
 
   (* A reference with an identity is cast as one without (#2140 follow-up). *)
   Alcotest.test_case "cast of &mut T @ id to *T needs no unsafe" `Quick (fun () ->

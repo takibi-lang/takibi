@@ -466,8 +466,10 @@ private fn ext2_inode_guard_give(held_record: borrow RegionHeldView(Ext2InodeLif
         guard: sink Ext2InodeGuard[records, key]) -> TaskMutexWaitKey {
     let record = region_held_record(held_record);
     task_mutex_release(&record.inode_lock);
+    // The view is not used after the guard ends (#2596).
+    let mut key: TaskMutexWaitKey = ext2_inode_wait_key(held_record);
     ext2_inode_guard_end(guard);
-    return ext2_inode_wait_key(held_record);
+    return key;
 }
 
 private fn ext2_inode_guard_end(guard: sink Ext2InodeGuard[records, key]) {}

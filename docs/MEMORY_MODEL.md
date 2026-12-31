@@ -434,8 +434,10 @@ arguments or by authorities it can take.
 the guard is released. Taking the lock again does not bring it back.
 
 An owner or witness that a function returns while it is lent a guard is such a
-fact. It is not one if its type is declared `outlives_guard`: then something else
-than the lock keeps it true.
+fact. So is one that a function receives as a parameter beside a guard: the
+function may not use it after it consumes or moves that guard. Neither is a
+fact if its type is declared `outlives_guard`: then something else than the lock
+keeps it true.
 
 **F4.** Testing a mutable global, a cell or a volatile place gives no fact
 about it. Copy it to a local first. Facts about the copy stay true.
@@ -693,7 +695,7 @@ still let some programs through; they are in the issue tracker, not here.
 | D2 to D5 and D7 hand-over | enforced for `dma_fixed` records and device protocols. Whether a completion is real is trusted. Writes: a table or ring in a `device access write` state has no plain write, and the compiler emits the order; that the element is not in use by the device is trusted. Reads: a snapshot without a declared order does not compile, and the compiler emits the order; that the declared field is the one written last, and that `unordered` is true, is trusted | trusted |
 | D6 page-table entries | trusted code | trusted |
 | F1, F2 facts and writes | enforced for ranges, nonzero divisors, slice minimum lengths, `i < s.len` facts, lock identities of an indexed place and scratch selectors: a name whose address the function takes, or a mutable global, keeps none of them. A `borrow mut` call has neither an `&` nor an assignment, so it also ends the lock identities that read the owner it is lent. The rule is per function and by name, not by the borrow | #2136 |
-| F3 facts under a guard | a range, nonzero or variant fact about a guarded place is not kept at all; one about a copy is about the copy. References, slices and what was proved about their bounds, `Place::Empty`, a result tied to the guard by its signature (`-> V[l] @ l`), scratch data of an ended slot and the answer of `region_probe_held` end with the guard. So does an owner or witness that a function makes under a lent guard, unless its type is declared `outlives_guard`. Trusted: that declaration; that a function which is lent a guard does not give the lock up inside; and the order in which a function uses a guard and a witness that it takes together | `lib/ir_borrow.ml` |
+| F3 facts under a guard | a range, nonzero or variant fact about a guarded place is not kept at all; one about a copy is about the copy. References, slices and what was proved about their bounds, `Place::Empty`, a result tied to the guard by its signature (`-> V[l] @ l`), scratch data of an ended slot and the answer of `region_probe_held` end with the guard. So does an owner or witness that a function makes under a lent guard, unless its type is declared `outlives_guard`, and a function that ends a guard it receives may not use such an owner or witness parameter afterwards. Trusted: that declaration, and that a function which is lent a guard does not give the lock up inside | `lib/ir_borrow.ml` |
 | F4 globals and cells | enforced: neither gives a fact | - |
 | uninitialized reads of locals | enforced, also through `&T` and a cast to `*T` | - |
 | `unsafe` for a reference or a slice made through a raw pointer | enforced | - |

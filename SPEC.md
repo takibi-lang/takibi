@@ -4864,15 +4864,37 @@ tables and pins have it; `RegionHeldView` does not.
   guard is lent as the guard is.
 - An owner taken out of a tuple, struct or variant is judged by its own type. A
   number beside a witness is a copy and free.
-- A function that takes a tied value and returns a linear or affine value whose
-  type has no `outlives_guard` passes the tie on.
+- A function that takes a tied value, by value or by `borrow`, and returns a
+  linear or affine value whose type has no `outlives_guard` passes the tie on.
 - A call may take the witness together with the guard that it is tied to:
-  `finish(g, w)`. In what order the function uses the two is not checked, nor
-  whether a function that is lent a guard gives the lock up and takes it again.
+  `finish(g, w)`. The called function is checked by the rule for parameters
+  below. Whether a function that is lent a guard gives the lock up and takes it
+  again is not checked.
 - A variant result may be tied by hand, `-> Maybe(InUse[s]) @ l`, with the
   `@ name` of a guard-derived pointer. That tie holds also for a type that is
   declared `outlives_guard`. An `extern fn` cannot have it, and a function with
   it is no function value.
+
+The same holds for a parameter (GitHub issue #2596). A function that receives a
+guard by value, `sink` or `borrow mut` can end it. Such a function may not use,
+after it consumes or moves the guard, another parameter whose type is or
+contains a linear or affine value without `outlives_guard`, nor a value that it
+made from one:
+
+```
+fn finish(g: sink PoolGuard[l], w: InUse[s], slot: usize @ s) {
+    pool_give(g);
+    let g = pool_take();
+    use_slot(g, w, slot);  // error: 'w' came in beside the guard that ended
+}
+```
+
+Nothing is written on the parameter or at the caller. With two guard
+parameters the end of either one counts. A move of the guard counts also when
+the lock stays held, as in a transition that gives the guard back in its
+result. Use the parameter before that move, or declare its type
+`outlives_guard`. Not checked: a parameter that is a `&T` or `&mut T`, and one
+value that holds both a guard and a witness.
 
 ### Guard-derived pointers
 
