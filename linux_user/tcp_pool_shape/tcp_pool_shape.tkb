@@ -187,7 +187,7 @@ fn free_retx_chain(head: Place(exists p: addr. exists a: usize. IntrusiveOwner[p
                 let g3 = intrusive_pool_lock(&retxs);
                 let removed1: bool =
                     intrusive_remove_succeeded(intrusive_pool_remove(&retxs, g3, branded));
-                if (removed1 == false) { uart_puts("remove refused\n"); }
+                if (removed1 == false) { uart_puts(bs"remove refused\n"); }
                 intrusive_pool_unlock(&retxs, g3);
                 entries = entries + 1;
                 link = following;
@@ -278,18 +278,18 @@ fn app_main() {
     intrusive_pool_init(&conns);
     intrusive_pool_init(&frames);
     intrusive_pool_init(&retxs);
-    uart_puts("tcp_pool_shape\n");
+    uart_puts(bs"tcp_pool_shape\n");
 
     // -- 2. Density, measured. The issue predicted 45 / 2 / 70 from a
     // byte budget done by hand; these are what the compiler actually
     // lays out.
-    uart_puts("slots per chunk (TcpConnection, NetFrame, RetxEntry): ");
+    uart_puts(bs"slots per chunk (TcpConnection, NetFrame, RetxEntry): ");
     uart_print(intrusive_pool_slots_per_chunk(&conns));
-    uart_puts(" ");
+    uart_puts(bs" ");
     uart_print(intrusive_pool_slots_per_chunk(&frames));
-    uart_puts(" ");
+    uart_puts(bs" ");
     uart_print(intrusive_pool_slots_per_chunk(&retxs));
-    uart_puts("\n");
+    uart_puts(bs"\n");
 
     // -- Build connections until the page provider is out. Each costs a
     // control block, an rx frame, an inetd frame and one retransmit entry
@@ -451,42 +451,42 @@ fn app_main() {
         }
     }
 
-    uart_puts("connections built with no N in any declaration, array or ");
-    uart_puts("ceiling (connections, pages, conn/frame/retx live): ");
+    uart_puts(bs"connections built with no N in any declaration, array or ");
+    uart_puts(bs"ceiling (connections, pages, conn/frame/retx live): ");
     uart_print(built);
-    uart_puts(" ");
+    uart_puts(bs" ");
     uart_print(page_allocator_live_count());
-    uart_puts(" ");
+    uart_puts(bs" ");
     uart_print(intrusive_pool_live_count(&conns));
-    uart_puts(" ");
+    uart_puts(bs" ");
     uart_print(intrusive_pool_live_count(&frames));
-    uart_puts(" ");
+    uart_puts(bs" ");
     uart_print(intrusive_pool_live_count(&retxs));
-    uart_puts("\n");
+    uart_puts(bs"\n");
 
     // The claim TCP_CONNECTION_MAX = 2 exists to deny.
-    uart_puts("one connection carries a retransmit chain longer than one, ");
-    uart_puts("so the walk that replaces PENDING_TCP_MAX is exercised: ");
+    uart_puts(bs"one connection carries a retransmit chain longer than one, ");
+    uart_puts(bs"so the walk that replaces PENDING_TCP_MAX is exercised: ");
     uart_print(chain_extended == 2);
-    uart_puts("\n");
+    uart_puts(bs"\n");
 
-    uart_puts("more live connections than the old ceiling of 2: ");
+    uart_puts(bs"more live connections than the old ceiling of 2: ");
     uart_print(built > 2);
-    uart_puts("\n");
+    uart_puts(bs"\n");
 
     // 1. of the header: three stable owner fields in one struct, each
     // handed out empty by intrusive_pool_insert_zeroed. Any non-empty
     // displacement means the #369 premise broke again.
-    uart_puts("every stable slot was empty when it was handed out: ");
+    uart_puts(bs"every stable slot was empty when it was handed out: ");
     uart_print(stale_slots == 0);
-    uart_puts("\n");
+    uart_puts(bs"\n");
 
     // 3. of the header: the retransmit entry holds the very frame the
     // connection built, not a copy of it.
-    uart_puts("every transmit frame reached its retransmit entry by handle, ");
-    uart_puts("not by copy: ");
+    uart_puts(bs"every transmit frame reached its retransmit entry by handle, ");
+    uart_puts(bs"not by copy: ");
     uart_print(moved_frames == built);
-    uart_puts("\n");
+    uart_puts(bs"\n");
 
     // -- Teardown. Connections are found by SCANNING the pool, which is
     // what the kernel does with a received segment -- there is no array
@@ -540,7 +540,7 @@ fn app_main() {
                 let g4 = intrusive_pool_lock(&conns);
                 let removed2: bool =
                     intrusive_remove_succeeded(intrusive_pool_remove(&conns, g4, owner));
-                if (removed2 == false) { uart_puts("remove refused\n"); }
+                if (removed2 == false) { uart_puts(bs"remove refused\n"); }
                 intrusive_pool_unlock(&conns, g4);
                 conns_freed = conns_freed + 1;
             }
@@ -548,35 +548,35 @@ fn app_main() {
         cursor = next_cursor;
     }
 
-    uart_puts("teardown by scanning, no array and no side chain ");
-    uart_puts("(conns, frames, retx entries freed): ");
+    uart_puts(bs"teardown by scanning, no array and no side chain ");
+    uart_puts(bs"(conns, frames, retx entries freed): ");
     uart_print(conns_freed);
-    uart_puts(" ");
+    uart_puts(bs" ");
     uart_print(frames_freed);
-    uart_puts(" ");
+    uart_puts(bs" ");
     uart_print(retxs_freed);
-    uart_puts("\n");
+    uart_puts(bs"\n");
 
-    uart_puts("every pool is empty: ");
+    uart_puts(bs"every pool is empty: ");
     uart_print(intrusive_pool_live_count(&conns) == 0 &&
                     intrusive_pool_live_count(&frames) == 0 &&
                     intrusive_pool_live_count(&retxs) == 0);
-    uart_puts("\n");
+    uart_puts(bs"\n");
 
     // Empty is not the same as given back: issue #346's anti-thrash
     // default retains one empty chunk per pool, so a kernel that opened
     // and closed connections holds three pages, not nine. Printed rather
     // than asserted to zero, because the retention is the design.
-    uart_puts("pages still held after teardown, and retained chunks ");
-    uart_puts("(pages, conns, frames, retxs): ");
+    uart_puts(bs"pages still held after teardown, and retained chunks ");
+    uart_puts(bs"(pages, conns, frames, retxs): ");
     uart_print(page_allocator_live_count());
-    uart_puts(" ");
+    uart_puts(bs" ");
     uart_print(intrusive_pool_retained_chunks(&conns));
-    uart_puts(" ");
+    uart_puts(bs" ");
     uart_print(intrusive_pool_retained_chunks(&frames));
-    uart_puts(" ");
+    uart_puts(bs" ");
     uart_print(intrusive_pool_retained_chunks(&retxs));
-    uart_puts("\n");
+    uart_puts(bs"\n");
 
     // The check that replaces the brand #370 took away. A frame-pool
     // handle rebuilt against a retx-pool address is exactly the mixup the
@@ -609,16 +609,16 @@ fn app_main() {
     // zero address would be refused too, and by the same counter); that
     // remove() answered ForeignAddress is what says WHY it refused, which
     // no counter delta could.
-    uart_puts("the alien address is a real slot of the other pool: ");
+    uart_puts(bs"the alien address is a real slot of the other pool: ");
     uart_print(alien_slot != 0 &&
                     intrusive_pool_slot_is_valid(&retxs, alien_slot));
-    uart_puts("\n");
-    uart_puts("a cross-pool handle the erased brand cannot catch is ");
-    uart_puts("refused at runtime, as foreign: ");
+    uart_puts(bs"\n");
+    uart_puts(bs"a cross-pool handle the erased brand cannot catch is ");
+    uart_puts(bs"refused at runtime, as foreign: ");
     uart_print(removal_was_foreign(alien_result) &&
                     intrusive_pool_foreign_handle_count(&frames) == before + 1 &&
                     intrusive_pool_corrupt_free_chain_count(&frames) == 0);
-    uart_puts("\n");
+    uart_puts(bs"\n");
 
     // The use-after-free the migration actually depends on being caught:
     // object_records[].transport_(slot|generation) outlives the connection
@@ -651,7 +651,7 @@ fn app_main() {
             let seed_freed: bool = intrusive_remove_succeeded(
                 intrusive_pool_remove(&conns, seed_free_g, seed_owner));
             intrusive_pool_unlock(&conns, seed_free_g);
-            if (seed_freed == false) { uart_puts("seed free refused\n"); }
+            if (seed_freed == false) { uart_puts(bs"seed free refused\n"); }
         }
     }
     let refill_g = intrusive_pool_lock(&conns);
@@ -659,10 +659,10 @@ fn app_main() {
     intrusive_pool_unlock(&conns, refill_g);
     match refill {
         IntrusivePoolInsertResult::OutOfMemory => {
-            uart_puts("a stale (slot, generation) pair is refused: no refill\n");
+            uart_puts(bs"a stale (slot, generation) pair is refused: no refill\n");
         }
         IntrusivePoolInsertResult::Exhausted => {
-            uart_puts("a stale (slot, generation) pair is refused: no refill\n");
+            uart_puts(bs"a stale (slot, generation) pair is refused: no refill\n");
         }
         IntrusivePoolInsertResult::Allocated(fresh) => {
             let recycled: bool = intrusive_slot_address_equal(
@@ -678,11 +678,11 @@ fn app_main() {
             // recycled proves the slot was reused rather than merely
             // freed, which is the stronger of the two readings; it is
             // reported so a weaker run cannot look like the stronger one.
-            uart_puts("a stale (slot, generation) pair against a recycled ");
-            uart_puts("slot is refused, and the new occupant survives ");
-            uart_puts("(recycled, refused): ");
+            uart_puts(bs"a stale (slot, generation) pair against a recycled ");
+            uart_puts(bs"slot is refused, and the new occupant survives ");
+            uart_puts(bs"(recycled, refused): ");
             uart_print(recycled);
-            uart_puts(" ");
+            uart_puts(bs" ");
             // "on the generation rather than on the address" was
             // previously inferred from one counter moving while another
             // did not. removal_was_stale says it (issue #371).
@@ -693,11 +693,11 @@ fn app_main() {
                                 == before_stale + 1 &&
                             intrusive_pool_foreign_handle_count(&conns) == 0 &&
                             intrusive_pool_live_count(&conns) == live_before);
-            uart_puts("\n");
+            uart_puts(bs"\n");
             let g7 = intrusive_pool_lock(&conns);
             let removed3: bool =
                 intrusive_remove_succeeded(intrusive_pool_remove(&conns, g7, fresh));
-            if (removed3 == false) { uart_puts("remove refused\n"); }
+            if (removed3 == false) { uart_puts(bs"remove refused\n"); }
             intrusive_pool_unlock(&conns, g7);
         }
     }
@@ -707,5 +707,5 @@ fn app_main() {
     // found. A checker whose answer nobody reads is the same defect as one
     // that reports "could not check" as a digit, one step further along.
     pool_lock_check_verdict();
-    uart_puts("done\n");
+    uart_puts(bs"done\n");
 }

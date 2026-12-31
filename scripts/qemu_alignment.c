@@ -3,9 +3,12 @@
  * there, and QEMU does the access. scripts/qemu_alignment.py compiles this file
  * and gives it to the riscv32 lanes.
  *
- * The declarations are QEMU 8.2's plugin API, version 1, written out here:
- * no package that this repository uses installs qemu-plugin.h. A QEMU that has
- * dropped version 1 refuses the plugin, and so the run, by itself. */
+ * The declarations of the plugin API are written out here: no package that
+ * this repository uses installs qemu-plugin.h, and these calls are the same in
+ * version 1 and version 2. QEMU 8.2 takes only version 1, and QEMU 10.2 takes
+ * 2 or later (GitHub issue #2910), so api_version picks the one at load time.
+ * A QEMU that has dropped version 2 refuses the plugin, and so the run, by
+ * itself. */
 #include <stddef.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -27,6 +30,16 @@ unsigned qemu_plugin_mem_size_shift(meminfo);
 
 #define EXPORT __attribute__((visibility("default")))
 EXPORT int qemu_plugin_version = 1;
+
+/* Present since version 2 (QEMU 9.0); null in an older QEMU. */
+extern void *qemu_plugin_scoreboard_new(size_t) __attribute__((weak));
+
+/* Runs inside dlopen, before QEMU reads qemu_plugin_version. */
+__attribute__((constructor)) static void api_version(void)
+{
+    if (qemu_plugin_scoreboard_new)
+        qemu_plugin_version = 2;
+}
 
 static void access_done(unsigned cpu, meminfo info, uint64_t address, void *pc)
 {

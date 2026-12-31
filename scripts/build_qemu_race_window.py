@@ -270,13 +270,14 @@ WINDOWS = {
     # settings change that makes queued bytes readable must wake a reader
     # already asleep in a read. The reverted kernel drops that wake, so the
     # reader sleeps on and the kernel's own bounded wait reports it. Only the
-    # reverted kernel is built or run for this entry.
+    # reverted kernel is built or run for this entry. The build refuses the
+    # wake simply removed (#2868), so the reverted kernel ends the owed wake
+    # without doing it.
     "635": {
         "spin": None,
         "check": ("kernel/syscall.tkb",
-                  "            if (pending) { "
-                  "kernel_process_terminal_settings_wake(guard); }\n",
-                  ""),
+                  "            kernel_process_terminal_settings_wake(guard, owed);\n",
+                  "            terminal_wake_owed_settle(owed);\n"),
     },
     # GitHub issue #633: wait4 has reaped a zombie and is about to return
     # its pid. A sibling exiting on another CPU meanwhile writes the
@@ -434,19 +435,19 @@ WINDOWS["651-no-peer"] = {
   ' {\n'
   '    atomic_word_fetch_add(&signal_round_control, 1);\n'),
  ('init/contention_probes.tkb',
-  '        kernel_boot_log("world stop from a peer: failed\\n");\n    }\n}\n',
-  '        kernel_boot_log("world stop from a peer: failed\\n");\n'
+  '        kernel_boot_log(bs"world stop from a peer: failed\\n");\n    }\n}\n',
+  '        kernel_boot_log(bs"world stop from a peer: failed\\n");\n'
   '    }\n'
   '    atomic_word_store(&world_stop_resume_control, 1);\n'
   '    if (world_stop_probe() == false) {\n'
-  '        kernel_boot_log("world stop resume control: refused\\n");\n'
+  '        kernel_boot_log(bs"world stop resume control: refused\\n");\n'
   '    } else {\n'
-  '        kernel_boot_log("world stop resume control: admitted\\n");\n'
+  '        kernel_boot_log(bs"world stop resume control: admitted\\n");\n'
   '    }\n'
-  '    kernel_boot_log("signal phase control attempts: ");\n'
+  '    kernel_boot_log(bs"signal phase control attempts: ");\n'
   '    uart_put_udec(atomic_word_load(&signal_round_control));\n'
-  '    kernel_boot_log("\\n");\n'
-  '    kernel_boot_log("probe-ticks: missing-peer controls complete\\n");\n'
+  '    kernel_boot_log(bs"\\n");\n'
+  '    kernel_boot_log(bs"probe-ticks: missing-peer controls complete\\n");\n'
   '    while (true) { cpu_wait_for_interrupt(); }\n'
   '}\n')],
 }
@@ -460,7 +461,7 @@ WINDOWS["1517-admitted-drain"] = {
          "    let bit: u64 = signal_probe_peer_bit(cpu);\n",
          "    #[expect(fixed_core, reason = \"an injected race window runs on a named core\")]\n"
          "    if (cpu == 1) {\n"
-         "        kernel_boot_log(\"signal drain fixture: peer admitted\\n\");\n"
+         "        kernel_boot_log(bs\"signal drain fixture: peer admitted\\n\");\n"
          "    }\n"
          "    let bit: u64 = signal_probe_peer_bit(cpu);\n"),
         (SIGNAL_DRAIN_FILE,
@@ -476,18 +477,18 @@ WINDOWS["1517-admitted-drain"] = {
          "    #[expect(fixed_core, reason = \"an injected race window runs on a named core\")]\n"
          "    if (cpu == 1) {\n"
          "        if ((atomic_word_load(&signal_probe_gate) & SIGNAL_PROBE_GATE_STATE) == 3) {\n"
-         "            kernel_boot_log(\"signal drain fixture: peer left abandoned record\\n\");\n"
+         "            kernel_boot_log(bs\"signal drain fixture: peer left abandoned record\\n\");\n"
          "        } else {\n"
-         "            kernel_boot_log(\"signal drain fixture: departure did not preserve abandonment\\n\");\n"
+         "            kernel_boot_log(bs\"signal drain fixture: departure did not preserve abandonment\\n\");\n"
          "        }\n"
          "    }\n"),
         (SIGNAL_DRAIN_FILE,
          "    atomic_word_store(&signal_probe_gate, SIGNAL_PROBE_OPEN);\n",
-         "    kernel_boot_log(\"signal drain fixture: opened\\n\");\n"
+         "    kernel_boot_log(bs\"signal drain fixture: opened\\n\");\n"
          "    atomic_word_store(&signal_probe_gate, SIGNAL_PROBE_OPEN);\n"),
         (SIGNAL_DRAIN_FILE,
          "    signal_probe_reset(drained);\n",
-         "    kernel_boot_log(\"signal drain fixture: reset\\n\");\n"
+         "    kernel_boot_log(bs\"signal drain fixture: reset\\n\");\n"
          "    signal_probe_reset(drained);\n"),
     ],
 }
@@ -885,9 +886,9 @@ def held_report(names, selected: str) -> str:
         out += (
             f"    if ({selected.format(bit=bit)}) {{\n"
             f"        if (atomic_word_load(&race_window_held_{bit}) != 0) {{\n"
-            f"            kernel_boot_log(\"{HELD_LINE.format(name=name)}\\n\");\n"
+            f"            kernel_boot_log(bs\"{HELD_LINE.format(name=name)}\\n\");\n"
             "        } else {\n"
-            f"            kernel_boot_log(\"{NEVER_LINE.format(name=name)}\\n\");\n"
+            f"            kernel_boot_log(bs\"{NEVER_LINE.format(name=name)}\\n\");\n"
             "        }\n"
             "    }\n")
     return out

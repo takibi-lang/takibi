@@ -80,10 +80,10 @@ private fn tcp_owner_probe_run_phase(phase: usize, online: usize) -> bool {
 // counts may differ.
 private fn tcp_owner_probe_put_seen(seen: usize, peers: usize) {
     if (seen == peers) {
-        kernel_boot_log("every-peer");
+        kernel_boot_log(bs"every-peer");
     } else {
         uart_put_udec(seen);
-        kernel_boot_log(" of ");
+        kernel_boot_log(bs" of ");
         uart_put_udec(peers);
     }
 }
@@ -128,16 +128,16 @@ fn tcp_connection_contention_probe() -> bool {
                           tcp_connection_identity(final_owner) == generation;
     let after: u32 = tcp_connection_of(final_owner).snd_nxt;
     tcp_connection_free(final_owner);
-    kernel_boot_log("tcp owner contention counts: busy=");
+    kernel_boot_log(bs"tcp owner contention counts: busy=");
     tcp_owner_probe_put_seen(busy, peers);
-    kernel_boot_log(" advanced=");
+    kernel_boot_log(bs" advanced=");
     tcp_owner_probe_put_seen(advanced, peers);
-    kernel_boot_log("\n");
+    kernel_boot_log(bs"\n");
     if (held_phase == false || released_phase == false) {
-        kernel_boot_log("tcp owner contention stage: secondary-never-finished\n");
+        kernel_boot_log(bs"tcp owner contention stage: secondary-never-finished\n");
     }
     if (pump_busy == false || same_connection == false) {
-        kernel_boot_log("tcp owner contention stage: a second taker was not refused, or found another connection\n");
+        kernel_boot_log(bs"tcp owner contention stage: a second taker was not refused, or found another connection\n");
     }
     return held_phase && released_phase && pump_busy && same_connection &&
            peers >= 1 && busy == peers &&
@@ -155,19 +155,19 @@ fn tcp_connection_contention_probe() -> bool {
 // One record per sample keeps the boot's first marker in the bounded log.
 private fn tcp_pin_cost_report(sample: usize, pin_ticks: i64,
         owner_ticks: i64, small_ticks: i64, large_ticks: i64) {
-    kernel_boot_log("tcp pin cost: sample=");
+    kernel_boot_log(bs"tcp pin cost: sample=");
     uart_put_udec(sample);
-    kernel_boot_log(" rounds=4096 pin=");
+    kernel_boot_log(bs" rounds=4096 pin=");
     uart_put_udec(pin_ticks as usize);
-    kernel_boot_log(" owner=");
+    kernel_boot_log(bs" owner=");
     uart_put_udec(owner_ticks as usize);
-    kernel_boot_log(" checksum20=");
+    kernel_boot_log(bs" checksum20=");
     uart_put_udec(small_ticks as usize);
-    kernel_boot_log(" checksum1480=");
+    kernel_boot_log(bs" checksum1480=");
     uart_put_udec(large_ticks as usize);
-    kernel_boot_log(" frequency=");
+    kernel_boot_log(bs" frequency=");
     uart_put_udec_u64(counter_frequency());
-    kernel_boot_log("\n");
+    kernel_boot_log(bs"\n");
 }
 
 // GitHub issue #920: the irqsave cost the interrupt priority mask adds, measured
@@ -221,17 +221,17 @@ private fn irq_mask_cost_report(sample: usize) {
     let pmr: i64 = irq_mask_cost_pmr();
     let daif: i64 = irq_mask_cost_daif();
     irqsoff_standing_pause(false);
-    kernel_boot_log("irq mask cost: sample=");
+    kernel_boot_log(bs"irq mask cost: sample=");
     uart_put_udec(sample);
-    kernel_boot_log(" rounds=4096 pmr=");
+    kernel_boot_log(bs" rounds=4096 pmr=");
     uart_put_udec(pmr as usize);
-    kernel_boot_log(" daif=");
+    kernel_boot_log(bs" daif=");
     uart_put_udec(daif as usize);
-    kernel_boot_log(" sampled=");
+    kernel_boot_log(bs" sampled=");
     uart_put_udec(sampled as usize);
-    kernel_boot_log(" frequency=");
+    kernel_boot_log(bs" frequency=");
     uart_put_udec_u64(counter_frequency());
-    kernel_boot_log("\n");
+    kernel_boot_log(bs"\n");
 }
 
 must_use variant TcpPinCostEvidence { Failed; Complete; }
@@ -310,9 +310,9 @@ fn tcp_pin_cost_evidence() -> TcpPinCostEvidence {
         TcpConnectionTakeResult::Ready(owner) => { owner }
     };
     tcp_connection_free(final_owner);
-    kernel_boot_log("tcp pin cost digest: ");
+    kernel_boot_log(bs"tcp pin cost digest: ");
     uart_put_udec(digest);
-    kernel_boot_log("\n");
+    kernel_boot_log(bs"\n");
     if (digest != 13525568) { return TcpPinCostEvidence::Failed; }
     return TcpPinCostEvidence::Complete;
 }
@@ -520,16 +520,16 @@ fn pin_sharing_evidence() -> TcpPinCostEvidence {
             };
             if (mode == 2) { shared = ticks; } else { separate = ticks; }
         }
-        kernel_boot_log("tcp pool cost: sample="); uart_put_udec(sample);
-        kernel_boot_log(" cores="); uart_put_udec(online);
-        kernel_boot_log(" rounds=4096 lock="); uart_put_udec(atomic_word_load(&tcp_pool_cost_samples[sample].lock_serial));
-        kernel_boot_log("/"); uart_put_udec(atomic_word_load(&tcp_pool_cost_samples[sample].lock_parallel));
-        kernel_boot_log(" owner="); uart_put_udec(atomic_word_load(&tcp_pool_cost_samples[sample].owner_serial));
-        kernel_boot_log("/"); uart_put_udec(atomic_word_load(&tcp_pool_cost_samples[sample].owner_parallel));
-        kernel_boot_log(" sharing="); uart_put_udec(shared);
-        kernel_boot_log("/"); uart_put_udec(separate);
-        kernel_boot_log(" frequency="); uart_put_udec_u64(counter_frequency());
-        kernel_boot_log("\n");
+        kernel_boot_log(bs"tcp pool cost: sample="); uart_put_udec(sample);
+        kernel_boot_log(bs" cores="); uart_put_udec(online);
+        kernel_boot_log(bs" rounds=4096 lock="); uart_put_udec(atomic_word_load(&tcp_pool_cost_samples[sample].lock_serial));
+        kernel_boot_log(bs"/"); uart_put_udec(atomic_word_load(&tcp_pool_cost_samples[sample].lock_parallel));
+        kernel_boot_log(bs" owner="); uart_put_udec(atomic_word_load(&tcp_pool_cost_samples[sample].owner_serial));
+        kernel_boot_log(bs"/"); uart_put_udec(atomic_word_load(&tcp_pool_cost_samples[sample].owner_parallel));
+        kernel_boot_log(bs" sharing="); uart_put_udec(shared);
+        kernel_boot_log(bs"/"); uart_put_udec(separate);
+        kernel_boot_log(bs" frequency="); uart_put_udec_u64(counter_frequency());
+        kernel_boot_log(bs"\n");
     }
     atomic_word_store(&tcp_pool_cost_round, 0);
     match pin_sharing_cleanup() {

@@ -37,7 +37,7 @@ fn kernel_boot_memory_apply(detected: BootMemoryResult,
             // Boot runs on one CPU, and only page tables were allocated yet.
             match unsafe { page_allocator_apply_memory(memory) } {
                 PageAllocatorMemoryResult::Invalid => {
-                    kernel_boot_log("memory: usable regions exclude bootstrap page tables; halting\n");
+                    kernel_boot_log(bs"memory: usable regions exclude bootstrap page tables; halting\n");
                     while (true) { }
                 }
                 PageAllocatorMemoryResult::Applied => {
@@ -46,36 +46,36 @@ fn kernel_boot_memory_apply(detected: BootMemoryResult,
             }
             let mem_base: usize = boot_memory_map_first_base(memory);
             let mem_size: usize = boot_memory_map_found_bytes(memory);
-            kernel_boot_log("memory: source=");
-            kernel_boot_log_text(source);
-            kernel_boot_log(" base_bytes=");
+            kernel_boot_log(bs"memory: source=");
+            kernel_boot_log(source);
+            kernel_boot_log(bs" base_bytes=");
             uart_put_udec(mem_base as usize);
-            kernel_boot_log(" detected_mib=");
+            kernel_boot_log(bs" detected_mib=");
             uart_put_udec((mem_size as usize) / (1024 * 1024));
-            kernel_boot_log(" regions=");
+            kernel_boot_log(bs" regions=");
             uart_put_udec(boot_memory_map_found_count(memory));
-            kernel_boot_log(" reservations=");
+            kernel_boot_log(bs" reservations=");
             uart_put_udec(boot_memory_map_firmware_reservations(memory));
-            kernel_boot_log(" allocator_pages=");
+            kernel_boot_log(bs" allocator_pages=");
             uart_put_udec(page_allocator_total_count());
-            kernel_boot_log("\n");
+            kernel_boot_log(bs"\n");
             if (boot_memory_map_found_count(memory) >
                 boot_memory_map_region_count(memory)) {
-                kernel_boot_log("memory: regions beyond the first ");
+                kernel_boot_log(bs"memory: regions beyond the first ");
                 uart_put_udec(BOOT_MEMORY_REGIONS_MAX);
-                kernel_boot_log(" are left unused\n");
+                kernel_boot_log(bs" are left unused\n");
             }
         }
         BootMemoryResult::Invalid => {
-            kernel_boot_log("memory: source=");
-            kernel_boot_log_text(source);
-            kernel_boot_log(" is invalid; halting\n");
+            kernel_boot_log(bs"memory: source=");
+            kernel_boot_log(source);
+            kernel_boot_log(bs" is invalid; halting\n");
             while (true) { }
         }
         BootMemoryResult::Missing => {
-            kernel_boot_log("memory: source=");
-            kernel_boot_log_text(source);
-            kernel_boot_log(" has no usable memory; halting\n");
+            kernel_boot_log(bs"memory: source=");
+            kernel_boot_log(source);
+            kernel_boot_log(bs" has no usable memory; halting\n");
             while (true) { }
         }
     }

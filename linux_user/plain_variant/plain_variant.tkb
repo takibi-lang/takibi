@@ -71,34 +71,34 @@ fn probe_sum(probe: borrow Probe[p]) -> usize {
 fn probe_end(probe: sink Probe[p]) {}
 
 fn app_main() {
-    uart_puts("zeroed globals select case zero (level, reading): ");
+    uart_puts(bs"zeroed globals select case zero (level, reading): ");
     uart_print(level_code(last_level_get()));
-    uart_puts(" ");
+    uart_puts(bs" ");
     uart_print(reading_code(last_reading_get()));
-    uart_puts("\n");
+    uart_puts(bs"\n");
 
     preempt_off (cpu) {
         last[cpu].level = Level::High(9);
         last[cpu].reading = Reading::At(Level::High(3));
     }
-    uart_puts("globals after assignment (level, reading): ");
+    uart_puts(bs"globals after assignment (level, reading): ");
     uart_print(level_code(last_level_get()));
-    uart_puts(" ");
+    uart_puts(bs" ");
     uart_print(reading_code(last_reading_get()));
-    uart_puts("\n");
+    uart_puts(bs"\n");
 
-    uart_puts("a nested payload (at low, range): ");
+    uart_puts(bs"a nested payload (at low, range): ");
     uart_print(reading_code(Reading::At(Level::Low)));
-    uart_puts(" ");
+    uart_puts(bs" ");
     let mut s: Span = { 5, 40 };
     uart_print(reading_code(Reading::Range(s)));
-    uart_puts("\n");
+    uart_puts(bs"\n");
 
-    uart_puts("owned struct fields (sum): ");
+    uart_puts(bs"owned struct fields (sum): ");
     let id: usize = 4;
     let probe = probe_new(id, Level::High(2), Reading::At(Level::Low));
     uart_print(probe_sum(probe));
     probe_end(probe);
-    uart_puts("\n");
-    uart_puts("done\n");
+    uart_puts(bs"\n");
+    uart_puts(bs"done\n");
 }

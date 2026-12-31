@@ -1617,18 +1617,18 @@ fn kernel_log_tx_writer_room() -> bool {
 // all of them, by sequence.
 #[test_only]
 fn kernel_log_ring_report() !{logs} {
-    kernel_boot_log("kernel log: records=");
+    kernel_boot_log(bs"kernel log: records=");
     uart_put_udec(kernel_log_head_low());
-    kernel_boot_log(" discarded=");
+    kernel_boot_log(bs" discarded=");
     uart_put_udec(kernel_log_observe(&kernel_log_discarded));
     let last: usize = kernel_log_observe(&kernel_log_last_discarded);
     if (last != 0) {
-        kernel_boot_log(" last_discarded_seq=");
+        kernel_boot_log(bs" last_discarded_seq=");
         uart_put_udec(last - 1);
     }
-    kernel_boot_log(" commit_lost=");
+    kernel_boot_log(bs" commit_lost=");
     uart_put_udec(kernel_log_observe(&kernel_log_commit_lost));
-    kernel_boot_log("\n");
+    kernel_boot_log(bs"\n");
 }
 
 // Under the console lock. Returns how many bytes were taken and whether the
@@ -1878,12 +1878,12 @@ fn kernel_log_peer_probe_step() !{logs} {
     // to escape the record and reach the UART raw, so it never got into the
     // retained log this view reads.
     if (emitted + 1 == KERNEL_LOG_PEER_PROBE_LINES) {
-        kernel_boot_log("\npeer log probe: line=");
+        kernel_boot_log(bs"\npeer log probe: line=");
     } else {
-        kernel_boot_log("peer log probe: line=");
+        kernel_boot_log(bs"peer log probe: line=");
     }
     uart_put_udec(emitted + 1);
-    kernel_boot_log("\n");
+    kernel_boot_log(bs"\n");
     // After the commit, so the core above starts after this core's last line.
     atomic_word_store(&kernel_log_peer_probe_emitted[core], emitted + 1);
 }
@@ -3205,25 +3205,27 @@ fn kernel_log_storm_verify(start: usize, end: usize, round: usize)
 // two uart_putc calls instead would print the same characters and record a
 // different line structure.
 fn uart_put_hex(value: usize) {
-    kernel_boot_log("0x");
+    kernel_boot_log(bs"0x");
     uart_put_hex_digits(value);
 }
 
 // Same reasoning as uart_put_hex above, for strings: uart_putc IS the
-// device and stays per-platform, but walking a NUL-terminated string is
+// device and stays per-platform, but walking a string is
 // not, and this body was byte-identical in kernel/platform/qemu/uart.tkb
 // and kernel/platform/rpi5/uart.tkb. That is the shape issue #470 was
 // made of -- two copies of platform-independent code in platform files,
 // free to drift, with only one of them read on any given boot.
-fn uart_puts(s: *u8) {
-    // The callers pass string literals, which end in a NUL.
-    while (unsafe { *s } != 0) {
-        uart_putc(unsafe { *s });
-        s = s + 1;
+//
+// GitHub issue #2137 (maintainer, 2026-12-27): text travels as []const u8,
+// which carries its length, so the printer cannot run past it. A literal is
+// written bs"...".
+fn uart_puts(text: []const u8) {
+    for index: usize in 0..<text.len {
+        uart_putc(text[index]);
     }
 }
 
-fn kernel_boot_log(message: *u8) {
+fn kernel_boot_log(message: []const u8) {
     kernel_log_begin_fragment();
     uart_puts(message);
     kernel_log_end_fragment();
@@ -3244,50 +3246,33 @@ fn kernel_boot_log_only(message: []const u8) {
     kernel_log_end_fragment();
 }
 
-// GitHub issue #1696, maintainer D73 (c): a string that is not a literal --
-// a name a function picks from a table -- travels as []const u8, which
-// carries its length, so the printer indexes within it instead of walking to
-// a NUL. A literal at a call site stays on the *u8 form above: the compiler
-// NUL-terminates it, and one register per call is smaller (#1700).
-fn uart_write(text: []const u8) {
-    for index: usize in 0..<text.len {
-        uart_putc(text[index]);
-    }
-}
-
-fn kernel_boot_log_text(message: []const u8) {
-    kernel_log_begin_fragment();
-    uart_write(message);
-    kernel_log_end_fragment();
-}
-
 fn kernel_boot_log_syscall_unreachable(number: usize) {
-    kernel_boot_log("syscall dispatch: unreachable action, syscall=");
+    kernel_boot_log(bs"syscall dispatch: unreachable action, syscall=");
     uart_put_udec(number);
-    kernel_boot_log("\n");
+    kernel_boot_log(bs"\n");
 }
 
 // GitHub issue #1373: a user process ended by a fault the kernel did not
 // resolve, as Linux's show_unhandled_signals line does.
 fn kernel_boot_log_el0_fault(pid: usize, signal: usize, esr: usize,
                              fault_address: usize) {
-    kernel_boot_log("el0 fault: pid=");
+    kernel_boot_log(bs"el0 fault: pid=");
     uart_put_udec(pid);
-    kernel_boot_log(" signal=");
+    kernel_boot_log(bs" signal=");
     uart_put_udec(signal);
-    kernel_boot_log(" esr=");
+    kernel_boot_log(bs" esr=");
     uart_put_hex(esr);
-    kernel_boot_log(" far=");
+    kernel_boot_log(bs" far=");
     uart_put_hex(fault_address);
-    kernel_boot_log("\n");
+    kernel_boot_log(bs"\n");
 }
 
-fn kernel_boot_log_resource_exhausted(resource: *u8, capacity: usize) {
-    kernel_boot_log("resource exhausted: ");
+fn kernel_boot_log_resource_exhausted(resource: []const u8, capacity: usize) {
+    kernel_boot_log(bs"resource exhausted: ");
     uart_puts(resource);
-    kernel_boot_log(" capacity=");
+    kernel_boot_log(bs" capacity=");
     uart_put_udec(capacity);
-    kernel_boot_log("\n");
+    kernel_boot_log(bs"\n");
 }
 
 // Each CPU builds a kernel_boot_log logical line in its own
@@ -3371,17 +3356,17 @@ fn kernel_console_measure_report() !{logs} {
         sample.acquire_max <= sample.acquire_ticks &&
         sample.hold_max <= sample.hold_ticks && sample.hold_max > 0 &&
         (sample.cpus & 3) == 3) {
-        kernel_boot_log("console lock measurement: both CPUs and consistent counters ok\n");
+        kernel_boot_log(bs"console lock measurement: both CPUs and consistent counters ok\n");
     } else {
-        kernel_boot_log("console lock measurement: inconsistent counters\n");
+        kernel_boot_log(bs"console lock measurement: inconsistent counters\n");
     }
-    kernel_boot_log("console lock: acquisitions="); uart_put_udec(sample.acquisitions);
-    kernel_boot_log(" contended="); uart_put_udec(sample.contended);
-    kernel_boot_log(" acquire_ticks="); uart_put_udec(sample.acquire_ticks);
-    kernel_boot_log(" acquire_max="); uart_put_udec(sample.acquire_max);
-    kernel_boot_log(" hold_ticks="); uart_put_udec(sample.hold_ticks);
-    kernel_boot_log(" hold_max="); uart_put_udec(sample.hold_max);
-    kernel_boot_log(" cpus="); uart_put_udec(sample.cpus);
-    kernel_boot_log(" tickfreq="); uart_put_udec_u64(counter_frequency());
-    kernel_boot_log("\n");
+    kernel_boot_log(bs"console lock: acquisitions="); uart_put_udec(sample.acquisitions);
+    kernel_boot_log(bs" contended="); uart_put_udec(sample.contended);
+    kernel_boot_log(bs" acquire_ticks="); uart_put_udec(sample.acquire_ticks);
+    kernel_boot_log(bs" acquire_max="); uart_put_udec(sample.acquire_max);
+    kernel_boot_log(bs" hold_ticks="); uart_put_udec(sample.hold_ticks);
+    kernel_boot_log(bs" hold_max="); uart_put_udec(sample.hold_max);
+    kernel_boot_log(bs" cpus="); uart_put_udec(sample.cpus);
+    kernel_boot_log(bs" tickfreq="); uart_put_udec_u64(counter_frequency());
+    kernel_boot_log(bs"\n");
 }

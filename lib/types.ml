@@ -224,6 +224,13 @@ and static_operand t =
   | SAdd _ | SSub _ | SMul _ -> "(" ^ static_to_string t ^ ")"
   | _ -> static_to_string t
 
+(* For a refusal: a number that the program wrote as a constant also shows the
+   constant's name (GitHub issue #2519). *)
+let static_named t = match static_repr t with
+  | SConst n -> Const_env.static_text n
+  | (SGlobal _ | SEnum _ | SParam _ | SVar _ | SAdd _ | SSub _ | SMul _) as t ->
+      static_to_string t
+
 (* Follow Link chains, applying path compression *)
 let rec repr = function
   | TVar ({ contents = Link t } as r) ->
@@ -885,7 +892,7 @@ and unify_static s1 s2 =
        | SUnbound _ -> r := SLink t)
   | a, b ->
       raise (Unify_error (Printf.sprintf "static value mismatch: %s vs %s"
-        (static_to_string a) (static_to_string b)))
+        (static_named a) (static_named b)))
 
 (* Polynomial normal form: a sum of monomials with integer coefficients,
    each monomial a sorted product of rigid parameters and unbound variables.
@@ -1050,7 +1057,7 @@ and unify_static_poly s1 s2 =
          | _ -> assert false)
     | _ ->
         raise (Unify_error (Printf.sprintf "static value mismatch: %s vs %s"
-          (static_to_string s1) (static_to_string s2)))
+          (static_named s1) (static_named s2)))
 
 (* -- Conversion to/from Ast types ----------------------------------------- *)
 

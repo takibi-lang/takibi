@@ -15,12 +15,12 @@ let mut gem_fixture_submissions: AtomicWord;
 let mut gem_fixture_observed_used: AtomicWord;
 let mut gem_fixture_last_tsr: AtomicWord;
 
-fn gem_fixture_require(ok: bool, reason: *u8) {
+fn gem_fixture_require(ok: bool, reason: []const u8) {
     if (ok == false) {
         atomic_word_store(&gem_fixture_failed, 1);
-        kernel_boot_log("FAIL gem-tx: ");
+        kernel_boot_log(bs"FAIL gem-tx: ");
         uart_puts(reason);
-        kernel_boot_log("\n");
+        kernel_boot_log(bs"\n");
     }
 }
 
@@ -28,11 +28,11 @@ fn gem_fixture_require(ok: bool, reason: *u8) {
 fn gem_fixture_authority(cpu_expected: bool) {
     let is_cpu: bool = gem_pkt_tx_with_device() == false;
     if (is_cpu) {
-        kernel_boot_log("gem-tx fixture: authority cpu\n");
+        kernel_boot_log(bs"gem-tx fixture: authority cpu\n");
     } else {
-        kernel_boot_log("gem-tx fixture: authority device\n");
+        kernel_boot_log(bs"gem-tx fixture: authority device\n");
     }
-    gem_fixture_require(is_cpu == cpu_expected, "stored authority");
+    gem_fixture_require(is_cpu == cpu_expected, bs"stored authority");
 }
 
 // The runner supplies actual Ethernet frames while RX is armed. An RX owner
@@ -64,7 +64,7 @@ fn gem_fixture_reply(ready_in: sink NetRxCanAcquire[net], after_halt: bool)
             }
         }
     }
-    gem_fixture_require(false, "physical receive deadline");
+    gem_fixture_require(false, bs"physical receive deadline");
     return ready;
 }
 
@@ -81,7 +81,7 @@ fn gem_fixture_run(ready_in: sink NetRxCanAcquire[net],
     packet[12] = 0x88; packet[13] = 0xB5;
     for index: usize in 14..<64 { packet[index] = index as u8; }
 
-    kernel_boot_log("gem-tx fixture: physical transfers begin\n");
+    kernel_boot_log(bs"gem-tx fixture: physical transfers begin\n");
     // Both descriptors share one allocation. Complete each before the next
     // claim; the ready and reply entry points both use this same authority.
     // A real request establishes that the host link is ready before counting
@@ -91,25 +91,25 @@ fn gem_fixture_run(ready_in: sink NetRxCanAcquire[net],
     ready = net_transmit_ready(ready, packet as [u8; 1514..], 64);
     gem_fixture_authority(true);
     gem_fixture_require(atomic_word_load(&gem_fixture_submissions) == 2 && gem_fixture_tx_next(ready) == 0,
-                        "both descriptors completed");
+                        bs"both descriptors completed");
     atomic_word_store(&gem_fixture_observed_used, 0);
     atomic_word_store(&gem_fixture_hide_completion, 1);
-    kernel_boot_log("gem-tx fixture: absent completion begins\n");
+    kernel_boot_log(bs"gem-tx fixture: absent completion begins\n");
     if (atomic_word_load(&gem_fixture_reply_path) != 0) { ready = gem_fixture_reply(ready, false); }
     else { ready = net_transmit_ready(ready, packet as [u8; 1514..], 64); }
     gem_fixture_require(atomic_word_load(&gem_fixture_observed_used) != 0,
-                        "a real USED observation was hidden");
+                        bs"a real USED observation was hidden");
     gem_fixture_require(atomic_word_load(&gem_fixture_submissions) == 3 && gem_fixture_tx_next(ready) == 1,
-                        "one unconfirmed submission");
+                        bs"one unconfirmed submission");
     gem_fixture_authority(atomic_word_load(&gem_fixture_hide_halt) == 0);
-    kernel_boot_log("gem-tx fixture: halt tsr=");
+    kernel_boot_log(bs"gem-tx fixture: halt tsr=");
     uart_put_udec(atomic_word_load(&gem_fixture_last_tsr));
-    kernel_boot_log(" ncr=");
+    kernel_boot_log(bs" ncr=");
     let ncr: u32 = gem.ncr;
     uart_put_udec(ncr as usize);
-    kernel_boot_log("\n");
+    kernel_boot_log(bs"\n");
     gem_fixture_require((ncr & ((1 << 2) | (1 << 3))) == 0,
-                        "physical RX and TX disabled");
+                        bs"physical RX and TX disabled");
 
     // A host frame received during the unconfirmed wait stays in the armed
     // RX descriptor. It lets the real reply entry exercise its Down branch
@@ -117,11 +117,11 @@ fn gem_fixture_run(ready_in: sink NetRxCanAcquire[net],
     ready = net_transmit_ready(ready, packet as [u8; 1514..], 64);
     ready = gem_fixture_reply(ready, true);
     gem_fixture_require(atomic_word_load(&gem_fixture_submissions) == 3 && gem_fixture_tx_next(ready) == 1,
-                        "later ready and reply sends were dropped");
+                        bs"later ready and reply sends were dropped");
     gem_fixture_authority(atomic_word_load(&gem_fixture_hide_halt) == 0);
     net_shutdown(ready);
     if (atomic_word_load(&gem_fixture_failed) == 0) {
-        kernel_boot_log("PASS gem-tx: completion, halt ownership, later sends dropped\n");
+        kernel_boot_log(bs"PASS gem-tx: completion, halt ownership, later sends dropped\n");
     }
 }
 
