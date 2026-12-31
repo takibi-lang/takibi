@@ -29,9 +29,9 @@
 
 fn show(value: usize) {
     uart_put_udec(value);
-    uart_puts(" ");
+    uart_puts(bs" ");
     uart_put_hex_digits(value);
-    uart_puts("\r\n");
+    uart_puts(bs"\r\n");
 }
 
 fn app_main() {

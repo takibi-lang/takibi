@@ -189,11 +189,26 @@ fn terminal_state_edit(guard: borrow ProcessRunGuard[&scheduled_process_run_lock
     return after;
 }
 
+// GitHub issue #635: a settings change can make queued bytes readable to a
+// reader already asleep in a read, and no UART interrupt follows to wake it.
+// The install hands out the wake it owes, and the wake function takes it
+// (GitHub issue #2868): a commit that drops the wake does not compile.
+private linear view TerminalWakeOwed;
+
+must_use variant TerminalSettingsInstall {
+    Unsupported;
+    Quiet;
+    WakeReaders(TerminalWakeOwed);
+}
+
+// Only kernel_process_terminal_settings_wake, which does the wake, calls this.
+fn terminal_wake_owed_settle(owed: sink TerminalWakeOwed) {}
+
 // New settings and everything they change in the ring, as one section. Flush
 // (TCSETSF) empties the ring first.
 fn terminal_settings_install(guard: borrow ProcessRunGuard[&scheduled_process_run_lock],
                              bytes: borrow [u8; TERMINAL_TERMIOS_BYTES..], flush: bool)
-        -> TerminalSettingsResult {
+        -> TerminalSettingsInstall {
     terminal_state_frames_claim(guard);
     let mut record: TerminalStateRecord[0] = terminal_state_take(guard);
     let mut applied: bool = true;
@@ -218,6 +233,9 @@ fn terminal_settings_install(guard: borrow ProcessRunGuard[&scheduled_process_ru
         terminal_input_flow_update(&record.settings, queued);
     }
     terminal_state_put(guard, record);
-    if (applied) { return TerminalSettingsResult::Applied; }
-    return TerminalSettingsResult::Unsupported;
+    if (applied == false) { return TerminalSettingsInstall::Unsupported; }
+    if (terminal_rx_pending(guard)) {
+        return TerminalSettingsInstall::WakeReaders(view TerminalWakeOwed);
+    }
+    return TerminalSettingsInstall::Quiet;
 }

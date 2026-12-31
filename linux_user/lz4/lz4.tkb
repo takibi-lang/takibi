@@ -40,26 +40,26 @@ fn round_trip(work: borrow &mut Work, kind: usize, length: usize) {
         work.plain[i] = value;
     }
     let plain_view = work.plain as []const u8;
-    if (length > plain_view.len) { uart_puts("bad length\n"); return; }
+    if (length > plain_view.len) { uart_puts(bs"bad length\n"); return; }
     let source = plain_view[0..<length];
     match lz4_encode(source, work.coded as []u8, work.table as []u32) {
-        Lz4EncodeResult::NoRoom => { uart_puts("encode noroom\n"); }
+        Lz4EncodeResult::NoRoom => { uart_puts(bs"encode noroom\n"); }
         Lz4EncodeResult::Encoded(size) => {
             let coded_view = work.coded as []const u8;
-            if (size > coded_view.len) { uart_puts("encode overrun\n"); return; }
+            if (size > coded_view.len) { uart_puts(bs"encode overrun\n"); return; }
             let block = coded_view[0..<size];
             match lz4_decode(block, work.back as []u8) {
-                Lz4DecodeResult::Invalid => { uart_puts("decode invalid\n"); }
+                Lz4DecodeResult::Invalid => { uart_puts(bs"decode invalid\n"); }
                 Lz4DecodeResult::Decoded(written) => {
-                    uart_puts("round trip ");
+                    uart_puts(bs"round trip ");
                     uart_print(kind);
-                    uart_puts(":");
+                    uart_puts(bs":");
                     uart_print(length);
                     if (written == length &&
                         equal_prefix(work.back as []const u8, work.plain as []const u8, length)) {
-                        uart_puts(" ok\n");
+                        uart_puts(bs" ok\n");
                     } else {
-                        uart_puts(" DIFFERENT\n");
+                        uart_puts(bs" DIFFERENT\n");
                     }
                 }
             }
@@ -67,14 +67,14 @@ fn round_trip(work: borrow &mut Work, kind: usize, length: usize) {
     }
 }
 
-fn expect_invalid(work: borrow &mut Work, name: *u8, block: borrow []const u8, capacity: usize) {
+fn expect_invalid(work: borrow &mut Work, name: []const u8, block: borrow []const u8, capacity: usize) {
     let back_view = work.back as []u8;
     if (capacity > back_view.len) { return; }
     let out = back_view[0..<capacity];
     uart_puts(name);
     match lz4_decode(block, out) {
-        Lz4DecodeResult::Invalid => { uart_puts(" invalid\n"); }
-        Lz4DecodeResult::Decoded(written) => { uart_puts(" DECODED\n"); }
+        Lz4DecodeResult::Invalid => { uart_puts(bs" invalid\n"); }
+        Lz4DecodeResult::Decoded(written) => { uart_puts(bs" DECODED\n"); }
     }
 }
 
@@ -91,49 +91,49 @@ fn app_main() {
 
     // The host encoder's block decodes to the host's bytes.
     match lz4_decode(fixture_text_block as []const u8, work.back as []u8) {
-        Lz4DecodeResult::Invalid => { uart_puts("host block invalid\n"); }
+        Lz4DecodeResult::Invalid => { uart_puts(bs"host block invalid\n"); }
         Lz4DecodeResult::Decoded(written) => {
             if (written == (fixture_text as []const u8).len &&
                 equal_prefix(work.back as []const u8, fixture_text as []const u8, written)) {
-                uart_puts("host block ok\n");
+                uart_puts(bs"host block ok\n");
             } else {
-                uart_puts("host block DIFFERENT\n");
+                uart_puts(bs"host block DIFFERENT\n");
             }
         }
     }
     // An encoder with too little room, or too small a table, says so.
     match lz4_encode(fixture_text as []const u8, work.coded[0..<20], work.table as []u32) {
-        Lz4EncodeResult::NoRoom => { uart_puts("short output noroom\n"); }
-        Lz4EncodeResult::Encoded(size) => { uart_puts("short output ENCODED\n"); }
+        Lz4EncodeResult::NoRoom => { uart_puts(bs"short output noroom\n"); }
+        Lz4EncodeResult::Encoded(size) => { uart_puts(bs"short output ENCODED\n"); }
     }
     match lz4_encode(fixture_text as []const u8, work.coded as []u8, work.table[0..<100]) {
-        Lz4EncodeResult::NoRoom => { uart_puts("short table noroom\n"); }
-        Lz4EncodeResult::Encoded(size) => { uart_puts("short table ENCODED\n"); }
+        Lz4EncodeResult::NoRoom => { uart_puts(bs"short table noroom\n"); }
+        Lz4EncodeResult::Encoded(size) => { uart_puts(bs"short table ENCODED\n"); }
     }
     // Offset zero; offset before the output; a literal length that runs
     // off the input; literals with no room; a match with no room.
     let mut zero_offset: [u8; 5] = { 0x10, 0x61, 0, 0, 0 };
-    expect_invalid(&work, "offset zero", zero_offset as []const u8, 64);
+    expect_invalid(&work, bs"offset zero", zero_offset as []const u8, 64);
     let mut far_offset: [u8; 5] = { 0x10, 0x61, 2, 0, 0 };
-    expect_invalid(&work, "offset far", far_offset as []const u8, 64);
+    expect_invalid(&work, bs"offset far", far_offset as []const u8, 64);
     let mut open_length: [u8; 1] = { 0xF0 };
-    expect_invalid(&work, "length open", open_length as []const u8, 64);
+    expect_invalid(&work, bs"length open", open_length as []const u8, 64);
     let mut short_literals: [u8; 2] = { 0x20, 0x61 };
-    expect_invalid(&work, "literals short", short_literals as []const u8, 64);
-    expect_invalid(&work, "literals full", fixture_text_block as []const u8, 10);
+    expect_invalid(&work, bs"literals short", short_literals as []const u8, 64);
+    expect_invalid(&work, bs"literals full", fixture_text_block as []const u8, 10);
     let mut long_match: [u8; 9] = { 0x1F, 0x61, 1, 0, 0, 0x10, 0x61, 0, 0 };
-    expect_invalid(&work, "match full", long_match as []const u8, 8);
+    expect_invalid(&work, bs"match full", long_match as []const u8, 8);
 
     // The container: every chunk expands to the image's bytes.
     match lz4_image_header(fixture_container as []const u8) {
-        Lz4ImageHeaderResult::Invalid => { uart_puts("container invalid\n"); }
+        Lz4ImageHeaderResult::Invalid => { uart_puts(bs"container invalid\n"); }
         Lz4ImageHeaderResult::Chunks(count) => {
             let mut cursor: usize = LZ4_IMAGE_HEADER_BYTES;
             let mut same: usize = 0;
             for index: usize in 0..<count {
                 match lz4_image_expand_chunk(fixture_container as []const u8,
                                              cursor, work.chunk as []u8) {
-                    Lz4ImageChunkResult::Invalid => { uart_puts("chunk invalid\n"); }
+                    Lz4ImageChunkResult::Invalid => { uart_puts(bs"chunk invalid\n"); }
                     Lz4ImageChunkResult::Expanded(next) => {
                         cursor = next;
                         let start: usize = index * LZ4_IMAGE_CHUNK_BYTES;
@@ -148,19 +148,19 @@ fn app_main() {
                     }
                 }
             }
-            uart_puts("container chunks=");
+            uart_puts(bs"container chunks=");
             uart_print(count);
-            uart_puts(" equal=");
+            uart_puts(bs" equal=");
             uart_print(same);
-            if (cursor == (fixture_container as []const u8).len) { uart_puts(" end\n"); }
-            else { uart_puts(" TRAILING\n"); }
+            if (cursor == (fixture_container as []const u8).len) { uart_puts(bs" end\n"); }
+            else { uart_puts(bs" TRAILING\n"); }
         }
     }
     // A chunk cut short is refused.
     let whole_container = fixture_container as []const u8;
     let cut = whole_container[0..<100];
     match lz4_image_expand_chunk(cut, LZ4_IMAGE_HEADER_BYTES, work.chunk as []u8) {
-        Lz4ImageChunkResult::Invalid => { uart_puts("cut chunk invalid\n"); }
-        Lz4ImageChunkResult::Expanded(next) => { uart_puts("cut chunk EXPANDED\n"); }
+        Lz4ImageChunkResult::Invalid => { uart_puts(bs"cut chunk invalid\n"); }
+        Lz4ImageChunkResult::Expanded(next) => { uart_puts(bs"cut chunk EXPANDED\n"); }
     }
 }

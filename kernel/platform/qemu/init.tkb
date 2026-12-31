@@ -20,9 +20,9 @@ private fn qemu_test_rtc_epoch_check() {
     let now: u32 = wall_clock_seconds();
     if (now < QEMU_FIXED_RTC_EPOCH ||
         now >= QEMU_FIXED_RTC_EPOCH + QEMU_FIXED_RTC_WINDOW_SECONDS) {
-        kernel_boot_log("rtc: qemu clock epoch outside fixed range\n");
+        kernel_boot_log(bs"rtc: qemu clock epoch outside fixed range\n");
     } else {
-        kernel_boot_log("rtc: qemu clock epoch range ok\n");
+        kernel_boot_log(bs"rtc: qemu clock epoch range ok\n");
     }
 }
 
@@ -41,10 +41,10 @@ fn kernel_test_platform_network(phase: borrow TestDriverPhase[driver]) {
             // exchange, not at link-up: the host peers and the dmesg
             // interval gate on this line, and link-up now precedes the
             // secondary boot by seconds.
-            kernel_boot_log("virtio net: link ready mac=02:00:20:00:00:02\n");
+            kernel_boot_log(bs"virtio net: link ready mac=02:00:20:00:00:02\n");
             match kernel_arp_reply_once(link_ready) {
                 KernelArpResult::TimedOut(arp_ready) => {
-                    kernel_boot_log("virtio net: arp timeout\n");
+                    kernel_boot_log(bs"virtio net: arp timeout\n");
                     // The ARP/ICMP/TCP exchange above is a bounded boot
                     // diagnostic, not a prerequisite for serving later
                     // socket traffic. QEMU's interactive user-mode network
@@ -53,7 +53,7 @@ fn kernel_test_platform_network(phase: borrow TestDriverPhase[driver]) {
                     // Keep the one RX capability for that real workload.
                     match network_capability_install(arp_ready) {
                         NetworkCapabilityInstallResult::Installed => {
-                            kernel_boot_log("virtio net: rx capability stored after arp timeout\n");
+                            kernel_boot_log(bs"virtio net: rx capability stored after arp timeout\n");
                         }
                         NetworkCapabilityInstallResult::AlreadyInstalled(incoming) => {
                             net_shutdown(incoming);
@@ -61,13 +61,13 @@ fn kernel_test_platform_network(phase: borrow TestDriverPhase[driver]) {
                     }
                 }
                 KernelArpResult::Replied(arp_ready) => {
-                    kernel_boot_log("virtio net: arp reply ok ip=192.168.20.2\n");
+                    kernel_boot_log(bs"virtio net: arp reply ok ip=192.168.20.2\n");
                     match kernel_icmp_reply_once(arp_ready) {
                         KernelIcmpResult::TimedOut(icmp_ready) => {
-                            kernel_boot_log("virtio net: icmp timeout\n");
+                            kernel_boot_log(bs"virtio net: icmp timeout\n");
                             match network_capability_install(icmp_ready) {
                                 NetworkCapabilityInstallResult::Installed => {
-                                    kernel_boot_log("virtio net: rx capability stored after icmp timeout\n");
+                                    kernel_boot_log(bs"virtio net: rx capability stored after icmp timeout\n");
                                 }
                                 NetworkCapabilityInstallResult::AlreadyInstalled(incoming) => {
                                     net_shutdown(incoming);
@@ -75,7 +75,7 @@ fn kernel_test_platform_network(phase: borrow TestDriverPhase[driver]) {
                             }
                         }
                         KernelIcmpResult::Replied(icmp_ready) => {
-                            kernel_boot_log("virtio net: icmp echo reply ok ip=192.168.20.2\n");
+                            kernel_boot_log(bs"virtio net: icmp echo reply ok ip=192.168.20.2\n");
                             nic_irq_evidence_pin_end();
                             // The exchange uses the kernel's own TCP, which
                             // takes the capability from the store.
@@ -86,11 +86,11 @@ fn kernel_test_platform_network(phase: borrow TestDriverPhase[driver]) {
                                 }
                             }
                             if (kernel_tcp_echo_check()) {
-                                kernel_boot_log("virtio net: tcp handshake echo close reconnect ok\n");
+                                kernel_boot_log(bs"virtio net: tcp handshake echo close reconnect ok\n");
                                 nic_irq_evidence_rotation_report();
-                                kernel_boot_log("virtio net: rx capability stored for sockets\n");
+                                kernel_boot_log(bs"virtio net: rx capability stored for sockets\n");
                             } else {
-                                kernel_boot_log("virtio net: tcp timeout\n");
+                                kernel_boot_log(bs"virtio net: tcp timeout\n");
                             }
                         }
                     }

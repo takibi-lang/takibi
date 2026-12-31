@@ -59,14 +59,14 @@ fn syscall_unimplemented_report() {
         let first: usize = syscall_unimplemented_first_pid_of(number);
         if (first != 0) {
             reached = reached + 1;
-            kernel_boot_log("syscall: unimplemented nr=");
+            kernel_boot_log(bs"syscall: unimplemented nr=");
             uart_put_udec(number);
-            kernel_boot_log(" first-pid=");
+            kernel_boot_log(bs" first-pid=");
             uart_put_udec(first);
-            kernel_boot_log("\n");
+            kernel_boot_log(bs"\n");
         }
     }
     if (reached == 0) {
-        kernel_boot_log("syscall: no unimplemented number reached\n");
+        kernel_boot_log(bs"syscall: no unimplemented number reached\n");
     }
 }

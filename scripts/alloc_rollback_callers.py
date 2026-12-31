@@ -12,10 +12,12 @@ command `alloc-rollback-expect-callers POINT`. The pure comparison is
 checked on the host by scripts/check_alloc_rollback_callers.py.
 """
 
-# point id -> callers, innermost first, starting at frame 1.
+# point id -> callers, innermost first, starting at frame 1. An `inline fn`
+# is listed like any other: the lane runs the debug image, which keeps its
+# frame (lib/llvm_gen.ml adds alwaysinline only without debug info).
 EXPECTED_CALLERS = {
-    6: ("address_space_ensure_root_owned", "scheduled_process_alloc_resources",
-        "scheduled_process_alloc_finish"),
+    6: ("address_space_ensure_root_owned", "process_root_acquire",
+        "scheduled_process_alloc_resources", "scheduled_process_alloc_finish"),
 }
 
 

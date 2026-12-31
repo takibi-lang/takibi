@@ -33,13 +33,13 @@ fn kernel_process_current_read_cost_log() {
         let elapsed: i64 = tcp_pin_cost_clock() - start;
         if (sample == 0 || elapsed < least) { least = elapsed; }
     }
-    kernel_boot_log("RECORDED current read cost: reads=4096 ticks=");
+    kernel_boot_log(bs"RECORDED current read cost: reads=4096 ticks=");
     uart_put_udec(least as usize);
-    kernel_boot_log(" running=");
+    kernel_boot_log(bs" running=");
     uart_put_udec(running);
-    kernel_boot_log(" freq=");
+    kernel_boot_log(bs" freq=");
     uart_put_udec_u64(counter_frequency());
-    kernel_boot_log("\n");
+    kernel_boot_log(bs"\n");
 }
 
 // A connection of no peer, for a probe. Established and open, so that the pump

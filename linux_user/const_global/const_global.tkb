@@ -32,15 +32,15 @@ fn test_const_global() {
     let mut const_ring: [i32; QUEUE_SIZE];
     zero_fill(const_ring as []i32);
     fill(const_ring as [i32; QUEUE_SIZE..]);
-    uart_puts("QUEUE_SIZE = ");
+    uart_puts(bs"QUEUE_SIZE = ");
     uart_print(QUEUE_SIZE);
-    uart_puts("\r\n");
+    uart_puts(bs"\r\n");
     for i in 0..<QUEUE_SIZE {
         uart_print(const_ring[i]);
-        uart_puts(" ");
+        uart_puts(bs" ");
     }
-    uart_puts("\r\n");
-    uart_puts("done\r\n");
+    uart_puts(bs"\r\n");
+    uart_puts(bs"done\r\n");
 }
 
 // A global may start with a function's name: alone, in a struct, in an array,
@@ -55,21 +55,21 @@ fn triple(x: i32) -> i32 { return x * 3; }
 fn negate(x: i32) -> i32 { return 0 - x; }
 
 fn test_function_global() {
-    uart_puts("functions = ");
+    uart_puts(bs"functions = ");
     uart_print(step(7));
-    uart_puts(" ");
+    uart_puts(bs" ");
     let apply = step_record.apply;
     uart_print(apply(step_record.add));
     for i in 0..<2 {
         let entry = step_table[i];
-        uart_puts(" ");
+        uart_puts(bs" ");
         uart_print(entry(i as i32 + 10));
     }
     let mut next: fn(i32) -> i32 = step;
     next = negate;
-    uart_puts(" ");
+    uart_puts(bs" ");
     uart_print(next(7));
-    uart_puts("\r\n");
+    uart_puts(bs"\r\n");
 }
 
 fn app_main() {

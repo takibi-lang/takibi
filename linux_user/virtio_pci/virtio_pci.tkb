@@ -60,16 +60,16 @@ fn counter_read() -> u64 {
 }
 fn counter_frequency() -> u64 { return 50; }
 fn kernel_invariant_stop() !{noreturn} {
-    uart_puts("FAIL: the driver stopped on an invariant\n");
+    uart_puts(bs"FAIL: the driver stopped on an invariant\n");
     linux_exit(1);
     while (true) {}
 }
 fn boot_once_unwritten_stop() {
-    uart_puts("FAIL: a boot word read before its write\n");
+    uart_puts(bs"FAIL: a boot word read before its write\n");
     linux_exit(1);
 }
 fn set_once_unset_stop() {
-    uart_puts("FAIL: a set-once word read before its write\n");
+    uart_puts(bs"FAIL: a set-once word read before its write\n");
     linux_exit(1);
 }
 // ---- the fake machine ----
@@ -733,25 +733,25 @@ fn print_dec(value: usize) { uart_print(value as u64); }
 
 fn print_hex(value: u32) { uart_print_hex(value as i32); }
 
-fn line(label: *u8, value: usize) {
+fn line(label: []const u8, value: usize) {
     uart_puts(label);
     print_dec(value);
-    uart_puts("\n");
+    uart_puts(bs"\n");
 }
 
-fn yes(label: *u8, value: bool) {
+fn yes(label: []const u8, value: bool) {
     uart_puts(label);
-    if (value) { uart_puts("yes\n"); } else { uart_puts("no\n"); }
+    if (value) { uart_puts(bs"yes\n"); } else { uart_puts(bs"no\n"); }
 }
 
 fn print_faults() {
-    uart_puts("stray ");
+    uart_puts(bs"stray ");
     print_dec(atomic_word_load(&seen_stray));
-    uart_puts(" wrong width ");
+    uart_puts(bs" wrong width ");
     print_dec(atomic_word_load(&seen_width));
-    uart_puts(" bad queue ");
+    uart_puts(bs" bad queue ");
     print_dec(atomic_word_load(&seen_bad_queue));
-    uart_puts("\n");
+    uart_puts(bs"\n");
 }
 
 must_use variant FakeRead {
@@ -785,25 +785,25 @@ fn read_function(hardware: &BootHardware, functions: &mut PciFunctions,
 
 fn print_attach(result: VirtioPciAttach) {
     match result {
-        VirtioPciAttach::Attached => { uart_puts("attached\n"); }
-        VirtioPciAttach::Other => { uart_puts("other\n"); }
-        VirtioPciAttach::Taken => { uart_puts("taken\n"); }
-        VirtioPciAttach::Unusable => { uart_puts("unusable\n"); }
-        VirtioPciAttach::Refused => { uart_puts("refused\n"); }
-        VirtioPciAttach::NoMessage => { uart_puts("no message\n"); }
+        VirtioPciAttach::Attached => { uart_puts(bs"attached\n"); }
+        VirtioPciAttach::Other => { uart_puts(bs"other\n"); }
+        VirtioPciAttach::Taken => { uart_puts(bs"taken\n"); }
+        VirtioPciAttach::Unusable => { uart_puts(bs"unusable\n"); }
+        VirtioPciAttach::Refused => { uart_puts(bs"refused\n"); }
+        VirtioPciAttach::NoMessage => { uart_puts(bs"no message\n"); }
     }
 }
 
 // Attach the function at `number` as a `kind`, and say what happened.
-fn attach_case(name: *u8, phase: borrow BootPhase[boot],
+fn attach_case(name: []const u8, phase: borrow BootPhase[boot],
                hardware: &BootHardware, functions: &mut PciFunctions,
                device: &mut PciDevice, number: usize, kind: VirtioDevice) {
     uart_puts(name);
-    uart_puts(": ");
+    uart_puts(bs": ");
     let slot: {0..<SLOTS as usize} = (number & 1);
     let command: u32 = fake_get(slot, 1);
     match read_function(hardware, functions, number, device) {
-        FakeRead::Gone => { uart_puts("absent\n"); }
+        FakeRead::Gone => { uart_puts(bs"absent\n"); }
         FakeRead::Read => {
             print_attach(virtio_pci_attach(phase, kind, device,
                                            VirtioPciSignal::Polled));
@@ -811,7 +811,7 @@ fn attach_case(name: *u8, phase: borrow BootPhase[boot],
     }
     if (fake_get(slot, 1) != command &&
         virtio_transport_present(kind) == false) {
-        uart_puts("FAIL: a refused function was changed\n");
+        uart_puts(bs"FAIL: a refused function was changed\n");
     }
 }
 
@@ -821,84 +821,84 @@ fn refusals(phase: borrow BootPhase[boot], hardware: &BootHardware,
             functions: &mut PciFunctions, device: &mut PciDevice) {
     fake_blk();
     fake_set(BLK, 13, 0x90, 0);
-    attach_case("no virtio capability", phase, hardware, functions, device,
+    attach_case(bs"no virtio capability", phase, hardware, functions, device,
                 4, VirtioDevice::Block);
     fake_blk();
     fake_set(BLK, 18, 0x4000, 0);
-    attach_case("common structure at the BAR's end", phase, hardware,
+    attach_case(bs"common structure at the BAR's end", phase, hardware,
                 functions, device, 4, VirtioDevice::Block);
     fake_blk();
     fake_set(BLK, 18, 0xFFFFFFFC, 0);
-    attach_case("common structure far past the BAR", phase, hardware,
+    attach_case(bs"common structure far past the BAR", phase, hardware,
                 functions, device, 4, VirtioDevice::Block);
     fake_blk();
     fake_set(BLK, 19, 0x34, 0);
-    attach_case("common structure too short", phase, hardware, functions,
+    attach_case(bs"common structure too short", phase, hardware, functions,
                 device, 4, VirtioDevice::Block);
     fake_blk();
     fake_set(BLK, 18, 2, 0);
-    attach_case("common structure misaligned", phase, hardware, functions,
+    attach_case(bs"common structure misaligned", phase, hardware, functions,
                 device, 4, VirtioDevice::Block);
     fake_blk();
     fake_set(BLK, 17, 6, 0);
-    attach_case("reserved BAR 6", phase, hardware, functions, device, 4,
+    attach_case(bs"reserved BAR 6", phase, hardware, functions, device, 4,
                 VirtioDevice::Block);
     fake_blk();
     fake_set(BLK, 17, 0xFF, 0);
-    attach_case("reserved BAR 255", phase, hardware, functions, device, 4,
+    attach_case(bs"reserved BAR 255", phase, hardware, functions, device, 4,
                 VirtioDevice::Block);
     fake_blk();
     fake_set(BLK, 17, 0, 0);
-    attach_case("a BAR the function lacks", phase, hardware, functions,
+    attach_case(bs"a BAR the function lacks", phase, hardware, functions,
                 device, 4, VirtioDevice::Block);
     fake_blk();
     fake_set(BLK, 17, 5, 0);
-    attach_case("the upper half of a BAR", phase, hardware, functions,
+    attach_case(bs"the upper half of a BAR", phase, hardware, functions,
                 device, 4, VirtioDevice::Block);
     fake_blk();
     fake_set(BLK, 16, 0x09 | (0x50 << 8) | (12 << 16) | (1 << 24), 0);
-    attach_case("capability too short", phase, hardware, functions, device,
+    attach_case(bs"capability too short", phase, hardware, functions, device,
                 4, VirtioDevice::Block);
     fake_blk();
     fake_set(BLK, 13, 0xF4, 0);
     fake_set(BLK, 61, 0x09 | (0x50 << 8) | (16 << 16) | (1 << 24), 0);
     fake_set(BLK, 62, 4, 0);
-    attach_case("capability past the last place", phase, hardware, functions,
+    attach_case(bs"capability past the last place", phase, hardware, functions,
                 device, 4, VirtioDevice::Block);
     fake_blk();
     fake_set(BLK, 20, 0x09 | (0x70 << 8) | (16 << 16) | (2 << 24), 0);
-    attach_case("notify without a multiplier", phase, hardware, functions,
+    attach_case(bs"notify without a multiplier", phase, hardware, functions,
                 device, 4, VirtioDevice::Block);
     fake_blk();
     fake_set(BLK, 22, (FAKE_NOTIFY as u32) + 1, 0);
-    attach_case("notify at an odd address", phase, hardware, functions,
+    attach_case(bs"notify at an odd address", phase, hardware, functions,
                 device, 4, VirtioDevice::Block);
     fake_blk();
     fake_set(BLK, 23, 1, 0);
-    attach_case("notify of one byte", phase, hardware, functions, device, 4,
+    attach_case(bs"notify of one byte", phase, hardware, functions, device, 4,
                 VirtioDevice::Block);
     fake_blk();
     fake_set(BLK, 31, 0, 0);
-    attach_case("no ISR byte", phase, hardware, functions, device, 4,
+    attach_case(bs"no ISR byte", phase, hardware, functions, device, 4,
                 VirtioDevice::Block);
     fake_blk();
     fake_set(BLK, 35, 7, 0);
-    attach_case("block configuration of 7 bytes", phase, hardware, functions,
+    attach_case(bs"block configuration of 7 bytes", phase, hardware, functions,
                 device, 4, VirtioDevice::Block);
     fake_blk();
     fake_set(BLK, 9, 0x50, 0xFFFFFFFF);
-    attach_case("BAR the platform does not map", phase, hardware, functions,
+    attach_case(bs"BAR the platform does not map", phase, hardware, functions,
                 device, 4, VirtioDevice::Block);
     fake_blk();
     fake_set(BLK, 0, 0x10431AF4, 0);
-    attach_case("another virtio device", phase, hardware, functions, device,
+    attach_case(bs"another virtio device", phase, hardware, functions, device,
                 4, VirtioDevice::Block);
     fake_blk();
     fake_set(BLK, 0, 0x10011234, 0);
-    attach_case("another vendor", phase, hardware, functions, device, 4,
+    attach_case(bs"another vendor", phase, hardware, functions, device, 4,
                 VirtioDevice::Block);
     fake_blk();
-    attach_case("a block device as the network", phase, hardware, functions,
+    attach_case(bs"a block device as the network", phase, hardware, functions,
                 device, 4, VirtioDevice::Net);
 }
 
@@ -976,13 +976,13 @@ fn sweep(hardware: &BootHardware, functions: &mut PciFunctions,
             }
         }
     }
-    uart_puts("sweep: cases ");
+    uart_puts(bs"sweep: cases ");
     print_dec(cases);
-    uart_puts(" usable ");
+    uart_puts(bs" usable ");
     print_dec(complete);
-    uart_puts(" outside a BAR ");
+    uart_puts(bs" outside a BAR ");
     print_dec(outside);
-    uart_puts("\n");
+    uart_puts(bs"\n");
 }
 
 // ---- the block driver ----
@@ -1020,11 +1020,11 @@ fn on_disk(blocks: borrow &Blocks) -> bool {
 fn requests(guard: borrow BlockDeviceGuard[&block_device_lock],
             blocks: borrow &mut Blocks) {
     fill(blocks, 3);
-    yes("write: ",
+    yes(bs"write: ",
         virtio_blk_write_block(guard, 4, blocks.wrote[0..<1024]));
-    yes("on the disk: ", on_disk(blocks));
-    yes("read: ", virtio_blk_read_block(guard, 4, blocks.read[0..<1024]));
-    yes("same bytes: ", same(blocks));
+    yes(bs"on the disk: ", on_disk(blocks));
+    yes(bs"read: ", virtio_blk_read_block(guard, 4, blocks.read[0..<1024]));
+    yes(bs"same bytes: ", same(blocks));
 }
 
 fn driver(phase: borrow BootPhase[boot], hardware: &BootHardware,
@@ -1038,86 +1038,86 @@ fn driver(phase: borrow BootPhase[boot], hardware: &BootHardware,
     fake_capability(BLK, 42, 0x40, 16, 1, 4, 0x4000, 0x38);
     fake_capability(BLK, 32, 0xC0, 16, 4, 4, FAKE_DEVICE as u32, 8);
     fake_capability(BLK, 48, 0x90, 16, 1, 4, 0x800, 0x38);
-    attach_case("block, a bad structure first", phase, hardware, functions,
+    attach_case(bs"block, a bad structure first", phase, hardware, functions,
                 device, 4, VirtioDevice::Block);
-    attach_case("block again", phase, hardware, functions, device, 4,
+    attach_case(bs"block again", phase, hardware, functions, device, 4,
                 VirtioDevice::Block);
-    yes("present: ", virtio_transport_present(VirtioDevice::Block));
+    yes(bs"present: ", virtio_transport_present(VirtioDevice::Block));
     let guard = block_device_take_unaccounted();
-    line("capacity in sectors: ", virtio_blk_capacity_sectors(guard));
-    uart_puts("command: ");
+    line(bs"capacity in sectors: ", virtio_blk_capacity_sectors(guard));
+    uart_puts(bs"command: ");
     print_hex(fake_get(BLK, 1));
-    uart_puts(" features: ");
+    uart_puts(bs" features: ");
     print_hex(atomic_word_load(&drv_features[0]) as u32);
-    uart_puts(" ");
+    uart_puts(bs" ");
     print_hex(atomic_word_load(&drv_features[1]) as u32);
-    uart_puts(" status: ");
+    uart_puts(bs" status: ");
     print_dec(atomic_word_load(&dev_status[BLK]));
-    uart_puts("\n");
-    line("queue size: ", atomic_word_load(&dev_queue_size[0]));
-    line("queue vector: ", atomic_word_load(&dev_queue_vector[0]));
+    uart_puts(bs"\n");
+    line(bs"queue size: ", atomic_word_load(&dev_queue_size[0]));
+    line(bs"queue vector: ", atomic_word_load(&dev_queue_vector[0]));
     requests(guard, &blocks);
-    line("requests the device served: ", atomic_word_load(&seen_requests));
-    line("notify offset: ", atomic_word_load(&seen_notify_at));
-    line("interrupt status: ",
+    line(bs"requests the device served: ", atomic_word_load(&seen_requests));
+    line(bs"notify offset: ", atomic_word_load(&seen_notify_at));
+    line(bs"interrupt status: ",
          virtio_transport_interrupt_status(VirtioDevice::Block) as usize);
-    line("interrupt status again: ",
+    line(bs"interrupt status again: ",
          virtio_transport_interrupt_status(VirtioDevice::Block) as usize);
     print_faults();
 
     // A device that drops the request: the driver's deadline, its reset and a
     // queue set up again.
     atomic_word_store(&knob_drop_requests, 1);
-    yes("request dropped, read: ",
+    yes(bs"request dropped, read: ",
         virtio_blk_read_block(guard, 0, blocks.read[0..<1024]));
     atomic_word_store(&knob_drop_requests, 0);
-    line("timeouts: ", virtio_blk_timeout_count());
+    line(bs"timeouts: ", virtio_blk_timeout_count());
     requests(guard, &blocks);
 
     atomic_word_store(&knob_refuse_features, 1);
-    yes("reset: ", virtio_blk_reset(guard));
-    yes("FEATURES_OK cleared, init: ", virtio_blk_init(guard));
+    yes(bs"reset: ", virtio_blk_reset(guard));
+    yes(bs"FEATURES_OK cleared, init: ", virtio_blk_init(guard));
     atomic_word_store(&knob_refuse_features, 0);
 
     atomic_word_store(&knob_queues, 0);
-    yes("no queue, init: ", virtio_blk_init(guard));
+    yes(bs"no queue, init: ", virtio_blk_init(guard));
     atomic_word_store(&knob_queues, 2);
     atomic_word_store(&knob_queue_max, 0);
-    yes("queue of 0 entries, init: ", virtio_blk_init(guard));
+    yes(bs"queue of 0 entries, init: ", virtio_blk_init(guard));
     atomic_word_store(&knob_queue_max, 4);
-    yes("queue of 4 entries, init: ", virtio_blk_init(guard));
+    yes(bs"queue of 4 entries, init: ", virtio_blk_init(guard));
     atomic_word_store(&knob_queue_max, 12);
-    yes("queue of 12 entries, init: ", virtio_blk_init(guard));
+    yes(bs"queue of 12 entries, init: ", virtio_blk_init(guard));
     atomic_word_store(&knob_queue_max, 256);
     atomic_word_store(&knob_notify_off[0], 0xFFFF);
-    yes("notify past its structure, init: ", virtio_blk_init(guard));
+    yes(bs"notify past its structure, init: ", virtio_blk_init(guard));
     atomic_word_store(&knob_notify_off[0], 1024);
-    yes("notify at the structure's end, init: ", virtio_blk_init(guard));
+    yes(bs"notify at the structure's end, init: ", virtio_blk_init(guard));
     atomic_word_store(&knob_notify_off[0], 1);
 
     atomic_word_store(&knob_reset_reads, 5);
-    yes("reset after 5 reads: ", virtio_blk_reset(guard));
+    yes(bs"reset after 5 reads: ", virtio_blk_reset(guard));
     requests(guard, &blocks);
-    line("notify offset: ", atomic_word_load(&seen_notify_at));
+    line(bs"notify offset: ", atomic_word_load(&seen_notify_at));
 
     // A reset that does not complete, at the transport: bounded, and no queue
     // until one that does.
     atomic_word_store(&knob_reset_reads, 1000000);
     let before: usize = atomic_word_load(&seen_status_reads);
     virtio_transport_set_status(VirtioDevice::Block, 0);
-    line("status reads of a reset that stays: ",
+    line(bs"status reads of a reset that stays: ",
          atomic_word_load(&seen_status_reads) - before);
-    line("queue entries then: ",
+    line(bs"queue entries then: ",
          virtio_transport_select_queue(VirtioDevice::Block, 0) as usize);
     atomic_word_store(&knob_reset_reads, 0);
     virtio_transport_set_status(VirtioDevice::Block, 0);
-    line("queue entries after a reset that completes: ",
+    line(bs"queue entries after a reset that completes: ",
          virtio_transport_select_queue(VirtioDevice::Block, 0) as usize);
-    line("queue 1: ",
+    line(bs"queue 1: ",
          virtio_transport_select_queue(VirtioDevice::Block, 1) as usize);
-    line("queue 2: ",
+    line(bs"queue 2: ",
          virtio_transport_select_queue(VirtioDevice::Block, 2) as usize);
-    line("queue -1: ",
+    line(bs"queue -1: ",
          virtio_transport_select_queue(VirtioDevice::Block, -1) as usize);
     block_device_give(guard);
     print_faults();
@@ -1126,15 +1126,15 @@ fn driver(phase: borrow BootPhase[boot], hardware: &BootHardware,
 // ---- the network function ----
 
 // Attach the network function with the message.
-fn message_case(name: *u8, phase: borrow BootPhase[boot],
+fn message_case(name: []const u8, phase: borrow BootPhase[boot],
                 hardware: &BootHardware, functions: &mut PciFunctions,
                 device: &mut PciDevice) {
     let mut message: PciMessage = { 0xFEE00000, 0x41 };
     uart_puts(name);
-    uart_puts(": ");
+    uart_puts(bs": ");
     let command: u32 = fake_get(NET, 1);
     match read_function(hardware, functions, 3, device) {
-        FakeRead::Gone => { uart_puts("absent\n"); }
+        FakeRead::Gone => { uart_puts(bs"absent\n"); }
         FakeRead::Read => {
             print_attach(virtio_pci_attach(phase, VirtioDevice::Net, device,
                 VirtioPciSignal::Message(message)));
@@ -1142,7 +1142,7 @@ fn message_case(name: *u8, phase: borrow BootPhase[boot],
     }
     if (virtio_transport_present(VirtioDevice::Net) == false &&
         fake_get(NET, 1) != command) {
-        uart_puts("FAIL: a refused function was changed\n");
+        uart_puts(bs"FAIL: a refused function was changed\n");
     }
 }
 
@@ -1151,85 +1151,85 @@ fn network(phase: borrow BootPhase[boot], hardware: &BootHardware,
     // No MSI-X capability, then a table outside its BAR.
     fake_net();
     fake_set(NET, 32, 0x09 | (16 << 16) | (4 << 24), 0);
-    message_case("network without MSI-X", phase, hardware, functions, device);
+    message_case(bs"network without MSI-X", phase, hardware, functions, device);
     fake_net();
     fake_set(NET, 37, 0x1000 | 1, 0);
-    message_case("network, table past its BAR", phase, hardware, functions,
+    message_case(bs"network, table past its BAR", phase, hardware, functions,
                  device);
-    yes("present: ", virtio_transport_present(VirtioDevice::Net));
+    yes(bs"present: ", virtio_transport_present(VirtioDevice::Net));
     fake_net();
     for word: usize in 0..<TABLE_WORDS {
         atomic_word_store(&fake_table[word], 0xFFFFFFFF);
     }
-    message_case("network with a message", phase, hardware, functions,
+    message_case(bs"network with a message", phase, hardware, functions,
                  device);
-    uart_puts("table entry:");
+    uart_puts(bs"table entry:");
     for word: usize in 0..<4 {
-        uart_puts(" ");
+        uart_puts(bs" ");
         print_hex(atomic_word_load(
             &fake_table[NET * TABLE_SLOT_WORDS + word]) as u32);
     }
-    uart_puts("\n");
-    uart_puts("command: ");
+    uart_puts(bs"\n");
+    uart_puts(bs"command: ");
     print_hex(fake_get(NET, 1));
-    uart_puts(" message control: ");
+    uart_puts(bs" message control: ");
     print_hex(fake_get(NET, 36) >> 16);
-    uart_puts("\n");
+    uart_puts(bs"\n");
 
     virtio_transport_set_status(VirtioDevice::Net, 0);
     atomic_word_store(&knob_queue_max, 256);
     atomic_word_store(&knob_notify_off[0], 0);
     atomic_word_store(&knob_notify_off[1], 2);
-    line("features: ",
+    line(bs"features: ",
          virtio_transport_device_features(VirtioDevice::Net, 0) as usize);
-    line("features, high word: ",
+    line(bs"features, high word: ",
          virtio_transport_device_features(VirtioDevice::Net, 1) as usize);
-    line("receive queue: ",
+    line(bs"receive queue: ",
          virtio_transport_select_queue(VirtioDevice::Net, 0) as usize);
-    line("transmit queue: ",
+    line(bs"transmit queue: ",
          virtio_transport_select_queue(VirtioDevice::Net, 1) as usize);
-    line("transmit vector: ", atomic_word_load(&dev_queue_vector[NET * 2 + 1]));
+    line(bs"transmit vector: ", atomic_word_load(&dev_queue_vector[NET * 2 + 1]));
     virtio_transport_enable_queue(VirtioDevice::Net);
-    line("enabled: ", atomic_word_load(&dev_queue_enabled[NET * 2 + 1]));
+    line(bs"enabled: ", atomic_word_load(&dev_queue_enabled[NET * 2 + 1]));
     let notifies: usize = atomic_word_load(&seen_notifies);
     virtio_transport_notify(VirtioDevice::Net, 1);
-    uart_puts("notify: offset ");
+    uart_puts(bs"notify: offset ");
     print_dec(atomic_word_load(&seen_notify_at));
-    uart_puts(" value ");
+    uart_puts(bs" value ");
     print_dec(atomic_word_load(&seen_notify_value));
-    uart_puts("\n");
+    uart_puts(bs"\n");
     virtio_transport_notify(VirtioDevice::Net, 2);
     virtio_transport_notify(VirtioDevice::Net, -1);
     atomic_word_store(&knob_notify_off[0], 1);
-    line("odd notify address, entries: ",
+    line(bs"odd notify address, entries: ",
          virtio_transport_select_queue(VirtioDevice::Net, 0) as usize);
     virtio_transport_notify(VirtioDevice::Net, 0);
     atomic_word_store(&knob_notify_off[0], 0);
     atomic_word_store(&knob_refuse_vector, 1);
     virtio_transport_set_status(VirtioDevice::Net, 0);
-    line("vector refused, entries: ",
+    line(bs"vector refused, entries: ",
          virtio_transport_select_queue(VirtioDevice::Net, 0) as usize);
     virtio_transport_enable_queue(VirtioDevice::Net);
-    line("enabled: ", atomic_word_load(&dev_queue_enabled[NET * 2]));
+    line(bs"enabled: ", atomic_word_load(&dev_queue_enabled[NET * 2]));
     virtio_transport_notify(VirtioDevice::Net, 0);
-    line("notifications sent: ",
+    line(bs"notifications sent: ",
          atomic_word_load(&seen_notifies) - notifies);
     atomic_word_store(&knob_refuse_vector, 0);
 
     atomic_word_store(&dev_isr[NET], 1);
     let reads: usize = atomic_word_load(&seen_isr_reads);
     virtio_transport_take_interrupt(VirtioDevice::Net);
-    line("ISR reads for a message: ",
+    line(bs"ISR reads for a message: ",
          atomic_word_load(&seen_isr_reads) - reads);
     virtio_transport_take_interrupt(VirtioDevice::Block);
-    line("ISR reads without one: ",
+    line(bs"ISR reads without one: ",
          atomic_word_load(&seen_isr_reads) - reads);
 
-    uart_puts("MAC words: ");
+    uart_puts(bs"MAC words: ");
     print_hex(virtio_transport_config_word(VirtioDevice::Net, 0));
-    uart_puts(" ");
+    uart_puts(bs" ");
     print_hex(virtio_transport_config_word(VirtioDevice::Net, 1));
-    uart_puts("\n");
+    uart_puts(bs"\n");
     print_faults();
 }
 
@@ -1237,26 +1237,26 @@ fn network(phase: borrow BootPhase[boot], hardware: &BootHardware,
 
 // Entry `entry` of the network function's table: where its message goes,
 // what it writes, and its vector control word.
-fn print_message(label: *u8, entry: {0..<2 as usize}) {
+fn print_message(label: []const u8, entry: {0..<2 as usize}) {
     let at: usize = NET * TABLE_SLOT_WORDS + entry * 4;
     uart_puts(label);
-    uart_puts(": ");
+    uart_puts(bs": ");
     print_hex(atomic_word_load(&fake_table[at]) as u32);
-    uart_puts(" ");
+    uart_puts(bs" ");
     print_hex(atomic_word_load(&fake_table[at + 2]) as u32);
-    uart_puts(" ");
+    uart_puts(bs" ");
     print_hex(atomic_word_load(&fake_table[at + 3]) as u32);
-    uart_puts("\n");
+    uart_puts(bs"\n");
 }
 
-fn open_case(name: *u8, phase: borrow BootPhase[boot], table: PciMsixTable,
+fn open_case(name: []const u8, phase: borrow BootPhase[boot], table: PciMsixTable,
              entry: {0..<2048 as usize}, vector: {32..<255 as u32}) {
     uart_puts(name);
     match irq_line_message_open(phase, table, entry, vector, 0) {
-        IrqMessageOpen::Line(line) => { uart_puts(": line\n"); }
-        IrqMessageOpen::NoEntry => { uart_puts(": no entry\n"); }
-        IrqMessageOpen::Taken => { uart_puts(": taken\n"); }
-        IrqMessageOpen::Full => { uart_puts(": full\n"); }
+        IrqMessageOpen::Line(line) => { uart_puts(bs": line\n"); }
+        IrqMessageOpen::NoEntry => { uart_puts(bs": no entry\n"); }
+        IrqMessageOpen::Taken => { uart_puts(bs": taken\n"); }
+        IrqMessageOpen::Full => { uart_puts(bs": full\n"); }
     }
 }
 
@@ -1264,7 +1264,7 @@ fn open_case(name: *u8, phase: borrow BootPhase[boot], table: PciMsixTable,
 // it to `core`.
 fn enable_as_the_driver_does(core: usize) {
     match virtio_net_irq_line() {
-        VirtioNetIrq::None => { uart_puts("FAIL: no line\n"); }
+        VirtioNetIrq::None => { uart_puts(bs"FAIL: no line\n"); }
         VirtioNetIrq::Line(found) => {
             irq_line_clear_pending(found);
             irq_line_enable(found);
@@ -1279,57 +1279,57 @@ fn lines_on(phase: borrow BootPhase[boot], table: PciMsixTable) {
     let mut net: IrqLine = irq_line_from_vector(0x41);
     irq_line_enable(net);
     irq_line_route(net, 0);
-    print_message("enable and route before the line is open", 0);
-    open_case("entry 2 of 2", phase, table, 2, 0x41);
-    open_case("entry 0, vector 0x41", phase, table, 0, 0x41);
-    open_case("vector 0x41 again", phase, table, 1, 0x41);
-    open_case("entry 1, vector 0x42", phase, table, 1, 0x42);
-    open_case("a third line", phase, table, 1, 0x43);
-    print_message("opened", 0);
+    print_message(bs"enable and route before the line is open", 0);
+    open_case(bs"entry 2 of 2", phase, table, 2, 0x41);
+    open_case(bs"entry 0, vector 0x41", phase, table, 0, 0x41);
+    open_case(bs"vector 0x41 again", phase, table, 1, 0x41);
+    open_case(bs"entry 1, vector 0x42", phase, table, 1, 0x42);
+    open_case(bs"a third line", phase, table, 1, 0x43);
+    print_message(bs"opened", 0);
     irq_line_core_apic(phase, 0, 0);
     irq_line_core_apic(phase, 1, 3);
     virtio_net_irq_set(phase, net);
     enable_as_the_driver_does(1);
-    print_message("enabled and routed to core 1", 0);
+    print_message(bs"enabled and routed to core 1", 0);
     irq_line_route(net, 0);
-    print_message("routed to core 0", 0);
+    print_message(bs"routed to core 0", 0);
     irq_line_disable(net);
-    print_message("disabled", 0);
+    print_message(bs"disabled", 0);
     let unmasks: usize = atomic_word_load(&seen_unmasks);
     irq_line_route(net, 1);
-    print_message("routed to core 1 while disabled", 0);
-    line("unmasked by that route: ",
+    print_message(bs"routed to core 1 while disabled", 0);
+    line(bs"unmasked by that route: ",
          atomic_word_load(&seen_unmasks) - unmasks);
     irq_line_route(net, 2);
     irq_line_route(net, 4);
     irq_line_route(irq_line_from_vector(0x43), 0);
     irq_line_disable(irq_line_from_vector(0x43));
-    print_message("a core with no APIC, core 4, vector 0x43", 0);
-    print_message("the other entry", 1);
+    print_message(bs"a core with no APIC, core 4, vector 0x43", 0);
+    print_message(bs"the other entry", 1);
     irq_line_enable(net);
     atomic_word_store(&knob_meanwhile, 1);
     irq_line_route(net, 0);
-    print_message("a route to core 0 met another", 0);
+    print_message(bs"a route to core 0 met another", 0);
     atomic_word_store(&knob_meanwhile, 1);
     irq_line_route(net, 1);
-    print_message("a route to core 1 met another", 0);
+    print_message(bs"a route to core 1 met another", 0);
     atomic_word_store(&knob_meanwhile, 2);
     irq_line_route(net, 0);
-    print_message("a disable during a route", 0);
+    print_message(bs"a disable during a route", 0);
     irq_line_enable(net);
     atomic_word_store(&knob_meanwhile, 3);
     irq_line_route(net, 1);
-    print_message("a disable before a route's unmask", 0);
-    line("operations left to run: ", atomic_word_load(&knob_meanwhile));
-    line("writes to an unmasked entry: ",
+    print_message(bs"a disable before a route's unmask", 0);
+    line(bs"operations left to run: ", atomic_word_load(&knob_meanwhile));
+    line(bs"writes to an unmasked entry: ",
          atomic_word_load(&seen_unmasked_entry));
 }
 
 fn message_lines(phase: borrow BootPhase[boot], device: &PciDevice) {
     match pci_msix_open(device) {
-        PciMsixOpen::Missing => { uart_puts("FAIL: no table\n"); }
-        PciMsixOpen::Broken => { uart_puts("FAIL: no table\n"); }
-        PciMsixOpen::Refused => { uart_puts("FAIL: no table\n"); }
+        PciMsixOpen::Missing => { uart_puts(bs"FAIL: no table\n"); }
+        PciMsixOpen::Broken => { uart_puts(bs"FAIL: no table\n"); }
+        PciMsixOpen::Refused => { uart_puts(bs"FAIL: no table\n"); }
         PciMsixOpen::Opened(mut table) => { lines_on(phase, table); }
     }
 }
@@ -1337,30 +1337,30 @@ fn message_lines(phase: borrow BootPhase[boot], device: &PciDevice) {
 // ---- an input as a line ----
 
 // Input 2's entry: its destination word and its low word.
-fn print_input(label: *u8) {
+fn print_input(label: []const u8) {
     uart_puts(label);
-    uart_puts(": ");
+    uart_puts(bs": ");
     print_hex(ioapic_word(0x15));
-    uart_puts(" ");
+    uart_puts(bs" ");
     print_hex(ioapic_word(0x14));
-    uart_puts("\n");
+    uart_puts(bs"\n");
 }
 
-fn input_open_case(name: *u8, phase: borrow BootPhase[boot], gsi: u32) {
+fn input_open_case(name: []const u8, phase: borrow BootPhase[boot], gsi: u32) {
     uart_puts(name);
     let mut route: IoApicRoute = { 0x30, 0, false, false };
     match irq_line_input_open(phase, irq_input_from_gsi(gsi), &route) {
         IrqInputOpen::Line(opened) => {
             match irq_line_kind(opened) {
                 IrqLineKind::Input(input) => {
-                    uart_puts(": line of input ");
+                    uart_puts(bs": line of input ");
                     print_dec(irq_input_gsi(input) as usize);
-                    uart_puts("\n");
+                    uart_puts(bs"\n");
                 }
-                IrqLineKind::Message(_) => { uart_puts(": FAIL\n"); }
+                IrqLineKind::Message(_) => { uart_puts(bs": FAIL\n"); }
             }
         }
-        IrqInputOpen::NoController => { uart_puts(": no controller\n"); }
+        IrqInputOpen::NoController => { uart_puts(bs": no controller\n"); }
     }
 }
 
@@ -1368,40 +1368,40 @@ fn input_lines(phase: borrow BootPhase[boot], hardware: &mut BootHardware) {
     let mut line: IrqLine = irq_line_from_input(irq_input_from_gsi(2));
     // As firmware might leave it: unmasked, vector 0x22.
     atomic_word_store(&ioapic_register[0x14], 0x22);
-    input_open_case("input 2 before the controllers", phase, 2);
+    input_open_case(bs"input 2 before the controllers", phase, 2);
     irq_line_enable(line);
     irq_line_route(line, 1);
-    print_input("enabled and routed before them");
+    print_input(bs"enabled and routed before them");
     boot_hardware_add_line_controller(hardware, 0, FAKE_IOAPIC, 0);
     match irq_lines_inputs_open(phase, hardware) {
-        IoApicsResult::Ready => { uart_puts("inputs: ready\n"); }
-        IoApicsResult::Incomplete => { uart_puts("FAIL: incomplete\n"); }
-        IoApicsResult::Refused => { uart_puts("FAIL: refused\n"); }
-        IoApicsResult::Broken => { uart_puts("FAIL: broken\n"); }
-        IoApicsResult::Overlap => { uart_puts("FAIL: overlap\n"); }
+        IoApicsResult::Ready => { uart_puts(bs"inputs: ready\n"); }
+        IoApicsResult::Incomplete => { uart_puts(bs"FAIL: incomplete\n"); }
+        IoApicsResult::Refused => { uart_puts(bs"FAIL: refused\n"); }
+        IoApicsResult::Broken => { uart_puts(bs"FAIL: broken\n"); }
+        IoApicsResult::Overlap => { uart_puts(bs"FAIL: overlap\n"); }
     }
-    input_open_case("input 24", phase, 24);
-    input_open_case("input 2", phase, 2);
-    print_input("opened");
+    input_open_case(bs"input 24", phase, 24);
+    input_open_case(bs"input 2", phase, 2);
+    print_input(bs"opened");
     irq_line_clear_pending(line);
     irq_line_enable(line);
-    print_input("enabled");
+    print_input(bs"enabled");
     irq_line_route(line, 1);
-    print_input("routed to core 1");
+    print_input(bs"routed to core 1");
     irq_line_disable(line);
-    print_input("disabled");
+    print_input(bs"disabled");
     irq_line_route(line, 0);
-    print_input("routed to core 0 while disabled");
+    print_input(bs"routed to core 0 while disabled");
     irq_line_route(line, 2);
     irq_line_route(line, 4);
-    print_input("a core with no APIC, core 4");
+    print_input(bs"a core with no APIC, core 4");
     irq_line_enable(line);
     atomic_word_store(&knob_meanwhile_input, 1);
     irq_line_route(line, 1);
-    print_input("a route to core 1 met another");
-    line("operations left to run: ",
+    print_input(bs"a route to core 1 met another");
+    line(bs"operations left to run: ",
          atomic_word_load(&knob_meanwhile_input));
-    line("destinations moved while unmasked: ",
+    line(bs"destinations moved while unmasked: ",
          atomic_word_load(&seen_moved_unmasked));
     print_faults();
 }
@@ -1412,13 +1412,13 @@ fn gone() {
     zero_fill(&blocks);
     let guard = block_device_take_unaccounted();
     atomic_word_store(&knob_gone, 1);
-    line("status of a gone device: ",
+    line(bs"status of a gone device: ",
          virtio_transport_status(VirtioDevice::Block) as usize);
-    line("its queue entries: ",
+    line(bs"its queue entries: ",
          virtio_transport_select_queue(VirtioDevice::Block, 0) as usize);
-    yes("reset: ", virtio_blk_reset(guard));
-    yes("init: ", virtio_blk_init(guard));
-    yes("read: ",
+    yes(bs"reset: ", virtio_blk_reset(guard));
+    yes(bs"init: ", virtio_blk_init(guard));
+    yes(bs"read: ",
         virtio_blk_read_block(guard, 0, blocks.read[0..<1024]));
     block_device_give(guard);
     print_faults();

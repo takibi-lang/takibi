@@ -27,13 +27,8 @@ fn uart_putc(c: u8) {
         }
     }
 }
-fn uart_puts(s: *u8) {
-    let mut offset: usize = 0;
-    // The callers pass text that ends in a NUL.
-    while (unsafe { *(s + (offset as isize)) } != 0) {
-        uart_putc(unsafe { *(s + (offset as isize)) });
-        offset = offset + 1;
-    }
+fn uart_puts(s: []const u8) {
+    for index: usize in 0..<s.len { uart_putc(s[index]); }
 }
 fn growable_report_flush() {
     let mut bytes: [u8; REPORT_CAPACITY];
