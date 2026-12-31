@@ -37,6 +37,7 @@
 // - F_SETPIPE_SZ, splice, FIONREAD and O_DIRECT are not implemented; the
 //   syscall layer refuses the flag with EINVAL.
 
+use "kernel/kernel/epoll.tkb";
 use "kernel/kernel/pool_lock_wait.tkb";
 use "kernel/kernel/process.tkb";
 use "kernel/mm/byte_ring.tkb";
@@ -383,7 +384,8 @@ fn pipe_put(owner: sink PipeOwner[p, pipe]) {
 // under the queue's lock (the run lock nests inside the pipe lock, as
 // kernel_process_pipe_wait_prepare's does). A poller that registered before
 // this change is found; one that registers after looks at the pipe under the
-// lock first.
+// lock first. An epoll instance that has its entry already looks at poll_state
+// alone, so the new state is there before the walk (kernel/models/EpollWait.tla).
 fn pipe_put_changed(owner: sink PipeOwner[p, pipe], change: sink PipeChange[pipe]) {
     let wakes: bool = change.wakes;
     if (wakes == false) {
@@ -393,14 +395,15 @@ fn pipe_put_changed(owner: sink PipeOwner[p, pipe], change: sink PipeChange[pipe
     let address: usize = region_pin_address(owner.pin);
     let named: bool = pipe_of(owner).waiting;
     pipe_of(owner).waiting = false;
+    pipe_poll_publish(region_pin_record(owner.pin));
     let record: &mut Pipe = pipe_of(owner);
     let mut from: usize = 0;
     for step: usize in 0..<WAIT_QUEUE_ENTRIES {
         match wait_queue_wake_from(&record.poll_head, from) {
             WaitQueueWakeStep::Done => { from = WAIT_QUEUE_ENTRIES; }
             WaitQueueWakeStep::Wake(found) => {
-                let (waiter, next) = found;
-                kernel_process_poll_wake(waiter);
+                let (waiter, generation, next) = found;
+                epoll_waiter_wake(waiter, generation);
                 from = next;
             }
         }
@@ -420,6 +423,15 @@ fn pipe_poll_register(owner: borrow PipeOwner[p, pipe], table: sink PollTable[wa
     let (added, after) = poll_table_add(table, entries, &record.poll_head,
                                         address, generation);
     return after;
+}
+
+// An epoll instance's entry on this pipe (GitHub issue #2381).
+fn pipe_watch_add(owner: borrow PipeOwner[p, pipe], waiter: usize, generation: usize) -> usize {
+    return wait_queue_watch_add(&pipe_of(owner).poll_head, waiter, generation);
+}
+
+fn pipe_watch_remove(owner: borrow PipeOwner[p, pipe], held: usize, waiter: usize, generation: usize) {
+    wait_queue_watch_remove(&pipe_of(owner).poll_head, held, waiter, generation);
 }
 
 // Removes entry `index` of the table from its pipe's head, under the pipe's

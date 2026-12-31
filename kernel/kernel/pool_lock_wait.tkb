@@ -31,7 +31,7 @@ use "kernel/lib/atomic_word.tkb";
 use "kernel/lib/execution_model.tkb";
 use "kernel/printk/number.tkb";
 
-const POOL_LOCK_WAIT_POOLS: usize = 12;
+const POOL_LOCK_WAIT_POOLS: usize = 13;
 
 variant PoolLockWaitPool {
     Process;
@@ -46,6 +46,7 @@ variant PoolLockWaitPool {
     Pipe;
     MmapRegion;
     ThreadGroup;
+    Epoll;
 }
 
 inline fn pool_lock_wait_index(pool: PoolLockWaitPool) -> {0..<POOL_LOCK_WAIT_POOLS as usize} {
@@ -62,6 +63,7 @@ inline fn pool_lock_wait_index(pool: PoolLockWaitPool) -> {0..<POOL_LOCK_WAIT_PO
         PoolLockWaitPool::Pipe => { return 9; }
         PoolLockWaitPool::MmapRegion => { return 10; }
         PoolLockWaitPool::ThreadGroup => { return 11; }
+        PoolLockWaitPool::Epoll => { return 12; }
     }
 }
 
@@ -131,6 +133,7 @@ fn pool_lock_wait_log() {
     pool_lock_wait_log_one(" pipe=", PoolLockWaitPool::Pipe);
     pool_lock_wait_log_one(" mmap_region=", PoolLockWaitPool::MmapRegion);
     pool_lock_wait_log_one(" thread_group=", PoolLockWaitPool::ThreadGroup);
+    pool_lock_wait_log_one(" epoll=", PoolLockWaitPool::Epoll);
     kernel_boot_log("\n");
 }
 

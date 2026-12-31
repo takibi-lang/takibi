@@ -12,7 +12,7 @@ from pathlib import Path
 
 POOLS = {'process', 'tcp', 'segment', 'backing', 'image',
          'fd_context', 'fd_block', 'object', 'pipe', 'mmap_region',
-         'thread_group'}
+         'thread_group', 'epoll'}
 FIELDS = ('object', 'pool', 'slot', 'chunk', 'chunks', 'capacity', 'nonfree', 'bytes')
 ROW = re.compile(r'pool space: name=(\w+)' + ''.join(
     rf' {field}=(\d+)' for field in FIELDS))

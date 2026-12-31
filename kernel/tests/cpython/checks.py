@@ -3,10 +3,11 @@
 scripts/run_cpython_canary.py runs this from the image of
 scripts/cpython_canary_image.py, and under qemu-aarch64 user mode as the
 reference. Each check prints one line, and the exit status is 0 only when all
-of them passed. Work that the kernel does not serve yet (epoll) is absent: it
-joins with the change that makes it work.
+of them passed. Work that the kernel does not serve yet is absent: it joins
+with the change that makes it work.
 """
 
+import asyncio
 import ctypes
 import errno
 import fcntl
@@ -385,6 +386,66 @@ def socket_pair():
     assert os.waitstatus_to_exitcode(os.waitpid(child, 0)[1]) == 0
 
 
+def event_loop():
+    """asyncio: a server and its clients, a timer, a thread and a child."""
+    async def serve(reader, writer):
+        async for line in reader:
+            writer.write(line.upper())
+            await writer.drain()
+        writer.close()
+
+    async def ask(port, name):
+        reader, writer = await asyncio.open_connection("127.0.0.1", port)
+        answers = []
+        for number in range(5):
+            writer.write(f"{name} {number}\n".encode())
+            answers.append(await reader.readline())
+        writer.close()
+        await writer.wait_closed()
+        return answers == [f"{name.upper()} {number}\n".encode() for number in range(5)]
+
+    async def child():
+        process = await asyncio.create_subprocess_exec(
+            "/bin/cat", stdin=subprocess.PIPE, stdout=subprocess.PIPE)
+        output, _ = await process.communicate(b"through a child")
+        return output == b"through a child" and process.returncode == 0
+
+    async def everything():
+        async with await asyncio.start_server(serve, "127.0.0.1", 0) as server:
+            port = server.sockets[0].getsockname()[1]
+            return await asyncio.gather(
+                ask(port, "one"), ask(port, "two"), ask(port, "three"), child(),
+                asyncio.to_thread(lambda: threading.current_thread() is not threading.main_thread()),
+                asyncio.sleep(0.05, True))
+
+    answers = asyncio.run(asyncio.wait_for(everything(), 60))
+    assert all(answers), answers
+
+
+def wait_and_keep():
+    """waitid says how a child ended, and with WNOWAIT leaves it to be asked again."""
+    def refused(*asked):
+        try:
+            os.waitid(*asked)
+        except ChildProcessError:
+            return True
+        return False
+
+    keep = os.WEXITED | os.WNOWAIT
+    assert refused(os.P_ALL, 0, os.WEXITED | os.WNOHANG)
+    for end, code, status in ((lambda: os._exit(3), os.CLD_EXITED, 3),
+                              (lambda: os.kill(os.getpid(), signal.SIGKILL), os.CLD_KILLED, 9)):
+        child = os.fork()
+        if child == 0:
+            time.sleep(0.2)
+            end()
+        assert os.waitid(os.P_PID, child, keep | os.WNOHANG) is None
+        for asked in ((os.P_PID, child, keep), (os.P_ALL, 0, keep), (os.P_PID, child, os.WEXITED)):
+            answer = os.waitid(*asked)
+            assert (answer.si_pid, answer.si_code, answer.si_status) == (child, code, status), answer
+        assert refused(os.P_PID, child, os.WEXITED)
+
+
 def randomness():
     assert len(os.urandom(64)) == 64 and os.urandom(16) != os.urandom(16)
 
@@ -393,7 +454,7 @@ CHECKS = (files, map_file, child, no_child, broken_pipe, all_threads_drop_root,
           threads, thread_children, signals, database, file_locks,
           growing_memory, cpu_clocks, cancelled_thread, nonblocking, long_pipe,
           free_port, loopback, connection_ends, web_server, socket_pair,
-          randomness)
+          wait_and_keep, event_loop, randomness)
 
 
 def main():

@@ -6,6 +6,7 @@ use "kernel/lib/execution_model.tkb";
 use "kernel/lib/pool_lock.tkb";
 use "kernel/kernel/cpu_authority.tkb";
 use "kernel/lib/locked_cell.tkb";
+use "kernel/kernel/epoll_watch.tkb";
 use "kernel/kernel/pipe.tkb";
 use "kernel/kernel/process_wait.tkb";
 use "kernel/kernel/ext2_file_position.tkb";
@@ -132,6 +133,9 @@ enum UnifiedFdKind: u8 {
     // GitHub issue #2384: one end of a socketpair, which is two pipes: it reads
     // one and writes the other.
     SocketPair;
+    // GitHub issue #2381: an epoll instance (kernel/kernel/epoll.tkb), in
+    // pipe_address and pipe_generation.
+    Epoll;
     ZeroDevice;
     // GitHub issue #1846: /dev/null, path-matched as /dev/zero is; the
     // ext2 image holds no inode for it.
@@ -1333,6 +1337,7 @@ private fn unified_object_release_in(cleanup: borrow mut Ext2InodeCleanup[scope]
                 pipe_end_close(pipe_address, pipe_generation,
                                kind == UnifiedFdKind::PipeRead);
             }
+            if (kind == UnifiedFdKind::Epoll) { epoll_close(pipe_address, pipe_generation); }
             // The peer's poll sees both gone at the second.
             if (kind == UnifiedFdKind::SocketPair) {
                 pipe_end_close(pipe_address, pipe_generation, true);
@@ -1515,15 +1520,14 @@ fn unified_object_handle_same(left: UnifiedObjectHandle, right: UnifiedObjectHan
 }
 
 // GitHub issue #1627: a handle's two words, read by the fd refcount probe
-// (kernel/kernel/fd_refcount_contention_evidence.tkb), which keeps its
-// object's lookup key outside this file. Reading them grants nothing; every
+// (kernel/kernel/fd_refcount_contention_evidence.tkb) and by an epoll item
+// (kernel/kernel/epoll.tkb), which keep a lookup key outside this file. Reading
+// them grants nothing; every
 // use of a key checks the pool's current slot and generation.
-#[test_only]
 fn unified_object_handle_slot(handle: UnifiedObjectHandle) -> usize {
     return handle.slot;
 }
 
-#[test_only]
 fn unified_object_handle_generation(handle: UnifiedObjectHandle) -> usize {
     return handle.generation;
 }
@@ -2050,6 +2054,7 @@ private fn unified_object_alloc_blocking(kind: UnifiedFdKind, nonblocking: bool)
         UnifiedFdKind::Terminal => { FD_STATUS_RDWR }
         UnifiedFdKind::Socket => { FD_STATUS_RDWR }
         UnifiedFdKind::SocketPair => { FD_STATUS_RDWR }
+        UnifiedFdKind::Epoll => { FD_STATUS_RDWR }
         UnifiedFdKind::PipeWrite => { FD_STATUS_WRONLY }
         UnifiedFdKind::PipeRead => { 0 }
         UnifiedFdKind::OpenFile => { fd_status_largefile() }
@@ -2409,6 +2414,56 @@ fn unified_pipe_end_create(place: sink FdPlace[number], pipe_address: usize,
 fn unified_socket_pair_end_create(place: sink FdPlace[number], read: (usize, usize),
                                   write: (usize, usize), nonblocking: bool) -> UnifiedOpenResult {
     return pipe_object_install(place, UnifiedFdKind::SocketPair, read, write, nonblocking);
+}
+
+// GitHub issue #2381: a descriptor of an epoll instance, which the caller still
+// owns on anything but Ok.
+fn unified_epoll_create(place: sink FdPlace[number], epoll: (usize, usize)) -> UnifiedOpenResult {
+    return pipe_object_install(place, UnifiedFdKind::Epoll, epoll, (0, 0), false);
+}
+
+// The instance's (address, generation), or zeros.
+fn unified_epoll_lookup(process: usize, fd: usize) -> (usize, usize) {
+    let mut entry: FdEntry = fd_entry_read(process, fd);
+    let mut handle: UnifiedObjectHandle = { entry.object, entry.generation };
+    if (entry.kind != UnifiedFdKind::Epoll) { return (0, 0); }
+    let (kind, address, generation) = unified_object_pipe_of(handle, false);
+    if (kind != UnifiedFdKind::Epoll) { return (0, 0); }
+    return (address, generation);
+}
+
+// The open file of a descriptor of any kind.
+fn unified_fd_object(process: usize, fd: usize) -> UnifiedSocketResult {
+    let mut entry: FdEntry = fd_entry_read(process, fd);
+    if (entry.kind == UnifiedFdKind::Empty) { return UnifiedSocketResult::Missing; }
+    let mut handle: UnifiedObjectHandle = { entry.object, entry.generation };
+    return UnifiedSocketResult::Found(handle);
+}
+
+// What poll looks at for an open file: its kind (Empty once it is closed) and
+// its records, zero for none. The second is what a socketpair's end writes.
+struct UnifiedPollRecords {
+    kind: UnifiedFdKind;
+    address: usize;
+    generation: usize;
+    write_address: usize;
+    write_generation: usize;
+}
+
+fn unified_object_poll_records(handle: UnifiedObjectHandle) -> UnifiedPollRecords {
+    let (kind, address, generation) = unified_object_pipe_of(handle, false);
+    let mut records: UnifiedPollRecords = { kind, address, generation, 0, 0 };
+    if (kind == UnifiedFdKind::Socket) {
+        let (slot, slot_generation) = unified_socket_transport(handle);
+        records.address = slot;
+        records.generation = slot_generation;
+    }
+    if (kind == UnifiedFdKind::SocketPair) {
+        let (same, write_address, write_generation) = unified_object_pipe_of(handle, true);
+        records.write_address = write_address;
+        records.write_generation = write_generation;
+    }
+    return records;
 }
 
 private fn pipe_object_install(place: sink FdPlace[number], kind: UnifiedFdKind,
@@ -4100,15 +4155,19 @@ fn fd_context_pool_space_stats() -> (usize, usize, usize, usize) {
     return sample;
 }
 
-// Pages of the empty chunk fd_block_return_empty keeps, by the pool's own
-// count. A chunk that holds a block in use is not among them, so a leaked
-// block's chunk still shows in the end-of-run page balance.
+// Pages of the empty chunk that fd_block_return_empty keeps, and of the one
+// that object_return_empty keeps, by each pool's own count. A chunk that holds
+// a record in use is not among them, so a leaked record's chunk still shows in
+// the end-of-run page balance.
 #[test_only]
-fn fd_block_pool_empty_pages() -> usize {
+fn fd_pools_empty_pages() -> usize {
     let guard = fd_block_pool_lock(&fd_block_pool);
-    let empty: usize = region_pool_empty_chunks(guard);
+    let blocks: usize = region_pool_empty_chunks(guard);
     fd_block_pool_unlock(guard);
-    return empty * FD_BLOCK_CHUNK_PAGES;
+    let held = object_pool_lock(&object_pool);
+    let objects: usize = region_pool_empty_chunks(held);
+    object_pool_unlock(held);
+    return blocks * FD_BLOCK_CHUNK_PAGES + objects * OBJECT_CHUNK_PAGES;
 }
 
 // Samples allocator metadata while holding only this pool allocation guard.

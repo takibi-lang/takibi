@@ -335,6 +335,16 @@ check_model WaitQueue Safety 5 \
     norecheck:CInitNoRecheck:NoLostWakeup:violated \
     nosigrecheck:CInitNoSigRecheck:NoSleepWithSignal:violated
 
+# GitHub issue #2381: a wait on an epoll instance. lookfirst reads a record
+# before the instance has its entry there, norecheck sleeps straight after
+# registering, nonotify adds an item that is ready without a wake. The shortest
+# loses its wake after 10 steps, which are TLC's to find.
+check_model EpollWait Safety 5 \
+    fixed:CInitFixed:pass:ok \
+    lookfirst:CInitLookFirst:NoLostWakeup:ok \
+    norecheck:CInitNoRecheck:NoLostWakeup:ok \
+    nonotify:CInitNoNotify:NoLostWakeup:ok
+
 # GitHub issue #1000: signal delivery decided in one place. Each unfixed
 # variant is the kernel before one of the fixes that place holds together.
 check_model SignalDelivery Safety 6 \

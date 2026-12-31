@@ -69,7 +69,7 @@ UNBOUND_ARMS: dict = {
     "brk": "#1925",
     "chdir": "#1925",
     "close": "#1925",
-    "epoll_ctl/faccessat/faccessat2": "#1925",
+    "faccessat/faccessat2": "#1925",
     "execve/execveat": "#1925",
     "exit/exit_group": "#1925",
     "fstatat": "#1925",

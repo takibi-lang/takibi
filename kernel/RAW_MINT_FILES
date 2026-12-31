@@ -124,6 +124,7 @@ call kernel/arch/arm64/kernel/secondary.tkb
 call kernel/init/boot_memory.tkb
 call kernel/init/boot_prologue.tkb
 call kernel/kernel/el1_preempt_scenario.tkb
+call kernel/kernel/epoll.tkb
 call kernel/kernel/ext2_file_position.tkb
 call kernel/kernel/ext2_inode_cache.tkb
 call kernel/kernel/ext2_mutation_contention_evidence.tkb
@@ -176,6 +177,7 @@ authority kernel/fs/ext2/ext2.tkb
 authority kernel/fs/ext2/mutation_lock.tkb
 authority kernel/init/exec.tkb
 authority kernel/kernel/cpu_authority.tkb
+authority kernel/kernel/epoll.tkb
 authority kernel/kernel/ext2_file_position.tkb
 authority kernel/kernel/ext2_inode_cache.tkb
 authority kernel/kernel/fd_table.tkb

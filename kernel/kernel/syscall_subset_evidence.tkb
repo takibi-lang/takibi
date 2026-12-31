@@ -318,7 +318,6 @@ fn syscall_ext2_reader_gate_probe() -> bool {
     ok = syscall_ext2_reader_counted(43, 0, 0) && ok; // statfs
     ok = syscall_ext2_reader_counted(48, 0, 0) && ok; // faccessat
     ok = syscall_ext2_reader_counted(439, 0, 0) && ok; // faccessat2
-    ok = syscall_ext2_reader_counted(21, 0, 0) && ok; // access
     ok = syscall_ext2_reader_counted(221, 0, 0) && ok; // execve
     ok = syscall_ext2_reader_counted(281, 0, 0) && ok; // execveat
     ok = syscall_ext2_reader_counted(71, 1, 0) && ok; // sendfile

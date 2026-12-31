@@ -39,6 +39,8 @@ ALLOWED = {
         "the read or write it orders",
     "TcpConnectionOwner": "rank 30, the connection TaskMutex; a descriptor "
         "close or transmit may wait for the device or a pipe below it",
+    "EpollOwner": "rank 28, an epoll instance's TaskMutex; epoll_ctl, a look "
+        "and the close take a pipe's or a connection's lock below it",
     "InitOnceGuard": "rank 30, the first init_once (net_init); its holders "
         "run at boot with no task, so their waits spin",
 }

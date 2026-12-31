@@ -58,11 +58,14 @@
 //   number means the same call in both ABIs is checked by no one.
 // - Purely arithmetic; no shared state.
 
-const SYSCALL_RV32_ENTRIES: usize = 102;
+const SYSCALL_RV32_ENTRIES: usize = 107;
 
 // rv32 number, canonical number; one row per entry.
-let SYSCALL_RV32_TABLE: [u16; 204] = {
+let SYSCALL_RV32_TABLE: [u16; 214] = {
     17, 17,      // getcwd
+    20, 20,      // epoll_create1
+    21, 21,      // epoll_ctl: epoll_event has 16 bytes on both ABIs
+    22, 22,      // epoll_pwait
     23, 23,      // dup
     24, 24,      // dup3
     25, 25,      // fcntl64: fcntl's commands but the locks, 5 to 7 and
@@ -161,6 +164,7 @@ let SYSCALL_RV32_TABLE: [u16; 204] = {
     283, 283,    // membarrier
     291, 291,    // statx
     403, 113,    // clock_gettime64 -> clock_gettime
+    406, 114,    // clock_getres_time64 -> clock_getres
     407, 115,    // clock_nanosleep_time64 -> clock_nanosleep
     413, 72,     // pselect6_time64 -> pselect6 (sets and the sigmask pair
                  // per user ABI)
@@ -168,7 +172,8 @@ let SYSCALL_RV32_TABLE: [u16; 204] = {
     421, 137,    // rt_sigtimedwait_time64 -> rt_sigtimedwait
     422, 98,     // futex_time64 -> futex (timespec per user ABI; a futex is
                  // 4 bytes on both)
-    439, 439     // faccessat2
+    439, 439,    // faccessat2
+    441, 441     // epoll_pwait2, whose timespec is 64-bit on both
 };
 
 must_use variant SyscallNumber { Canonical(usize); Absent; }

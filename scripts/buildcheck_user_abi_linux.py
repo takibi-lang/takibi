@@ -111,6 +111,9 @@ EXPRESSION = {
     "LINUX_CLONE_THREAD_MAY": CLONE_THREAD_SHARES + " | CLONE_SYSVSEM | "
         "CLONE_DETACHED | CLONE_SETTLS | CLONE_PARENT_SETTID | "
         "CLONE_CHILD_CLEARTID",
+    # x86-64 alone packs struct epoll_event, to 12 bytes.
+    "LINUX_EPOLL_EVENT_BYTES":
+        "sizeof(struct { __poll_t events; __u64 data; })",
     "LINUX_ID_KEEP": "(unsigned int)-1",
     "LINUX_MAP_PRIVATE_ANONYMOUS": "MAP_PRIVATE | MAP_ANONYMOUS",
     "LINUX_MEMBARRIER_GLOBAL": "MEMBARRIER_CMD_GLOBAL",
@@ -160,6 +163,7 @@ NOT_IN_UAPI = {
     "LINUX_AF_INET": "include/linux/socket.h",
     "LINUX_AF_INET6": "include/linux/socket.h",
     "LINUX_AF_UNIX": "include/linux/socket.h",
+    "LINUX_EPOLL_MAXEVENTS": "EP_MAX_EVENTS, fs/eventpoll.c",
     "LINUX_ERRNO_FLOOR": "MAX_ERRNO, include/linux/err.h",
     "LINUX_MSG_DONTWAIT": "include/linux/socket.h",
     "LINUX_MSG_NOSIGNAL": "include/linux/socket.h",

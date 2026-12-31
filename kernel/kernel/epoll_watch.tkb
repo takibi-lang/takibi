@@ -1,0 +1,83 @@
+use "kernel/kernel/epoll.tkb";
+use "kernel/kernel/pipe.tkb";
+use "kernel/net/tcp.tkb";
+
+// GitHub issue #2381: the entries that an epoll instance (kernel/kernel/epoll.tkb)
+// has on the wait queues of the records it watches, pipes and TCP connections.
+// Every function here has the instance, whose lock is held while it takes a
+// record's.
+//
+// Current limitations (2026-12-27):
+// - A queue with no room gives slot 0, and the item is seen at the next tick
+//   (kernel/kernel/epoll.tkb).
+
+// The watch, moved to the record that the item's file has now.
+fn epoll_watch_move(owner: borrow EpollOwner[p, epoll], watch: EpollWatch, record: usize,
+                    generation: usize) -> EpollWatch {
+    if (watch.slot != 0 && watch.record == record && watch.generation == generation) { return watch; }
+    epoll_watch_end(owner, watch);
+    let mut moved: EpollWatch = { record, generation, 0 };
+    if (record == 0) { return moved; }
+    let (waiter, own) = epoll_waiter_name(owner);
+    if ((record & EPOLL_WATCH_SOCKET) == 0) {
+        match pipe_take(record, generation) {
+            PipeTakeResult::Missing => {}
+            PipeTakeResult::Ready(pipe) => {
+                moved.slot = pipe_watch_add(pipe, waiter, own);
+                pipe_put(pipe);
+            }
+        }
+        return moved;
+    }
+    match tcp_connection_take(record & ~EPOLL_WATCH_SOCKET, generation) {
+        TcpConnectionTakeResult::Missing => {}
+        TcpConnectionTakeResult::Ready(connection) => {
+            moved.slot = tcp_connection_watch_add(connection, waiter, own);
+            tcp_connection_release(connection);
+        }
+    }
+    return moved;
+}
+
+// A record that is gone took its queue with it.
+fn epoll_watch_end(owner: borrow EpollOwner[p, epoll], watch: EpollWatch) {
+    if (watch.slot == 0) { return; }
+    let (waiter, own) = epoll_waiter_name(owner);
+    if ((watch.record & EPOLL_WATCH_SOCKET) == 0) {
+        match pipe_take(watch.record, watch.generation) {
+            PipeTakeResult::Missing => {}
+            PipeTakeResult::Ready(pipe) => {
+                pipe_watch_remove(pipe, watch.slot, waiter, own);
+                pipe_put(pipe);
+            }
+        }
+        return;
+    }
+    match tcp_connection_take(watch.record & ~EPOLL_WATCH_SOCKET, watch.generation) {
+        TcpConnectionTakeResult::Missing => {}
+        TcpConnectionTakeResult::Ready(connection) => {
+            tcp_connection_watch_remove(connection, watch.slot, waiter, own);
+            tcp_connection_release(connection);
+        }
+    }
+}
+
+// Takes an item off, with its entries.
+fn epoll_item_drop(owner: borrow EpollOwner[p, epoll], index: {0..<EPOLL_ITEMS as usize}) {
+    let mut item: EpollItem = epoll_item(owner, index);
+    epoll_watch_end(owner, item.first);
+    epoll_watch_end(owner, item.second);
+    epoll_item_set(owner, index, epoll_item_none());
+}
+
+// The last descriptor of the instance was closed.
+fn epoll_close(address: usize, generation: usize) {
+    let EpollTakeResult::Ready(owner) = epoll_take(address, generation) else {
+        EpollTakeResult::Missing => { return; }
+    };
+    let room: usize = epoll_room(owner);
+    for index: usize in 0..<EPOLL_ITEMS {
+        if (index < room) { epoll_item_drop(owner, index); }
+    }
+    epoll_retire(owner);
+}

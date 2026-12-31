@@ -239,26 +239,26 @@ fn initial_user_payload() {
     }
     fail_if(src_loc(), svc5_plain(57, fd4, 0, 0, 0, 0) != 0);
 
-    /* access and faccessat must inspect inode mode. /hello.txt is 0644,
+    /* faccessat must inspect inode mode. /hello.txt is 0644,
      * /etc is a searchable directory, /etc/not-a-program is an executable
      * non-program, and /etc/interp-absent is an execute-only fixture. */
     let hello_path: usize = "/hello.txt" as *u8 as usize;
     let etc_path: usize = "/etc" as *u8 as usize;
     let nonprogram_path: usize = "/etc/not-a-program" as *u8 as usize;
     let execute_only_path: usize = "/etc/interp-absent" as *u8 as usize;
-    fail_if(src_loc(), unsafe { svc5(21, hello_path, 0, 0, 0, 0) } != 0);
-    fail_if(src_loc(), unsafe { svc5(21, hello_path, 1, 0, 0, 0) } != EACCES_RC);
-    fail_if(src_loc(), unsafe { svc5(21, hello_path, 2, 0, 0, 0) } != 0);
-    fail_if(src_loc(), unsafe { svc5(21, hello_path, 4, 0, 0, 0) } != 0);
-    fail_if(src_loc(), unsafe { svc5(21, etc_path, 1, 0, 0, 0) } != 0);
-    fail_if(src_loc(), unsafe { svc5(21, nonprogram_path, 1, 0, 0, 0) } != 0);
-    fail_if(src_loc(), unsafe { svc5(21, execute_only_path, 0, 0, 0, 0) } != 0);
-    fail_if(src_loc(), unsafe { svc5(21, execute_only_path, 1, 0, 0, 0) } != 0);
-    fail_if(src_loc(), unsafe { svc5(21, execute_only_path, 2, 0, 0, 0) } != EACCES_RC);
-    fail_if(src_loc(), unsafe { svc5(21, execute_only_path, 4, 0, 0, 0) } != EACCES_RC);
-    fail_if(src_loc(), unsafe { svc5(21, execute_only_path, 5, 0, 0, 0) } != EACCES_RC);
-    fail_if(src_loc(), unsafe { svc5(21, "hello.txt" as *u8 as usize, 4, 0, 0, 0) } != 0);
-    fail_if(src_loc(), unsafe { svc5(21, hello_path, 8, 0, 0, 0) } != EINVAL_RC);
+    fail_if(src_loc(), unsafe { svc5(48, AT_FDCWD_WORD, hello_path, 0, 0, 0) } != 0);
+    fail_if(src_loc(), unsafe { svc5(48, AT_FDCWD_WORD, hello_path, 1, 0, 0) } != EACCES_RC);
+    fail_if(src_loc(), unsafe { svc5(48, AT_FDCWD_WORD, hello_path, 2, 0, 0) } != 0);
+    fail_if(src_loc(), unsafe { svc5(48, AT_FDCWD_WORD, hello_path, 4, 0, 0) } != 0);
+    fail_if(src_loc(), unsafe { svc5(48, AT_FDCWD_WORD, etc_path, 1, 0, 0) } != 0);
+    fail_if(src_loc(), unsafe { svc5(48, AT_FDCWD_WORD, nonprogram_path, 1, 0, 0) } != 0);
+    fail_if(src_loc(), unsafe { svc5(48, AT_FDCWD_WORD, execute_only_path, 0, 0, 0) } != 0);
+    fail_if(src_loc(), unsafe { svc5(48, AT_FDCWD_WORD, execute_only_path, 1, 0, 0) } != 0);
+    fail_if(src_loc(), unsafe { svc5(48, AT_FDCWD_WORD, execute_only_path, 2, 0, 0) } != EACCES_RC);
+    fail_if(src_loc(), unsafe { svc5(48, AT_FDCWD_WORD, execute_only_path, 4, 0, 0) } != EACCES_RC);
+    fail_if(src_loc(), unsafe { svc5(48, AT_FDCWD_WORD, execute_only_path, 5, 0, 0) } != EACCES_RC);
+    fail_if(src_loc(), unsafe { svc5(48, AT_FDCWD_WORD, "hello.txt" as *u8 as usize, 4, 0, 0) } != 0);
+    fail_if(src_loc(), unsafe { svc5(48, AT_FDCWD_WORD, hello_path, 8, 0, 0) } != EINVAL_RC);
     fail_if(src_loc(), unsafe { svc5(48, 0xFFFFFFFFFFFFFF9C, hello_path, 1, 0, 0) } != EACCES_RC);
     fail_if(src_loc(), unsafe { svc5(439, 0xFFFFFFFFFFFFFF9C, hello_path, 1, 0x200, 0) } != EACCES_RC);
     fail_if(src_loc(), unsafe { svc5(439, 0xFFFFFFFFFFFFFF9C, hello_path, 0, 0x100, 0) } != 0);

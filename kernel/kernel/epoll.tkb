@@ -1,0 +1,463 @@
+use "kernel/arch/@/kernel/cpu_stop_extern.tkb";
+use "kernel/kernel/pool_lock_wait.tkb";
+use "kernel/kernel/process.tkb";
+use "kernel/lib/locked_cell.tkb";
+use "kernel/lib/wait_queue.tkb";
+use "kernel/mm/page.tkb";
+use "kernel/printk/log.tkb";
+
+// GitHub issue #2381: an epoll instance (Linux's struct eventpoll, fs/eventpoll.c):
+// the open files that epoll_ctl added, and who waits for them.
+//
+// An item names its file by the shared object and the descriptor it was added
+// through, as Linux's epoll_filefd does. It holds no reference, so the last close
+// of a file is what takes it off: the object is gone, and the next look drops the
+// item. A file that dup or fork still holds stays, reported under the old number.
+//
+// The files wake the waiters through their wait queues (kernel/lib/wait_queue.tkb).
+// An item has an entry of its own on the head of each record it looks at, which
+// stays between the calls. A change of the record finds the entry and wakes
+// whoever is on this instance's `waiters`. A look first makes sure of the entries
+// and then reads the state, so a change is either seen by the look or finds the
+// entry; the same holds between a waiter and `waiters`
+// (kernel/models/EpollWait.tla).
+//
+// Locks: the instance's own (rank 28) covers the items and is held while a record's
+// lock (rank 30) is taken for an entry. A change comes the other way, with the
+// record's lock held, so `waiters` has a lock of its own, below every record's.
+//
+// Current limitations (2026-12-27):
+// - Level-triggered, with EPOLLONESHOT. EPOLLET is refused.
+// - A wait looks at every item, where Linux has a list of those that are ready.
+// - The terminal has no wait queue, and a queue has room for WAIT_QUEUE_ENTRIES.
+//   Such an item is seen at the next tick.
+// - An epoll instance watches no other one.
+//
+// The entries on the records are in kernel/kernel/epoll_watch.tkb: a pipe and a
+// TCP connection use this file for their wakes, and that one uses them.
+
+const EPOLL_BLOCK_ITEMS: usize = 32;
+// As many items as a process has descriptors by default.
+const EPOLL_BLOCKS: usize = 32;
+const EPOLL_ITEMS: usize = EPOLL_BLOCK_ITEMS * EPOLL_BLOCKS;
+const EPOLL_CHUNK_PAGES: usize = 1;
+
+// In a wait queue's waiter, the bit of an address that is always 0 there and says
+// that the waiter is an epoll instance. A process's tag has bit 0.
+const EPOLL_WAITER: usize = 2;
+
+// An entry on a record's wait queue: the record, with EPOLL_WATCH_SOCKET when it is
+// a TCP one, and wait_queue_watch_add's slot, 0 for none.
+struct EpollWatch {
+    record: usize;
+    generation: usize;
+    slot: usize;
+}
+
+const EPOLL_WATCH_SOCKET: usize = 1;
+
+struct EpollItem {
+    used: bool;
+    // False once EPOLLONESHOT has reported it, until EPOLL_CTL_MOD.
+    armed: bool;
+    fd: u32;
+    events: u32;
+    data: u64;
+    // The shared object, as the two words of its handle.
+    object: usize;
+    object_generation: usize;
+    // The second is a socketpair's, for its other direction.
+    first: EpollWatch;
+    second: EpollWatch;
+}
+
+// The first block of an instance is the instance. The others hold items alone.
+struct EpollBlock {
+    // Set by the close before it lets go of the lock.
+    private retired: bool;
+    // The other blocks, as their pool's (address, generation); zero for none.
+    private blocks: [usize; EPOLL_BLOCKS];
+    private generations: [usize; EPOLL_BLOCKS];
+    // The item that the next look starts at, so that each gets its turn when
+    // more are ready than the caller asks for.
+    cursor: usize;
+    private items: [EpollItem; EPOLL_BLOCK_ITEMS];
+}
+
+// The pooled record: what the instance's lock protects is apart from the lock and
+// from the queue that has another one, because epoll_of lends `&mut` to the former
+// while other CPUs use the latter two (GitHub issue #2135). Zeroed is free.
+struct EpollRecord {
+    private lock: TaskMutex;
+    // Under `lock`; reached through epoll_of.
+    private block: EpollBlock;
+    // Under epoll_wait_lock. Zeroed is empty.
+    private waiters: WaitQueueHead;
+}
+
+private let mut epoll_pool: RegionPool(EpollRecord);
+
+// Every instance's `waiters`: held for one walk of four entries.
+private let mut epoll_wait_lock: TaskMutex;
+
+linear struct EpollOwner[pool: addr, epoll: usize] {
+    private pin: RegionPin(EpollRecord)[pool, epoll] owns_lock(region_pin_record, lock);
+}
+
+must_use variant EpollTakeResult {
+    Missing;
+    Ready(exists pool: addr. exists epoll: usize. EpollOwner[pool, epoll]);
+}
+
+must_use variant EpollAllocResult { Full; Allocated((usize, usize)); }
+
+private fn epoll_pool_lock(pool: &RegionPool(EpollRecord) @ blocks)
+        -> RegionPoolGuard(EpollRecord)[blocks] !{acquires_lock_40_epoll_pool, single_instance_lock,
+          lock_guard_40_epoll_pool, irq_masking_guard} {
+    let flags: usize = mutex_irq_save();
+    if (region_pool_lock_contended_hint(pool)) { pool_lock_wait_contended(PoolLockWaitPool::Epoll); }
+    return region_pool_lock_saving(pool, flags);
+}
+
+private fn epoll_pool_unlock(guard: sink RegionPoolGuard(EpollRecord)[blocks]) {
+    mutex_irq_restore(region_pool_unlock_saved(guard));
+}
+
+private fn epoll_pool_return_empty(guard: borrow RegionPoolGuard(EpollRecord)[blocks]) {
+    let mut more: bool = true;
+    while (more) {
+        match region_pool_shrink(guard) {
+            RegionShrink(EpollRecord)::Nothing => { more = false; }
+            RegionShrink(EpollRecord)::Chunk(bytes) => {
+                page_run_release_region(bytes);
+            }
+        }
+    }
+}
+
+#[test_only]
+fn epoll_pool_space_stats() -> (usize, usize, usize, usize) {
+    let guard = epoll_pool_lock(&epoll_pool);
+    let sample = region_pool_space_stats(guard);
+    epoll_pool_unlock(guard);
+    return sample;
+}
+
+private fn epoll_slot_free(slot: sink RegionReleaseSlot(EpollRecord)[p, k]) {
+    let guard = epoll_pool_lock(&epoll_pool);
+    match region_slot_adopt(guard, slot) {
+        RegionReleaseAdopt(EpollRecord)::Foreign(stray) => {
+            kernel_boot_log("epoll: a freed block is not this pool's\n");
+            region_slot_abandon(stray);
+        }
+        RegionReleaseAdopt(EpollRecord)::Adopted(mine) => {
+            region_free(guard, mine);
+            epoll_pool_return_empty(guard);
+        }
+    }
+    epoll_pool_unlock(guard);
+}
+
+private fn epoll_unpin(pin: sink RegionPin(EpollRecord)[p, k]) {
+    match region_unpin(pin) {
+        RegionUnpin(EpollRecord)::Unpinned => {}
+        RegionUnpin(EpollRecord)::Last(slot) => { epoll_slot_free(slot); }
+    }
+}
+
+private fn epoll_pin(pool: &RegionPool(EpollRecord) @ blocks, address: usize, generation: usize)
+        -> RegionPinned(EpollRecord)[blocks] {
+    let guard = epoll_pool_lock(pool);
+    let mut handle: RegionHandle(EpollRecord) = region_handle_from(guard, address, generation);
+    let pinned = region_pin(guard, handle);
+    epoll_pool_unlock(guard);
+    return pinned;
+}
+
+private fn epoll_pool_grow(guard: borrow RegionPoolGuard(EpollRecord)[blocks]) -> bool {
+    match page_alloc_contiguous(EPOLL_CHUNK_PAGES, PageOwnerTag::PoolChunk) {
+        PageRunAllocResult::OutOfMemory => { return false; }
+        PageRunAllocResult::Allocated(run_owner) => {
+            let base: usize = page_run_physical_address(run_owner);
+            let RegionBytes::Assumed(chunk) = page_run_into_region(run_owner) else {};
+            match region_pool_grow(guard, chunk, EPOLL_CHUNK_PAGES * PAGE_SIZE) {
+                RegionGrow(EpollRecord)::Grown => { return true; }
+                RegionGrow(EpollRecord)::TooSmall(back) => {
+                    page_run_release_region(back);
+                    return false;
+                }
+                RegionGrow(EpollRecord)::Misaligned(back) => {
+                    page_run_release_region(back);
+                    return false;
+                }
+            }
+        }
+    }
+}
+
+// A new block with nothing in it, as its (address, generation). Full when the
+// page allocator has nothing.
+fn epoll_alloc() -> EpollAllocResult {
+    let guard = epoll_pool_lock(&epoll_pool);
+    match region_alloc(guard) {
+        RegionPoolAlloc(EpollRecord)::Allocated(slot) => {
+            epoll_pool_unlock(guard);
+            return epoll_open_slot(&epoll_pool, slot);
+        }
+        RegionPoolAlloc(EpollRecord)::Exhausted => { epoll_pool_unlock(guard); return EpollAllocResult::Full; }
+        RegionPoolAlloc(EpollRecord)::Full => {}
+    }
+    if (epoll_pool_grow(guard)) {
+        match region_alloc(guard) {
+            RegionPoolAlloc(EpollRecord)::Allocated(slot) => {
+                epoll_pool_unlock(guard);
+                return epoll_open_slot(&epoll_pool, slot);
+            }
+            RegionPoolAlloc(EpollRecord)::Exhausted => { epoll_pool_unlock(guard); return EpollAllocResult::Full; }
+            RegionPoolAlloc(EpollRecord)::Full => {}
+        }
+    }
+    epoll_pool_unlock(guard);
+    kernel_boot_log_resource_exhausted("epoll pool (out of pages)", 0);
+    return EpollAllocResult::Full;
+}
+
+// Zeroed (a recycled slot holds its last occupant's bytes), then published.
+private fn epoll_open_slot(pool: &RegionPool(EpollRecord) @ blocks,
+                           slot: sink RegionSlot(EpollRecord)[blocks, k])
+        -> EpollAllocResult {
+    region_slot_zero(slot);
+    let opening = epoll_pool_lock(pool);
+    let mut handle: RegionHandle(EpollRecord) = region_give(opening, slot);
+    epoll_pool_unlock(opening);
+    return EpollAllocResult::Allocated(
+        (region_handle_address(handle), region_handle_generation(handle)));
+}
+
+private inline fn epoll_lock(mutex: &TaskMutex @ id)
+        !{locks, may_block, acquires_lock_28_epoll, acquires(mutex)} {
+    task_mutex_acquire(mutex);
+}
+
+private inline fn epoll_unlock(mutex: &TaskMutex @ id) !{locks, releases(mutex)} {
+    task_mutex_release(mutex);
+}
+
+private fn epoll_owner_new(pin: sink RegionPin(EpollRecord)[p, k])
+        -> EpollOwner[p, k] !{lock_guard_28_epoll} {
+    // Its caller took the lock of the instance that it pinned.
+    let mut owner: EpollOwner[p, k] = unsafe { { pin } };
+    return owner;
+}
+
+fn epoll_take(address: usize, generation: usize) -> EpollTakeResult {
+    let RegionPinned(EpollRecord)::Pinned(pin) = epoll_pin(&epoll_pool, address, generation) else {
+        RegionPinned(EpollRecord)::Stale => { return EpollTakeResult::Missing; }
+    };
+    epoll_lock(&region_pin_record(pin).lock);
+    if (region_pin_record(pin).block.retired) {
+        epoll_unlock(&region_pin_record(pin).lock);
+        epoll_unpin(pin);
+        return EpollTakeResult::Missing;
+    }
+    return EpollTakeResult::Ready(epoll_owner_new(pin));
+}
+
+fn epoll_put(owner: sink EpollOwner[p, epoll]) {
+    let pin = owner.pin;
+    epoll_unlock(&region_pin_record(pin).lock);
+    epoll_unpin(pin);
+}
+
+fn epoll_of(owner: borrow EpollOwner[p, epoll]) -> &mut EpollBlock @ epoll {
+    return &region_pin_record(owner.pin).block;
+}
+
+// ---- Items ----
+
+fn epoll_item_none() -> EpollItem {
+    let mut item: EpollItem = {
+        false, false, 0, 0, 0, 0, 0, epoll_watch_none(), epoll_watch_none() };
+    return item;
+}
+
+fn epoll_watch_none() -> EpollWatch {
+    let mut watch: EpollWatch = { 0, 0, 0 };
+    return watch;
+}
+
+// Item `index`, or an unused one where the instance has no block for it.
+fn epoll_item(owner: borrow EpollOwner[p, epoll], index: {0..<EPOLL_ITEMS as usize}) -> EpollItem {
+    let place: {0..<EPOLL_BLOCK_ITEMS as usize} = index % EPOLL_BLOCK_ITEMS;
+    let block: {0..<EPOLL_BLOCKS as usize} = (index / EPOLL_BLOCK_ITEMS) % EPOLL_BLOCKS;
+    let first: &mut EpollBlock = epoll_of(owner);
+    if (block == 0) { return first.items[place]; }
+    if (first.blocks[block] == 0) { return epoll_item_none(); }
+    match epoll_pin(&epoll_pool, first.blocks[block], first.generations[block]) {
+        RegionPinned(EpollRecord)::Stale => { return epoll_item_none(); }
+        RegionPinned(EpollRecord)::Pinned(pin) => {
+            let mut item: EpollItem = region_pin_record(pin).block.items[place];
+            epoll_unpin(pin);
+            return item;
+        }
+    }
+}
+
+fn epoll_item_set(owner: borrow EpollOwner[p, epoll], index: {0..<EPOLL_ITEMS as usize},
+                  item: EpollItem) {
+    let place: {0..<EPOLL_BLOCK_ITEMS as usize} = index % EPOLL_BLOCK_ITEMS;
+    let block: {0..<EPOLL_BLOCKS as usize} = (index / EPOLL_BLOCK_ITEMS) % EPOLL_BLOCKS;
+    let first: &mut EpollBlock = epoll_of(owner);
+    if (block == 0) {
+        first.items[place] = item;
+        return;
+    }
+    match epoll_pin(&epoll_pool, first.blocks[block], first.generations[block]) {
+        RegionPinned(EpollRecord)::Stale => {}
+        RegionPinned(EpollRecord)::Pinned(pin) => {
+            region_pin_record(pin).block.items[place] = item;
+            epoll_unpin(pin);
+        }
+    }
+}
+
+// One more than the last item that there is room for.
+fn epoll_room(owner: borrow EpollOwner[p, epoll]) -> usize {
+    let first: &mut EpollBlock = epoll_of(owner);
+    let mut room: usize = EPOLL_BLOCK_ITEMS;
+    for block: usize in 1..<EPOLL_BLOCKS {
+        if (first.blocks[block] != 0) { room = room + EPOLL_BLOCK_ITEMS; }
+    }
+    return room;
+}
+
+must_use variant EpollGrow { Full; NoMemory; Grown; }
+
+// One more block, behind the others.
+fn epoll_grow(owner: borrow EpollOwner[p, epoll]) -> EpollGrow {
+    let first: &mut EpollBlock = epoll_of(owner);
+    for block: usize in 1..<EPOLL_BLOCKS {
+        if (first.blocks[block] == 0) {
+            match epoll_alloc() {
+                EpollAllocResult::Full => { return EpollGrow::NoMemory; }
+                EpollAllocResult::Allocated(made) => {
+                    let (address, generation) = made;
+                    first.blocks[block] = address;
+                    first.generations[block] = generation;
+                    return EpollGrow::Grown;
+                }
+            }
+        }
+    }
+    return EpollGrow::Full;
+}
+
+// ---- The end of an instance ----
+
+// How the instance names itself on a record's wait queue.
+fn epoll_waiter_name(owner: borrow EpollOwner[p, epoll]) -> (usize, usize) {
+    return (region_pin_address(owner.pin) | EPOLL_WAITER, region_pin_generation(owner.pin));
+}
+
+// For the close, once no item is left. Whoever still waits on the instance, in
+// another thread, finds it gone.
+fn epoll_retire(owner: sink EpollOwner[p, epoll]) {
+    let (name, generation) = epoll_waiter_name(owner);
+    let address: usize = name & ~EPOLL_WAITER;
+    let first: &mut EpollBlock = epoll_of(owner);
+    for block: usize in 1..<EPOLL_BLOCKS {
+        if (first.blocks[block] != 0) {
+            epoll_block_free(first.blocks[block], first.generations[block]);
+            first.blocks[block] = 0;
+        }
+    }
+    first.retired = true;
+    epoll_put(owner);
+    epoll_notify(address, generation);
+    epoll_block_free(address, generation);
+}
+
+private fn epoll_block_free(address: usize, generation: usize) {
+    match epoll_pin(&epoll_pool, address, generation) {
+        RegionPinned(EpollRecord)::Stale => {}
+        RegionPinned(EpollRecord)::Pinned(pin) => {
+            match region_retire(pin) {
+                RegionRetire(EpollRecord)::Pending => {}
+                RegionRetire(EpollRecord)::Retired(slot) => { epoll_slot_free(slot); }
+            }
+        }
+    }
+}
+
+// ---- Waiters ----
+
+private fn epoll_wait_take() -> GuardedFieldGuard[&epoll_wait_lock]
+        !{no_handler_lock, acquires_lock_38_guarded_field, lock_guard_38_guarded_field} {
+    preempt_lock_raise();
+    return guarded_field_take(&epoll_wait_lock);
+}
+
+private fn epoll_wait_give(guard: sink GuardedFieldGuard[&epoll_wait_lock]) {
+    guarded_field_give(guard, &epoll_wait_lock);
+    // The raise of epoll_wait_take; the lock is released.
+    unsafe { preempt_lock_lower(); }
+}
+
+// Wakes one waiter that a walk of a record's queue found.
+fn epoll_waiter_wake(waiter: usize, generation: usize) {
+    if ((waiter & EPOLL_WAITER) == 0) {
+        kernel_process_poll_wake(waiter);
+        return;
+    }
+    epoll_notify(waiter & ~EPOLL_WAITER, generation);
+}
+
+// Something may be ready: whoever waits on the instance looks again.
+fn epoll_notify(address: usize, generation: usize) {
+    let RegionPinned(EpollRecord)::Pinned(pin) = epoll_pin(&epoll_pool, address, generation) else {
+        RegionPinned(EpollRecord)::Stale => { return; }
+    };
+    let guard = epoll_wait_take();
+    let mut from: usize = 0;
+    for step: usize in 0..<WAIT_QUEUE_ENTRIES {
+        match wait_queue_wake_from(&region_pin_record(pin).waiters, from) {
+            WaitQueueWakeStep::Done => { from = WAIT_QUEUE_ENTRIES; }
+            WaitQueueWakeStep::Wake(found) => {
+                let (waiter, own, next) = found;
+                kernel_process_poll_wake(waiter);
+                from = next;
+            }
+        }
+    }
+    epoll_wait_give(guard);
+    epoll_unpin(pin);
+}
+
+// A poller's registration on the instance, before it looks at the items.
+fn epoll_poll_add(address: usize, generation: usize, table: sink PollTable[waiter],
+        entries: borrow [usize; POLL_TABLE_WORDS..], key: usize) -> PollTable[waiter] {
+    let RegionPinned(EpollRecord)::Pinned(pin) = epoll_pin(&epoll_pool, address, generation) else {
+        RegionPinned(EpollRecord)::Stale => { return table; }
+    };
+    let guard = epoll_wait_take();
+    let (added, after) = poll_table_add(table, entries, &region_pin_record(pin).waiters, key, generation);
+    epoll_wait_give(guard);
+    epoll_unpin(pin);
+    return after;
+}
+
+fn epoll_poll_remove(address: usize, generation: usize, table: sink PollTable[waiter],
+        entries: borrow [usize; POLL_TABLE_WORDS..], index: usize) -> PollTable[waiter] {
+    let RegionPinned(EpollRecord)::Pinned(pin) = epoll_pin(&epoll_pool, address, generation) else {
+        RegionPinned(EpollRecord)::Stale => { return poll_table_forget(table, entries, index); }
+    };
+    let guard = epoll_wait_take();
+    let after = poll_table_remove(table, entries, index, &region_pin_record(pin).waiters);
+    epoll_wait_give(guard);
+    epoll_unpin(pin);
+    return after;
+}
+
+// Preemption review (GitHub issue #1626 S5): the pool is under an IRQ-masking pool
+// lock, an instance under its own TaskMutex, and the waiters under epoll_wait_lock,
+// whose holder raises the preemption count. Nothing here is per-CPU.

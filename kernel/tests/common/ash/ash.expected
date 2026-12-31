@@ -295,6 +295,7 @@ socket-probe: connect reaches a listener of the same process; data, shutdown and
 socket-probe: connect is ECONNREFUSED where nobody listens, and the socket may try again
 socket-probe: a connect that does not wait is EINPROGRESS; poll and SO_ERROR tell how it ended, and a full connection is EAGAIN
 socket-probe: a socketpair carries bytes both ways; shutdown ends one way and close both, as poll, read and write tell
+socket-probe: epoll tells what is ready until it is read, or once, of sockets and pairs, in turn when there are many, and forgets a closed file
 3000
 y
 y

@@ -30,6 +30,7 @@
 // - No urgent data and no simultaneous open.
 // - Memory pressure drops a segment, as Linux does; TCP's own retransmission
 //   repairs it.
+use "kernel/kernel/epoll.tkb";
 use "kernel/kernel/pool_lock_wait.tkb";
 use "kernel/net/checksum.tkb";
 use "kernel/net/wire.tkb";
@@ -1070,8 +1071,8 @@ fn tcp_connection_release_due(owner: sink TcpConnectionOwner[p, connection]) -> 
             match wait_queue_wake_from(&conn.poll_head, from) {
                 WaitQueueWakeStep::Done => { from = WAIT_QUEUE_ENTRIES; }
                 WaitQueueWakeStep::Wake(found) => {
-                    let (waiter, next) = found;
-                    kernel_process_poll_wake(waiter);
+                    let (waiter, generation, next) = found;
+                    epoll_waiter_wake(waiter, generation);
                     from = next;
                 }
             }
@@ -1110,6 +1111,17 @@ fn tcp_connection_poll_remove(owner: borrow TcpConnectionOwner[p, connection], t
         entries: borrow [usize; POLL_TABLE_WORDS..], index: usize) -> PollTable[waiter] {
     let conn: &mut TcpConnection = tcp_connection_of(owner);
     return poll_table_remove(table, entries, index, &conn.poll_head);
+}
+
+// An epoll instance's entry (GitHub issue #2381).
+fn tcp_connection_watch_add(owner: borrow TcpConnectionOwner[p, connection], waiter: usize,
+                            generation: usize) -> usize {
+    return wait_queue_watch_add(&tcp_connection_of(owner).poll_head, waiter, generation);
+}
+
+fn tcp_connection_watch_remove(owner: borrow TcpConnectionOwner[p, connection], held: usize,
+                               waiter: usize, generation: usize) {
+    wait_queue_watch_remove(&tcp_connection_of(owner).poll_head, held, waiter, generation);
 }
 
 // Consumes the owner and the connection with it. Only the pump frees (and the

@@ -659,6 +659,8 @@ KERNEL_UNUSED_CHECKED := \
 	kernel/kernel/occupancy_drain_evidence.tkb \
 	kernel/kernel/page_contention_evidence.tkb \
 	kernel/kernel/pid_contention_evidence.tkb \
+	kernel/kernel/epoll.tkb \
+	kernel/kernel/epoll_watch.tkb \
 	kernel/kernel/pipe.tkb \
 	kernel/kernel/pool_lock_wait.tkb \
 	kernel/lib/slot_pool_wait.tkb \

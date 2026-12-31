@@ -9847,12 +9847,12 @@ fn kernel_process_syscall_return_target(current: borrow FrameRef[process, Except
     }
 }
 
-// wait4's decision: the pid it waits for, as the syscall received it, and
-// where its status goes. The Blocked publication and a child's exit read
-// both under the run lock.
+// wait4's decision: the pid it waits for, as the syscall received it, whether
+// the wait leaves the child, and where its status goes. The Blocked
+// publication and a child's exit read these under the run lock.
 fn kernel_process_current_prepare_child_wait(
         current_authority: borrow ProcessCurrent[current_process, ProcessState::Running],
-        status_ptr: usize, pid: usize) {
+        status_ptr: usize, pid: usize, keeps: bool) {
     match kernel_process_current_read() {
         ProcessCurrentRead::Idle => {}
         ProcessCurrentRead::Running(current_task) => {
@@ -9861,6 +9861,7 @@ fn kernel_process_current_prepare_child_wait(
                 scheduled_process_wait_live_locked(guard, current_task);
             wait.wait4_status_ptr = status_ptr;
             wait.wait4_pid = pid;
+            wait.wait4_keeps = keeps;
             process_run_unlock(guard);
             process_wait_decision_set_reason(current_authority,
                                              ProcessWaitReason::ChildExit);
@@ -15208,10 +15209,12 @@ private fn kernel_process_wait4_names(
 // The threads that wait for this child call wait4 again. With one thread the
 // wait is delivered below instead; with several another one may have reaped the
 // child by the time this one runs, and a wait that names it would stay for ever.
+// A wait that leaves the child is not delivered either: a delivery reaps it.
 private fn kernel_process_wait4_wake_threads(
         guard: borrow ProcessRunGuard[&scheduled_process_run_lock],
         parent: ProcessHandle, child_pid: usize) {
-    if (thread_group_members(guard, parent) == 1) { return; }
+    if (thread_group_members(guard, parent) == 1 &&
+        scheduled_process_wait_live_locked(guard, parent).wait4_keeps == false) { return; }
     let mut cursor = ThreadGroupStep::At(thread_group_first(guard, parent));
     let mut walking: bool = true;
     while (walking) {

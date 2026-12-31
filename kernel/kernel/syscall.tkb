@@ -100,6 +100,11 @@ const AARCH64_NR_GETSID: usize = 156;
 const AARCH64_NR_SETSID: usize = 157;
 const AARCH64_NR_READV: usize = 65;
 const AARCH64_NR_WRITEV: usize = 66;
+const AARCH64_NR_EPOLL_CREATE1: usize = 20;
+const AARCH64_NR_EPOLL_CTL: usize = 21;
+const AARCH64_NR_EPOLL_PWAIT: usize = 22;
+const AARCH64_NR_EPOLL_PWAIT2: usize = 441;
+const AARCH64_NR_CLOCK_GETRES: usize = 114;
 const AARCH64_NR_SOCKETPAIR: usize = 199;
 const AARCH64_NR_CONNECT: usize = 203;
 const AARCH64_NR_PSELECT6: usize = 72;
@@ -1745,6 +1750,7 @@ private fn syscall_mmap_descriptor(reader: borrow &SyscallExt2Reader,
         UnifiedFdKind::PipeRead => { return SyscallAction::Resume(LINUX_ENODEV); }
         UnifiedFdKind::PipeWrite => { return SyscallAction::Resume(LINUX_ENODEV); }
         UnifiedFdKind::SocketPair => { return SyscallAction::Resume(LINUX_ENODEV); }
+        UnifiedFdKind::Epoll => { return SyscallAction::Resume(LINUX_ENODEV); }
         UnifiedFdKind::ZeroDevice => { return SyscallAction::Resume(LINUX_ENODEV); }
         UnifiedFdKind::NullDevice => { return SyscallAction::Resume(LINUX_ENODEV); }
         // syscall_mmap_framebuffer maps it, on a machine that has one.
@@ -3944,6 +3950,7 @@ fn syscall_lseek(reader: borrow &SyscallExt2Reader, fd: usize, offset: usize, wh
         UnifiedFdKind::PipeRead => { return LINUX_ESPIPE; }
         UnifiedFdKind::PipeWrite => { return LINUX_ESPIPE; }
         UnifiedFdKind::SocketPair => { return LINUX_ESPIPE; }
+        UnifiedFdKind::Epoll => { return 0; }
         UnifiedFdKind::ZeroDevice => { return 0; }
         UnifiedFdKind::NullDevice => { return 0; }
         UnifiedFdKind::Framebuffer => { return LINUX_ESPIPE; }
@@ -3962,6 +3969,7 @@ private fn syscall_lseek_unheld(kind: UnifiedFdKind) -> usize {
         UnifiedFdKind::PipeRead => { return LINUX_ESPIPE; }
         UnifiedFdKind::PipeWrite => { return LINUX_ESPIPE; }
         UnifiedFdKind::SocketPair => { return LINUX_ESPIPE; }
+        UnifiedFdKind::Epoll => { return 0; }
         UnifiedFdKind::ZeroDevice => { return 0; }
         UnifiedFdKind::NullDevice => { return 0; }
         UnifiedFdKind::Framebuffer => { return LINUX_ESPIPE; }
@@ -4239,6 +4247,7 @@ fn syscall_write_segment_with(slot: borrow SyscallSlot[0],
             UnifiedFdKind::PipeWrite => {
                 return syscall_write_pipe_end(current_authority, process, fd, address, length);
             }
+            UnifiedFdKind::Epoll => { return SyscallIoResult::Errno(LINUX_EINVAL); }
             UnifiedFdKind::SocketPair => {
                 return syscall_write_pipe_end(current_authority, process, fd, address, length);
             }
@@ -4565,6 +4574,7 @@ fn syscall_read_segment_with(reader: borrow &SyscallExt2Reader, slot: borrow Sys
             UnifiedFdKind::PipeWrite => {
                 return syscall_read_pipe_end(current_authority, process, fd, address, requested);
             }
+            UnifiedFdKind::Epoll => { return SyscallIoResult::Errno(LINUX_EINVAL); }
             UnifiedFdKind::SocketPair => {
                 return syscall_read_pipe_end(current_authority, process, fd, address, requested);
             }
@@ -4675,12 +4685,7 @@ fn syscall_poll_fd_ready(fd: usize) -> (bool, usize) {
             // GitHub issue #902: any descriptor of the terminal, not fd 0
             // alone. #1221: POLLOUT when a write would not block -- the
             // same room syscall_terminal_write asks (#544).
-            let mut ready: usize = 0;
-            let guard = process_run_lock();
-            if (terminal_rx_pending(guard)) { ready = POLLIN; }
-            process_run_unlock(guard);
-            if (uart_user_write_room() != 0) { ready = ready | POLLOUT; }
-            return (true, ready);
+            return (true, syscall_terminal_poll_bits());
         }
         // GitHub issues #1938, #1939: tcp_poll's bits, from the answers that
         // read and write act on (tcp_connection_ready_bits).
@@ -4710,7 +4715,21 @@ fn syscall_poll_fd_ready(fd: usize) -> (bool, usize) {
         UnifiedFdKind::PipeRead => { return syscall_poll_pipe(process, fd); }
         UnifiedFdKind::PipeWrite => { return syscall_poll_pipe(process, fd); }
         UnifiedFdKind::SocketPair => { return (true, syscall_socket_pair_mask(process, fd)); }
+        UnifiedFdKind::Epoll => {
+            let (address, generation) = unified_epoll_lookup(process, fd);
+            if (syscall_epoll_ready(address, generation)) { return (true, POLLIN); }
+            return (true, 0);
+        }
     }
+}
+
+private fn syscall_terminal_poll_bits() -> usize {
+    let mut ready: usize = 0;
+    let guard = process_run_lock();
+    if (terminal_rx_pending(guard)) { ready = POLLIN; }
+    process_run_unlock(guard);
+    if (uart_user_write_room() != 0) { ready = ready | POLLOUT; }
+    return ready;
 }
 
 fn syscall_poll_pipe(process: usize, fd: usize) -> (bool, usize) {
@@ -5219,6 +5238,7 @@ const PPOLL_NOTE_READER: usize = 0x10000;
 const PPOLL_NOTE_SOCKET: usize = 0x20000;
 // One direction of a socketpair; the one to write follows the one to read.
 const PPOLL_NOTE_PAIR: usize = 0x40000;
+const PPOLL_NOTE_EPOLL: usize = 0x80000;
 
 // GitHub issue #1957 slice 2b: one pipe or socket of an in-place ppoll's set,
 // for its registration: (address, generation, events | PPOLL_NOTE_*).
@@ -5228,6 +5248,11 @@ private fn syscall_ppoll_note(out: &mut SyscallPpollPipeWait,
     let (socket, socket_generation) = kernel_socket_transport(fd);
     if (socket != 0) {
         syscall_ppoll_note_add(out, polled, (socket, socket_generation), word | PPOLL_NOTE_SOCKET);
+        return;
+    }
+    let (epoll, epoll_generation) = unified_epoll_lookup(kernel_syscall_process_key(), fd);
+    if (epoll != 0) {
+        syscall_ppoll_note_add(out, polled, (epoll, epoll_generation), word | PPOLL_NOTE_EPOLL);
         return;
     }
     let mut kind: usize = 0;
@@ -5335,6 +5360,10 @@ private fn syscall_ppoll_register(table: sink PollTable[waiter],
         tcp_connection_release(socket);
         return (after, (ready & (events | POLLERR | POLLHUP)) != 0);
     }
+    if ((word & PPOLL_NOTE_EPOLL) != 0) {
+        let after = epoll_poll_add(address, generation, table, entries, address | PPOLL_KEY_EPOLL);
+        return (after, (events & POLLIN) != 0 && syscall_epoll_ready(address, generation));
+    }
     let reader: bool = (word & PPOLL_NOTE_READER) != 0;
     let PipeTakeResult::Ready(owner) = pipe_take_parked(address, generation, frame, original) else {
         PipeTakeResult::Missing => { return (table, true); }
@@ -5358,8 +5387,9 @@ private fn syscall_ppoll_register(table: sink PollTable[waiter],
 }
 
 // In a table's key, the bit of the record's address, always 0 there, that says
-// the record is a socket's.
+// the record is a socket's, and the one that says it is an epoll instance.
 const PPOLL_KEY_SOCKET: usize = 1;
+const PPOLL_KEY_EPOLL: usize = 2;
 
 // Takes entry `index` off its record.
 private fn syscall_ppoll_unregister(table: sink PollTable[waiter],
@@ -5368,6 +5398,9 @@ private fn syscall_ppoll_unregister(table: sink PollTable[waiter],
         -> PollTable[waiter] !{may_block, requires_irq_unmasked} {
     let (live, address, generation) = poll_table_key(entries, index);
     if (live == false) { return table; }
+    if ((address & PPOLL_KEY_EPOLL) != 0) {
+        return epoll_poll_remove(address & ~PPOLL_KEY_EPOLL, generation, table, entries, index);
+    }
     if ((address & PPOLL_KEY_SOCKET) != 0) {
         match tcp_connection_take(address & ~PPOLL_KEY_SOCKET, generation) {
             TcpConnectionTakeResult::Ready(socket) => {
@@ -5383,8 +5416,19 @@ private fn syscall_ppoll_unregister(table: sink PollTable[waiter],
 }
 
 // GitHub issue #1979: how a poll call names its descriptors: ppoll's pollfd
-// array, or pselect6's three sets (read, write, except), each 0 when absent.
-variant SyscallPollSource { Array(usize); Sets((usize, usize, usize)); }
+// array, or pselect6's three sets (read, write, except), each 0 when absent, or
+// epoll_pwait's instance (GitHub issue #2381).
+variant SyscallPollSource { Array(usize); Sets((usize, usize, usize)); Epoll(SyscallEpollWait); }
+
+// epoll_pwait's instance, where its events go, and its deadline in ticks of the
+// counter when it has one.
+struct SyscallEpollWait {
+    address: usize;
+    generation: usize;
+    events: usize;
+    timed: bool;
+    deadline: u64;
+}
 
 // One descriptor set of a pselect6: the words the caller gave and the words
 // the call answers. A set is at most POLL_MAX bits. The caller's set is an
@@ -5535,6 +5579,7 @@ private fn syscall_poll_expired(
         source: SyscallPollSource, nfds: usize) -> usize {
     match source {
         SyscallPollSource::Array(_) => { return 0; }
+        SyscallPollSource::Epoll(_) => { return 0; }
         SyscallPollSource::Sets(sets) => {
             let (read_address, write_address, except_address) = sets;
             let bytes: usize = user_abi_fd_set_bytes(user_abi_current(), nfds);
@@ -5660,6 +5705,15 @@ private fn syscall_ppoll_in_place(reader: borrow &mut SyscallExt2Reader, frame: 
             }
         }
     }
+    let mut timed: bool = timeout_address != 0;
+    match source {
+        SyscallPollSource::Array(_) => {}
+        SyscallPollSource::Sets(_) => {}
+        SyscallPollSource::Epoll(wait) => {
+            timed = wait.timed;
+            deadline = wait.deadline;
+        }
+    }
     let mut masked: bool = false;
     if (sigmask_address != 0) {
         let mut mask: u64 = 0;
@@ -5709,6 +5763,13 @@ private fn syscall_ppoll_in_place(reader: borrow &mut SyscallExt2Reader, frame: 
                 syscall_select_scan(owner, nfds, read, write, except, &out,
                                     polled as [usize; POLL_TABLE_WORDS..])
             }
+            SyscallPollSource::Epoll(wait) => {
+                syscall_ppoll_note_add(&out, polled as [usize; POLL_TABLE_WORDS..],
+                    (wait.address, wait.generation), POLLIN | PPOLL_NOTE_EPOLL);
+                let reported: usize = syscall_epoll_scan(owner, wait.address, wait.generation,
+                                                         wait.events, nfds);
+                SyscallAction::Resume(reported)
+            }
         };
         // In place, the scan answers Resume only; anything else is passed on.
         let SyscallAction::Resume(count) = scanned else {
@@ -5750,7 +5811,7 @@ private fn syscall_ppoll_in_place(reader: borrow &mut SyscallExt2Reader, frame: 
             return syscall_finish_current(MaybeFrame::Frame(entry),
                 SyscallAction::Resume(LINUX_EINTR), owner);
         }
-        if (timeout_address != 0 && counter_read() >= deadline) {
+        if (timed && counter_read() >= deadline) {
             if (masked) { kernel_process_current_suspend_mask_restore(); }
             if (write_left) { syscall_sleep_remaining_write(owner, timeout_address, deadline); }
             let answer: usize = syscall_poll_expired(owner, source, nfds);
@@ -5803,6 +5864,306 @@ private noinline fn syscall_ppoll_array(reader: borrow &mut SyscallExt2Reader, f
                                   nfds, timeout_address, sigmask_address);
 }
 
+// ---- epoll (GitHub issue #2381) ----
+
+const LINUX_EPOLL_CTL_ADD: usize = 1;
+const LINUX_EPOLL_CTL_DEL: usize = 2;
+const LINUX_EPOLL_CTL_MOD: usize = 3;
+const LINUX_EPOLLEXCLUSIVE: usize = 0x10000000;
+const LINUX_EPOLLONESHOT: usize = 0x40000000;
+const LINUX_EPOLLET: usize = 0x80000000;
+// struct epoll_event: the events, a hole, and the data.
+const LINUX_EPOLL_EVENT_BYTES: usize = 16;
+const LINUX_EPOLL_MAXEVENTS: usize = 0x7FFFFFFF / LINUX_EPOLL_EVENT_BYTES;
+
+// The poll bits of an open file of a kind that can be waited for.
+private fn syscall_poll_records_bits(records: borrow &UnifiedPollRecords) -> usize {
+    if (records.kind == UnifiedFdKind::Terminal) { return syscall_terminal_poll_bits(); }
+    if (records.kind == UnifiedFdKind::Socket) {
+        if (records.address == 0) { return POLLOUT | POLLHUP; }
+        return tcp_connection_ready_hint(records.address, records.generation);
+    }
+    if (records.kind == UnifiedFdKind::SocketPair) {
+        return syscall_socket_pair_bits(
+            syscall_pipe_state_now(records.address, records.generation),
+            syscall_pipe_state_now(records.write_address, records.write_generation));
+    }
+    let (open, bits) = syscall_pipe_poll_mask(records.address, records.generation,
+                                              records.kind == UnifiedFdKind::PipeRead);
+    return bits;
+}
+
+private fn syscall_epoll_item_closed(file: UnifiedObjectHandle) -> bool {
+    let mut records: UnifiedPollRecords = unified_object_poll_records(file);
+    return records.kind == UnifiedFdKind::Empty;
+}
+
+private fn syscall_epoll_item_object(item: EpollItem) -> UnifiedObjectHandle {
+    return unified_object_handle_new(item.object, item.object_generation);
+}
+
+// What an item has to report, 0 for nothing. Its entries on the records come
+// first, so that a change after this look wakes who waits.
+private fn syscall_epoll_item_bits(owner: borrow EpollOwner[p, epoll],
+                                   index: {0..<EPOLL_ITEMS as usize}) -> usize {
+    let mut item: EpollItem = epoll_item(owner, index);
+    if (item.used == false) { return 0; }
+    let mut records: UnifiedPollRecords = unified_object_poll_records(syscall_epoll_item_object(item));
+    if (records.kind == UnifiedFdKind::Empty) {
+        epoll_item_drop(owner, index);
+        return 0;
+    }
+    let mut record: usize = records.address;
+    if (record != 0 && records.kind == UnifiedFdKind::Socket) { record = record | EPOLL_WATCH_SOCKET; }
+    item.first = epoll_watch_move(owner, item.first, record, records.generation);
+    item.second = epoll_watch_move(owner, item.second, records.write_address, records.write_generation);
+    epoll_item_set(owner, index, item);
+    if (item.armed == false) { return 0; }
+    return syscall_poll_records_bits(&records) & ((item.events as usize) | POLLERR | POLLHUP);
+}
+
+private fn syscall_epoll_ready(address: usize, generation: usize) -> bool {
+    let EpollTakeResult::Ready(owner) = epoll_take(address, generation) else {
+        EpollTakeResult::Missing => { return true; }
+    };
+    let room: usize = epoll_room(owner);
+    let mut ready: bool = false;
+    for index: usize in 0..<EPOLL_ITEMS {
+        if (index < room && ready == false && syscall_epoll_item_bits(owner, index) != 0) { ready = true; }
+    }
+    epoll_put(owner);
+    return ready;
+}
+
+// Reports up to `maxevents` items that are ready, and says how many.
+private fn syscall_epoll_scan(
+        current_authority: borrow ProcessCurrent[current_process, ProcessState::Running],
+        address: usize, generation: usize, events: usize, maxevents: usize) -> usize {
+    let most: usize = min(maxevents, EPOLL_ITEMS);
+    let UserWriteRangeResult::Ok(range) =
+            user_range_check_write(current_authority, events, most * LINUX_EPOLL_EVENT_BYTES) else {
+        UserWriteRangeResult::Fault => { return LINUX_EFAULT; }
+    };
+    let EpollTakeResult::Ready(owner) = epoll_take(address, generation) else {
+        EpollTakeResult::Missing => { return LINUX_EBADF; }
+    };
+    let room: usize = epoll_room(owner);
+    let start: usize = epoll_of(owner).cursor;
+    let mut count: usize = 0;
+    let mut fault: bool = false;
+    for step: usize in 0..<EPOLL_ITEMS * 2 {
+        // From the cursor to the end, and then from the start to the cursor.
+        let index: {0..<EPOLL_ITEMS as usize} = step % EPOLL_ITEMS;
+        let turn: bool = (step < EPOLL_ITEMS) == (index >= start);
+        if (index < room && turn && count < most && fault == false) {
+            let bits: usize = syscall_epoll_item_bits(owner, index);
+            if (bits != 0) {
+                let mut item: EpollItem = epoll_item(owner, index);
+                let at: usize = count * LINUX_EPOLL_EVENT_BYTES;
+                match user_write_join(user_write_u32(current_authority, range, at, bits as u32),
+                                      user_write_u64(current_authority, range, at + 8, item.data)) {
+                    UserWriteResult::Fault => { fault = true; }
+                    UserWriteResult::Written => {
+                        count = count + 1;
+                        epoll_of(owner).cursor = index + 1;
+                        if (((item.events as usize) & LINUX_EPOLLONESHOT) != 0) {
+                            item.armed = false;
+                            epoll_item_set(owner, index, item);
+                        }
+                    }
+                }
+            }
+        }
+    }
+    epoll_put(owner);
+    if (fault && count == 0) { return LINUX_EFAULT; }
+    return count;
+}
+
+private noinline fn syscall_epoll_create1(flags: usize) -> usize {
+    if ((flags & 0xFFFFFFFF & ~LINUX_O_CLOEXEC) != 0) { return LINUX_EINVAL; }
+    let EpollAllocResult::Allocated(made) = epoll_alloc() else {
+        EpollAllocResult::Full => { return LINUX_ENOMEM; }
+    };
+    let (address, generation) = made;
+    let UnifiedFdAllocResult::Allocated(place) =
+            unified_fd_alloc(kernel_syscall_process_key(), 0, (flags & LINUX_O_CLOEXEC) != 0) else {
+        UnifiedFdAllocResult::Refused(why) => {
+            epoll_close(address, generation);
+            return syscall_fd_refused(why);
+        }
+    };
+    let fd: usize = unified_fd_place_number(place);
+    match unified_epoll_create(place, (address, generation)) {
+        UnifiedOpenResult::Ok => { return fd; }
+        UnifiedOpenResult::Invalid => {
+            epoll_close(address, generation);
+            return LINUX_EMFILE;
+        }
+        UnifiedOpenResult::Full => {
+            epoll_close(address, generation);
+            kernel_boot_log_resource_exhausted("shared object pool", unified_object_max_files());
+            return LINUX_ENFILE;
+        }
+    }
+}
+
+// epoll_ctl(2), in the order of Linux's do_epoll_ctl.
+private noinline fn syscall_epoll_ctl(
+        current_authority: borrow ProcessCurrent[current_process, ProcessState::Running],
+        epfd: usize, op: usize, fd: usize, event: usize) -> usize {
+    let operation: usize = op & 0xFFFFFFFF;
+    let mut events: u32 = 0;
+    let mut data: u64 = 0;
+    if (operation != LINUX_EPOLL_CTL_DEL) {
+        match user_range_check_read(current_authority, event, LINUX_EPOLL_EVENT_BYTES) {
+            UserReadRangeResult::Fault => { return LINUX_EFAULT; }
+            UserReadRangeResult::Ok(range) => {
+                let (events_ok, events_read) = user_read_u32(range, 0);
+                let (data_ok, data_read) = user_read_u64(range, 8);
+                if (events_ok == false || data_ok == false) { return LINUX_EFAULT; }
+                events = events_read;
+                data = data_read;
+            }
+        }
+    }
+    let process: usize = kernel_syscall_process_key();
+    if (unified_fd_kind(process, epfd) == UnifiedFdKind::Empty) { return LINUX_EBADF; }
+    let handle: UnifiedObjectHandle = match unified_fd_object(process, fd) {
+        UnifiedSocketResult::Missing => { return LINUX_EBADF; }
+        UnifiedSocketResult::Found(found) => { found }
+    };
+    match unified_fd_kind(process, fd) {
+        UnifiedFdKind::Empty => { return LINUX_EBADF; }
+        UnifiedFdKind::Terminal => {}
+        UnifiedFdKind::Socket => {}
+        UnifiedFdKind::PipeRead => {}
+        UnifiedFdKind::PipeWrite => {}
+        UnifiedFdKind::SocketPair => {}
+        // Linux nests instances up to five deep; this one does not.
+        UnifiedFdKind::Epoll => { return LINUX_EINVAL; }
+        // A file that has no poll operation.
+        UnifiedFdKind::OpenFile => { return LINUX_EPERM; }
+        UnifiedFdKind::Directory => { return LINUX_EPERM; }
+        UnifiedFdKind::ZeroDevice => { return LINUX_EPERM; }
+        UnifiedFdKind::NullDevice => { return LINUX_EPERM; }
+        UnifiedFdKind::Framebuffer => { return LINUX_EPERM; }
+    }
+    let (address, generation) = unified_epoll_lookup(process, epfd);
+    if (address == 0) { return LINUX_EINVAL; }
+    // Edge-triggered is not served, rather than served as something else.
+    if (((events as usize) & LINUX_EPOLLET) != 0) { return LINUX_EINVAL; }
+    if (operation == LINUX_EPOLL_CTL_MOD && ((events as usize) & LINUX_EPOLLEXCLUSIVE) != 0) {
+        return LINUX_EINVAL;
+    }
+    let EpollTakeResult::Ready(owner) = epoll_take(address, generation) else {
+        EpollTakeResult::Missing => { return LINUX_EBADF; }
+    };
+    let answer: usize = syscall_epoll_change(owner, operation, fd as u32, handle, events, data);
+    epoll_put(owner);
+    // Another thread may be waiting on the instance already.
+    if (answer == 0 && operation != LINUX_EPOLL_CTL_DEL) { epoll_notify(address, generation); }
+    return answer;
+}
+
+private fn syscall_epoll_change(owner: borrow EpollOwner[p, epoll], operation: usize, fd: u32,
+        handle: UnifiedObjectHandle, events: u32, data: u64) -> usize {
+    let room: usize = epoll_room(owner);
+    let mut found: usize = EPOLL_ITEMS;
+    let mut unused: usize = EPOLL_ITEMS;
+    for index: usize in 0..<EPOLL_ITEMS {
+        if (index < room) {
+            let mut item: EpollItem = epoll_item(owner, index);
+            // A closed file's place is free again.
+            if (item.used && syscall_epoll_item_closed(syscall_epoll_item_object(item))) {
+                epoll_item_drop(owner, index);
+                item.used = false;
+            }
+            if (item.used == false) {
+                if (unused == EPOLL_ITEMS) { unused = index; }
+            } else if (item.fd == fd &&
+                       unified_object_handle_same(syscall_epoll_item_object(item), handle)) {
+                found = index;
+            }
+        }
+    }
+    if (operation == LINUX_EPOLL_CTL_ADD) {
+        if (found < EPOLL_ITEMS) { return LINUX_EEXIST; }
+        if (unused >= EPOLL_ITEMS) {
+            match epoll_grow(owner) {
+                EpollGrow::Full => { return LINUX_ENOSPC; }
+                EpollGrow::NoMemory => { return LINUX_ENOMEM; }
+                EpollGrow::Grown => { unused = room; }
+            }
+        }
+        if (unused >= EPOLL_ITEMS) { return LINUX_ENOSPC; }
+        let mut item: EpollItem = {
+            true, true, fd, events, data, unified_object_handle_slot(handle),
+            unified_object_handle_generation(handle), epoll_watch_none(), epoll_watch_none() };
+        epoll_item_set(owner, unused, item);
+        return 0;
+    }
+    if (operation != LINUX_EPOLL_CTL_DEL && operation != LINUX_EPOLL_CTL_MOD) { return LINUX_EINVAL; }
+    if (found >= EPOLL_ITEMS) { return LINUX_ENOENT; }
+    if (operation == LINUX_EPOLL_CTL_DEL) {
+        epoll_item_drop(owner, found);
+        return 0;
+    }
+    let mut item: EpollItem = epoll_item(owner, found);
+    item.armed = true;
+    item.events = events;
+    item.data = data;
+    epoll_item_set(owner, found, item);
+    return 0;
+}
+
+// epoll_pwait(2), whose timeout is milliseconds in an int, a negative one for
+// none, and epoll_pwait2(2), whose timeout is a timespec that is only read. The
+// sleep is ppoll's.
+private noinline fn syscall_epoll_pwait(reader: borrow &mut SyscallExt2Reader, frame: MaybeFrame,
+        current: sink ProcessCurrent[process, ProcessState::Running], epfd: usize, events: usize,
+        maxevents: usize, timeout: usize, sigmask: usize, timespec: bool)
+        -> SyscallAction !{may_block, requires_irq_unmasked} {
+    let most: usize = maxevents & 0xFFFFFFFF;
+    let (address, generation) = unified_epoll_lookup(kernel_syscall_process_key(), epfd);
+    let mut refused: usize = 0;
+    let mut wait: SyscallEpollWait = { address, generation, events, false, 0 };
+    if (timespec && timeout != 0) {
+        match syscall_ppoll_deadline(current, timeout) {
+            SyscallPpollDeadline::Fault => { refused = LINUX_EFAULT; }
+            SyscallPpollDeadline::Invalid => { refused = LINUX_EINVAL; }
+            SyscallPpollDeadline::At(found) => {
+                let (at, zero) = found;
+                wait.timed = true;
+                wait.deadline = at;
+            }
+        }
+    } else if (timespec == false && (timeout & 0x80000000) == 0) {
+        let milliseconds: u64 = (timeout & 0x7FFFFFFF) as u64;
+        match syscall_timespec_ticks(milliseconds / 1000, (milliseconds % 1000) * 1000000) {
+            CheckedU64::Overflow => {}
+            CheckedU64::Value(ticks) => {
+                match u64_checked_add(counter_read(), ticks) {
+                    CheckedU64::Overflow => {}
+                    CheckedU64::Value(at) => {
+                        wait.timed = true;
+                        wait.deadline = at;
+                    }
+                }
+            }
+        }
+    }
+    if (refused == 0 && (most == 0 || most > LINUX_EPOLL_MAXEVENTS)) { refused = LINUX_EINVAL; }
+    if (refused == 0 && unified_fd_kind(kernel_syscall_process_key(), epfd) == UnifiedFdKind::Empty) {
+        refused = LINUX_EBADF;
+    }
+    if (refused == 0 && address == 0) { refused = LINUX_EINVAL; }
+    if (refused != 0) {
+        return syscall_finish_current(frame, SyscallAction::Resume(refused), current);
+    }
+    return syscall_ppoll_in_place(reader, frame, current, SyscallPollSource::Epoll(wait), most, 0, sigmask);
+}
+
 // Results from -4095 to -1 are errnos.
 private fn syscall_ppoll_errno(value: usize) -> bool {
     return value >= ~(0 as usize) - 4094;
@@ -5837,7 +6198,9 @@ private fn syscall_ppoll_in_place_wanted(
             let (read_ok, fd_raw) = user_read_u32(range, offsetof(Pollfd, fd));
             if (read_ok == false || fd_raw >= 0x80000000) { return false; }
             let (address, generation) = kernel_socket_transport(fd_raw as usize);
-            return address != 0 || kernel_syscall_pipe_is_open(fd_raw as usize);
+            let (epoll, epoll_generation) =
+                unified_epoll_lookup(kernel_syscall_process_key(), fd_raw as usize);
+            return address != 0 || epoll != 0 || kernel_syscall_pipe_is_open(fd_raw as usize);
         }
     }
 }
@@ -6373,12 +6736,6 @@ private fn kernel_syscall_exit_child_after_fds(
 // first one woke would silently overwrite the first parent's still-pending
 // status pointer with its own. scheduled_process_record_wait4_status_ptr
 // is keyed by parent_slot the same way reaped_pid/parent_slot already are.
-// GitHub issue #1563: waitid(2), where the user ABI has it instead of wait4;
-// the two share one handler. On arm64 waitid is not implemented (#1824).
-inline fn syscall_is_waitid(number: usize) -> bool {
-    return user_abi_waits_by_waitid(user_abi_current()) && number == AARCH64_NR_WAITID;
-}
-
 // GitHub issue #1563: statx(2), where the user ABI has it instead of fstat and
 // newfstatat. On arm64 it is not implemented.
 inline fn syscall_is_statx(number: usize) -> bool {
@@ -6388,26 +6745,30 @@ inline fn syscall_is_statx(number: usize) -> bool {
 const LINUX_P_ALL: usize = 0;
 const LINUX_P_PID: usize = 1;
 const LINUX_WEXITED: usize = 4;
+const LINUX_WNOWAIT: usize = 0x1000000;
 // Up to si_status.
 const WAITID_INFO_BYTES: usize = 32;
 
-// The child waitid asks for, ~0 for any, and wait4's options word.
-must_use variant SyscallWaitidRequest { Refused; Asked((usize, usize)); }
+// GitHub issue #1824: waitid(2) shares wait4's handler. The child that it asks
+// for, ~0 for any, wait4's options word, and whether the child stays to be
+// waited for again (WNOWAIT).
+must_use variant SyscallWaitidRequest { Refused; Asked((usize, usize, bool)); }
 
 private fn syscall_waitid_request(kind: usize, id: usize, options: usize)
         -> SyscallWaitidRequest {
-    if (options != LINUX_WEXITED && options != (LINUX_WEXITED | LINUX_WNOHANG)) {
+    if ((options & ~(LINUX_WNOHANG | LINUX_WNOWAIT)) != LINUX_WEXITED) {
         return SyscallWaitidRequest::Refused;
     }
     let nohang: usize = options & LINUX_WNOHANG;
+    let keeps: bool = (options & LINUX_WNOWAIT) != 0;
     if (kind == LINUX_P_ALL) {
-        return SyscallWaitidRequest::Asked((~(0 as usize), nohang));
+        return SyscallWaitidRequest::Asked((~(0 as usize), nohang, keeps));
     }
     // A pid is a positive int.
     if (kind != LINUX_P_PID || id == 0 || id > 0x7FFFFFFF) {
         return SyscallWaitidRequest::Refused;
     }
-    return SyscallWaitidRequest::Asked((id, nohang));
+    return SyscallWaitidRequest::Asked((id, nohang, keeps));
 }
 
 // What waitid says about the child `pid`: the six fields that Linux writes,
@@ -6488,10 +6849,11 @@ private fn syscall_wait4_resume(frame: MaybeFrame, value: usize,
 }
 
 // wait4 and waitid, for the child `upid` or any (~0) and wait4's options word.
-// The answer goes to `address`: a status word or, by_info, a siginfo_t.
+// The answer goes to `address`: a status word or, by_info, a siginfo_t. With
+// `keeps` the child is not reaped.
 private fn syscall_wait_child(frame: MaybeFrame,
         current_authority: ProcessCurrent[process, ProcessState::Running],
-        by_info: bool, upid: usize, options: usize, stat_addr: usize,
+        by_info: bool, upid: usize, options: usize, keeps: bool, stat_addr: usize,
         ru: usize) -> SyscallAction {
     // GitHub issue #244: x0's expected pid is the live child's own
     // pid if it hasn't exited yet, or the last reaped child's pid if
@@ -6588,6 +6950,10 @@ private fn syscall_wait_child(frame: MaybeFrame,
                     }
                     UserWriteResult::Written => {}
                 }
+                if (keeps) {
+                    workload_peer_wait_note(false);
+                    return syscall_wait4_resume(frame, 0, current_authority, status_word as usize);
+                }
                 match kernel_process_current_reap_pid(zombie_pid) {
                     ProcessReap::Reaped(reaped_status) => {
                         // GitHub issue #270: PID 1 reaping its first child is
@@ -6655,7 +7021,7 @@ private fn syscall_wait_child(frame: MaybeFrame,
         // this CPU, as every other wait already did; the child's
         // exit re-check in kernel_process_block_would_miss is what
         // made that safe for ChildExit.
-        kernel_process_current_prepare_child_wait(current_authority, stat_addr, upid);
+        kernel_process_current_prepare_child_wait(current_authority, stat_addr, upid, keeps);
         workload_peer_wait_note(true);
         return syscall_finish_current(frame, SyscallAction::Block, current_authority);
     }
@@ -6671,8 +7037,8 @@ private fn syscall_waitid(frame: MaybeFrame,
             return syscall_wait4_resume(frame, LINUX_EINVAL, current_authority, 0);
         }
         SyscallWaitidRequest::Asked(asked) => {
-            let (child, nohang) = asked;
-            return syscall_wait_child(frame, current_authority, true, child, nohang, infop, ru);
+            let (child, nohang, keeps) = asked;
+            return syscall_wait_child(frame, current_authority, true, child, nohang, keeps, infop, ru);
         }
     }
 }
@@ -6686,7 +7052,7 @@ fn kernel_syscall_wait4_deliver(
     let mut status_word: usize = 0;
     let mut call: SyscallCall;
     syscall_call_from_frame(frame, &call);
-    if (syscall_is_waitid(call.number)) {
+    if (call.number == AARCH64_NR_WAITID) {
         let end: ProcessEnd = kernel_process_child_exit_status_for(parent_slot, reaped_pid);
         let mut answer: usize = 0;
         match syscall_waitid_info_write(resuming, wait4_status_ptr, reaped_pid, end) {
@@ -8955,7 +9321,7 @@ private fn syscall_ext2_read_mode(number: usize, fd: usize, flags: usize,
     if (number == AARCH64_NR_OPENAT || number == AARCH64_NR_CLOSE ||
         number == AARCH64_NR_NEWFSTATAT || number == AARCH64_NR_READLINKAT ||
         number == AARCH64_NR_EXECVE ||
-        number == AARCH64_NR_EXECVEAT || number == 21 || number == 48 ||
+        number == AARCH64_NR_EXECVEAT || number == 48 ||
         number == 439 || number == AARCH64_NR_LISTXATTR ||
         number == AARCH64_NR_LLISTXATTR || number == AARCH64_NR_STATFS || syscall_is_statx(number) ||
         (number == 80 && (facts.kind == UnifiedFdKind::OpenFile ||
@@ -9036,6 +9402,7 @@ fn syscall_fcntl_admits(fd: usize, cmd: usize) -> usize {
         UnifiedFdKind::Directory => { return 0; }
         UnifiedFdKind::Socket => { return syscall_fcntl_socket_admits(cmd); }
         UnifiedFdKind::SocketPair => { return syscall_fcntl_socket_admits(cmd); }
+        UnifiedFdKind::Epoll => { return 0; }
         UnifiedFdKind::PipeRead => { return 0; }
         UnifiedFdKind::PipeWrite => { return 0; }
         UnifiedFdKind::ZeroDevice => { return 0; }
@@ -11299,7 +11666,7 @@ private fn syscall_faccessat_with(reader: borrow &SyscallExt2Reader, slot: borro
         current_authority: borrow ProcessCurrent[process, ProcessState::Running],
         number: usize, x0: usize, x1: usize, x2: usize, x3: usize)
         -> SyscallAction {
-    // access(path, mode), faccessat(dirfd, path, mode), and faccessat2
+    // faccessat(dirfd, path, mode), and faccessat2
     // with its fourth flags argument share the inode-mode verdict.
     // Real and effective identities are identical in this kernel, so
     // AT_EACCESS selects the same mode check; AT_SYMLINK_NOFOLLOW acts on
@@ -11308,14 +11675,9 @@ private fn syscall_faccessat_with(reader: borrow &SyscallExt2Reader, slot: borro
         SyscallFilesystemReady::Unconfigured => { return SyscallAction::Resume(LINUX_EBADF); }
         SyscallFilesystemReady::Configured(found) => { found }
     };
-    let mut path_address: usize = x1;
-    let mut requested_mode: usize = x2;
-    let mut dirfd: usize = x0;
-    if (number == 21) {
-        path_address = x0;
-        requested_mode = x1;
-        dirfd = LINUX_AT_FDCWD;
-    }
+    let path_address: usize = x1;
+    let requested_mode: usize = x2;
+    let dirfd: usize = x0;
     let known_faccess_flags: usize = LINUX_AT_EACCESS | LINUX_AT_SYMLINK_NOFOLLOW;
     if (requested_mode > 7 ||
         (number == 439 && (x3 & ~known_faccess_flags) != 0)) {
@@ -11621,6 +11983,10 @@ private fn syscall_fstat_unheld(current_authority: borrow ProcessCurrent[process
         UnifiedFdKind::SocketPair => {
             return syscall_stat_write_special(current_authority, address, 0xC1FF, 0);
         }
+        // An anonymous inode has no type.
+        UnifiedFdKind::Epoll => {
+            return syscall_stat_write_special(current_authority, address, 0x180, 0);
+        }
         UnifiedFdKind::PipeRead => {
             return syscall_stat_write_special(current_authority, address, 0x1180, 0);
         }
@@ -11915,6 +12281,7 @@ private fn syscall_attributes_fd_target(fd: usize) -> SyscallAttributeTarget {
         UnifiedFdKind::PipeRead => { 0 }
         UnifiedFdKind::PipeWrite => { 0 }
         UnifiedFdKind::SocketPair => { 0 }
+        UnifiedFdKind::Epoll => { 0 }
         UnifiedFdKind::ZeroDevice => { 0 }
         UnifiedFdKind::NullDevice => { 0 }
         UnifiedFdKind::Framebuffer => { 0 }
@@ -12810,6 +13177,7 @@ private noinline fn syscall_positioned_target(facts: UnifiedCallFacts, pos: usiz
         UnifiedFdKind::PipeRead => { return SyscallPositioned::Refused(LINUX_ESPIPE); }
         UnifiedFdKind::PipeWrite => { return SyscallPositioned::Refused(LINUX_ESPIPE); }
         UnifiedFdKind::SocketPair => { return SyscallPositioned::Refused(LINUX_ESPIPE); }
+        UnifiedFdKind::Epoll => { return SyscallPositioned::Refused(LINUX_ESPIPE); }
         UnifiedFdKind::Directory => {
             if (read) { return SyscallPositioned::Refused(LINUX_EISDIR); }
             return SyscallPositioned::Refused(LINUX_EBADF);
@@ -13300,6 +13668,7 @@ private fn syscall_fsync(fd: usize) -> usize {
         UnifiedFdKind::PipeRead => { return LINUX_EINVAL; }
         UnifiedFdKind::PipeWrite => { return LINUX_EINVAL; }
         UnifiedFdKind::SocketPair => { return LINUX_EINVAL; }
+        UnifiedFdKind::Epoll => { return LINUX_EINVAL; }
         UnifiedFdKind::ZeroDevice => { return LINUX_EINVAL; }
         UnifiedFdKind::NullDevice => { return LINUX_EINVAL; }
         UnifiedFdKind::Framebuffer => { return LINUX_EINVAL; }
@@ -13568,6 +13937,27 @@ private fn syscall_clock_ticks(current_authority: borrow ProcessCurrent[process,
     match kernel_process_run_time(current_authority, id, thread_alone) {
         CpuRunTime::Missing => { return SyscallClockTicks::Invalid; }
         CpuRunTime::Ticks(ticks) => { return SyscallClockTicks::Ticks(ticks); }
+    }
+}
+
+// clock_getres(2): 1 ns, which Linux says of each of these clocks. asyncio adds
+// it to the time that its timers are due.
+private noinline fn syscall_clock_getres(current_authority: borrow ProcessCurrent[process, ProcessState::Running],
+        which_clock: usize, tp: usize) -> usize {
+    match syscall_clock_ticks(current_authority, which_clock) {
+        SyscallClockTicks::Invalid => { return LINUX_EINVAL; }
+        SyscallClockTicks::Ticks(now) => {}
+    }
+    if (tp == 0) { return 0; }
+    match user_range_check_write(current_authority, tp, 16) {
+        UserWriteRangeResult::Fault => { return LINUX_EFAULT; }
+        UserWriteRangeResult::Ok(range) => {
+            match user_write_join(user_write_u64(current_authority, range, 0, 0),
+                                  user_write_u64(current_authority, range, 8, 1)) {
+                UserWriteResult::Fault => { return LINUX_EFAULT; }
+                UserWriteResult::Written => { return 0; }
+            }
+        }
     }
 }
 
@@ -14368,7 +14758,7 @@ fn kernel_syscall_dispatch_action(is_syscall: bool, call: borrow &SyscallCall, f
         return syscall_finish_ext2_reader(ext2_reader, frame, syscall_getdents64_current(ext2_reader, current_authority, x0, x1, x2), current_authority);
     }
 
-    if (number == 21 || number == 48 || number == 439) {
+    if (number == 48 || number == 439) {
         return syscall_finish_ext2_reader(ext2_reader, frame, syscall_faccessat(ext2_reader, current_authority, number, x0, x1, x2, x3), current_authority);
     }
 
@@ -14499,6 +14889,9 @@ fn kernel_syscall_dispatch_action(is_syscall: bool, call: borrow &SyscallCall, f
             UnifiedFdKind::SocketPair => {
                 return syscall_close_plain_with_slot(ext2_reader, frame, x0, current_authority);
             }
+            UnifiedFdKind::Epoll => {
+                return syscall_close_plain_with_slot(ext2_reader, frame, x0, current_authority);
+            }
             UnifiedFdKind::ZeroDevice => {
                 return syscall_close_plain_with_slot(ext2_reader, frame, x0, current_authority);
             }
@@ -14517,6 +14910,31 @@ fn kernel_syscall_dispatch_action(is_syscall: bool, call: borrow &SyscallCall, f
         let protocol: usize = x2;
         return syscall_finish_current(frame,
             SyscallAction::Resume(syscall_socket(family, type_, protocol)), current_authority);
+    }
+
+    if (number == AARCH64_NR_EPOLL_CREATE1) {
+        let flags: usize = x0;
+        return syscall_finish_current(frame, SyscallAction::Resume(syscall_epoll_create1(flags)),
+                                      current_authority);
+    }
+
+    if (number == AARCH64_NR_EPOLL_CTL) {
+        let epfd: usize = x0;
+        let op: usize = x1;
+        let fd: usize = x2;
+        let event: usize = x3;
+        return syscall_finish_current(frame,
+            SyscallAction::Resume(syscall_epoll_ctl(current_authority, epfd, op, fd, event)), current_authority);
+    }
+
+    if (number == AARCH64_NR_EPOLL_PWAIT || number == AARCH64_NR_EPOLL_PWAIT2) {
+        let epfd: usize = x0;
+        let events: usize = x1;
+        let maxevents: usize = x2;
+        let timeout: usize = x3;
+        let sigmask: usize = x4;
+        return syscall_epoll_pwait(ext2_reader, frame, current_authority, epfd, events, maxevents,
+                                   timeout, sigmask, number == AARCH64_NR_EPOLL_PWAIT2);
     }
 
     if (number == AARCH64_NR_SOCKETPAIR) {
@@ -14683,7 +15101,7 @@ fn kernel_syscall_dispatch_action(is_syscall: bool, call: borrow &SyscallCall, f
             }
         }
     }
-    if (number == AARCH64_NR_WAITID && user_abi_waits_by_waitid(user_abi_current())) {
+    if (number == AARCH64_NR_WAITID) {
         let which: usize = x0;
         let upid: usize = x1;
         let infop: usize = x2;
@@ -14696,7 +15114,7 @@ fn kernel_syscall_dispatch_action(is_syscall: bool, call: borrow &SyscallCall, f
         let stat_addr: usize = x1;
         let options: usize = x2;
         let ru: usize = x3;
-        return syscall_wait_child(frame, current_authority, false, upid, options, stat_addr, ru);
+        return syscall_wait_child(frame, current_authority, false, upid, options, false, stat_addr, ru);
     }
     if (number == AARCH64_NR_GETCWD) {
         // This kernel exposes only the root cwd. The raw syscall's result
@@ -14734,6 +15152,13 @@ fn kernel_syscall_dispatch_action(is_syscall: bool, call: borrow &SyscallCall, f
     if (number == AARCH64_NR_SYSLOG) {
         return syscall_finish_current(frame, syscall_syslog(current_authority, x0, x1, x2), current_authority);
     }
+    if (number == AARCH64_NR_CLOCK_GETRES) {
+        let which_clock: usize = x0;
+        let tp: usize = x1;
+        return syscall_finish_current(frame,
+            SyscallAction::Resume(syscall_clock_getres(current_authority, which_clock, tp)), current_authority);
+    }
+
     if (number == 113) {
         let which_clock: usize = x0;
         let tp: usize = x1;
