@@ -56,7 +56,7 @@ fn kernel_boot_prologue(phase: borrow BootPhase[boot]) !{logs} {
 fn kernel_pan_require(core: usize) !{logs} {
     if (user_access_pan_enable() != 0) { return; }
     kernel_boot_log(bs"pan: ");
-    kernel_boot_log_text(user_access_pan_absent_name());
+    kernel_boot_log(user_access_pan_absent_name());
     kernel_boot_log(bs" core=");
     uart_put_udec(core);
     kernel_boot_log(bs"; halting\n");
@@ -92,7 +92,7 @@ fn kernel_cache_geometry_require(core: usize) !{logs} {
     kernel_boot_log(bs" core=");
     uart_put_udec(core);
     kernel_boot_log(bs" ");
-    kernel_boot_log_text(cache_geometry_type_name());
+    kernel_boot_log(cache_geometry_type_name());
     kernel_boot_log(bs"=");
     uart_put_hex(ctr);
     kernel_boot_log(bs"; halting\n");
