@@ -2,11 +2,11 @@
   "date": "2026-12-31",
   "event": "incremental",
   "decision": "measured",
-  "source_sha256": "b755d53972c377b4c6fde07fa6ba2016a5bdbf9ce8a29038fcc7735c3894f7c8",
-  "workload": "Re-recorded by scripts/checkpoint_rebase.py after a rebase onto 89bfe23e: this branch's review, rebound to the merged sources (upstream's record was 2026-12-31 incremental/reuse). Re-recorded by scripts/checkpoint_rebase.py after a rebase onto 09d7aaf3: this branch's review, rebound to the merged sources (upstream's record was 2026-12-31 incremental/reuse). The join of the two branches of #2738 (masked waits: stack growth, signal delivery, deferred kernel stack release, left-root reap) on main 76cae8aaf, measured against it: scripts/space_delta.py over both arm64 kernel.elf and kernel-production.elf, the stack depth check of the arm64 objects and the fixture image's free blocks. No workload was run and riscv32 and AMD64 image sizes were not measured.",
+  "source_sha256": "1a088bf40508c5c5a2b3f2b294b0421a79a1ed9ad6f4f052b1f5bbc6e2ee7bd9",
+  "workload": "Run 1 (#2868, #2519, #2137 C1) rebased on main 8a7edc7b, measured against it: scripts/space_delta.py over both arm64 kernel.elf and kernel-production.elf, the stack depth check of the arm64 objects and the fixture image's free blocks. No workload was run; riscv32 and AMD64 image sizes were not measured.",
   "evidence": [
     "docs/SPACE_REVIEW.md"
   ],
-  "assessment": "Adopted. Text grows 4,356 bytes on QEMU and 6,092 on RPi5 (4,340 and 6,004 in the production images), data 32 bytes; usable_ram_start and the QEMU BSS are unchanged and the RPi5 BSS span is 8,192 bytes shorter. Each removed process keeps its stack run (8 pages) and one record until the next drain. 80 bytes are left in each arm64 release stack budget, and the fixture image has 131 free blocks over a floor of 128.",
+  "assessment": "Adopted. Production text grows 3,600 bytes on QEMU and 4,176 on RPi5, mostly the slice printers of #2137 C1; data and usable_ram_start of the production images are unchanged. The QEMU test image's usable_ram_start moves 32 KiB up across a stack alignment boundary. 64 bytes are left in the QEMU stack budget and 80 in the RPi5 one, and the fixture image has 131 free blocks over a floor of 128, all as on main.",
   "next_trigger": "A block device on the SoC's board (SD card or flash), smaller block caches for the riscv32 images, fewer stack runs there, a second hart, or another change that adds storage, an allocation class or a feature."
 }

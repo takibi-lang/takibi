@@ -4423,3 +4423,27 @@ Not run on a board; riscv32 and AMD64 image sizes were not measured.
 
 Adopted: most of the production growth is the slice printers, whose price the
 maintainer adopted with #2137 C1; the rest is the #2868 views and claims.
+
+## 2026-12-31 run 1 rebased on main 8a7edc7b: #2868 and #2137 C1 (linked images)
+
+The run 1 entry above, measured again after a rebase that brought in #2738 and
+#2030, with `scripts/space_delta.py` against `origin/main` at `8a7edc7b8`.
+Production text: QEMU 777,316 to 780,916 bytes (+3,600) and RPi5 4,252,772 to
+4,256,948 (+4,176). Test text: QEMU 1,025,352 to 1,034,140 (+8,788) and RPi5
+4,501,600 to 4,510,724 (+9,124). The bytes of both production images differ.
+Data is unchanged, and so is QEMU's BSS; RPi5's BSS span is shorter by 4,096
+bytes in production and 8,192 in the test image with no data or BSS symbol
+changing size. `usable_ram_start` is unchanged on both production images and
+the RPi5 test image. On the QEMU test image it moves 32,768 bytes up, from
+0x412a8000 to 0x412b0000: the stack section starts on a 32 KiB boundary, main's
+BSS ended exactly on one, and the added text pushes it past. No pool, slot,
+header, allocation class or retained page is added. The deepest static stack
+path is 7,200 bytes on QEMU (64 left) and 7,088 on RPi5 (80 left), as on main,
+and the fixture image keeps main's 131 free blocks over a floor of 128. The
+test-only text ceilings are raised over main's by 4,360 bytes on QEMU and 4,300
+on RPi5 with no symbol added: 113 and 112 test-only functions grow, the largest
+by 376 bytes. riscv32 and AMD64 image sizes were not measured.
+
+Adopted: the production growth is the slice printers and the #2868 views and
+claims, as in the entry above. The QEMU test image's 32 KiB step is an
+alignment boundary, not new storage.
