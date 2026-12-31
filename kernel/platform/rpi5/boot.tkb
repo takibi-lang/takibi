@@ -81,7 +81,7 @@ fn kernel_platform_net_link_up(phase: borrow BootPhase[boot]) {
     random_key_init(phase, platform_boot_seed());
     match net_init() {
         NetInitResult::Failed => {
-            kernel_boot_log("rp1 gem: link failed\n");
+            kernel_boot_log(bs"rp1 gem: link failed\n");
         }
         NetInitResult::Ready(link_ready) => {
             tcp_our_mac_set(phase);
@@ -120,26 +120,26 @@ fn kernel_boot_log_usb_init_failure() {
     block_slot_release(slot);
     match report {
         UsbInitReportResult::NotRun => {
-            kernel_boot_log("usb msc: initialization failed stage=not-run\n");
+            kernel_boot_log(bs"usb msc: initialization failed stage=not-run\n");
         }
         UsbInitReportResult::Report(description) => {
-            kernel_boot_log("usb msc: initialization failed stage=");
+            kernel_boot_log(bs"usb msc: initialization failed stage=");
             for byte in usb_init_stage_name(description.stage) {
                 uart_putc(byte);
             }
             if (description.has_code) {
-                kernel_boot_log(" code=");
+                kernel_boot_log(bs" code=");
                 uart_put_hex(description.code as usize);
             }
             // Only a retried stage has these, and for one the code above is
             // the FIRST failing status rather than the only one.
             if (description.attempts > 0) {
-                kernel_boot_log(" attempts=");
+                kernel_boot_log(bs" attempts=");
                 uart_put_udec(description.attempts);
-                kernel_boot_log(" last=");
+                kernel_boot_log(bs" last=");
                 uart_put_hex(description.last_code as usize);
             }
-            kernel_boot_log("\n");
+            kernel_boot_log(bs"\n");
         }
     }
 }
@@ -153,17 +153,17 @@ fn kernel_boot_log_usb_init_failure() {
 // time, which every register access since has used.
 fn kernel_boot_log_xhci_capability() {
     let mut caps: XhciCapabilities = usb_xhci_capabilities();
-    kernel_boot_log("usb xhci: caplength=");
+    kernel_boot_log(bs"usb xhci: caplength=");
     uart_put_hex(caps.caplength as usize);
-    kernel_boot_log(" rtsoff=");
+    kernel_boot_log(bs" rtsoff=");
     uart_put_hex(caps.rtsoff as usize);
-    kernel_boot_log(" dboff=");
+    kernel_boot_log(bs" dboff=");
     uart_put_hex(caps.dboff as usize);
-    kernel_boot_log(" max_ports=");
+    kernel_boot_log(bs" max_ports=");
     uart_put_udec(xhci_max_ports(caps) as usize);
-    kernel_boot_log(" context_bytes=");
+    kernel_boot_log(bs" context_bytes=");
     uart_put_udec(xhci_context_words(caps) * 4);
-    kernel_boot_log("\n");
+    kernel_boot_log(bs"\n");
 }
 
 // The bring-up drives the transport rings, so it holds the block device
@@ -185,15 +185,15 @@ fn kernel_platform_root_device() -> KernelBlockDeviceResult {
     match init_result {
         DiskIoResult::Err(error) => {
             kernel_boot_log_usb_init_failure();
-            kernel_boot_log("usb ext2: no root filesystem\n");
+            kernel_boot_log(bs"usb ext2: no root filesystem\n");
             return KernelBlockDeviceResult::Invalid;
         }
         DiskIoResult::Ok => { }
     }
-    kernel_boot_log("usb msc: ready sector=512\n");
+    kernel_boot_log(bs"usb msc: ready sector=512\n");
     match usb_mass_storage_block_device() {
         KernelBlockDeviceResult::Invalid => {
-            kernel_boot_log("usb ext2: device invalid, no root filesystem\n");
+            kernel_boot_log(bs"usb ext2: device invalid, no root filesystem\n");
             return KernelBlockDeviceResult::Invalid;
         }
         KernelBlockDeviceResult::Ready(usb_device) => {
@@ -201,35 +201,35 @@ fn kernel_platform_root_device() -> KernelBlockDeviceResult {
             let provision_start: u64 = counter_read();
             match usb_provision_rootfs(usb_device) {
                 UsbProvisionResult::Invalid => {
-                    kernel_boot_log("usb ext2: provision failed, no root filesystem\n");
+                    kernel_boot_log(bs"usb ext2: provision failed, no root filesystem\n");
                     return KernelBlockDeviceResult::Invalid;
                 }
                 UsbProvisionResult::Copied => { }
             }
-            kernel_boot_log("usb ext2: provisioned blocks=8192\n");
+            kernel_boot_log(bs"usb ext2: provisioned blocks=8192\n");
             let provision_ticks: u64 = counter_read() - provision_start;
             let provision_frequency: u64 = counter_frequency();
             if (provision_frequency > 0) {
-                kernel_boot_log("usb provision metrics: write10_commands=");
+                kernel_boot_log(bs"usb provision metrics: write10_commands=");
                 uart_put_udec(disk_write10_command_count());
-                kernel_boot_log(" elapsed_ms=");
+                kernel_boot_log(bs" elapsed_ms=");
                 uart_put_udec(
                     (provision_ticks * 1000 / provision_frequency) as usize);
-                kernel_boot_log("\n");
+                kernel_boot_log(bs"\n");
             } else {
-                kernel_boot_log("usb provision metrics: invalid counter frequency\n");
+                kernel_boot_log(bs"usb provision metrics: invalid counter frequency\n");
             }
             match usb_provision_rootfs_verify(usb_device) {
                 UsbProvisionVerifyResult::Invalid => {
-                    kernel_boot_log("usb ext2: provision verify failed, no root filesystem\n");
+                    kernel_boot_log(bs"usb ext2: provision verify failed, no root filesystem\n");
                     return KernelBlockDeviceResult::Invalid;
                 }
                 UsbProvisionVerifyResult::Different => {
-                    kernel_boot_log("usb ext2: provision verify mismatch, no root filesystem\n");
+                    kernel_boot_log(bs"usb ext2: provision verify mismatch, no root filesystem\n");
                     return KernelBlockDeviceResult::Invalid;
                 }
                 UsbProvisionVerifyResult::Equal => {
-                    kernel_boot_log("usb ext2: provision verify byte-equal\n");
+                    kernel_boot_log(bs"usb ext2: provision verify byte-equal\n");
                     // GitHub issue #830: provisioning ran with the USB SPI rotating.
                     xhci_irq_evidence_report();
                 }
@@ -267,17 +267,17 @@ fn kernel_platform_boot_start(phase: borrow BootPhase[boot]) {
 
     match rpi5_system_timer_verify_boot_dtb(phase) {
         Rpi5SystemTimerDtbResult::Invalid => {
-            kernel_boot_log("system timer: invalid boot DTB device; halting\n");
+            kernel_boot_log(bs"system timer: invalid boot DTB device; halting\n");
             while (true) { }
         }
         Rpi5SystemTimerDtbResult::Missing => {
-            kernel_boot_log("system timer: missing from boot DTB; halting\n");
+            kernel_boot_log(bs"system timer: missing from boot DTB; halting\n");
             while (true) { }
         }
         Rpi5SystemTimerDtbResult::Verified(base) => {
-            kernel_boot_log("system timer: source=dtb base_bytes=");
+            kernel_boot_log(bs"system timer: source=dtb base_bytes=");
             uart_put_udec(base);
-            kernel_boot_log(" counter_agrees_with_arch=yes\n");
+            kernel_boot_log(bs" counter_agrees_with_arch=yes\n");
         }
     }
 
@@ -293,168 +293,168 @@ fn kernel_platform_boot_start(phase: borrow BootPhase[boot]) {
 
     match rpi5_psci_apply_boot_dtb(phase) {
         Rpi5PsciDtbResult::Invalid => {
-            kernel_boot_log("psci: invalid boot DTB method; halting\n");
+            kernel_boot_log(bs"psci: invalid boot DTB method; halting\n");
             while (true) { }
         }
         Rpi5PsciDtbResult::Missing => {
-            kernel_boot_log("psci: missing from boot DTB; halting\n");
+            kernel_boot_log(bs"psci: missing from boot DTB; halting\n");
             while (true) { }
         }
         Rpi5PsciDtbResult::Applied => {
             kernel_boot_log(
-                "psci: source=dtb method=smc applied_to_cpu_on=yes\n");
+                bs"psci: source=dtb method=smc applied_to_cpu_on=yes\n");
         }
     }
 
     match rpi5_rp1_uart_boot_dtb_status() {
         Rpi5Rp1UartDtbResult::Invalid => {
-            kernel_boot_log("rp1 uart: invalid boot DTB device; halting\n");
+            kernel_boot_log(bs"rp1 uart: invalid boot DTB device; halting\n");
             while (true) { }
         }
         Rpi5Rp1UartDtbResult::Missing => {
-            kernel_boot_log("rp1 uart: missing from boot DTB; halting\n");
+            kernel_boot_log(bs"rp1 uart: missing from boot DTB; halting\n");
             while (true) { }
         }
         Rpi5Rp1UartDtbResult::Verified(base) => {
-            kernel_boot_log("rp1 uart: source=dtb base_bytes=");
+            kernel_boot_log(bs"rp1 uart: source=dtb base_bytes=");
             uart_put_udec(base);
-            kernel_boot_log(" applied_to_driver=yes\n");
+            kernel_boot_log(bs" applied_to_driver=yes\n");
         }
     }
 
     match rpi5_pcie2_boot_dtb_status() {
         Rpi5PcieDtbResult::Invalid => {
-            kernel_boot_log("pcie2: invalid boot DTB device; halting\n");
+            kernel_boot_log(bs"pcie2: invalid boot DTB device; halting\n");
             while (true) { }
         }
         Rpi5PcieDtbResult::Missing => {
-            kernel_boot_log("pcie2: missing from boot DTB; halting\n");
+            kernel_boot_log(bs"pcie2: missing from boot DTB; halting\n");
             while (true) { }
         }
         Rpi5PcieDtbResult::Applied(base) => {
-            kernel_boot_log("pcie2: source=dtb base_bytes=");
+            kernel_boot_log(bs"pcie2: source=dtb base_bytes=");
             uart_put_udec(base);
-            kernel_boot_log(" applied_to_driver=yes\n");
+            kernel_boot_log(bs" applied_to_driver=yes\n");
         }
     }
 
     match rpi5_pcie_support_boot_dtb_status() {
         Rpi5PcieSupportDtbResult::Invalid => {
-            kernel_boot_log("pcie support: invalid boot DTB device; halting\n");
+            kernel_boot_log(bs"pcie support: invalid boot DTB device; halting\n");
             while (true) { }
         }
         Rpi5PcieSupportDtbResult::Missing => {
-            kernel_boot_log("pcie support: missing from boot DTB; halting\n");
+            kernel_boot_log(bs"pcie support: missing from boot DTB; halting\n");
             while (true) { }
         }
         Rpi5PcieSupportDtbResult::Applied(regions) => {
             let (rescal, reset) = regions;
-            kernel_boot_log("pcie support: source=dtb rescal_bytes=");
+            kernel_boot_log(bs"pcie support: source=dtb rescal_bytes=");
             uart_put_udec(rescal);
-            kernel_boot_log(" reset_bytes=");
+            kernel_boot_log(bs" reset_bytes=");
             uart_put_udec(reset);
-            kernel_boot_log(" applied_to_driver=yes\n");
+            kernel_boot_log(bs" applied_to_driver=yes\n");
         }
     }
 
     match rpi5_pcie_address_map_boot_dtb_status() {
         Rpi5PcieAddressMapDtbResult::Invalid => {
-            kernel_boot_log("pcie map: invalid boot DTB ranges; halting\n");
+            kernel_boot_log(bs"pcie map: invalid boot DTB ranges; halting\n");
             while (true) { }
         }
         Rpi5PcieAddressMapDtbResult::Missing => {
-            kernel_boot_log("pcie map: missing from boot DTB; halting\n");
+            kernel_boot_log(bs"pcie map: missing from boot DTB; halting\n");
             while (true) { }
         }
         Rpi5PcieAddressMapDtbResult::Applied(addresses) => {
             let (outbound_cpu, dma_offset) = addresses;
-            kernel_boot_log("pcie map: source=dtb outbound_cpu_bytes=");
+            kernel_boot_log(bs"pcie map: source=dtb outbound_cpu_bytes=");
             uart_put_udec(outbound_cpu);
-            kernel_boot_log(" dma_pci_offset_bytes=");
+            kernel_boot_log(bs" dma_pci_offset_bytes=");
             uart_put_udec(dma_offset);
-            kernel_boot_log(" applied_to_driver=yes\n");
+            kernel_boot_log(bs" applied_to_driver=yes\n");
         }
     }
 
     match rpi5_gic_boot_dtb_status() {
         Rpi5GicDtbResult::Invalid => {
-            kernel_boot_log("gic: invalid boot DTB device; halting\n");
+            kernel_boot_log(bs"gic: invalid boot DTB device; halting\n");
             while (true) { }
         }
         Rpi5GicDtbResult::Missing => {
-            kernel_boot_log("gic: missing from boot DTB; halting\n");
+            kernel_boot_log(bs"gic: missing from boot DTB; halting\n");
             while (true) { }
         }
         Rpi5GicDtbResult::Applied(regions) => {
             let (distributor, cpu_interface) = regions;
-            kernel_boot_log("gic: source=dtb distributor_bytes=");
+            kernel_boot_log(bs"gic: source=dtb distributor_bytes=");
             uart_put_udec(distributor);
-            kernel_boot_log(" cpu_interface_bytes=");
+            kernel_boot_log(bs" cpu_interface_bytes=");
             uart_put_udec(cpu_interface);
-            kernel_boot_log(" timer_intid=");
+            kernel_boot_log(bs" timer_intid=");
             uart_put_udec(boot_once_get(&rpi5_timer_gic_intid) as usize);
-            kernel_boot_log(" applied_to_driver=yes\n");
+            kernel_boot_log(bs" applied_to_driver=yes\n");
         }
     }
 
     match rpi5_gem_boot_dtb_status() {
         Rpi5GemDtbResult::Invalid => {
-            kernel_boot_log("rp1 gem dtb: invalid device; halting\n");
+            kernel_boot_log(bs"rp1 gem dtb: invalid device; halting\n");
             while (true) { }
         }
         Rpi5GemDtbResult::Missing => {
-            kernel_boot_log("rp1 gem dtb: missing device; halting\n");
+            kernel_boot_log(bs"rp1 gem dtb: missing device; halting\n");
             while (true) { }
         }
         Rpi5GemDtbResult::Applied(regions) => {
             let (gem, clocks, gpio_ctrl, gpio_rio, gpio_pads) = regions;
-            kernel_boot_log("rp1 gem dtb: gem_bytes=");
+            kernel_boot_log(bs"rp1 gem dtb: gem_bytes=");
             uart_put_udec(gem);
-            kernel_boot_log(" clocks_bytes=");
+            kernel_boot_log(bs" clocks_bytes=");
             uart_put_udec(clocks);
-            kernel_boot_log(" gpio_ctrl_bytes=");
+            kernel_boot_log(bs" gpio_ctrl_bytes=");
             uart_put_udec(gpio_ctrl);
-            kernel_boot_log(" gpio_rio_bytes=");
+            kernel_boot_log(bs" gpio_rio_bytes=");
             uart_put_udec(gpio_rio);
-            kernel_boot_log(" gpio_pads_bytes=");
+            kernel_boot_log(bs" gpio_pads_bytes=");
             uart_put_udec(gpio_pads);
             // One slot of the log ring (159 characters and the newline).
-            kernel_boot_log(" applied=yes\n");
+            kernel_boot_log(bs" applied=yes\n");
         }
     }
 
     match rpi5_usb_xhci_boot_dtb_status() {
         Rpi5UsbXhciDtbResult::Invalid => {
-            kernel_boot_log("rp1 usb0: invalid boot DTB device; halting\n");
+            kernel_boot_log(bs"rp1 usb0: invalid boot DTB device; halting\n");
             while (true) { }
         }
         Rpi5UsbXhciDtbResult::Missing => {
-            kernel_boot_log("rp1 usb0: missing from boot DTB; halting\n");
+            kernel_boot_log(bs"rp1 usb0: missing from boot DTB; halting\n");
             while (true) { }
         }
         Rpi5UsbXhciDtbResult::Applied(base) => {
-            kernel_boot_log("rp1 usb0: source=dtb base_bytes=");
+            kernel_boot_log(bs"rp1 usb0: source=dtb base_bytes=");
             uart_put_udec(base);
-            kernel_boot_log(" applied_to_driver=yes\n");
+            kernel_boot_log(bs" applied_to_driver=yes\n");
         }
     }
 
     match rpi5_mip0_boot_dtb_status() {
         Rpi5MipDtbResult::Invalid => {
-            kernel_boot_log("mip0: invalid boot DTB device; halting\n");
+            kernel_boot_log(bs"mip0: invalid boot DTB device; halting\n");
             while (true) { }
         }
         Rpi5MipDtbResult::Missing => {
-            kernel_boot_log("mip0: missing from boot DTB; halting\n");
+            kernel_boot_log(bs"mip0: missing from boot DTB; halting\n");
             while (true) { }
         }
         Rpi5MipDtbResult::Applied(regions) => {
             let (controller, target) = regions;
-            kernel_boot_log("mip0: source=dtb controller_bytes=");
+            kernel_boot_log(bs"mip0: source=dtb controller_bytes=");
             uart_put_udec(controller);
-            kernel_boot_log(" target_bytes=");
+            kernel_boot_log(bs" target_bytes=");
             uart_put_udec(target);
-            kernel_boot_log(" applied_to_driver=yes\n");
+            kernel_boot_log(bs" applied_to_driver=yes\n");
         }
     }
 

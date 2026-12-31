@@ -20,7 +20,7 @@ fn mint() -> *PairObligation {
 }
 
 fn fulfill(t: sink *PairObligation) {
-    uart_puts("fulfilled\r\n");
+    uart_puts(bs"fulfilled\r\n");
 }
 
 // A "try"-style API returning (status, data) -- a plain (unrestricted)
@@ -58,31 +58,31 @@ fn make_nested() -> (i32, (i32, i32)) {
 fn test_tuple_pair() {
     let (ok, q) = try_divide(10, 2);
     if (ok) {
-        uart_puts("10 / 2 = ");
+        uart_puts(bs"10 / 2 = ");
         uart_print(q);
-        uart_puts("\r\n");
+        uart_puts(bs"\r\n");
     }
 
     let (bad_ok, _bad_q) = try_divide(10, 0);
     if (bad_ok == false) {
-        uart_puts("division by zero rejected\r\n");
+        uart_puts(bs"division by zero rejected\r\n");
     }
 
     let (overflow_ok, _overflow_q) =
         try_divide(builtin::i32_min(), -1);
     if (overflow_ok == false) {
-        uart_puts("division overflow rejected\r\n");
+        uart_puts(bs"division overflow rejected\r\n");
     }
 
     let (negate_ok, negate_q) = try_divide(-10, -1);
     if (negate_ok && negate_q == 10) {
-        uart_puts("division by minus one: 10\r\n");
+        uart_puts(bs"division by minus one: 10\r\n");
     }
 
     let (n, proof) = acquire_with_proof();
-    uart_puts("acquired: ");
+    uart_puts(bs"acquired: ");
     uart_print(n);
-    uart_puts("\r\n");
+    uart_puts(bs"\r\n");
     fulfill(proof);
 
     // Nesting: destructuring stays one level per let, so a nested tuple
@@ -91,9 +91,9 @@ fn test_tuple_pair() {
     let (a, inner) = make_nested();
     let (b, c) = inner;
     uart_print(a + b + c);
-    uart_puts("\r\n");
+    uart_puts(bs"\r\n");
 
-    uart_puts("done\r\n");
+    uart_puts(bs"done\r\n");
 }
 
 fn app_main() {

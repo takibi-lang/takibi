@@ -31,8 +31,8 @@ SECOND_ROW = ("| `target root FELL BACK TO 0 uses=` | one CI fail-stop, "
               "unmeasured | #516 | 2026-09-17 |\n")
 
 KERNEL_SOURCE = (
-    'kernel_boot_log("process table: records MISSING uses=");\n'
-    'kernel_boot_log("process image: target root FELL BACK TO 0 uses=");\n')
+    'kernel_boot_log(bs"process table: records MISSING uses=");\n'
+    'kernel_boot_log(bs"process image: target root FELL BACK TO 0 uses=");\n')
 
 def build(root, table=None, kernel=None):
     """A minimal tree shaped like the one the check reads."""
@@ -105,7 +105,7 @@ def main() -> int:
     failures += case(
         "a symptom the tree no longer produces",
         "appears in no kernel source line",
-        kernel='kernel_boot_log("process image: target root FELL BACK TO 0 uses=");\n')
+        kernel='kernel_boot_log(bs"process image: target root FELL BACK TO 0 uses=");\n')
 
     # An empty table is the goal state, not a failure.
     failures += case(

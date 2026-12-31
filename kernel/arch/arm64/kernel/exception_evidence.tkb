@@ -456,23 +456,23 @@ private fn ddb_parse_profile(line: borrow uninit [u8; CRASH_CONSOLE_LINE_BYTES..
 private fn ddb_command_profile(command: DdbProfileCommand) {
     match command {
         DdbProfileCommand::NotProfile => {
-            ddb_puts("ddb: unknown command; try help\n");
+            ddb_puts(bs"ddb: unknown command; try help\n");
         }
         DdbProfileCommand::Invalid => {
-            ddb_puts("ddb: usage: profile stop | profile dump (start: write to /proc/takibi/profile)\n");
+            ddb_puts(bs"ddb: usage: profile stop | profile dump (start: write to /proc/takibi/profile)\n");
         }
         DdbProfileCommand::Stop => {
             if (profile_session_stop()) {
-                ddb_puts("ddb: profile stopped\n");
+                ddb_puts(bs"ddb: profile stopped\n");
             } else {
-                ddb_puts("ddb: profile not sampling\n");
+                ddb_puts(bs"ddb: profile not sampling\n");
             }
         }
         DdbProfileCommand::Dump => {
             if (profile_session_dumpable()) {
                 profile_session_dump();
             } else {
-                ddb_puts("ddb: profile nothing to dump\n");
+                ddb_puts(bs"ddb: profile nothing to dump\n");
             }
         }
     }
@@ -765,23 +765,23 @@ private fn ddb_translate_user(stopped: borrow MachineStopped[&kernel_world_stop]
 }
 
 private fn ddb_render_kernel_memory(address: usize, count: usize) {
-    ddb_puts("ddb: xk address="); ddb_put_hex(address);
-    ddb_puts(" count="); ddb_put_udec(count);
-    ddb_puts("\n");
+    ddb_puts(bs"ddb: xk address="); ddb_put_hex(address);
+    ddb_puts(bs" count="); ddb_put_udec(count);
+    ddb_puts(bs"\n");
     let mut offset: usize = 0;
     while (offset < count && offset < 64) {
         match ddb_read_kernel_byte(address + offset) {
             DdbByteReadResult::Fault => {
-                ddb_puts("ddb: xk fault address=");
+                ddb_puts(bs"ddb: xk fault address=");
                 ddb_put_hex(address + offset);
-                ddb_puts("\n");
+                ddb_puts(bs"\n");
                 return;
             }
             DdbByteReadResult::Read(value) => {
-                ddb_puts("ddb: xk byte address=");
+                ddb_puts(bs"ddb: xk byte address=");
                 ddb_put_hex(address + offset);
-                ddb_puts(" value="); ddb_put_hex(value & 0xFF);
-                ddb_puts("\n");
+                ddb_puts(bs" value="); ddb_put_hex(value & 0xFF);
+                ddb_puts(bs"\n");
             }
         }
         offset = offset + 1;
@@ -791,10 +791,10 @@ private fn ddb_render_kernel_memory(address: usize, count: usize) {
 private fn ddb_command_kernel_memory(stopped: borrow MachineStopped[&kernel_world_stop],
                                      address: usize, count: usize) {
     if (page_ddb_kernel_address_readable(stopped, address, count) == false) {
-        ddb_puts("ddb: xk denied (not ordinary kernel RAM) address=");
+        ddb_puts(bs"ddb: xk denied (not ordinary kernel RAM) address=");
         ddb_put_hex(address);
-        ddb_puts(" count="); ddb_put_udec(count);
-        ddb_puts("\n");
+        ddb_puts(bs" count="); ddb_put_udec(count);
+        ddb_puts(bs"\n");
         return;
     }
     ddb_render_kernel_memory(address, count);
@@ -803,28 +803,28 @@ private fn ddb_command_kernel_memory(stopped: borrow MachineStopped[&kernel_worl
 private fn ddb_command_physical_memory(stopped: borrow MachineStopped[&kernel_world_stop],
                                        address: usize, count: usize) {
     if (page_ddb_physical_address_readable(stopped, address, count) == false) {
-        ddb_puts("ddb: xp denied (not ordinary physical RAM) address=");
+        ddb_puts(bs"ddb: xp denied (not ordinary physical RAM) address=");
         ddb_put_hex(address);
-        ddb_puts(" count="); ddb_put_udec(count);
-        ddb_puts("\n");
+        ddb_puts(bs" count="); ddb_put_udec(count);
+        ddb_puts(bs"\n");
         return;
     }
-    ddb_puts("ddb: xp physical="); ddb_put_hex(address);
-    ddb_puts(" count="); ddb_put_udec(count);
-    ddb_puts("\n");
+    ddb_puts(bs"ddb: xp physical="); ddb_put_hex(address);
+    ddb_puts(bs" count="); ddb_put_udec(count);
+    ddb_puts(bs"\n");
     let mut offset: usize = 0;
     while (offset < count && offset < 64) {
         let physical: usize = address + offset;
         match ddb_read_kernel_byte(physical) {
             DdbByteReadResult::Fault => {
-                ddb_puts("ddb: xp fault physical="); ddb_put_hex(physical);
-                ddb_puts("\n");
+                ddb_puts(bs"ddb: xp fault physical="); ddb_put_hex(physical);
+                ddb_puts(bs"\n");
                 return;
             }
             DdbByteReadResult::Read(value) => {
-                ddb_puts("ddb: xp byte physical="); ddb_put_hex(physical);
-                ddb_puts(" value="); ddb_put_hex(value & 0xFF);
-                ddb_puts("\n");
+                ddb_puts(bs"ddb: xp byte physical="); ddb_put_hex(physical);
+                ddb_puts(bs" value="); ddb_put_hex(value & 0xFF);
+                ddb_puts(bs"\n");
             }
         }
         offset = offset + 1;
@@ -845,53 +845,53 @@ private fn ddb_render_user_memory(stopped: borrow MachineStopped[&kernel_world_s
         }
     }
     if (found == false) {
-        ddb_puts("ddb: xu pid not captured");
+        ddb_puts(bs"ddb: xu pid not captured");
         if (guarded_ref(stopped, ddb_state.snapshot).process_truncated != 0) {
-            ddb_puts(" (snapshot truncated)");
+            ddb_puts(bs" (snapshot truncated)");
         }
-        ddb_puts("\n");
+        ddb_puts(bs"\n");
         return;
     }
-    ddb_puts("ddb: xu pid="); ddb_put_udec(pid);
-    ddb_puts(" root="); ddb_put_udec(root);
-    ddb_puts(" address="); ddb_put_hex(address);
-    ddb_puts(" count="); ddb_put_udec(count);
-    ddb_puts("\n");
+    ddb_puts(bs"ddb: xu pid="); ddb_put_udec(pid);
+    ddb_puts(bs" root="); ddb_put_udec(root);
+    ddb_puts(bs" address="); ddb_put_hex(address);
+    ddb_puts(bs" count="); ddb_put_udec(count);
+    ddb_puts(bs"\n");
     let mut offset: usize = 0;
     while (offset < count && offset < 64) {
         let virtual: usize = address + offset;
         let mut physical: usize = 0;
         match ddb_translate_user(stopped, l2, virtual) {
             DdbUserTranslateResult::Unmapped => {
-                ddb_puts("ddb: xu unmapped address="); ddb_put_hex(virtual);
-                ddb_puts("\n");
+                ddb_puts(bs"ddb: xu unmapped address="); ddb_put_hex(virtual);
+                ddb_puts(bs"\n");
                 return;
             }
             DdbUserTranslateResult::Fault => {
-                ddb_puts("ddb: xu page-table fault address=");
+                ddb_puts(bs"ddb: xu page-table fault address=");
                 ddb_put_hex(virtual);
-                ddb_puts("\n");
+                ddb_puts(bs"\n");
                 return;
             }
             DdbUserTranslateResult::Mapped(mapped) => { physical = mapped; }
         }
         if (page_ddb_kernel_address_readable(stopped, physical, 1) == false) {
-            ddb_puts("ddb: xu invalid physical="); ddb_put_hex(physical);
-            ddb_puts("\n");
+            ddb_puts(bs"ddb: xu invalid physical="); ddb_put_hex(physical);
+            ddb_puts(bs"\n");
             return;
         }
         match ddb_read_kernel_byte(physical) {
             DdbByteReadResult::Fault => {
-                ddb_puts("ddb: xu fault address="); ddb_put_hex(virtual);
-                ddb_puts(" physical="); ddb_put_hex(physical);
-                ddb_puts("\n");
+                ddb_puts(bs"ddb: xu fault address="); ddb_put_hex(virtual);
+                ddb_puts(bs" physical="); ddb_put_hex(physical);
+                ddb_puts(bs"\n");
                 return;
             }
             DdbByteReadResult::Read(value) => {
-                ddb_puts("ddb: xu byte address="); ddb_put_hex(virtual);
-                ddb_puts(" physical="); ddb_put_hex(physical);
-                ddb_puts(" value="); ddb_put_hex(value & 0xFF);
-                ddb_puts("\n");
+                ddb_puts(bs"ddb: xu byte address="); ddb_put_hex(virtual);
+                ddb_puts(bs" physical="); ddb_put_hex(physical);
+                ddb_puts(bs" value="); ddb_put_hex(value & 0xFF);
+                ddb_puts(bs"\n");
             }
         }
         offset = offset + 1;
@@ -902,43 +902,43 @@ private fn ddb_render_regs(stopped: borrow MachineStopped[&kernel_world_stop]) {
     let frame: &ExceptionFrame = unsafe {
         guarded_ref(stopped, ddb_state.snapshot).frame_sp as *ExceptionFrame as &ExceptionFrame
     };
-    ddb_puts("ddb: x0="); ddb_put_hex(frame.x0);
-    ddb_puts(" x1="); ddb_put_hex(frame.x1);
-    ddb_puts(" x2="); ddb_put_hex(frame.x2);
-    ddb_puts(" x3="); ddb_put_hex(frame.x3);
-    ddb_puts("\nddb: x4="); ddb_put_hex(frame.x4);
-    ddb_puts(" x5="); ddb_put_hex(frame.x5);
-    ddb_puts(" x6="); ddb_put_hex(frame.x6);
-    ddb_puts(" x7="); ddb_put_hex(frame.x7);
-    ddb_puts("\nddb: x8="); ddb_put_hex(frame.x8);
-    ddb_puts(" x9="); ddb_put_hex(frame.x9);
-    ddb_puts(" x10="); ddb_put_hex(frame.x10);
-    ddb_puts(" x11="); ddb_put_hex(frame.x11);
-    ddb_puts("\nddb: x12="); ddb_put_hex(frame.x12);
-    ddb_puts(" x13="); ddb_put_hex(frame.x13);
-    ddb_puts(" x14="); ddb_put_hex(frame.x14);
-    ddb_puts(" x15="); ddb_put_hex(frame.x15);
-    ddb_puts("\nddb: x16="); ddb_put_hex(frame.x16);
-    ddb_puts(" x17="); ddb_put_hex(frame.x17);
-    ddb_puts(" x18="); ddb_put_hex(frame.x18);
-    ddb_puts(" x19="); ddb_put_hex(frame.x19);
-    ddb_puts("\nddb: x20="); ddb_put_hex(frame.x20);
-    ddb_puts(" x21="); ddb_put_hex(frame.x21);
-    ddb_puts(" x22="); ddb_put_hex(frame.x22);
-    ddb_puts(" x23="); ddb_put_hex(frame.x23);
-    ddb_puts("\nddb: x24="); ddb_put_hex(frame.x24);
-    ddb_puts(" x25="); ddb_put_hex(frame.x25);
-    ddb_puts(" x26="); ddb_put_hex(frame.x26);
-    ddb_puts(" x27="); ddb_put_hex(frame.x27);
-    ddb_puts("\nddb: x28="); ddb_put_hex(frame.x28);
-    ddb_puts(" x29="); ddb_put_hex(frame.x29);
-    ddb_puts(" x30="); ddb_put_hex(frame.x30);
-    ddb_puts("\n");
-    ddb_puts("ddb: sp_el0="); ddb_put_hex(frame.sp_el0);
-    ddb_puts(" elr="); ddb_put_hex(frame.elr_el1);
-    ddb_puts(" spsr="); ddb_put_hex(frame.spsr_el1);
-    ddb_puts(" tpidr_el0="); ddb_put_hex(frame.tpidr_el0);
-    ddb_puts("\n");
+    ddb_puts(bs"ddb: x0="); ddb_put_hex(frame.x0);
+    ddb_puts(bs" x1="); ddb_put_hex(frame.x1);
+    ddb_puts(bs" x2="); ddb_put_hex(frame.x2);
+    ddb_puts(bs" x3="); ddb_put_hex(frame.x3);
+    ddb_puts(bs"\nddb: x4="); ddb_put_hex(frame.x4);
+    ddb_puts(bs" x5="); ddb_put_hex(frame.x5);
+    ddb_puts(bs" x6="); ddb_put_hex(frame.x6);
+    ddb_puts(bs" x7="); ddb_put_hex(frame.x7);
+    ddb_puts(bs"\nddb: x8="); ddb_put_hex(frame.x8);
+    ddb_puts(bs" x9="); ddb_put_hex(frame.x9);
+    ddb_puts(bs" x10="); ddb_put_hex(frame.x10);
+    ddb_puts(bs" x11="); ddb_put_hex(frame.x11);
+    ddb_puts(bs"\nddb: x12="); ddb_put_hex(frame.x12);
+    ddb_puts(bs" x13="); ddb_put_hex(frame.x13);
+    ddb_puts(bs" x14="); ddb_put_hex(frame.x14);
+    ddb_puts(bs" x15="); ddb_put_hex(frame.x15);
+    ddb_puts(bs"\nddb: x16="); ddb_put_hex(frame.x16);
+    ddb_puts(bs" x17="); ddb_put_hex(frame.x17);
+    ddb_puts(bs" x18="); ddb_put_hex(frame.x18);
+    ddb_puts(bs" x19="); ddb_put_hex(frame.x19);
+    ddb_puts(bs"\nddb: x20="); ddb_put_hex(frame.x20);
+    ddb_puts(bs" x21="); ddb_put_hex(frame.x21);
+    ddb_puts(bs" x22="); ddb_put_hex(frame.x22);
+    ddb_puts(bs" x23="); ddb_put_hex(frame.x23);
+    ddb_puts(bs"\nddb: x24="); ddb_put_hex(frame.x24);
+    ddb_puts(bs" x25="); ddb_put_hex(frame.x25);
+    ddb_puts(bs" x26="); ddb_put_hex(frame.x26);
+    ddb_puts(bs" x27="); ddb_put_hex(frame.x27);
+    ddb_puts(bs"\nddb: x28="); ddb_put_hex(frame.x28);
+    ddb_puts(bs" x29="); ddb_put_hex(frame.x29);
+    ddb_puts(bs" x30="); ddb_put_hex(frame.x30);
+    ddb_puts(bs"\n");
+    ddb_puts(bs"ddb: sp_el0="); ddb_put_hex(frame.sp_el0);
+    ddb_puts(bs" elr="); ddb_put_hex(frame.elr_el1);
+    ddb_puts(bs" spsr="); ddb_put_hex(frame.spsr_el1);
+    ddb_puts(bs" tpidr_el0="); ddb_put_hex(frame.tpidr_el0);
+    ddb_puts(bs"\n");
 }
 
 const DDB_BACKTRACE_FRAMES: usize = 32;
@@ -961,10 +961,10 @@ extern symbol kernel_generated_text_end;
 extern symbol kernel_ddb_breakpoint_start;
 extern symbol kernel_ddb_breakpoint_end;
 
-private fn ddb_bt_stop(reason: *u8, fp: usize) {
-    ddb_puts("ddb: bt stop="); ddb_puts(reason);
-    ddb_puts(" fp="); ddb_put_hex(fp);
-    ddb_puts("\n");
+private fn ddb_bt_stop(reason: []const u8, fp: usize) {
+    ddb_puts(bs"ddb: bt stop="); ddb_puts(reason);
+    ddb_puts(bs" fp="); ddb_put_hex(fp);
+    ddb_puts(bs"\n");
 }
 
 private fn ddb_pc_is_generated(pc: usize) -> bool {
@@ -992,55 +992,55 @@ private fn ddb_saved_context_valid(saved_sp: usize, stack_bottom: usize,
 // walker owns only validation and policy. A future stopped-CPU capture can
 // supply another DdbUnwindRoot without changing the frame contract.
 private fn ddb_walk_backtrace(root: DdbUnwindRoot, limit: usize) {
-    ddb_puts("ddb: bt source=");
+    ddb_puts(bs"ddb: bt source=");
     if (root.source == 1) {
-        ddb_puts("cpu cpu="); ddb_put_udec(root.cpu & 0xFF);
+        ddb_puts(bs"cpu cpu="); ddb_put_udec(root.cpu & 0xFF);
     } else {
-        ddb_puts("saved");
+        ddb_puts(bs"saved");
     }
-    ddb_puts(" pid="); ddb_put_udec(root.pid);
-    ddb_puts(" stack="); ddb_put_hex(root.stack_bottom);
-    ddb_puts(".."); ddb_put_hex(root.stack_top);
-    ddb_puts("\n");
+    ddb_puts(bs" pid="); ddb_put_udec(root.pid);
+    ddb_puts(bs" stack="); ddb_put_hex(root.stack_bottom);
+    ddb_puts(bs".."); ddb_put_hex(root.stack_top);
+    ddb_puts(bs"\n");
     if (root.pc % 4 != 0) {
-        ddb_bt_stop("misaligned-pc", root.fp);
+        ddb_bt_stop(bs"misaligned-pc", root.fp);
         return;
     }
     if (root.pc < kernel_text_start || root.pc >= kernel_text_end) {
-        ddb_bt_stop("unsupported-pc", root.fp);
+        ddb_bt_stop(bs"unsupported-pc", root.fp);
         return;
     }
-    ddb_puts("ddb: bt frame=0 pc="); ddb_put_hex(root.pc);
+    ddb_puts(bs"ddb: bt frame=0 pc="); ddb_put_hex(root.pc);
     if (ddb_pc_is_generated(root.pc)) {
-        ddb_puts(" boundary=exception\n");
+        ddb_puts(bs" boundary=exception\n");
     } else if (ddb_pc_is_breakpoint_bridge(root.pc)) {
-        ddb_puts(" boundary=assembly-bridge\n");
+        ddb_puts(bs" boundary=assembly-bridge\n");
     } else {
-        ddb_puts(" boundary=assembly\n");
-        ddb_bt_stop("assembly-boundary", root.fp);
+        ddb_puts(bs" boundary=assembly\n");
+        ddb_bt_stop(bs"assembly-boundary", root.fp);
         return;
     }
     let mut frames: usize = 1;
     let mut fp: usize = root.fp;
     while (fp != 0) {
         if (frames >= limit) {
-            ddb_bt_stop("depth-limit", fp);
+            ddb_bt_stop(bs"depth-limit", fp);
             return;
         }
         if (fp % 16 != 0) {
-            ddb_bt_stop("misaligned-frame", fp);
+            ddb_bt_stop(bs"misaligned-frame", fp);
             return;
         }
         if (root.stack_bottom == 0 || root.stack_top <= root.stack_bottom ||
                 fp < root.stack_floor || fp < root.stack_bottom ||
                 fp > root.stack_top - 16) {
-            ddb_bt_stop("out-of-range", fp);
+            ddb_bt_stop(bs"out-of-range", fp);
             return;
         }
         let mut previous: usize = 0;
         match ddb_read_kernel_word(fp) {
             DdbWordReadResult::Fault => {
-                ddb_bt_stop("memory-fault", fp);
+                ddb_bt_stop(bs"memory-fault", fp);
                 return;
             }
             DdbWordReadResult::Read(value) => { previous = value; }
@@ -1048,40 +1048,40 @@ private fn ddb_walk_backtrace(root: DdbUnwindRoot, limit: usize) {
         let mut return_pc: usize = 0;
         match ddb_read_kernel_word(fp + 8) {
             DdbWordReadResult::Fault => {
-                ddb_bt_stop("memory-fault", fp);
+                ddb_bt_stop(bs"memory-fault", fp);
                 return;
             }
             DdbWordReadResult::Read(value) => { return_pc = value; }
         }
         if (return_pc % 4 != 0 || return_pc < kernel_text_start ||
                 return_pc >= kernel_text_end) {
-            ddb_bt_stop("invalid-return-pc", fp);
+            ddb_bt_stop(bs"invalid-return-pc", fp);
             return;
         }
-        ddb_puts("ddb: bt frame="); ddb_put_udec(frames);
-        ddb_puts(" pc="); ddb_put_hex(return_pc);
-        ddb_puts(" fp="); ddb_put_hex(fp);
+        ddb_puts(bs"ddb: bt frame="); ddb_put_udec(frames);
+        ddb_puts(bs" pc="); ddb_put_hex(return_pc);
+        ddb_puts(bs" fp="); ddb_put_hex(fp);
         if (ddb_pc_is_generated(return_pc)) {
-            ddb_puts("\n");
+            ddb_puts(bs"\n");
         } else {
-            ddb_puts(" boundary=assembly\n");
-            ddb_bt_stop("assembly-boundary", fp);
+            ddb_puts(bs" boundary=assembly\n");
+            ddb_bt_stop(bs"assembly-boundary", fp);
             return;
         }
         frames = frames + 1;
         if (previous == 0) {
-            ddb_puts("ddb: bt complete frames="); ddb_put_udec(frames);
-            ddb_puts("\n");
+            ddb_puts(bs"ddb: bt complete frames="); ddb_put_udec(frames);
+            ddb_puts(bs"\n");
             return;
         }
         if (previous <= fp) {
-            ddb_bt_stop("nonmonotonic-frame", previous);
+            ddb_bt_stop(bs"nonmonotonic-frame", previous);
             return;
         }
         fp = previous;
     }
-    ddb_puts("ddb: bt complete frames="); ddb_put_udec(frames);
-    ddb_puts("\n");
+    ddb_puts(bs"ddb: bt complete frames="); ddb_put_udec(frames);
+    ddb_puts(bs"\n");
 }
 
 // GitHub issue #505: where a stopped peer was, published by the peer itself.
@@ -1310,15 +1310,15 @@ private fn ddb_render_backtrace_current(stopped: borrow MachineStopped[&kernel_w
     };
     if ((frame.spsr_el1 & 0xF) == 0) {
         let mut root: DdbUnwindRoot = ddb_current_unwind_root(stopped);
-        ddb_puts("ddb: bt source=cpu cpu=");
+        ddb_puts(bs"ddb: bt source=cpu cpu=");
         ddb_put_udec(guarded_ref(stopped, ddb_state.snapshot).cpu & 0xFF);
-        ddb_puts(" pid="); ddb_put_udec(guarded_ref(stopped, ddb_state.snapshot).process_pid);
-        ddb_puts(" stack="); ddb_put_hex(root.stack_bottom);
-        ddb_puts(".."); ddb_put_hex(root.stack_top);
-        ddb_puts("\n");
-        ddb_puts("ddb: bt frame=0 pc="); ddb_put_hex(frame.elr_el1);
-        ddb_puts(" boundary=user\n");
-        ddb_bt_stop("user-boundary", frame.x29);
+        ddb_puts(bs" pid="); ddb_put_udec(guarded_ref(stopped, ddb_state.snapshot).process_pid);
+        ddb_puts(bs" stack="); ddb_put_hex(root.stack_bottom);
+        ddb_puts(bs".."); ddb_put_hex(root.stack_top);
+        ddb_puts(bs"\n");
+        ddb_puts(bs"ddb: bt frame=0 pc="); ddb_put_hex(frame.elr_el1);
+        ddb_puts(bs" boundary=user\n");
+        ddb_bt_stop(bs"user-boundary", frame.x29);
         return;
     }
     ddb_walk_backtrace(ddb_current_unwind_root(stopped), DDB_BACKTRACE_FRAMES);
@@ -1339,33 +1339,33 @@ private fn ddb_render_backtrace_cpu(stopped: borrow MachineStopped[&kernel_world
     }
     match ddb_stopped_unwind_root(stopped, core) {
         DdbStoppedRootResult::NotStopped => {
-            ddb_puts("ddb: bt cpu="); ddb_put_udec(core);
-            ddb_puts(" not stopped here\n");
+            ddb_puts(bs"ddb: bt cpu="); ddb_put_udec(core);
+            ddb_puts(bs" not stopped here\n");
         }
         DdbStoppedRootResult::Changed => {
-            ddb_puts("ddb: bt cpu="); ddb_put_udec(core);
-            ddb_puts(" root changed during capture\n");
+            ddb_puts(bs"ddb: bt cpu="); ddb_put_udec(core);
+            ddb_puts(bs" root changed during capture\n");
         }
         DdbStoppedRootResult::Root(root) => {
             let frame: &ExceptionFrame = unsafe {
                 (root.stack_floor - EXC_CONTEXT_SIZE) as *ExceptionFrame as &ExceptionFrame
             };
             if ((frame.spsr_el1 & 0xF) == 0) {
-                ddb_puts("ddb: bt source=stopped cpu="); ddb_put_udec(core);
-                ddb_puts(" pid="); ddb_put_udec(root.pid);
-                ddb_puts(" stack="); ddb_put_hex(root.stack_bottom);
-                ddb_puts(".."); ddb_put_hex(root.stack_top);
-                ddb_puts("\n");
-                ddb_puts("ddb: bt frame=0 pc="); ddb_put_hex(root.pc);
-                ddb_puts(" boundary=user\n");
-                ddb_bt_stop("user-boundary", root.fp);
+                ddb_puts(bs"ddb: bt source=stopped cpu="); ddb_put_udec(core);
+                ddb_puts(bs" pid="); ddb_put_udec(root.pid);
+                ddb_puts(bs" stack="); ddb_put_hex(root.stack_bottom);
+                ddb_puts(bs".."); ddb_put_hex(root.stack_top);
+                ddb_puts(bs"\n");
+                ddb_puts(bs"ddb: bt frame=0 pc="); ddb_put_hex(root.pc);
+                ddb_puts(bs" boundary=user\n");
+                ddb_bt_stop(bs"user-boundary", root.fp);
                 return;
             }
-            ddb_puts("ddb: bt source=stopped cpu="); ddb_put_udec(core);
-            ddb_puts(" pid="); ddb_put_udec(root.pid);
-            ddb_puts(" stack="); ddb_put_hex(root.stack_bottom);
-            ddb_puts(".."); ddb_put_hex(root.stack_top);
-            ddb_puts("\n");
+            ddb_puts(bs"ddb: bt source=stopped cpu="); ddb_put_udec(core);
+            ddb_puts(bs" pid="); ddb_put_udec(root.pid);
+            ddb_puts(bs" stack="); ddb_put_hex(root.stack_bottom);
+            ddb_puts(bs".."); ddb_put_hex(root.stack_top);
+            ddb_puts(bs"\n");
             ddb_walk_backtrace(root, DDB_BACKTRACE_FRAMES);
         }
     }
@@ -1378,9 +1378,9 @@ private fn ddb_render_backtrace_claimed_cpu(
         stopped: borrow MachineStopped[&kernel_world_stop],
         pid: usize, core: usize, claimed: usize) -> bool {
     if (pid == 0 || claimed != pid) { return false; }
-    ddb_puts("ddb: bt pid="); ddb_put_udec(pid);
-    ddb_puts(" claimed by cpu="); ddb_put_udec(core);
-    ddb_puts(", not yet current\n");
+    ddb_puts(bs"ddb: bt pid="); ddb_put_udec(pid);
+    ddb_puts(bs" claimed by cpu="); ddb_put_udec(core);
+    ddb_puts(bs", not yet current\n");
     ddb_render_backtrace_cpu(stopped, core);
     return true;
 }
@@ -1428,26 +1428,26 @@ private fn ddb_render_backtrace_process(stopped: borrow MachineStopped[&kernel_w
                     return;
                 }
                 if (ddb_render_backtrace_claimed(stopped, pid)) { return; }
-                ddb_puts("ddb: bt pid running on no stopped cpu\n");
+                ddb_puts(bs"ddb: bt pid running on no stopped cpu\n");
                 return;
             }
             if (ddb_saved_context_valid(record.saved_sp, record.stack_bottom,
                     record.stack_top) == false) {
-                ddb_puts("ddb: bt pid has no valid saved context\n");
+                ddb_puts(bs"ddb: bt pid has no valid saved context\n");
                 return;
             }
             let frame: &ExceptionFrame = unsafe {
                 record.saved_sp as *ExceptionFrame as &ExceptionFrame
             };
             if ((frame.spsr_el1 & 0xF) == 0) {
-                ddb_puts("ddb: bt source=saved pid="); ddb_put_udec(pid);
-                ddb_puts(" stack="); ddb_put_hex(record.stack_bottom);
-                ddb_puts(".."); ddb_put_hex(record.stack_top);
-                ddb_puts("\n");
-                ddb_puts("ddb: bt frame=0 pc=");
+                ddb_puts(bs"ddb: bt source=saved pid="); ddb_put_udec(pid);
+                ddb_puts(bs" stack="); ddb_put_hex(record.stack_bottom);
+                ddb_puts(bs".."); ddb_put_hex(record.stack_top);
+                ddb_puts(bs"\n");
+                ddb_puts(bs"ddb: bt frame=0 pc=");
                 ddb_put_hex(frame.elr_el1);
-                ddb_puts(" boundary=user\n");
-                ddb_bt_stop("user-boundary", frame.x29);
+                ddb_puts(bs" boundary=user\n");
+                ddb_bt_stop(bs"user-boundary", frame.x29);
                 return;
             }
             let mut root: DdbUnwindRoot = {
@@ -1464,33 +1464,33 @@ private fn ddb_render_backtrace_process(stopped: borrow MachineStopped[&kernel_w
             return;
         }
     }
-    ddb_puts("ddb: bt pid not captured");
+    ddb_puts(bs"ddb: bt pid not captured");
     if (guarded_ref(stopped, ddb_state.snapshot).process_truncated != 0) {
-        ddb_puts(" (snapshot truncated)");
+        ddb_puts(bs" (snapshot truncated)");
     }
-    ddb_puts("\n");
+    ddb_puts(bs"\n");
 }
 
-private fn ddb_guarded_fault_verdict(label: *u8, active: bool,
+private fn ddb_guarded_fault_verdict(label: []const u8, active: bool,
                                      armed_address: usize, esr: usize,
                                      far: usize) {
-    ddb_puts("ddb: xk guarded-fault "); ddb_puts(label);
-    ddb_puts(" ours=");
+    ddb_puts(bs"ddb: xk guarded-fault "); ddb_puts(label);
+    ddb_puts(bs" ours=");
     if (ddb_guarded_fault_is_ours(active, armed_address, esr, far)) {
-        ddb_puts("yes\n");
+        ddb_puts(bs"yes\n");
     } else {
-        ddb_puts("no\n");
+        ddb_puts(bs"no\n");
     }
 }
 
-private fn ddb_bt_test_stopped_check(label: *u8, before: usize,
+private fn ddb_bt_test_stopped_check(label: []const u8, before: usize,
                                      after: usize, frame_sp: usize) {
-    ddb_puts("ddb: bt test stopped-root "); ddb_puts(label);
-    ddb_puts(" verdict=");
+    ddb_puts(bs"ddb: bt test stopped-root "); ddb_puts(label);
+    ddb_puts(bs" verdict=");
     match ddb_stopped_root_check(before, after, frame_sp) {
-        DdbStoppedCheck::Unstopped => { ddb_puts("not-stopped\n"); }
-        DdbStoppedCheck::Moved => { ddb_puts("changed\n"); }
-        DdbStoppedCheck::Usable => { ddb_puts("usable\n"); }
+        DdbStoppedCheck::Unstopped => { ddb_puts(bs"not-stopped\n"); }
+        DdbStoppedCheck::Moved => { ddb_puts(bs"changed\n"); }
+        DdbStoppedCheck::Usable => { ddb_puts(bs"usable\n"); }
     }
 }
 
@@ -1529,20 +1529,20 @@ private fn ddb_render_backtrace_test(stopped: borrow MachineStopped[&kernel_worl
             saved_sp + EXC_CONTEXT_SIZE - 1) ||
         ddb_saved_context_valid(saved_sp, valid.stack_top,
             valid.stack_bottom)) {
-        ddb_puts("ddb: bt test invalid saved context accepted\n");
+        ddb_puts(bs"ddb: bt test invalid saved context accepted\n");
     } else {
-        ddb_puts("ddb: bt test invalid saved contexts rejected\n");
+        ddb_puts(bs"ddb: bt test invalid saved contexts rejected\n");
     // GitHub issue #505: the stopped-root decision, exercised where a second
     // core cannot be arranged to move a value between two loads. Each line
     // names the observation and the verdict, so the two refusals stay
     // distinguishable -- "never acknowledged" and "moved under the read" are
     // different findings, and reading either as a historical trace is what
     // this refuses to do.
-    ddb_bt_test_stopped_check("unheld", 0, 0, 0x1000);
-    ddb_bt_test_stopped_check("publishing", 3, 3, 0x1000);
-    ddb_bt_test_stopped_check("moved", 4, 6, 0x1000);
-    ddb_bt_test_stopped_check("retired", 4, 4, 0);
-    ddb_bt_test_stopped_check("settled", 4, 4, 0x1000);
+    ddb_bt_test_stopped_check(bs"unheld", 0, 0, 0x1000);
+    ddb_bt_test_stopped_check(bs"publishing", 3, 3, 0x1000);
+    ddb_bt_test_stopped_check(bs"moved", 4, 6, 0x1000);
+    ddb_bt_test_stopped_check(bs"retired", 4, 4, 0);
+    ddb_bt_test_stopped_check(bs"settled", 4, 4, 0x1000);
     }
     // GitHub issue #874: a claim CPU 1 publishes is found and named, and
     // its root walked. The window is too short to stop in on purpose, so
@@ -1553,7 +1553,7 @@ private fn ddb_render_backtrace_test(stopped: borrow MachineStopped[&kernel_worl
         // a real stopped-peer frame; do not write another CPU's live store.
         if (ddb_render_backtrace_claimed_cpu(stopped, DDB_BT_TEST_CLAIMED_PID,
                 1, DDB_BT_TEST_CLAIMED_PID) == false) {
-            ddb_puts("ddb: bt test claimed pid not found\n");
+            ddb_puts(bs"ddb: bt test claimed pid not found\n");
         }
         ddb_render_stack_claim(1, DDB_BT_TEST_CLAIMED_PID);
     }
@@ -1626,7 +1626,7 @@ private fn ddb_parse_trace(line: borrow uninit [u8; CRASH_CONSOLE_LINE_BYTES..],
 private fn ddb_command_trace(command: DdbTraceCommand) {
     match command {
         DdbTraceCommand::Invalid => {
-            ddb_puts("ddb: usage: trace [on|off|all|omit EVENT_1_TO_13|pid PID|pid none]\n");
+            ddb_puts(bs"ddb: usage: trace [on|off|all|omit EVENT_1_TO_13|pid PID|pid none]\n");
             return;
         }
         DdbTraceCommand::On => { kernel_process_trace_debugger_set(true); }
@@ -1634,7 +1634,7 @@ private fn ddb_command_trace(command: DdbTraceCommand) {
         DdbTraceCommand::KeepAll => { kernel_process_trace_debugger_keep_all(); }
         DdbTraceCommand::OmitEvent(event) => {
             if (kernel_process_trace_debugger_omit_event(event) == false) {
-                ddb_puts("ddb: usage: trace omit EVENT_1_TO_13\n");
+                ddb_puts(bs"ddb: usage: trace omit EVENT_1_TO_13\n");
                 return;
             }
         }
@@ -1645,47 +1645,47 @@ private fn ddb_command_trace(command: DdbTraceCommand) {
             kernel_process_trace_debugger_omit_pid(false, 0);
         }
     }
-    ddb_puts("ddb: trace enabled=");
-    if (kernel_process_trace_debugger_enabled()) { ddb_puts("1"); } else { ddb_puts("0"); }
-    ddb_puts(" omit=");
+    ddb_puts(bs"ddb: trace enabled=");
+    if (kernel_process_trace_debugger_enabled()) { ddb_puts(bs"1"); } else { ddb_puts(bs"0"); }
+    ddb_puts(bs" omit=");
     ddb_put_hex(kernel_process_trace_debugger_omitted_events());
-    ddb_puts(" omit-pid=");
+    ddb_puts(bs" omit-pid=");
     match kernel_process_trace_debugger_omitted_pid() {
-        ProcessTraceOmittedPid::None => { ddb_puts("none"); }
+        ProcessTraceOmittedPid::None => { ddb_puts(bs"none"); }
         ProcessTraceOmittedPid::Pid(pid) => { ddb_put_udec(pid); }
     }
-    ddb_puts("\n");
+    ddb_puts(bs"\n");
 }
 
 private fn ddb_render_trace(stopped: borrow MachineStopped[&kernel_world_stop]) {
-    ddb_puts("ddb: trace count="); ddb_put_udec(guarded_ref(stopped, ddb_state.snapshot).trace_count);
-    ddb_puts("\n");
+    ddb_puts(bs"ddb: trace count="); ddb_put_udec(guarded_ref(stopped, ddb_state.snapshot).trace_count);
+    ddb_puts(bs"\n");
     for item: usize in 0..<KERNEL_CRASH_TRACE_EVENTS {
         if (item < guarded_ref(stopped, ddb_state.snapshot).trace_count) {
             let base: usize = item * KERNEL_PROCESS_TRACE_WORDS_PER_EVENT;
-            ddb_puts("ddb: trace seq="); ddb_put_udec(guarded_ref(stopped, ddb_state.snapshot).trace[
+            ddb_puts(bs"ddb: trace seq="); ddb_put_udec(guarded_ref(stopped, ddb_state.snapshot).trace[
                 base + KERNEL_PROCESS_TRACE_SEQUENCE_WORD]);
-            ddb_puts(" cpu="); ddb_put_udec(guarded_ref(stopped, ddb_state.snapshot).trace[
+            ddb_puts(bs" cpu="); ddb_put_udec(guarded_ref(stopped, ddb_state.snapshot).trace[
                 base + KERNEL_PROCESS_TRACE_CPU_WORD]);
-            ddb_puts(" event="); ddb_put_udec(guarded_ref(stopped, ddb_state.snapshot).trace[
+            ddb_puts(bs" event="); ddb_put_udec(guarded_ref(stopped, ddb_state.snapshot).trace[
                 base + KERNEL_PROCESS_TRACE_EVENT_WORD]);
-            ddb_puts(" pid="); ddb_put_udec(guarded_ref(stopped, ddb_state.snapshot).trace[
+            ddb_puts(bs" pid="); ddb_put_udec(guarded_ref(stopped, ddb_state.snapshot).trace[
                 base + KERNEL_PROCESS_TRACE_PID_WORD]);
-            ddb_puts(" gen="); ddb_put_udec(guarded_ref(stopped, ddb_state.snapshot).trace[
+            ddb_puts(bs" gen="); ddb_put_udec(guarded_ref(stopped, ddb_state.snapshot).trace[
                 base + KERNEL_PROCESS_TRACE_GENERATION_WORD]);
-            ddb_puts(" peer="); ddb_put_udec(guarded_ref(stopped, ddb_state.snapshot).trace[
+            ddb_puts(bs" peer="); ddb_put_udec(guarded_ref(stopped, ddb_state.snapshot).trace[
                 base + KERNEL_PROCESS_TRACE_PEER_PID_WORD]);
-            ddb_puts(" state="); ddb_put_udec(guarded_ref(stopped, ddb_state.snapshot).trace[
+            ddb_puts(bs" state="); ddb_put_udec(guarded_ref(stopped, ddb_state.snapshot).trace[
                 base + KERNEL_PROCESS_TRACE_STATE_WORD]);
-            ddb_puts(" wait="); ddb_put_udec(guarded_ref(stopped, ddb_state.snapshot).trace[
+            ddb_puts(bs" wait="); ddb_put_udec(guarded_ref(stopped, ddb_state.snapshot).trace[
                 base + KERNEL_PROCESS_TRACE_WAIT_REASON_WORD]);
-            ddb_puts(" root="); ddb_put_udec(guarded_ref(stopped, ddb_state.snapshot).trace[
+            ddb_puts(bs" root="); ddb_put_udec(guarded_ref(stopped, ddb_state.snapshot).trace[
                 base + KERNEL_PROCESS_TRACE_ROOT_WORD]);
-            ddb_puts(" sp="); ddb_put_hex(guarded_ref(stopped, ddb_state.snapshot).trace[
+            ddb_puts(bs" sp="); ddb_put_hex(guarded_ref(stopped, ddb_state.snapshot).trace[
                 base + KERNEL_PROCESS_TRACE_SAVED_SP_WORD]);
-            ddb_puts(" aux="); ddb_put_hex(guarded_ref(stopped, ddb_state.snapshot).trace[
+            ddb_puts(bs" aux="); ddb_put_hex(guarded_ref(stopped, ddb_state.snapshot).trace[
                 base + KERNEL_PROCESS_TRACE_AUX_WORD]);
-            ddb_puts("\n");
+            ddb_puts(bs"\n");
         }
     }
 }
@@ -1699,21 +1699,21 @@ private fn ddb_render_events(stopped: borrow MachineStopped[&kernel_world_stop])
     for cpu: usize in 0..<DIAGNOSTIC_TRACE_CPUS {
         let mut copied: DiagnosticTraceCopyResult =
             diagnostic_trace_copy_cpu(stopped, cpu, records as []DiagnosticEvent);
-        ddb_puts("ddb: events cpu="); ddb_put_udec(cpu);
-        ddb_puts(" count="); ddb_put_udec(copied.count);
-        ddb_puts(" damaged="); ddb_put_udec(copied.damaged);
-        ddb_puts(" overwritten="); ddb_put_udec(copied.overwritten);
-        ddb_puts("\n");
+        ddb_puts(bs"ddb: events cpu="); ddb_put_udec(cpu);
+        ddb_puts(bs" count="); ddb_put_udec(copied.count);
+        ddb_puts(bs" damaged="); ddb_put_udec(copied.damaged);
+        ddb_puts(bs" overwritten="); ddb_put_udec(copied.overwritten);
+        ddb_puts(bs"\n");
         for item: usize in 0..<DIAGNOSTIC_TRACE_EVENTS {
             if (item < copied.count) {
-                ddb_puts("ddb: event seq="); ddb_put_udec(records[item].seq);
-                ddb_puts(" cpu="); ddb_put_udec(records[item].cpu);
-                ddb_puts(" id="); ddb_put_hex(records[item].id);
-                ddb_puts(" a="); ddb_put_hex(records[item].a);
-                ddb_puts(" b="); ddb_put_hex(records[item].b);
-                ddb_puts(" c="); ddb_put_hex(records[item].c);
-                ddb_puts(" d="); ddb_put_hex(records[item].d);
-                ddb_puts("\n");
+                ddb_puts(bs"ddb: event seq="); ddb_put_udec(records[item].seq);
+                ddb_puts(bs" cpu="); ddb_put_udec(records[item].cpu);
+                ddb_puts(bs" id="); ddb_put_hex(records[item].id);
+                ddb_puts(bs" a="); ddb_put_hex(records[item].a);
+                ddb_puts(bs" b="); ddb_put_hex(records[item].b);
+                ddb_puts(bs" c="); ddb_put_hex(records[item].c);
+                ddb_puts(bs" d="); ddb_put_hex(records[item].d);
+                ddb_puts(bs"\n");
             }
         }
     }
@@ -1729,14 +1729,14 @@ private fn ddb_render_unimpl() {
             reached = reached + 1;
         }
     }
-    ddb_puts("ddb: unimpl count="); ddb_put_udec(reached);
-    ddb_puts("\n");
+    ddb_puts(bs"ddb: unimpl count="); ddb_put_udec(reached);
+    ddb_puts(bs"\n");
     for number: usize in 0..<SYSCALL_UNIMPLEMENTED_MAX {
         let first: usize = syscall_unimplemented_first_pid_of(number);
         if (first != 0) {
-            ddb_puts("ddb: unimpl nr="); ddb_put_udec(number);
-            ddb_puts(" first-pid="); ddb_put_udec(first);
-            ddb_puts("\n");
+            ddb_puts(bs"ddb: unimpl nr="); ddb_put_udec(number);
+            ddb_puts(bs" first-pid="); ddb_put_udec(first);
+            ddb_puts(bs"\n");
         }
     }
 }
@@ -1750,10 +1750,10 @@ private fn ddb_render_log_slot(seq: usize, slot: KernelLogRawSlot) -> usize {
     match slot {
         KernelLogRawSlot::Committed(fields) => {
             let (span, cpu, length) = fields;
-            ddb_puts("ddb: log seq="); ddb_put_udec(seq);
-            ddb_puts(" cpu="); ddb_put_udec(cpu);
-            ddb_puts(" span="); ddb_put_udec(span);
-            ddb_puts(" text=");
+            ddb_puts(bs"ddb: log seq="); ddb_put_udec(seq);
+            ddb_puts(bs" cpu="); ddb_put_udec(cpu);
+            ddb_puts(bs" span="); ddb_put_udec(span);
+            ddb_puts(bs" text=");
             for index: usize in 0..<640 {
                 if (index < length) {
                     let byte: u8 = kernel_log_raw_text_byte(seq, index);
@@ -1761,24 +1761,24 @@ private fn ddb_render_log_slot(seq: usize, slot: KernelLogRawSlot) -> usize {
                     else if (byte != 10) { uart_debug_putc(46); }
                 }
             }
-            ddb_puts("\n");
+            ddb_puts(bs"\n");
             return span;
         }
         KernelLogRawSlot::InFlight => {
-            ddb_puts("ddb: log seq="); ddb_put_udec(seq);
-            ddb_puts(" in-flight\n");
+            ddb_puts(bs"ddb: log seq="); ddb_put_udec(seq);
+            ddb_puts(bs" in-flight\n");
         }
         KernelLogRawSlot::Discarded => {
-            ddb_puts("ddb: log seq="); ddb_put_udec(seq);
-            ddb_puts(" discarded\n");
+            ddb_puts(bs"ddb: log seq="); ddb_put_udec(seq);
+            ddb_puts(bs" discarded\n");
         }
         KernelLogRawSlot::Continuation => {
-            ddb_puts("ddb: log seq="); ddb_put_udec(seq);
-            ddb_puts(" continuation\n");
+            ddb_puts(bs"ddb: log seq="); ddb_put_udec(seq);
+            ddb_puts(bs" continuation\n");
         }
         KernelLogRawSlot::Absent => {
-            ddb_puts("ddb: log seq="); ddb_put_udec(seq);
-            ddb_puts(" absent\n");
+            ddb_puts(bs"ddb: log seq="); ddb_put_udec(seq);
+            ddb_puts(bs" absent\n");
         }
     }
     return 1;
@@ -1789,18 +1789,18 @@ private fn ddb_render_log(stopped: borrow MachineStopped[&kernel_world_stop]) {
     let slots: usize = kernel_log_raw_slot_count();
     let mut seq: usize = 0;
     if (head > slots) { seq = head - slots; }
-    ddb_puts("ddb: log head="); ddb_put_udec(head);
-    ddb_puts(" oldest="); ddb_put_udec(seq);
-    ddb_puts(" discarded="); ddb_put_udec(kernel_log_raw_discarded());
-    ddb_puts("\n");
+    ddb_puts(bs"ddb: log head="); ddb_put_udec(head);
+    ddb_puts(bs" oldest="); ddb_put_udec(seq);
+    ddb_puts(bs" discarded="); ddb_put_udec(kernel_log_raw_discarded());
+    ddb_puts(bs"\n");
     // A line a CPU was building when the world stopped is in neither the
     // ring nor the UART yet (#613 slice 5); show it, by CPU.
     for cpu: usize in 0..<KERNEL_MAX_CORES {
         let length: usize = kernel_log_raw_staged_length(stopped, cpu);
         if (length != 0) {
-            ddb_puts("ddb: log staged cpu="); ddb_put_udec(cpu);
-            ddb_puts(" length="); ddb_put_udec(length);
-            ddb_puts(" text=");
+            ddb_puts(bs"ddb: log staged cpu="); ddb_put_udec(cpu);
+            ddb_puts(bs" length="); ddb_put_udec(length);
+            ddb_puts(bs" text=");
             for index: usize in 0..<640 {
                 if (index < length) {
                     let byte: u8 = kernel_log_raw_staged_byte(stopped, cpu, index);
@@ -1808,7 +1808,7 @@ private fn ddb_render_log(stopped: borrow MachineStopped[&kernel_world_stop]) {
                     else if (byte != 10) { uart_debug_putc(46); }
                 }
             }
-            ddb_puts("\n");
+            ddb_puts(bs"\n");
         }
     }
     for step: usize in 0..<256 {
@@ -1836,52 +1836,52 @@ private fn ddb_render_oops(stopped: borrow MachineStopped[&kernel_world_stop]) {
     let frame: &ExceptionFrame = unsafe {
         guarded_ref(stopped, ddb_state.snapshot).frame_sp as *ExceptionFrame as &ExceptionFrame
     };
-    ddb_puts("ddb: break seq="); ddb_put_udec(guarded_ref(stopped, ddb_state.snapshot).sequence);
-    ddb_puts(" cpu="); ddb_put_udec(guarded_ref(stopped, ddb_state.snapshot).cpu & 0xFF);
-    ddb_puts(" elr="); ddb_put_hex(frame.elr_el1);
-    ddb_puts(" sp_el0="); ddb_put_hex(frame.sp_el0);
-    ddb_puts("\n");
+    ddb_puts(bs"ddb: break seq="); ddb_put_udec(guarded_ref(stopped, ddb_state.snapshot).sequence);
+    ddb_puts(bs" cpu="); ddb_put_udec(guarded_ref(stopped, ddb_state.snapshot).cpu & 0xFF);
+    ddb_puts(bs" elr="); ddb_put_hex(frame.elr_el1);
+    ddb_puts(bs" sp_el0="); ddb_put_hex(frame.sp_el0);
+    ddb_puts(bs"\n");
 }
 
 private fn ddb_render_current(stopped: borrow MachineStopped[&kernel_world_stop]) {
-    ddb_puts("ddb: current pid="); ddb_put_udec(guarded_ref(stopped, ddb_state.snapshot).process_pid);
-    ddb_puts(" parent="); ddb_put_udec(guarded_ref(stopped, ddb_state.snapshot).parent_pid);
-    ddb_puts(" state="); ddb_put_udec(guarded_ref(stopped, ddb_state.snapshot).process_state);
-    ddb_puts(" wait="); ddb_put_udec(guarded_ref(stopped, ddb_state.snapshot).wait_reason);
-    ddb_puts("\n");
+    ddb_puts(bs"ddb: current pid="); ddb_put_udec(guarded_ref(stopped, ddb_state.snapshot).process_pid);
+    ddb_puts(bs" parent="); ddb_put_udec(guarded_ref(stopped, ddb_state.snapshot).parent_pid);
+    ddb_puts(bs" state="); ddb_put_udec(guarded_ref(stopped, ddb_state.snapshot).process_state);
+    ddb_puts(bs" wait="); ddb_put_udec(guarded_ref(stopped, ddb_state.snapshot).wait_reason);
+    ddb_puts(bs"\n");
     // GitHub issue #573: every online CPU's activity word. The world is
     // stopped while DDB runs, so each word is still what its CPU was doing.
     for raw: usize in 0..<KERNEL_MAX_CORES {
         if (raw < kernel_online_core_count()) {
             let core: {0..<KERNEL_MAX_CORES as usize} = raw;
-            ddb_puts("ddb: activity cpu="); ddb_put_udec(raw);
-            ddb_puts(" ");
-            ddb_write(kernel_activity_name(kernel_activity_of(stopped, core)));
+            ddb_puts(bs"ddb: activity cpu="); ddb_put_udec(raw);
+            ddb_puts(bs" ");
+            ddb_puts(kernel_activity_name(kernel_activity_of(stopped, core)));
             // GitHub issue #609: and whose stack it stands on, which is not
             // always the process it runs.
-            ddb_puts(" current="); ddb_put_udec(kernel_process_cpu_current_pid(stopped, core));
-            ddb_puts(" stack="); ddb_put_udec(kernel_process_cpu_stack_pid(stopped, core));
-            ddb_puts("\n");
+            ddb_puts(bs" current="); ddb_put_udec(kernel_process_cpu_current_pid(stopped, core));
+            ddb_puts(bs" stack="); ddb_put_udec(kernel_process_cpu_stack_pid(stopped, core));
+            ddb_puts(bs"\n");
         }
     }
 }
 
 private fn ddb_render_intr(stopped: borrow MachineStopped[&kernel_world_stop]) {
-    ddb_puts("ddb: intr cpu="); ddb_put_udec(guarded_ref(stopped, ddb_state.snapshot).cpu & 0xFF);
-    ddb_puts(" entry=");
-    if (guarded_ref(stopped, ddb_state.snapshot).entry_kind == 1) { ddb_puts("irq"); }
-    else if (guarded_ref(stopped, ddb_state.snapshot).entry_kind == 2) { ddb_puts("brk"); }
-    else { ddb_puts("unknown"); }
-    ddb_puts(" source="); ddb_put_udec(guarded_ref(stopped, ddb_state.snapshot).entry_source);
-    ddb_puts(" live_daif="); ddb_put_hex(guarded_ref(stopped, ddb_state.snapshot).live_daif);
-    ddb_puts(" saved_daif="); ddb_put_hex(guarded_ref(stopped, ddb_state.snapshot).saved_daif);
-    ddb_puts("\n");
+    ddb_puts(bs"ddb: intr cpu="); ddb_put_udec(guarded_ref(stopped, ddb_state.snapshot).cpu & 0xFF);
+    ddb_puts(bs" entry=");
+    if (guarded_ref(stopped, ddb_state.snapshot).entry_kind == 1) { ddb_puts(bs"irq"); }
+    else if (guarded_ref(stopped, ddb_state.snapshot).entry_kind == 2) { ddb_puts(bs"brk"); }
+    else { ddb_puts(bs"unknown"); }
+    ddb_puts(bs" source="); ddb_put_udec(guarded_ref(stopped, ddb_state.snapshot).entry_source);
+    ddb_puts(bs" live_daif="); ddb_put_hex(guarded_ref(stopped, ddb_state.snapshot).live_daif);
+    ddb_puts(bs" saved_daif="); ddb_put_hex(guarded_ref(stopped, ddb_state.snapshot).saved_daif);
+    ddb_puts(bs"\n");
     if (guarded_ref(stopped, ddb_state.snapshot).esr_valid != 0) {
-        ddb_puts("ddb: intr esr="); ddb_put_hex(guarded_ref(stopped, ddb_state.snapshot).esr_el1);
-        ddb_puts(" far="); ddb_put_hex(guarded_ref(stopped, ddb_state.snapshot).far_el1);
-        ddb_puts("\n");
+        ddb_puts(bs"ddb: intr esr="); ddb_put_hex(guarded_ref(stopped, ddb_state.snapshot).esr_el1);
+        ddb_puts(bs" far="); ddb_put_hex(guarded_ref(stopped, ddb_state.snapshot).far_el1);
+        ddb_puts(bs"\n");
     } else {
-        ddb_puts("ddb: intr esr=unavailable far=unavailable\n");
+        ddb_puts(bs"ddb: intr esr=unavailable far=unavailable\n");
     }
     // GitHub issue #715: every nonzero per-CPU INTID count. A count that
     // climbs between two BREAKs names an interrupt storm.
@@ -1897,9 +1897,9 @@ private fn ddb_render_intr(stopped: borrow MachineStopped[&kernel_world_stop]) {
             }
             let other: usize = irq_count_other_of(core);
             if (other != 0) {
-                ddb_puts("ddb: intr count cpu="); ddb_put_udec(raw);
-                ddb_puts(" other="); ddb_put_udec(other);
-                ddb_puts("\n");
+                ddb_puts(bs"ddb: intr count cpu="); ddb_put_udec(raw);
+                ddb_puts(bs" other="); ddb_put_udec(other);
+                ddb_puts(bs"\n");
             }
         }
     }
@@ -1907,21 +1907,21 @@ private fn ddb_render_intr(stopped: borrow MachineStopped[&kernel_world_stop]) {
 
 private fn ddb_render_irq_count(cpu: usize, intid: usize, count: usize) {
     if (count == 0) { return; }
-    ddb_puts("ddb: intr count cpu="); ddb_put_udec(cpu);
-    ddb_puts(" intid="); ddb_put_udec(intid);
-    ddb_puts(" count="); ddb_put_udec(count);
-    ddb_puts("\n");
+    ddb_puts(bs"ddb: intr count cpu="); ddb_put_udec(cpu);
+    ddb_puts(bs" intid="); ddb_put_udec(intid);
+    ddb_puts(bs" count="); ddb_put_udec(count);
+    ddb_puts(bs"\n");
 }
 
-private fn ddb_render_blk_timeout(label: *u8,
+private fn ddb_render_blk_timeout(label: []const u8,
                                   shot: VirtioBlkTimeoutSnapshot) {
     ddb_puts(label);
-    ddb_puts(" avail="); ddb_put_udec(shot.avail);
-    ddb_puts(" used="); ddb_put_udec(shot.used);
-    ddb_puts(" seen="); ddb_put_udec(shot.seen);
-    ddb_puts(" status="); ddb_put_udec(shot.status);
-    ddb_puts(" isr="); ddb_put_udec(shot.interrupt);
-    ddb_puts(" used-at-reset="); ddb_put_udec(shot.used_at_reset);
+    ddb_puts(bs" avail="); ddb_put_udec(shot.avail);
+    ddb_puts(bs" used="); ddb_put_udec(shot.used);
+    ddb_puts(bs" seen="); ddb_put_udec(shot.seen);
+    ddb_puts(bs" status="); ddb_put_udec(shot.status);
+    ddb_puts(bs" isr="); ddb_put_udec(shot.interrupt);
+    ddb_puts(bs" used-at-reset="); ddb_put_udec(shot.used_at_reset);
 }
 
 private fn ddb_render_sched(stopped: borrow MachineStopped[&kernel_world_stop]) {
@@ -1940,30 +1940,30 @@ private fn ddb_render_sched(stopped: borrow MachineStopped[&kernel_world_stop]) 
             else if (state == 5) { constructing = constructing + 1; }
         }
     }
-    ddb_puts("ddb: sched enabled=");
+    ddb_puts(bs"ddb: sched enabled=");
     ddb_put_udec(guarded_ref(stopped, ddb_state.snapshot).scheduler_enabled);
-    ddb_puts(" pending="); ddb_put_udec(guarded_ref(stopped, ddb_state.snapshot).reschedule_pending);
-    ddb_puts(" current="); ddb_put_udec(guarded_ref(stopped, ddb_state.snapshot).process_pid);
-    ddb_puts(" ready="); ddb_put_udec(ready);
-    ddb_puts(" running="); ddb_put_udec(running);
-    ddb_puts(" blocked="); ddb_put_udec(blocked);
-    ddb_puts(" exited="); ddb_put_udec(exited);
+    ddb_puts(bs" pending="); ddb_put_udec(guarded_ref(stopped, ddb_state.snapshot).reschedule_pending);
+    ddb_puts(bs" current="); ddb_put_udec(guarded_ref(stopped, ddb_state.snapshot).process_pid);
+    ddb_puts(bs" ready="); ddb_put_udec(ready);
+    ddb_puts(bs" running="); ddb_put_udec(running);
+    ddb_puts(bs" blocked="); ddb_put_udec(blocked);
+    ddb_puts(bs" exited="); ddb_put_udec(exited);
     if (constructing != 0) {
-        ddb_puts(" constructing="); ddb_put_udec(constructing);
+        ddb_puts(bs" constructing="); ddb_put_udec(constructing);
     }
-    ddb_puts(" truncated="); ddb_put_udec(guarded_ref(stopped, ddb_state.snapshot).process_truncated);
-    ddb_puts("\n");
+    ddb_puts(bs" truncated="); ddb_put_udec(guarded_ref(stopped, ddb_state.snapshot).process_truncated);
+    ddb_puts(bs"\n");
     let refused: usize = kernel_process_start_refusals();
     if (refused != 0) {
-        ddb_puts("ddb: start-refused invalid="); ddb_put_udec(refused);
-        ddb_puts("\n");
+        ddb_puts(bs"ddb: start-refused invalid="); ddb_put_udec(refused);
+        ddb_puts(bs"\n");
     }
     if (virtio_blk_completion_count() != 0) {
-        ddb_puts("ddb: virtio-blk completions="); ddb_put_udec(virtio_blk_completion_count());
-        ddb_puts(" max-ticks="); ddb_put_udec(virtio_blk_completion_max());
-        ddb_puts(" total-ticks="); ddb_put_udec(virtio_blk_completion_total());
-        ddb_puts(" tickfreq="); ddb_put_udec(read_cntfrq() as usize);
-        ddb_puts("\n");
+        ddb_puts(bs"ddb: virtio-blk completions="); ddb_put_udec(virtio_blk_completion_count());
+        ddb_puts(bs" max-ticks="); ddb_put_udec(virtio_blk_completion_max());
+        ddb_puts(bs" total-ticks="); ddb_put_udec(virtio_blk_completion_total());
+        ddb_puts(bs" tickfreq="); ddb_put_udec(read_cntfrq() as usize);
+        ddb_puts(bs"\n");
     }
     let blk_timeouts: usize = virtio_blk_timeout_count();
     if (blk_timeouts != 0) {
@@ -1971,56 +1971,56 @@ private fn ddb_render_sched(stopped: borrow MachineStopped[&kernel_world_stop]) 
             virtio_blk_timeout_first_snapshot();
         let mut blk_last: VirtioBlkTimeoutSnapshot =
             virtio_blk_timeout_last_snapshot();
-        ddb_puts("ddb: virtio-blk timeouts="); ddb_put_udec(blk_timeouts);
-        ddb_render_blk_timeout(" first", blk_first);
-        ddb_render_blk_timeout(" last", blk_last);
-        ddb_puts("\n");
+        ddb_puts(bs"ddb: virtio-blk timeouts="); ddb_put_udec(blk_timeouts);
+        ddb_render_blk_timeout(bs" first", blk_first);
+        ddb_render_blk_timeout(bs" last", blk_last);
+        ddb_puts(bs"\n");
     }
     ddb_render_wait(stopped);
 }
 
 private fn ddb_render_vm(stopped: borrow MachineStopped[&kernel_world_stop]) {
-    ddb_puts("ddb: vm pid="); ddb_put_udec(guarded_ref(stopped, ddb_state.snapshot).process_pid);
-    ddb_puts(" root="); ddb_put_udec(guarded_ref(stopped, ddb_state.snapshot).root_slot);
-    ddb_puts(" live="); ddb_put_udec(guarded_ref(stopped, ddb_state.snapshot).root_live);
-    ddb_puts(" asid="); ddb_put_udec(guarded_ref(stopped, ddb_state.snapshot).root_asid);
-    ddb_puts(" l1="); ddb_put_hex(guarded_ref(stopped, ddb_state.snapshot).root_l1);
-    ddb_puts("\n");
+    ddb_puts(bs"ddb: vm pid="); ddb_put_udec(guarded_ref(stopped, ddb_state.snapshot).process_pid);
+    ddb_puts(bs" root="); ddb_put_udec(guarded_ref(stopped, ddb_state.snapshot).root_slot);
+    ddb_puts(bs" live="); ddb_put_udec(guarded_ref(stopped, ddb_state.snapshot).root_live);
+    ddb_puts(bs" asid="); ddb_put_udec(guarded_ref(stopped, ddb_state.snapshot).root_asid);
+    ddb_puts(bs" l1="); ddb_put_hex(guarded_ref(stopped, ddb_state.snapshot).root_l1);
+    ddb_puts(bs"\n");
     // What accumulates over a long boot rather than per process: the ASID
     // counter's generations and the page allocator's occupancy.
     // Only printed below.
     let (generation, next, rollovers) = unsafe { asid_reporter_state() };
     // Only printed below.
     let (pages_live, pages_total) = unsafe { page_allocator_counts_reporter(stopped) };
-    ddb_puts("ddb: vm-global asid-width="); ddb_put_udec(asid_width_bits());
-    ddb_puts(" asid-generation="); ddb_put_udec(generation);
-    ddb_puts(" asid-next="); ddb_put_udec(next);
-    ddb_puts(" asid-rollovers="); ddb_put_udec(rollovers);
-    ddb_puts(" pages-live="); ddb_put_udec(pages_live);
-    ddb_puts(" pages-total="); ddb_put_udec(pages_total);
-    ddb_puts("\n");
+    ddb_puts(bs"ddb: vm-global asid-width="); ddb_put_udec(asid_width_bits());
+    ddb_puts(bs" asid-generation="); ddb_put_udec(generation);
+    ddb_puts(bs" asid-next="); ddb_put_udec(next);
+    ddb_puts(bs" asid-rollovers="); ddb_put_udec(rollovers);
+    ddb_puts(bs" pages-live="); ddb_put_udec(pages_live);
+    ddb_puts(bs" pages-total="); ddb_put_udec(pages_total);
+    ddb_puts(bs"\n");
     // GitHub issue #771: page_alloc_contiguous's calls, generic-counter
     // ticks spent under the IRQ-masking page lock, and the longest hold.
     // Only printed below.
     let (run_calls, run_visits, run_ticks, run_max) = unsafe { page_run_stats_reporter() };
-    ddb_puts("ddb: page-runs calls="); ddb_put_udec(run_calls);
-    ddb_puts(" visits="); ddb_put_udec(run_visits);
-    ddb_puts(" ticks="); ddb_put_udec(run_ticks);
-    ddb_puts(" max-ticks="); ddb_put_udec(run_max);
-    ddb_puts(" freq="); ddb_put_udec(read_cntfrq() as usize);
-    ddb_puts("\n");
+    ddb_puts(bs"ddb: page-runs calls="); ddb_put_udec(run_calls);
+    ddb_puts(bs" visits="); ddb_put_udec(run_visits);
+    ddb_puts(bs" ticks="); ddb_put_udec(run_ticks);
+    ddb_puts(bs" max-ticks="); ddb_put_udec(run_max);
+    ddb_puts(bs" freq="); ddb_put_udec(read_cntfrq() as usize);
+    ddb_puts(bs"\n");
 }
 
 private fn ddb_render_fds(stopped: borrow MachineStopped[&kernel_world_stop]) {
-    ddb_puts("ddb: fds pid="); ddb_put_udec(guarded_ref(stopped, ddb_state.snapshot).process_pid);
-    ddb_puts(" slots="); ddb_put_udec(CRASH_FD_SNAPSHOT_SLOTS);
-    ddb_puts("\n");
+    ddb_puts(bs"ddb: fds pid="); ddb_put_udec(guarded_ref(stopped, ddb_state.snapshot).process_pid);
+    ddb_puts(bs" slots="); ddb_put_udec(CRASH_FD_SNAPSHOT_SLOTS);
+    ddb_puts(bs"\n");
     for fd: usize in 0..<CRASH_FD_SNAPSHOT_SLOTS {
         if (guarded_ref(stopped, ddb_state.snapshot).fd_kind[fd] != 0) {
-            ddb_puts("ddb: fd="); ddb_put_udec(fd);
-            ddb_puts(" kind="); ddb_put_udec(guarded_ref(stopped, ddb_state.snapshot).fd_kind[fd]);
-            ddb_puts(" object="); ddb_put_udec(guarded_ref(stopped, ddb_state.snapshot).fd_object[fd]);
-            ddb_puts("\n");
+            ddb_puts(bs"ddb: fd="); ddb_put_udec(fd);
+            ddb_puts(bs" kind="); ddb_put_udec(guarded_ref(stopped, ddb_state.snapshot).fd_kind[fd]);
+            ddb_puts(bs" object="); ddb_put_udec(guarded_ref(stopped, ddb_state.snapshot).fd_object[fd]);
+            ddb_puts(bs"\n");
         }
     }
 }
@@ -2120,28 +2120,28 @@ private fn ddb_signal_name(signum: usize) -> []const u8 {
 // to separate, and a field that disappears when it is zero merges them again.
 private fn ddb_put_signal_set(set: usize) {
     if (set == 0) {
-        ddb_puts("none");
+        ddb_puts(bs"none");
         return;
     }
     let mut printed: usize = 0;
     for index: usize in 0..<DDB_STANDARD_SIGNALS {
         if ((set & (1 << index)) != 0) {
-            if (printed != 0) { ddb_puts(","); }
-            ddb_write(ddb_signal_name(index + 1));
+            if (printed != 0) { ddb_puts(bs","); }
+            ddb_puts(ddb_signal_name(index + 1));
             printed = printed + 1;
         }
     }
     let remainder: usize = set & ~DDB_STANDARD_SIGNAL_BITS;
     if (remainder != 0) {
-        if (printed != 0) { ddb_puts("+"); }
+        if (printed != 0) { ddb_puts(bs"+"); }
         ddb_put_hex(remainder);
     }
 }
 
 private fn ddb_put_pending_state(state: usize) {
-    if (state == 0) { ddb_puts("no"); }
-    else if (state == 1) { ddb_puts("yes"); }
-    else { ddb_puts("unknown"); }
+    if (state == 0) { ddb_puts(bs"no"); }
+    else if (state == 1) { ddb_puts(bs"yes"); }
+    else { ddb_puts(bs"unknown"); }
 }
 
 private fn ddb_render_waker_detail(
@@ -2149,19 +2149,19 @@ private fn ddb_render_waker_detail(
         uart_tx_low_water: usize, uart_tx_state: usize, net_rx_frame: usize,
         net_rx_connection: usize) {
     if (reason == 1) {
-        ddb_puts(" queued="); ddb_put_udec(uart_rx_queued);
+        ddb_puts(bs" queued="); ddb_put_udec(uart_rx_queued);
     } else if (reason == 6) {
-        ddb_puts(" queued="); ddb_put_udec(uart_tx_queued);
-        ddb_puts(" low-water="); ddb_put_udec(uart_tx_low_water);
-        ddb_puts(" echo-pending=");
-        if ((uart_tx_state & 1) != 0) { ddb_puts("yes"); } else { ddb_puts("no"); }
-        ddb_puts(" txim=");
-        if ((uart_tx_state & 2) != 0) { ddb_puts("on"); } else { ddb_puts("off"); }
-        ddb_puts(" wake-owed=");
-        if ((uart_tx_state & 4) != 0) { ddb_puts("yes"); } else { ddb_puts("no"); }
+        ddb_puts(bs" queued="); ddb_put_udec(uart_tx_queued);
+        ddb_puts(bs" low-water="); ddb_put_udec(uart_tx_low_water);
+        ddb_puts(bs" echo-pending=");
+        if ((uart_tx_state & 1) != 0) { ddb_puts(bs"yes"); } else { ddb_puts(bs"no"); }
+        ddb_puts(bs" txim=");
+        if ((uart_tx_state & 2) != 0) { ddb_puts(bs"on"); } else { ddb_puts(bs"off"); }
+        ddb_puts(bs" wake-owed=");
+        if ((uart_tx_state & 4) != 0) { ddb_puts(bs"yes"); } else { ddb_puts(bs"no"); }
     } else if (reason == 3) {
-        ddb_puts(" frame-pending="); ddb_put_pending_state(net_rx_frame);
-        ddb_puts(" connection-pending=");
+        ddb_puts(bs" frame-pending="); ddb_put_pending_state(net_rx_frame);
+        ddb_puts(bs" connection-pending=");
         ddb_put_pending_state(net_rx_connection);
     }
 }
@@ -2171,7 +2171,7 @@ private fn ddb_render_waker_detail(
 // quoting could misread prints as '?', the final NUL is dropped, and a
 // trailing '+' says the line went on past DDB_COMMAND_BYTES.
 private fn ddb_render_command(record: ProcessDdbRecord) {
-    ddb_puts(" cmd=\"");
+    ddb_puts(bs" cmd=\"");
     for index: usize in 0..<DDB_COMMAND_BYTES {
         if (index < record.command_length) {
             let byte: u8 = record.command[index];
@@ -2185,8 +2185,8 @@ private fn ddb_render_command(record: ProcessDdbRecord) {
             }
         }
     }
-    ddb_puts("\"");
-    if (record.command_length > DDB_COMMAND_BYTES) { ddb_puts("+"); }
+    ddb_puts(bs"\"");
+    if (record.command_length > DDB_COMMAND_BYTES) { ddb_puts(bs"+"); }
 }
 
 // GitHub issue #1159 (3D): one record of the guarded snapshot or of the
@@ -2214,42 +2214,42 @@ private fn ddb_render_process(
         record: ProcessDdbRecord, uart_rx_queued: usize,
         uart_tx_queued: usize, uart_tx_low_water: usize, uart_tx_state: usize,
         net_rx_frame: usize, net_rx_connection: usize) {
-    ddb_puts(" pid="); ddb_put_udec(record.pid);
-    ddb_puts(" ppid="); ddb_put_udec(record.ppid);
-    ddb_puts(" state="); ddb_put_udec(record.state);
-    ddb_puts(" wait="); ddb_put_udec(record.wait_reason);
+    ddb_puts(bs" pid="); ddb_put_udec(record.pid);
+    ddb_puts(bs" ppid="); ddb_put_udec(record.ppid);
+    ddb_puts(bs" state="); ddb_put_udec(record.state);
+    ddb_puts(bs" wait="); ddb_put_udec(record.wait_reason);
     if (record.wait_reason != 0) {
-        ddb_puts(" waker="); ddb_write(ddb_wait_reason_name(record.wait_reason));
+        ddb_puts(bs" waker="); ddb_puts(ddb_wait_reason_name(record.wait_reason));
         ddb_render_waker_detail(record.wait_reason, uart_rx_queued,
             uart_tx_queued, uart_tx_low_water, uart_tx_state, net_rx_frame,
             net_rx_connection);
     }
-    ddb_puts(" root="); ddb_put_udec(record.root_slot);
-    ddb_puts(" sp="); ddb_put_hex(record.saved_sp);
+    ddb_puts(bs" root="); ddb_put_udec(record.root_slot);
+    ddb_puts(bs" sp="); ddb_put_hex(record.saved_sp);
     // AArch64: a usize holds the whole u64 signal set.
-    ddb_puts(" pending="); ddb_put_signal_set(record.pending_signals as usize);
-    ddb_puts(" masked="); ddb_put_signal_set(record.signal_mask as usize);
+    ddb_puts(bs" pending="); ddb_put_signal_set(record.pending_signals as usize);
+    ddb_puts(bs" masked="); ddb_put_signal_set(record.signal_mask as usize);
     // GitHub issue #593: who holds its stack and where it may run -- the
     // facts distinguishing a Ready process nobody started from one no CPU
     // was allowed to start.
-    ddb_puts(" owner=");
+    ddb_puts(bs" owner=");
     if (record.stack_owner_cpu >= KERNEL_MAX_CORES) {
-        ddb_puts("none");
+        ddb_puts(bs"none");
     } else {
         ddb_put_udec(record.stack_owner_cpu);
     }
-    ddb_puts(" mask="); ddb_put_hex(record.affinity_mask);
+    ddb_puts(bs" mask="); ddb_put_hex(record.affinity_mask);
     ddb_render_command(record);
-    ddb_puts("\n");
+    ddb_puts(bs"\n");
 }
 
 private fn ddb_render_ps(stopped: borrow MachineStopped[&kernel_world_stop]) {
-    ddb_puts("ddb: ps count="); ddb_put_udec(guarded_ref(stopped, ddb_state.snapshot).process_count);
-    ddb_puts(" truncated="); ddb_put_udec(guarded_ref(stopped, ddb_state.snapshot).process_truncated);
-    ddb_puts("\n");
+    ddb_puts(bs"ddb: ps count="); ddb_put_udec(guarded_ref(stopped, ddb_state.snapshot).process_count);
+    ddb_puts(bs" truncated="); ddb_put_udec(guarded_ref(stopped, ddb_state.snapshot).process_truncated);
+    ddb_puts(bs"\n");
     for index: usize in 0..<DDB_PROCESS_RECORDS {
         if (index < guarded_ref(stopped, ddb_state.snapshot).process_count) {
-            ddb_puts("ddb: ps");
+            ddb_puts(bs"ddb: ps");
             ddb_render_process(ddb_snapshot_record(stopped, index),
                 guarded_ref(stopped, ddb_state.snapshot).uart_rx_queued, guarded_ref(stopped, ddb_state.snapshot).uart_tx_queued,
                 guarded_ref(stopped, ddb_state.snapshot).uart_tx_low_water, guarded_ref(stopped, ddb_state.snapshot).uart_tx_state,
@@ -2319,9 +2319,9 @@ private fn ddb_stack_root(stopped: borrow MachineStopped[&kernel_world_stop], co
 // The reservation belongs to the CPU and does not contribute a stack root.
 private fn ddb_render_stack_claim(core: usize, claimed: usize) {
     if (claimed != 0) {
-        ddb_puts("ddb: stack cpu="); ddb_put_udec(core);
-        ddb_puts(" claimed pid="); ddb_put_udec(claimed);
-        ddb_puts(" not-yet-current\n");
+        ddb_puts(bs"ddb: stack cpu="); ddb_put_udec(core);
+        ddb_puts(bs" claimed pid="); ddb_put_udec(claimed);
+        ddb_puts(bs" not-yet-current\n");
     }
 }
 
@@ -2331,17 +2331,17 @@ private fn ddb_render_stack_root(stopped: borrow MachineStopped[&kernel_world_st
     let mut next: DdbStackAudit = audit;
     match ddb_stack_root(stopped, core) {
         DdbStoppedRootResult::NotStopped => {
-            ddb_puts("ddb: stack cpu="); ddb_put_udec(core);
-            ddb_puts(" status=not-stopped\n");
+            ddb_puts(bs"ddb: stack cpu="); ddb_put_udec(core);
+            ddb_puts(bs" status=not-stopped\n");
         }
         DdbStoppedRootResult::Changed => {
-            ddb_puts("ddb: stack cpu="); ddb_put_udec(core);
-            ddb_puts(" status=root-changed\n");
+            ddb_puts(bs"ddb: stack cpu="); ddb_put_udec(core);
+            ddb_puts(bs" status=root-changed\n");
         }
         DdbStoppedRootResult::Root(root) => {
             if (root.pid == 0) {
-                ddb_puts("ddb: stack cpu="); ddb_put_udec(core);
-                ddb_puts(" status=idle\n");
+                ddb_puts(bs"ddb: stack cpu="); ddb_put_udec(core);
+                ddb_puts(bs" status=idle\n");
                 ddb_render_stack_claim(core, ddb_claimed_pid(stopped, core));
                 let mut absent: DdbStackRootSummary = { false, 0, 0, 0 };
                 let mut idle: DdbStackRenderResult = { absent, next };
@@ -2349,18 +2349,18 @@ private fn ddb_render_stack_root(stopped: borrow MachineStopped[&kernel_world_st
             }
             ddb_render_stack_claim(core, ddb_claimed_pid(stopped, core));
             next.roots = next.roots + 1;
-            ddb_puts("ddb: stack cpu="); ddb_put_udec(core);
-            ddb_puts(" pid="); ddb_put_udec(root.pid);
-            ddb_puts(" stack="); ddb_put_hex(root.stack_bottom);
-            ddb_puts(".."); ddb_put_hex(root.stack_top);
+            ddb_puts(bs"ddb: stack cpu="); ddb_put_udec(core);
+            ddb_puts(bs" pid="); ddb_put_udec(root.pid);
+            ddb_puts(bs" stack="); ddb_put_hex(root.stack_bottom);
+            ddb_puts(bs".."); ddb_put_hex(root.stack_top);
             match ddb_stack_process(stopped, root.pid) {
                 DdbStackProcessResult::Missing => {
                     next.missing = next.missing + 1;
-                    ddb_puts(" owner=unknown record=missing\n");
+                    ddb_puts(bs" owner=unknown record=missing\n");
                 }
                 DdbStackProcessResult::Duplicate => {
                     next.duplicate_process = next.duplicate_process + 1;
-                    ddb_puts(" owner=unknown record=duplicate-pid\n");
+                    ddb_puts(bs" owner=unknown record=duplicate-pid\n");
                 }
                 DdbStackProcessResult::Found(record) => {
                     let range_matches: bool =
@@ -2369,26 +2369,26 @@ private fn ddb_render_stack_root(stopped: borrow MachineStopped[&kernel_world_st
                     let owner_matches: bool =
                         record.stack_owner_cpu >= KERNEL_MAX_CORES ||
                         record.stack_owner_cpu == core;
-                    ddb_puts(" owner=");
+                    ddb_puts(bs" owner=");
                     if (record.stack_owner_cpu >= KERNEL_MAX_CORES) {
-                        ddb_puts("none");
+                        ddb_puts(bs"none");
                     } else {
                         ddb_put_udec(record.stack_owner_cpu);
                     }
                     if (range_matches && owner_matches) {
                         next.matched = next.matched + 1;
-                        ddb_puts(" record=match\n");
+                        ddb_puts(bs" record=match\n");
                     } else if (range_matches == false &&
                                owner_matches == false) {
                         next.range_mismatch = next.range_mismatch + 1;
                         next.owner_mismatch = next.owner_mismatch + 1;
-                        ddb_puts(" record=range+owner-mismatch\n");
+                        ddb_puts(bs" record=range+owner-mismatch\n");
                     } else if (range_matches == false) {
                         next.range_mismatch = next.range_mismatch + 1;
-                        ddb_puts(" record=range-mismatch\n");
+                        ddb_puts(bs" record=range-mismatch\n");
                     } else {
                         next.owner_mismatch = next.owner_mismatch + 1;
-                        ddb_puts(" record=owner-mismatch\n");
+                        ddb_puts(bs" record=owner-mismatch\n");
                     }
                 }
             }
@@ -2422,10 +2422,10 @@ private fn ddb_stack_audit_pair(
 
 private fn ddb_render_stacks(stopped: borrow MachineStopped[&kernel_world_stop]) {
     let online: usize = kernel_online_core_count();
-    ddb_puts("ddb: stacks cpus="); ddb_put_udec(online);
-    ddb_puts(" processes="); ddb_put_udec(guarded_ref(stopped, ddb_state.snapshot).process_count);
-    ddb_puts(" truncated="); ddb_put_udec(guarded_ref(stopped, ddb_state.snapshot).process_truncated);
-    ddb_puts("\n");
+    ddb_puts(bs"ddb: stacks cpus="); ddb_put_udec(online);
+    ddb_puts(bs" processes="); ddb_put_udec(guarded_ref(stopped, ddb_state.snapshot).process_count);
+    ddb_puts(bs" truncated="); ddb_put_udec(guarded_ref(stopped, ddb_state.snapshot).process_truncated);
+    ddb_puts(bs"\n");
     let mut audit: DdbStackAudit = { 0, 0, 0, 0, 0, 0, 0, 0 };
     let mut first_result: DdbStackRenderResult =
         ddb_render_stack_root(stopped, 0, audit);
@@ -2454,16 +2454,16 @@ private fn ddb_render_stacks(stopped: borrow MachineStopped[&kernel_world_stop])
         audit = ddb_stack_audit_pair(second, fourth, audit);
         audit = ddb_stack_audit_pair(third, fourth, audit);
     }
-    ddb_puts("ddb: stacks roots="); ddb_put_udec(audit.roots);
-    ddb_puts(" matched="); ddb_put_udec(audit.matched);
-    ddb_puts(" missing="); ddb_put_udec(audit.missing);
-    ddb_puts(" duplicate-process=");
+    ddb_puts(bs"ddb: stacks roots="); ddb_put_udec(audit.roots);
+    ddb_puts(bs" matched="); ddb_put_udec(audit.matched);
+    ddb_puts(bs" missing="); ddb_put_udec(audit.missing);
+    ddb_puts(bs" duplicate-process=");
     ddb_put_udec(audit.duplicate_process);
-    ddb_puts(" owner-mismatch="); ddb_put_udec(audit.owner_mismatch);
-    ddb_puts(" range-mismatch="); ddb_put_udec(audit.range_mismatch);
-    ddb_puts(" duplicate-pid="); ddb_put_udec(audit.duplicate_pid);
-    ddb_puts(" duplicate-stack="); ddb_put_udec(audit.duplicate_stack);
-    ddb_puts("\n");
+    ddb_puts(bs" owner-mismatch="); ddb_put_udec(audit.owner_mismatch);
+    ddb_puts(bs" range-mismatch="); ddb_put_udec(audit.range_mismatch);
+    ddb_puts(bs" duplicate-pid="); ddb_put_udec(audit.duplicate_pid);
+    ddb_puts(bs" duplicate-stack="); ddb_put_udec(audit.duplicate_stack);
+    ddb_puts(bs"\n");
 }
 
 // GitHub issue #529: the causal edge, derived from the snapshot already
@@ -2534,15 +2534,15 @@ private fn ddb_wait_reason_name(reason: usize) -> []const u8 {
 // receive bound.
 private fn ddb_render_net_rx_retry(record: ProcessDdbRecord,
                                    net_rx_capability: usize) {
-    ddb_puts(" tick-wake=");
+    ddb_puts(bs" tick-wake=");
     if (record.tick_wake_core == 0) {
-        ddb_puts("none");
+        ddb_puts(bs"none");
     } else {
-        ddb_puts("core"); ddb_put_udec(record.tick_wake_core - 1);
+        ddb_puts(bs"core"); ddb_put_udec(record.tick_wake_core - 1);
     }
     // A u64 tick; a usize is 64 bits on AArch64.
-    ddb_puts(" due="); ddb_put_udec(record.tick_wake_due as usize);
-    ddb_puts(" rx-cap="); ddb_put_pending_state(net_rx_capability);
+    ddb_puts(bs" due="); ddb_put_udec(record.tick_wake_due as usize);
+    ddb_puts(bs" rx-cap="); ddb_put_pending_state(net_rx_capability);
 }
 
 // One edge per process that is waiting for anything, plus a header naming the
@@ -2582,16 +2582,16 @@ private fn ddb_render_wait_from(
             }
         }
     }
-    ddb_puts("ddb: wait current="); ddb_put_udec(current_pid);
-    ddb_puts(" state="); ddb_write(ddb_state_name(current_state));
-    ddb_puts(" reason="); ddb_write(ddb_wait_reason_name(current_reason));
+    ddb_puts(bs"ddb: wait current="); ddb_put_udec(current_pid);
+    ddb_puts(bs" state="); ddb_puts(ddb_state_name(current_state));
+    ddb_puts(bs" reason="); ddb_puts(ddb_wait_reason_name(current_reason));
     if (current_reason != 0) {
         ddb_render_waker_detail(current_reason, uart_rx_queued,
             uart_tx_queued, uart_tx_low_water, uart_tx_state, net_rx_frame,
             net_rx_connection);
     }
-    ddb_puts(" awaited="); ddb_put_udec(awaited);
-    ddb_puts("\n");
+    ddb_puts(bs" awaited="); ddb_put_udec(awaited);
+    ddb_puts(bs"\n");
 
     let mut edges: usize = 0;
     let mut blocked: usize = 0;
@@ -2608,21 +2608,21 @@ private fn ddb_render_wait_from(
                     for child: usize in 0..<DDB_PROCESS_RECORDS {
                         if (child < count && records[child].ppid == pid &&
                                 records[child].pid != 0) {
-                            ddb_puts("ddb: wait pid="); ddb_put_udec(pid);
-                            ddb_puts(" state="); ddb_write(ddb_state_name(state));
-                            ddb_puts(" waits-for child pid=");
+                            ddb_puts(bs"ddb: wait pid="); ddb_put_udec(pid);
+                            ddb_puts(bs" state="); ddb_puts(ddb_state_name(state));
+                            ddb_puts(bs" waits-for child pid=");
                             ddb_put_udec(records[child].pid);
-                            ddb_puts(" state=");
-                            ddb_write(ddb_state_name(records[child].state));
-                            ddb_puts("\n");
+                            ddb_puts(bs" state=");
+                            ddb_puts(ddb_state_name(records[child].state));
+                            ddb_puts(bs"\n");
                             children = children + 1;
                             edges = edges + 1;
                         }
                     }
                     if (children == 0) {
-                        ddb_puts("ddb: wait pid="); ddb_put_udec(pid);
-                        ddb_puts(" state="); ddb_write(ddb_state_name(state));
-                        ddb_puts(" waits-for child unknown\n");
+                        ddb_puts(bs"ddb: wait pid="); ddb_put_udec(pid);
+                        ddb_puts(bs" state="); ddb_puts(ddb_state_name(state));
+                        ddb_puts(bs" waits-for child unknown\n");
                         unknown = unknown + 1;
                     }
                 } else if (reason == 0) {
@@ -2630,15 +2630,15 @@ private fn ddb_render_wait_from(
                     // rather than skipped: a process in that state is a
                     // finding, and leaving it out of the listing would leave
                     // the trailer's `blocked` count unexplained.
-                    ddb_puts("ddb: wait pid="); ddb_put_udec(pid);
-                    ddb_puts(" state="); ddb_write(ddb_state_name(state));
-                    ddb_puts(" waits-for unknown\n");
+                    ddb_puts(bs"ddb: wait pid="); ddb_put_udec(pid);
+                    ddb_puts(bs" state="); ddb_puts(ddb_state_name(state));
+                    ddb_puts(bs" waits-for unknown\n");
                     unknown = unknown + 1;
                 } else {
-                    ddb_puts("ddb: wait pid="); ddb_put_udec(pid);
-                    ddb_puts(" state="); ddb_write(ddb_state_name(state));
-                    ddb_puts(" waits-for event=");
-                    ddb_write(ddb_wait_reason_name(reason));
+                    ddb_puts(bs"ddb: wait pid="); ddb_put_udec(pid);
+                    ddb_puts(bs" state="); ddb_puts(ddb_state_name(state));
+                    ddb_puts(bs" waits-for event=");
+                    ddb_puts(ddb_wait_reason_name(reason));
                     ddb_render_waker_detail(reason, uart_rx_queued,
                         uart_tx_queued, uart_tx_low_water, uart_tx_state,
                         net_rx_frame, net_rx_connection);
@@ -2646,17 +2646,17 @@ private fn ddb_render_wait_from(
                         ddb_render_net_rx_retry(records[index],
                                                 net_rx_capability);
                     }
-                    ddb_puts("\n");
+                    ddb_puts(bs"\n");
                     edges = edges + 1;
                 }
             }
         }
     }
-    ddb_puts("ddb: wait edges="); ddb_put_udec(edges);
-    ddb_puts(" blocked="); ddb_put_udec(blocked);
-    ddb_puts(" unknown="); ddb_put_udec(unknown);
-    ddb_puts(" truncated="); ddb_put_udec(truncated);
-    ddb_puts("\n");
+    ddb_puts(bs"ddb: wait edges="); ddb_put_udec(edges);
+    ddb_puts(bs" blocked="); ddb_put_udec(blocked);
+    ddb_puts(bs" unknown="); ddb_put_udec(unknown);
+    ddb_puts(bs" truncated="); ddb_put_udec(truncated);
+    ddb_puts(bs"\n");
 }
 
 private fn ddb_render_wait(stopped: borrow MachineStopped[&kernel_world_stop]) {
@@ -2743,7 +2743,7 @@ private fn ddb_render_wait_test(stopped: borrow MachineStopped[&kernel_world_sto
         guarded_ref(stopped, ddb_state.wait_test)[4].command[byte] = command[byte];
     }
     guarded_ref(stopped, ddb_state.wait_test)[4].command_length = 40;
-    ddb_puts("ddb: waittest ps");
+    ddb_puts(bs"ddb: waittest ps");
     ddb_render_process(ddb_wait_test_copy(stopped, 4), 1, 320, 256, 5, 0, 2);
 }
 
@@ -2751,7 +2751,7 @@ private fn ddb_render_proc(stopped: borrow MachineStopped[&kernel_world_stop], p
     for index: usize in 0..<DDB_PROCESS_RECORDS {
         if (index < guarded_ref(stopped, ddb_state.snapshot).process_count &&
                 guarded_ref(stopped, ddb_state.snapshot).processes[index].pid == pid) {
-            ddb_puts("ddb: proc");
+            ddb_puts(bs"ddb: proc");
             ddb_render_process(ddb_snapshot_record(stopped, index),
                 guarded_ref(stopped, ddb_state.snapshot).uart_rx_queued, guarded_ref(stopped, ddb_state.snapshot).uart_tx_queued,
                 guarded_ref(stopped, ddb_state.snapshot).uart_tx_low_water, guarded_ref(stopped, ddb_state.snapshot).uart_tx_state,
@@ -2759,9 +2759,9 @@ private fn ddb_render_proc(stopped: borrow MachineStopped[&kernel_world_stop], p
             return;
         }
     }
-    ddb_puts("ddb: proc pid not captured");
-    if (guarded_ref(stopped, ddb_state.snapshot).process_truncated != 0) { ddb_puts(" (snapshot truncated)"); }
-    ddb_puts("\n");
+    ddb_puts(bs"ddb: proc pid not captured");
+    if (guarded_ref(stopped, ddb_state.snapshot).process_truncated != 0) { ddb_puts(bs" (snapshot truncated)"); }
+    ddb_puts(bs"\n");
 }
 
 // Value-only diagnostic projection. Unavailable backing is reported rather
@@ -2772,12 +2772,12 @@ private fn ddb_vm_snapshot_stopped(
     match address_space_diagnostic_snapshot(stopped, root) {
         AddressSpaceDiagnosticResult::Ready(value) => { return value; }
         AddressSpaceDiagnosticResult::Busy => {
-            ddb_puts("ddb: vm unavailable pid="); ddb_put_udec(pid);
-            ddb_puts(" reason=pool-busy\n");
+            ddb_puts(bs"ddb: vm unavailable pid="); ddb_put_udec(pid);
+            ddb_puts(bs" reason=pool-busy\n");
         }
         AddressSpaceDiagnosticResult::Stale => {
-            ddb_puts("ddb: vm unavailable pid="); ddb_put_udec(pid);
-            ddb_puts(" reason=stale-backing\n");
+            ddb_puts(bs"ddb: vm unavailable pid="); ddb_put_udec(pid);
+            ddb_puts(bs" reason=stale-backing\n");
         }
     }
     let mut unavailable: AddressSpaceDiagnosticSnapshot = { false, 0, 0, 0 };
@@ -2839,7 +2839,7 @@ private unsafe fn kernel_ddb_enter_stopped(
     guarded_ref(stopped_world, ddb_state.snapshot).reschedule_pending = kernel_process_ddb_reschedule_pending(unsafe { exception_cpu_here() });
     guarded_ref(stopped_world, ddb_state.snapshot).frame_sp = frame_sp;
     if (kernel_process_stopped_metadata_busy(stopped_world)) {
-        ddb_puts("ddb: process metadata unavailable reason=pool-busy\n");
+        ddb_puts(bs"ddb: process metadata unavailable reason=pool-busy\n");
     }
     let mut current_record = kernel_process_current_stopped_record(stopped_world, unsafe { exception_cpu_here() });
     guarded_ref(stopped_world, ddb_state.snapshot).process_pid = current_record.pid;
@@ -2863,13 +2863,13 @@ private unsafe fn kernel_ddb_enter_stopped(
             }
             FdDiagnosticResult::Busy => {
                 guarded_ref(stopped_world, ddb_state.snapshot).fd_kind[fd] = 7;
-                ddb_puts("ddb: fd unavailable fd="); ddb_put_udec(fd);
-                ddb_puts(" reason=pool-busy\n");
+                ddb_puts(bs"ddb: fd unavailable fd="); ddb_put_udec(fd);
+                ddb_puts(bs" reason=pool-busy\n");
             }
             FdDiagnosticResult::Stale => {
                 guarded_ref(stopped_world, ddb_state.snapshot).fd_kind[fd] = 8;
-                ddb_puts("ddb: fd unavailable fd="); ddb_put_udec(fd);
-                ddb_puts(" reason=stale-context\n");
+                ddb_puts(bs"ddb: fd unavailable fd="); ddb_put_udec(fd);
+                ddb_puts(bs" reason=stale-context\n");
             }
         }
     }
@@ -2922,25 +2922,25 @@ private unsafe fn kernel_ddb_enter_stopped(
     // bytes that nothing would drain.
     let console: KernelLogTxStandDown =
         kernel_log_tx_stand_down_stopped(KERNEL_CONSOLE_PRIORITY_DEBUGGER);
-    ddb_puts("\nddb: interrupt-safe UART debugger\n");
+    ddb_puts(bs"\nddb: interrupt-safe UART debugger\n");
     // GitHub issue #1629: the console lock probe's line is the root's to
     // supply. A test root's (kernel/kernel/console_contention_evidence.tkb)
     // prints the probe state; a production root's prints nothing.
     kernel_ddb_console_probe_report();
-    ddb_puts("ddb: world-stop complete mask=");
+    ddb_puts(bs"ddb: world-stop complete mask=");
     ddb_put_hex(machine_stopped_mask(stopped_world));
-    ddb_puts("\n");
+    ddb_puts(bs"\n");
     ddb_render_oops(stopped_world);
     let mut line: [u8; CRASH_CONSOLE_LINE_BYTES];
     let mut length: usize = 0;
     let mut stopped: bool = true;
     while (stopped) {
-        ddb_puts("ddb> ");
+        ddb_puts(bs"ddb> ");
         let mut reading: bool = true;
         while (reading) {
             let byte: u8 = uart_debug_getc();
             if (byte == 0x0A || byte == 0x0D) {
-                ddb_puts("\n");
+                ddb_puts(bs"\n");
                 reading = false;
             } else if (byte >= 0x20 && byte < 0x7F) {
                 let appended: usize = ddb_append(line as []u8, length, byte);
@@ -2949,7 +2949,7 @@ private unsafe fn kernel_ddb_enter_stopped(
             }
         }
         if (ddb_command_is(line as []u8, length, bs"continue")) {
-            ddb_puts("ddb: continuing\n");
+            ddb_puts(bs"ddb: continuing\n");
             stopped = false;
         } else if (ddb_command_is(line as []u8, length, bs"oops")) {
             ddb_render_oops(stopped_world);
@@ -2989,7 +2989,7 @@ private unsafe fn kernel_ddb_enter_stopped(
                     ddb_render_backtrace_process(stopped_world, pid);
                 }
                 DdbBacktraceCommand::Invalid => {
-                    ddb_puts("ddb: usage: bt [PID|cpu N]\n");
+                    ddb_puts(bs"ddb: usage: bt [PID|cpu N]\n");
                 }
                 DdbBacktraceCommand::NotBacktrace => {
             match ddb_parse_memory(line as []u8, length) {
@@ -3003,7 +3003,7 @@ private unsafe fn kernel_ddb_enter_stopped(
                         stopped_world, address, count);
                 }
                 DdbMemoryCommand::Invalid => {
-                    ddb_puts("ddb: usage: xk|xp HEX_ADDRESS [COUNT_1_TO_64]\n");
+                    ddb_puts(bs"ddb: usage: xk|xp HEX_ADDRESS [COUNT_1_TO_64]\n");
                 }
                 DdbMemoryCommand::NotMemory => {
                   match ddb_parse_user_memory(line as []u8, length) {
@@ -3013,7 +3013,7 @@ private unsafe fn kernel_ddb_enter_stopped(
                             stopped_world, pid, address, count);
                     }
                     DdbUserMemoryCommand::Invalid => {
-                        ddb_puts("ddb: usage: xu PID HEX_ADDRESS [COUNT_1_TO_64]\n");
+                        ddb_puts(bs"ddb: usage: xu PID HEX_ADDRESS [COUNT_1_TO_64]\n");
                     }
                     DdbUserMemoryCommand::NotUserMemory => {
                      match crash_console_parse_proc(line as []u8, length) {
@@ -3038,16 +3038,16 @@ private unsafe fn kernel_ddb_enter_stopped(
                         // answerable by DDB's arming because the arming was
                         // one machine-global word; these four say what
                         // "answerable" now requires.
-                        ddb_guarded_fault_verdict("armed-match", true,
+                        ddb_guarded_fault_verdict(bs"armed-match", true,
                                                   0x800000000, 0x25 << 26,
                                                   0x800000000);
-                        ddb_guarded_fault_verdict("armed-other-address", true,
+                        ddb_guarded_fault_verdict(bs"armed-other-address", true,
                                                   0x800000000, 0x25 << 26,
                                                   0x800001000);
-                        ddb_guarded_fault_verdict("armed-other-class", true,
+                        ddb_guarded_fault_verdict(bs"armed-other-class", true,
                                                   0x800000000, 0x24 << 26,
                                                   0x800000000);
-                        ddb_guarded_fault_verdict("unarmed", false,
+                        ddb_guarded_fault_verdict(bs"unarmed", false,
                                                   0x800000000, 0x25 << 26,
                                                   0x800000000);
                     } else if (atomic_word_load(&kernel_ddb_log_test_enabled) != 0 &&
@@ -3062,7 +3062,7 @@ private unsafe fn kernel_ddb_enter_stopped(
                         // lane instead of waiting for the stall to recur.
                         ddb_render_wait_test(stopped_world);
                     } else if (ddb_command_is(line as []u8, length, bs"help")) {
-                        ddb_puts("commands: oops regs intr sched current vm fds ps stacks wait proc PID bt [PID|cpu N] trace [on|off|all|omit EVENT|pid PID|pid none] events unimpl log xk ADDRESS [COUNT] xp PHYSICAL [COUNT] xu PID ADDRESS [COUNT] profile stop|dump help continue\n");
+                        ddb_puts(bs"commands: oops regs intr sched current vm fds ps stacks wait proc PID bt [PID|cpu N] trace [on|off|all|omit EVENT|pid PID|pid none] events unimpl log xk ADDRESS [COUNT] xp PHYSICAL [COUNT] xu PID ADDRESS [COUNT] profile stop|dump help continue\n");
                     } else {
                         ddb_command_profile(ddb_parse_profile(line as []u8, length));
                     }
@@ -3097,9 +3097,9 @@ private unsafe fn kernel_ddb_enter_stopped(
     // retained work from atomic hints; it cannot drain until these final
     // debugger bytes finish and the machine is released.
     if (kernel_log_tx_is_live()) {
-        ddb_puts("ddb: console tx=queued\n");
+        ddb_puts(bs"ddb: console tx=queued\n");
     } else {
-        ddb_puts("ddb: console tx=spinning\n");
+        ddb_puts(bs"ddb: console tx=spinning\n");
     }
     // This must follow every debugger UART write. A stopped console guard
     // may retain one checked store, whose pre-stop FIFO observation is stale.
@@ -3117,18 +3117,18 @@ private unsafe fn kernel_ddb_enter_stopped(
 // hang says which core to look at. owner is cpu + 1; an ack of 0 means that
 // core is not in the pen now.
 fn ddb_render_world_stop_holder() !{interrupt} {
-    ddb_puts("ddb: world-stop held claimed=");
+    ddb_puts(bs"ddb: world-stop held claimed=");
     ddb_put_udec(world_stop_reporter_word(0));
-    ddb_puts(" owner=");
+    ddb_puts(bs" owner=");
     ddb_put_udec(world_stop_reporter_word(1));
-    ddb_puts(" requested=");
+    ddb_puts(bs" requested=");
     ddb_put_udec(world_stop_reporter_word(2));
-    ddb_puts(" acks=");
+    ddb_puts(bs" acks=");
     for cpu: usize in 0..<KERNEL_MAX_CORES {
-        if (cpu != 0) { ddb_puts(","); }
+        if (cpu != 0) { ddb_puts(bs","); }
         ddb_put_udec(world_stop_reporter_ack(cpu));
     }
-    ddb_puts("\n");
+    ddb_puts(bs"\n");
 }
 
 // A refused stop cannot substitute for the console guard. Make one attempt;
@@ -3151,11 +3151,11 @@ private fn ddb_report_stop_refusal(partial: bool, stopped_mask: usize)
         }
         ConsoleTry::Taken(guard) => {
             if (partial) {
-                ddb_puts("\nddb: world-stop partial mask=");
+                ddb_puts(bs"\nddb: world-stop partial mask=");
                 ddb_put_hex(stopped_mask);
-                ddb_puts("; inspection refused\n");
+                ddb_puts(bs"; inspection refused\n");
             } else {
-                ddb_puts("\nddb: world-stop busy; inspection refused\n");
+                ddb_puts(bs"\nddb: world-stop busy; inspection refused\n");
                 ddb_render_world_stop_holder();
             }
             console_try_unlock(guard);
@@ -3248,15 +3248,15 @@ unsafe fn kernel_ddb_sync_dispatch(frame_sp: usize) -> usize !{interrupt} {
 fn crash_snapshot_put_data_abort(esr: usize) {
     let ec: usize = (esr >> 26) & 0x3F;
     if (ec == 0x20 || ec == 0x21) {
-        ddb_puts("oops: access=instruction-fetch\n");
+        ddb_puts(bs"oops: access=instruction-fetch\n");
         return;
     }
     if (ec == 0x24 || ec == 0x25) {
-        ddb_puts("oops: data-abort dfsc=");
+        ddb_puts(bs"oops: data-abort dfsc=");
         ddb_put_hex(esr & 0x3F);
-        ddb_puts(" access=");
-        if ((esr & (1 << 6)) != 0) { ddb_puts("write\n"); }
-        else { ddb_puts("read\n"); }
+        ddb_puts(bs" access=");
+        if ((esr & (1 << 6)) != 0) { ddb_puts(bs"write\n"); }
+        else { ddb_puts(bs"read\n"); }
     }
 }
 
@@ -3305,59 +3305,59 @@ private fn crash_snapshot_render_every_core(scratch: borrow &mut CrashReadScratc
             break;
         }
     }
-    ddb_puts("oops: cores reported=");
+    ddb_puts(bs"oops: cores reported=");
     ddb_put_udec(rendered);
-    ddb_puts(" faults=");
+    ddb_puts(bs" faults=");
     ddb_put_udec(atomic_word_load(&crash_fault_order));
-    ddb_puts(" contended=");
+    ddb_puts(bs" contended=");
     ddb_put_udec(atomic_word_load(&crash_report_contended));
-    ddb_puts(" abandoned=");
+    ddb_puts(bs" abandoned=");
     ddb_put_udec(atomic_word_load(&crash_report_abandoned));
-    ddb_puts("\n");
+    ddb_puts(bs"\n");
 }
 
 private fn crash_snapshot_trace_render(
-        record: borrow &CrashSnapshot, prefix: *u8) {
+        record: borrow &CrashSnapshot, prefix: []const u8) {
     ddb_puts(prefix);
-    ddb_puts(" count=");
+    ddb_puts(bs" count=");
     ddb_put_udec(record.trace_count);
-    ddb_puts("\n");
+    ddb_puts(bs"\n");
     for item: usize in 0..<KERNEL_CRASH_TRACE_EVENTS {
         if (item < record.trace_count) {
             let base: usize = item * KERNEL_PROCESS_TRACE_WORDS_PER_EVENT;
             ddb_puts(prefix);
-            ddb_puts(" seq=");
+            ddb_puts(bs" seq=");
             ddb_put_udec(record.trace[
                 base + KERNEL_PROCESS_TRACE_SEQUENCE_WORD]);
-            ddb_puts(" cpu=");
+            ddb_puts(bs" cpu=");
             ddb_put_udec(record.trace[base + KERNEL_PROCESS_TRACE_CPU_WORD]);
-            ddb_puts(" event=");
+            ddb_puts(bs" event=");
             ddb_put_udec(record.trace[base + KERNEL_PROCESS_TRACE_EVENT_WORD]);
-            ddb_puts(" pid=");
+            ddb_puts(bs" pid=");
             ddb_put_udec(record.trace[base + KERNEL_PROCESS_TRACE_PID_WORD]);
-            ddb_puts(" gen=");
+            ddb_puts(bs" gen=");
             ddb_put_udec(record.trace[
                 base + KERNEL_PROCESS_TRACE_GENERATION_WORD]);
-            ddb_puts(" peer=");
+            ddb_puts(bs" peer=");
             ddb_put_udec(record.trace[
                 base + KERNEL_PROCESS_TRACE_PEER_PID_WORD]);
-            ddb_puts(" peer-gen=");
+            ddb_puts(bs" peer-gen=");
             ddb_put_udec(record.trace[
                 base + KERNEL_PROCESS_TRACE_PEER_GENERATION_WORD]);
-            ddb_puts(" state=");
+            ddb_puts(bs" state=");
             ddb_put_udec(record.trace[base + KERNEL_PROCESS_TRACE_STATE_WORD]);
-            ddb_puts(" wait=");
+            ddb_puts(bs" wait=");
             ddb_put_udec(record.trace[
                 base + KERNEL_PROCESS_TRACE_WAIT_REASON_WORD]);
-            ddb_puts(" root=");
+            ddb_puts(bs" root=");
             ddb_put_udec(record.trace[base + KERNEL_PROCESS_TRACE_ROOT_WORD]);
-            ddb_puts(" sp=");
+            ddb_puts(bs" sp=");
             ddb_put_hex(
                 record.trace[base + KERNEL_PROCESS_TRACE_SAVED_SP_WORD]);
-            ddb_puts(" aux=");
+            ddb_puts(bs" aux=");
             ddb_put_hex(
                 record.trace[base + KERNEL_PROCESS_TRACE_AUX_WORD]);
-            ddb_puts("\n");
+            ddb_puts(bs"\n");
         }
     }
 }
@@ -3367,25 +3367,25 @@ private fn crash_snapshot_render_from(record: borrow &CrashSnapshot,
                                       root_slot: usize) {
     // A peer can publish while the crash console is waiting at its prompt.
     // Its report starts a fresh line under the existing report claim.
-    ddb_puts("\n");
-    ddb_puts("oops: fail-stop seq=");
+    ddb_puts(bs"\n");
+    ddb_puts(bs"oops: fail-stop seq=");
     ddb_put_udec(record.sequence);
-    ddb_puts(" cpu=");
+    ddb_puts(bs" cpu=");
     ddb_put_udec(record.cpu & 0xFF);
-    ddb_puts(" slot=");
+    ddb_puts(bs" slot=");
     ddb_put_udec(record.vector_slot);
-    ddb_puts(" ec=");
+    ddb_puts(bs" ec=");
     ddb_put_hex((record.esr_el1 >> 26) & 0x3F);
-    ddb_puts(" esr="); ddb_put_hex(record.esr_el1);
-    ddb_puts(" far="); ddb_put_hex(record.far_el1);
-    ddb_puts(" elr="); ddb_put_hex(record.elr_el1);
-    ddb_puts("\n");
+    ddb_puts(bs" esr="); ddb_put_hex(record.esr_el1);
+    ddb_puts(bs" far="); ddb_put_hex(record.far_el1);
+    ddb_puts(bs" elr="); ddb_put_hex(record.elr_el1);
+    ddb_puts(bs"\n");
     if (record.origin == 1) {
-        ddb_puts("oops: origin=explicit caller_return_pc=");
+        ddb_puts(bs"oops: origin=explicit caller_return_pc=");
         ddb_put_hex(record.caller_return_pc);
-        ddb_puts(" architectural-registers=raw\n");
+        ddb_puts(bs" architectural-registers=raw\n");
     } else {
-        ddb_puts("oops: origin=exception\n");
+        ddb_puts(bs"oops: origin=exception\n");
     }
     if (record.origin == 0) { crash_snapshot_put_data_abort(record.esr_el1); }
     // GitHub issue #384: WHO owns the pages this fault names. Both
@@ -3395,40 +3395,40 @@ private fn crash_snapshot_render_from(record: borrow &CrashSnapshot,
     // answer "not a page from this allocator" for exactly the case worth
     // reporting. Issue #373 was a process's text page that was also a
     // kernel stack; that reads here as one line.
-    crash_snapshot_put_page_owner("far", record.far_el1, root_slot, record.far_physical, record.vm_available != 0);
-    crash_snapshot_put_page_owner("elr", record.elr_el1, root_slot, record.elr_physical, record.vm_available != 0);
-    ddb_puts("oops: live sp_el0="); ddb_put_hex(record.sp_el0);
-    ddb_puts(" tpidr_el0="); ddb_put_hex(record.tpidr_el0);
-    ddb_puts(" ttbr0="); ddb_put_hex(record.ttbr0_el1);
-    ddb_puts("\n");
-    if (record.image_kind == 2) { ddb_puts("oops: process unavailable reason=shared-state-not-inspected\n"); }
-    ddb_puts("oops: process pid="); ddb_put_udec(record.process_pid);
-    ddb_puts(" parent="); ddb_put_udec(record.parent_pid);
-    ddb_puts(" state="); ddb_put_udec(record.process_state);
-    ddb_puts(" wait="); ddb_put_udec(record.wait_reason);
-    ddb_puts(" wait4_status_ptr="); ddb_put_hex(record.wait4_status_ptr);
-    ddb_puts(" root="); ddb_put_udec(record.root_slot);
-    ddb_puts(" asid="); ddb_put_udec(record.root_asid);
-    ddb_puts(" l1="); ddb_put_hex(record.root_l1);
-    ddb_puts(" image=");
-    if (record.image_kind == 1) { ddb_puts("exec\n"); }
-    else if (record.image_kind == 2) { ddb_puts("unavailable\n"); }
-    else { ddb_puts("bootstrap\n"); }
-    ddb_puts("oops: activity=");
-    ddb_write(kernel_activity_name_for_code(record.activity));
-    ddb_puts("\n");
+    crash_snapshot_put_page_owner(bs"far", record.far_el1, root_slot, record.far_physical, record.vm_available != 0);
+    crash_snapshot_put_page_owner(bs"elr", record.elr_el1, root_slot, record.elr_physical, record.vm_available != 0);
+    ddb_puts(bs"oops: live sp_el0="); ddb_put_hex(record.sp_el0);
+    ddb_puts(bs" tpidr_el0="); ddb_put_hex(record.tpidr_el0);
+    ddb_puts(bs" ttbr0="); ddb_put_hex(record.ttbr0_el1);
+    ddb_puts(bs"\n");
+    if (record.image_kind == 2) { ddb_puts(bs"oops: process unavailable reason=shared-state-not-inspected\n"); }
+    ddb_puts(bs"oops: process pid="); ddb_put_udec(record.process_pid);
+    ddb_puts(bs" parent="); ddb_put_udec(record.parent_pid);
+    ddb_puts(bs" state="); ddb_put_udec(record.process_state);
+    ddb_puts(bs" wait="); ddb_put_udec(record.wait_reason);
+    ddb_puts(bs" wait4_status_ptr="); ddb_put_hex(record.wait4_status_ptr);
+    ddb_puts(bs" root="); ddb_put_udec(record.root_slot);
+    ddb_puts(bs" asid="); ddb_put_udec(record.root_asid);
+    ddb_puts(bs" l1="); ddb_put_hex(record.root_l1);
+    ddb_puts(bs" image=");
+    if (record.image_kind == 1) { ddb_puts(bs"exec\n"); }
+    else if (record.image_kind == 2) { ddb_puts(bs"unavailable\n"); }
+    else { ddb_puts(bs"bootstrap\n"); }
+    ddb_puts(bs"oops: activity=");
+    ddb_puts(kernel_activity_name_for_code(record.activity));
+    ddb_puts(bs"\n");
     // GitHub issue #1843: WHICH syscall, on its own line for the same
     // reason as root0 below (lanes anchor `activity=...$`). Decimal, as
     // the kernel's syscall tables and strace number them. No name: the
     // kernel keeps no number-to-name table, and the number is enough to
     // find the dispatch arm. The fault-dispatch case is in the branch.
     if (record.activity == kernel_activity_syscall_code()) {
-        ddb_puts("oops: syscall nr=");
+        ddb_puts(bs"oops: syscall nr=");
         // An EL0 fault's dispatch runs as the syscall activity too and
         // records no number (0xFFFFFFFF, also a saturated raw number).
-        if (record.activity_syscall == 0xFFFFFFFF) { ddb_puts("none"); }
+        if (record.activity_syscall == 0xFFFFFFFF) { ddb_puts(bs"none"); }
         else { ddb_put_udec(record.activity_syscall); }
-        ddb_puts("\n");
+        ddb_puts(bs"\n");
     }
     // A SEPARATE line, not fields appended above: the oops lane matches that
     // one with `image=bootstrap$` anchored at the end, and no view filter
@@ -3439,29 +3439,29 @@ private fn crash_snapshot_render_from(record: borrow &CrashSnapshot,
     // printed above against root0 l1 here. Equal means activation took its
     // silent fallback to the bootstrap root; different from both that and the
     // record's own l1 means TTBR0 held some third root.
-    ddb_puts("oops: root0 asid=");
+    ddb_puts(bs"oops: root0 asid=");
     ddb_put_udec(record.root0_asid);
-    ddb_puts(" l1=");
+    ddb_puts(bs" l1=");
     ddb_put_hex(record.root0_l1);
-    ddb_puts("\n");
+    ddb_puts(bs"\n");
     kernel_process_exec_failure_render();
     for fd: usize in 0..<CRASH_FD_SNAPSHOT_SLOTS {
         if (record.fd_kind[fd] != 0) {
-            ddb_puts("oops: fd="); ddb_put_udec(fd);
-            ddb_puts(" kind="); ddb_put_udec(record.fd_kind[fd]);
-            ddb_puts(" object="); ddb_put_udec(record.fd_object[fd]);
-            ddb_puts("\n");
+            ddb_puts(bs"oops: fd="); ddb_put_udec(fd);
+            ddb_puts(bs" kind="); ddb_put_udec(record.fd_kind[fd]);
+            ddb_puts(bs" object="); ddb_put_udec(record.fd_object[fd]);
+            ddb_puts(bs"\n");
         }
     }
     if (record.saved_frame_available != 0) {
-        ddb_puts("oops: saved sp_el0="); ddb_put_hex(record.saved_sp_el0);
-        ddb_puts(" tpidr_el0="); ddb_put_hex(record.saved_tpidr_el0);
+        ddb_puts(bs"oops: saved sp_el0="); ddb_put_hex(record.saved_sp_el0);
+        ddb_puts(bs" tpidr_el0="); ddb_put_hex(record.saved_tpidr_el0);
         // Each read once: these are raw reads of the per-CPU record.
         let frame_elr: usize = record.saved_elr_el1;
         let frame_spsr: usize = record.saved_spsr_el1;
-        ddb_puts(" elr="); ddb_put_hex(frame_elr);
-        ddb_puts(" spsr="); ddb_put_hex(frame_spsr);
-        ddb_puts("\n");
+        ddb_puts(bs" elr="); ddb_put_hex(frame_elr);
+        ddb_puts(bs" spsr="); ddb_put_hex(frame_spsr);
+        ddb_puts(bs"\n");
         // GitHub issue #1404: the frame was saved at entry; the live ELR
         // and SPSR were read at capture. They differ only when something
         // after entry overwrote the registers -- #1403's IRQ taken while the
@@ -3471,16 +3471,16 @@ private fn crash_snapshot_render_from(record: borrow &CrashSnapshot,
         let live_elr: usize = record.elr_el1;
         let live_spsr: usize = record.spsr_el1;
         if (record.origin == 0 && (frame_elr != live_elr || frame_spsr != live_spsr)) {
-            ddb_puts("oops: registers-differ live elr="); ddb_put_hex(live_elr);
-            ddb_puts(" spsr="); ddb_put_hex(live_spsr);
-            ddb_puts(" frame elr="); ddb_put_hex(frame_elr);
-            ddb_puts(" spsr="); ddb_put_hex(frame_spsr);
-            ddb_puts(" (overwritten after entry; the frame's are the fault's)\n");
+            ddb_puts(bs"oops: registers-differ live elr="); ddb_put_hex(live_elr);
+            ddb_puts(bs" spsr="); ddb_put_hex(live_spsr);
+            ddb_puts(bs" frame elr="); ddb_put_hex(frame_elr);
+            ddb_puts(bs" spsr="); ddb_put_hex(frame_spsr);
+            ddb_puts(bs" (overwritten after entry; the frame's are the fault's)\n");
         }
     } else {
-        ddb_puts("oops: saved-frame=unavailable\n");
+        ddb_puts(bs"oops: saved-frame=unavailable\n");
     }
-    crash_snapshot_trace_render(record, "oops: trace");
+    crash_snapshot_trace_render(record, bs"oops: trace");
 }
 
 
@@ -3568,7 +3568,7 @@ private fn crash_console_parse_proc(
 private fn crash_snapshot_render_cached(cpu: CpuHere) {
     let cell: &ClaimCell(CrashReadScratch) = &crash_snapshot_reading_per_core[cpu].scratch;
     match claim_cell_take(cell) {
-        ClaimTake::Busy => { ddb_puts("oops: snapshot reader busy\n"); }
+        ClaimTake::Busy => { ddb_puts(bs"oops: snapshot reader busy\n"); }
         ClaimTake::Taken(reader) => {
             crash_snapshot_render_every_core(
                 claim_cell_record(reader, cell));
@@ -3588,18 +3588,18 @@ private fn crash_console_dispatch_cached(cpu: CpuHere,
     if (crash_console_command_is(line, length, bs"trace")) {
         let cell: &ClaimCell(CrashTraceWords) = &crash_snapshot_per_core[cpu].trace;
         match claim_cell_take(cell) {
-            ClaimTake::Busy => { ddb_puts("trace: busy\n"); }
+            ClaimTake::Busy => { ddb_puts(bs"trace: busy\n"); }
             ClaimTake::Taken(claim) => {
                 let trace = claim_cell_record(claim, cell);
                 kernel_process_trace_render(trace.words as []usize,
-                    crash_snapshot_per_core[cpu].capture.trace_count, "trace");
+                    crash_snapshot_per_core[cpu].capture.trace_count, bs"trace");
                 claim_cell_give(cell, claim);
             }
         }
         return true;
     }
     if (crash_console_command_is(line, length, bs"help")) {
-        ddb_puts("commands: oops trace ps proc PID\n");
+        ddb_puts(bs"commands: oops trace ps proc PID\n");
         return true;
     }
     return false;
@@ -3618,7 +3618,7 @@ private fn crash_console_dispatch_stopped(cpu: CpuHere,
         CrashConsolePidResult::Parsed(pid) => { kernel_process_monitor_proc(stopped, pid); return; }
         CrashConsolePidResult::Invalid => {}
     }
-    ddb_puts("ddb: unknown command; try help\n");
+    ddb_puts(bs"ddb: unknown command; try help\n");
 }
 
 private fn crash_console_dispatch_unavailable(cpu: CpuHere, 
@@ -3626,16 +3626,16 @@ private fn crash_console_dispatch_unavailable(cpu: CpuHere,
         requires init(line[0..<length]) {
     if (crash_console_dispatch_cached(cpu, line, length)) { return; }
     if (crash_console_command_is(line, length, bs"ps")) {
-        ddb_puts("ps: unavailable reason=machine-not-stopped\n");
+        ddb_puts(bs"ps: unavailable reason=machine-not-stopped\n");
         return;
     }
     match crash_console_parse_proc(line, length) {
         CrashConsolePidResult::Parsed(pid) => {
-            ddb_puts("proc: unavailable reason=machine-not-stopped\n"); return;
+            ddb_puts(bs"proc: unavailable reason=machine-not-stopped\n"); return;
         }
         CrashConsolePidResult::Invalid => {}
     }
-    ddb_puts("ddb: unknown command; try help\n");
+    ddb_puts(bs"ddb: unknown command; try help\n");
 }
 
 private fn crash_console_append(
@@ -3674,8 +3674,8 @@ private unsafe fn crash_world_stop_report(cpu: CpuHere, origin: usize, frame_sp:
         MachineStopResult::Busy => {
             crash_report_claim();
             // The peer can fault halfway through a bootstrap log fragment.
-            ddb_puts("\n");
-            ddb_puts("oops: world-stop busy; other cores still run\n");
+            ddb_puts(bs"\n");
+            ddb_puts(bs"oops: world-stop busy; other cores still run\n");
             crash_report_release();
             crash_snapshot_publish(cpu);
             if (crash_console_claim()) { crash_console_run(cpu); }
@@ -3685,9 +3685,9 @@ private unsafe fn crash_world_stop_report(cpu: CpuHere, origin: usize, frame_sp:
             machine_stop_partial_release(partial, &kernel_world_stop);
             crash_report_claim();
             // The peer can fault halfway through a bootstrap log fragment.
-            ddb_puts("\n");
-            ddb_puts("oops: world-stop partial mask="); ddb_put_hex(mask);
-            ddb_puts(" released; other cores still run\n");
+            ddb_puts(bs"\n");
+            ddb_puts(bs"oops: world-stop partial mask="); ddb_put_hex(mask);
+            ddb_puts(bs" released; other cores still run\n");
             crash_report_release();
             crash_snapshot_publish(cpu);
             if (crash_console_claim()) { crash_console_run(cpu); }
@@ -3696,9 +3696,9 @@ private unsafe fn crash_world_stop_report(cpu: CpuHere, origin: usize, frame_sp:
             let mask: usize = machine_stopped_mask(stopped);
             crash_report_claim();
             // The peer can fault halfway through a bootstrap log fragment.
-            ddb_puts("\n");
-            ddb_puts("oops: world-stop complete mask="); ddb_put_hex(mask);
-            ddb_puts("\n"); crash_report_release();
+            ddb_puts(bs"\n");
+            ddb_puts(bs"oops: world-stop complete mask="); ddb_put_hex(mask);
+            ddb_puts(bs"\n"); crash_report_release();
             if (origin == 1 && frame_sp != 0 &&
                 kernel_process_crash_frame_usable(stopped, cpu, frame_sp)) {
                 // Just checked to lie whole on the stack of this CPU's process.
@@ -3743,7 +3743,7 @@ private fn crash_console_prepare() {
     // left core 0 taking the RX interrupt, and it ate `trace`.
     uart_rx_irq_disable();
     crash_report_claim();
-    ddb_puts("ddb: read-only crash console\n");
+    ddb_puts(bs"ddb: read-only crash console\n");
     crash_report_release();
 }
 
@@ -3763,14 +3763,14 @@ private fn crash_console_read(line: borrow uninit [u8; CRASH_CONSOLE_LINE_BYTES.
     // stopped counting. Two cores' output racing is not only ugly; it
     // silently disables whatever is reading it.
     crash_report_claim();
-    ddb_puts("ddb> ");
+    ddb_puts(bs"ddb> ");
     crash_report_release();
     let mut reading: bool = true;
     while (reading) {
         let byte: u8 = uart_debug_getc();
         if (byte == 0x0A || byte == 0x0D) {
             crash_report_claim();
-            ddb_puts("\n");
+            ddb_puts(bs"\n");
             crash_report_release();
             reading = false;
         } else {
@@ -3816,41 +3816,41 @@ private fn crash_console_run(cpu: CpuHere) {
 // GitHub issue #486: the root slot is a parameter now. A user VA is
 // translated through the FAULTING process's page table, and when this reader
 // is walking every core that is not the reading core's own.
-private fn crash_snapshot_put_page_owner(what: *u8, address: usize,
+private fn crash_snapshot_put_page_owner(what: []const u8, address: usize,
                                          root_slot: usize, physical: usize,
                                          inspected: bool) {
-    ddb_puts("oops: ");
+    ddb_puts(bs"oops: ");
     ddb_puts(what);
-    ddb_puts(" page ");
+    ddb_puts(bs" page ");
     // The kernel is stopping, and the answer picks what to print.
     if (unsafe { page_owner_tag_at_reporter(address) } != PageOwnerTag::Unowned) {
-        ddb_puts("(physical) is ");
+        ddb_puts(bs"(physical) is ");
         // Only printed.
         ddb_puts(unsafe { page_owner_description_reporter(address) });
-        ddb_puts("\n");
+        ddb_puts(bs"\n");
         return;
     }
     if (inspected == false) {
-        ddb_puts("translation unavailable; shared state was not inspected\n");
+        ddb_puts(bs"translation unavailable; shared state was not inspected\n");
         return;
     }
     if (physical == 0) {
-        ddb_puts("is ");
+        ddb_puts(bs"is ");
         // Only printed.
         ddb_puts(unsafe { page_owner_description_reporter(address) });
-        ddb_puts(", not mapped in root ");
+        ddb_puts(bs", not mapped in root ");
         ddb_put_udec(root_slot);
-        ddb_puts("\n");
+        ddb_puts(bs"\n");
         return;
     }
-    ddb_puts("(via root ");
+    ddb_puts(bs"(via root ");
     ddb_put_udec(root_slot);
-    ddb_puts(" -> ");
+    ddb_puts(bs" -> ");
     ddb_put_hex(physical);
-    ddb_puts(") is ");
+    ddb_puts(bs") is ");
     // Only printed.
     ddb_puts(unsafe { page_owner_description_reporter(physical) });
-    ddb_puts("\n");
+    ddb_puts(bs"\n");
 }
 
 private fn crash_snapshot_shared_unavailable(cpu: CpuHere) {
@@ -3891,10 +3891,10 @@ private fn crash_snapshot_shared_stopped(cpu: CpuHere,
             crash_snapshot_per_core[cpu].capture.elr_el1);
     match diagnostic {
         AddressSpaceDiagnosticResult::Busy => {
-            ddb_puts("oops: vm unavailable reason=pool-busy\n");
+            ddb_puts(bs"oops: vm unavailable reason=pool-busy\n");
         }
         AddressSpaceDiagnosticResult::Stale => {
-            ddb_puts("oops: vm unavailable reason=stale-backing\n");
+            ddb_puts(bs"oops: vm unavailable reason=stale-backing\n");
         }
         AddressSpaceDiagnosticResult::Ready(vm) => {
             if (vm.live) { crash_snapshot_per_core[cpu].capture.vm_available = 1; }
@@ -4009,8 +4009,8 @@ private fn crash_console_claim() -> bool {
 
 private fn crash_snapshot_park() {
     crash_report_claim();
-    ddb_puts("\n");
-    ddb_puts("oops: console owned by another core; parking\n");
+    ddb_puts(bs"\n");
+    ddb_puts(bs"oops: console owned by another core; parking\n");
     crash_report_release();
     while (true) { interrupt_wait(); }
 }
@@ -4021,7 +4021,7 @@ private unsafe fn crash_snapshot_capture(slot: usize, frame_sp: usize, origin: u
     let mut cpu: CpuHere = unsafe { exception_cpu_here() };
     kernel_log_enter_emergency();
     if (crash_snapshot_capturing_per_core[cpu].active) {
-        ddb_puts("oops: recursive exception; parking\n");
+        ddb_puts(bs"oops: recursive exception; parking\n");
         while (true) { interrupt_wait(); }
     }
     crash_snapshot_capturing_per_core[cpu].active = true;

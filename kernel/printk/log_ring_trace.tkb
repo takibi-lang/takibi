@@ -299,23 +299,23 @@ fn log_ring_trace_close() {
 
 #[test_only]
 private fn log_ring_trace_put(value: usize) {
-    kernel_boot_log(" ");
+    kernel_boot_log(bs" ");
     uart_put_udec(value);
 }
 
 #[test_only]
 private fn log_ring_trace_out(kind: usize, out: usize) {
-    if (out == LOG_RING_TRACE_OUT_LOST) { kernel_boot_log(" lost"); return; }
+    if (out == LOG_RING_TRACE_OUT_LOST) { kernel_boot_log(bs" lost"); return; }
     if (out == LOG_RING_TRACE_OUT_OTHER) {
-        if (kind == LOG_RING_TRACE_HEAD) { kernel_boot_log(" skip"); }
-        else { kernel_boot_log(" cont"); }
+        if (kind == LOG_RING_TRACE_HEAD) { kernel_boot_log(bs" skip"); }
+        else { kernel_boot_log(bs" cont"); }
         return;
     }
     if (kind == LOG_RING_TRACE_HEAD || kind == LOG_RING_TRACE_COPY ||
         kind == LOG_RING_TRACE_CCOPY) {
-        kernel_boot_log(" copy");
+        kernel_boot_log(bs" copy");
     } else {
-        kernel_boot_log(" kept");
+        kernel_boot_log(bs" kept");
     }
 }
 
@@ -331,16 +331,16 @@ private fn log_ring_trace_line(cpu: {0..<KERNEL_MAX_CORES as usize},
     let k: usize = (tag >> 4) & 15;
     let i: usize = (tag >> 8) & 15;
     let out: usize = (tag >> 12) & 15;
-    kernel_boot_log("log-ring-trace: ");
+    kernel_boot_log(bs"log-ring-trace: ");
     if (kind < LOG_RING_TRACE_BEGIN) {
-        kernel_boot_log("w");
+        kernel_boot_log(bs"w");
         uart_put_udec(cpu);
-        if (kind == LOG_RING_TRACE_RESERVE) { kernel_boot_log(" reserve"); }
-        else if (kind == LOG_RING_TRACE_CLAIM) { kernel_boot_log(" claim"); }
-        else if (kind == LOG_RING_TRACE_REFUSE) { kernel_boot_log(" refuse"); }
-        else if (kind == LOG_RING_TRACE_COMMITLOST) { kernel_boot_log(" commitlost"); }
-        else if (kind == LOG_RING_TRACE_WRITE) { kernel_boot_log(" write"); }
-        else { kernel_boot_log(" commit"); }
+        if (kind == LOG_RING_TRACE_RESERVE) { kernel_boot_log(bs" reserve"); }
+        else if (kind == LOG_RING_TRACE_CLAIM) { kernel_boot_log(bs" claim"); }
+        else if (kind == LOG_RING_TRACE_REFUSE) { kernel_boot_log(bs" refuse"); }
+        else if (kind == LOG_RING_TRACE_COMMITLOST) { kernel_boot_log(bs" commitlost"); }
+        else if (kind == LOG_RING_TRACE_WRITE) { kernel_boot_log(bs" write"); }
+        else { kernel_boot_log(bs" commit"); }
         log_ring_trace_put(first);
         log_ring_trace_put(k);
         if (kind != LOG_RING_TRACE_RESERVE) { log_ring_trace_put(i); }
@@ -350,17 +350,17 @@ private fn log_ring_trace_line(cpu: {0..<KERNEL_MAX_CORES as usize},
         }
         if (kind == LOG_RING_TRACE_CLAIM) { log_ring_trace_put(owner); }
     } else if (kind == LOG_RING_TRACE_BEGIN) {
-        kernel_boot_log("r begin");
+        kernel_boot_log(bs"r begin");
         log_ring_trace_put(first);
         log_ring_trace_put(word);
-        kernel_boot_log("\n");
+        kernel_boot_log(bs"\n");
         return;
     } else {
-        if (kind == LOG_RING_TRACE_HEAD) { kernel_boot_log("r head"); }
-        else if (kind == LOG_RING_TRACE_COPY) { kernel_boot_log("r copy"); }
-        else if (kind == LOG_RING_TRACE_CHECK) { kernel_boot_log("r check"); }
-        else if (kind == LOG_RING_TRACE_CCOPY) { kernel_boot_log("r ccopy"); }
-        else { kernel_boot_log("r ccheck"); }
+        if (kind == LOG_RING_TRACE_HEAD) { kernel_boot_log(bs"r head"); }
+        else if (kind == LOG_RING_TRACE_COPY) { kernel_boot_log(bs"r copy"); }
+        else if (kind == LOG_RING_TRACE_CHECK) { kernel_boot_log(bs"r check"); }
+        else if (kind == LOG_RING_TRACE_CCOPY) { kernel_boot_log(bs"r ccopy"); }
+        else { kernel_boot_log(bs"r ccheck"); }
         log_ring_trace_put(first);
         if (kind != LOG_RING_TRACE_COPY) { log_ring_trace_put(word); }
         if (kind == LOG_RING_TRACE_COPY || kind == LOG_RING_TRACE_CCOPY) {
@@ -368,11 +368,11 @@ private fn log_ring_trace_line(cpu: {0..<KERNEL_MAX_CORES as usize},
         }
         log_ring_trace_out(kind, out);
     }
-    kernel_boot_log(" @");
+    kernel_boot_log(bs" @");
     uart_put_udec_u64(t0);
-    kernel_boot_log("+");
+    kernel_boot_log(bs"+");
     uart_put_udec(atomic_word_load(&log_ring_trace_cpus[cpu].events[slot].delta));
-    kernel_boot_log("\n");
+    kernel_boot_log(bs"\n");
 }
 
 // After log_ring_trace_close, from a context that may print. Writers retain
@@ -391,19 +391,19 @@ fn log_ring_trace_report() {
             stored = stored + count;
         }
     }
-    kernel_boot_log("log-ring-trace: begin cpus=");
+    kernel_boot_log(bs"log-ring-trace: begin cpus=");
     uart_put_udec(KERNEL_MAX_CORES);
-    kernel_boot_log(" slots=");
+    kernel_boot_log(bs" slots=");
     uart_put_udec(kernel_log_raw_slot_count());
-    kernel_boot_log(" head=");
+    kernel_boot_log(bs" head=");
     uart_put_udec(atomic_word_load(&log_ring_trace_from));
-    kernel_boot_log(" stored=");
+    kernel_boot_log(bs" stored=");
     uart_put_udec(stored);
-    kernel_boot_log(" lost=");
+    kernel_boot_log(bs" lost=");
     uart_put_udec(lost);
-    kernel_boot_log("\n");
+    kernel_boot_log(bs"\n");
     log_ring_trace_report_events(true);
-    kernel_boot_log("log-ring-trace: end\n");
+    kernel_boot_log(bs"log-ring-trace: end\n");
 }
 
 // The actual report traversal, also exercised without printing before the

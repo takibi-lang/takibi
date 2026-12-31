@@ -15,12 +15,12 @@ let mut gem_fixture_submissions: AtomicWord;
 let mut gem_fixture_observed_used: AtomicWord;
 let mut gem_fixture_last_tsr: AtomicWord;
 
-fn gem_fixture_require(ok: bool, reason: *u8) {
+fn gem_fixture_require(ok: bool, reason: []const u8) {
     if (ok == false) {
         atomic_word_store(&gem_fixture_failed, 1);
-        kernel_boot_log("FAIL gem-tx: ");
+        kernel_boot_log(bs"FAIL gem-tx: ");
         uart_puts(reason);
-        kernel_boot_log("\n");
+        kernel_boot_log(bs"\n");
     }
 }
 
@@ -28,11 +28,11 @@ fn gem_fixture_require(ok: bool, reason: *u8) {
 fn gem_fixture_authority(cpu_expected: bool) {
     let is_cpu: bool = gem_pkt_tx_with_device() == false;
     if (is_cpu) {
-        kernel_boot_log("gem-tx fixture: authority cpu\n");
+        kernel_boot_log(bs"gem-tx fixture: authority cpu\n");
     } else {
-        kernel_boot_log("gem-tx fixture: authority device\n");
+        kernel_boot_log(bs"gem-tx fixture: authority device\n");
     }
-    gem_fixture_require(is_cpu == cpu_expected, "stored authority");
+    gem_fixture_require(is_cpu == cpu_expected, bs"stored authority");
 }
 
 // The runner supplies actual Ethernet frames while RX is armed. An RX owner
@@ -64,7 +64,7 @@ fn gem_fixture_reply(ready_in: sink NetRxCanAcquire[net], after_halt: bool)
             }
         }
     }
-    gem_fixture_require(false, "physical receive deadline");
+    gem_fixture_require(false, bs"physical receive deadline");
     return ready;
 }
 
@@ -79,37 +79,37 @@ fn gem_fixture_keep(ready_in: sink NetRxCanAcquire[net], packet: borrow [u8; 151
     let mut kept: usize = 0;
     for i: usize in 0..<2 {
         let slot: usize = net_tx_keep_slot();
-        gem_fixture_require(slot != NET_KEPT_NONE, "a keep below the reserve");
+        gem_fixture_require(slot != NET_KEPT_NONE, bs"a keep below the reserve");
         slots[i] = slot;
         match net_transmit_keep(ready, slot, packet, 64) {
             NetTxKeep::Kept(next) => { ready = next; kept = kept + 1; }
             NetTxKeep::Sent(next) => { ready = next; }
         }
     }
-    gem_fixture_require(kept == 2 && gem_pkt_out_count() == 2, "two frames kept");
+    gem_fixture_require(kept == 2 && gem_pkt_out_count() == 2, bs"two frames kept");
     gem_fixture_require(net_tx_keep_slot() == NET_KEPT_NONE,
-                        "a third keep is refused at the reserve");
+                        bs"a third keep is refused at the reserve");
     match net_transmit_keep(ready, slots[0], packet, 64) {
         NetTxKeep::Kept(next) => {
             ready = next;
-            gem_fixture_require(false, "a keep past the reserve was accepted");
+            gem_fixture_require(false, bs"a keep past the reserve was accepted");
         }
         NetTxKeep::Sent(next) => { ready = next; }
     }
-    gem_fixture_require(gem_pkt_out_count() == 2, "a refused keep keeps nothing");
+    gem_fixture_require(gem_pkt_out_count() == 2, bs"a refused keep keeps nothing");
     match net_packet_kept_claim(slots[0]) {
-        NetKeptClaim::None => { gem_fixture_require(false, "kept frame claimable"); }
+        NetKeptClaim::None => { gem_fixture_require(false, bs"kept frame claimable"); }
         NetKeptClaim::Claimed(frame) => { ready = net_packet_kept_resend(ready, frame); }
     }
-    gem_fixture_require(gem_pkt_out_count() == 2, "a resent frame is Kept again");
+    gem_fixture_require(gem_pkt_out_count() == 2, bs"a resent frame is Kept again");
     for i: usize in 0..<2 {
         match net_packet_kept_claim(slots[i]) {
-            NetKeptClaim::None => { gem_fixture_require(false, "kept frame freeable"); }
+            NetKeptClaim::None => { gem_fixture_require(false, bs"kept frame freeable"); }
             NetKeptClaim::Claimed(frame) => { net_packet_free(frame); }
         }
     }
-    gem_fixture_require(gem_pkt_out_count() == 0, "every kept buffer is back");
-    kernel_boot_log("gem-tx fixture: keep refused at the reserve ok\n");
+    gem_fixture_require(gem_pkt_out_count() == 0, bs"every kept buffer is back");
+    kernel_boot_log(bs"gem-tx fixture: keep refused at the reserve ok\n");
     return ready;
 }
 
@@ -126,7 +126,7 @@ fn gem_fixture_run(ready_in: sink NetRxCanAcquire[net],
     packet[12] = 0x88; packet[13] = 0xB5;
     for index: usize in 14..<64 { packet[index] = index as u8; }
 
-    kernel_boot_log("gem-tx fixture: physical transfers begin\n");
+    kernel_boot_log(bs"gem-tx fixture: physical transfers begin\n");
     // Both descriptors share one allocation. Complete each before the next
     // claim; the ready and reply entry points both use this same authority.
     // A real request establishes that the host link is ready before counting
@@ -136,31 +136,31 @@ fn gem_fixture_run(ready_in: sink NetRxCanAcquire[net],
     ready = net_transmit_ready(ready, packet as [u8; 1514..], 64);
     gem_fixture_authority(true);
     gem_fixture_require(atomic_word_load(&gem_fixture_submissions) == 2 && gem_fixture_tx_next(ready) == 0,
-                        "both descriptors completed");
+                        bs"both descriptors completed");
     // #740 step 2: four more physical submissions (two kept, one refused
     // at the reserve, one resend), so the descriptor parity is unchanged.
     ready = gem_fixture_keep(ready, packet as [u8; 1514..]);
     gem_fixture_require(atomic_word_load(&gem_fixture_submissions) == 6 && gem_fixture_tx_next(ready) == 0,
-                        "kept, refused and resent frames completed");
+                        bs"kept, refused and resent frames completed");
 
     atomic_word_store(&gem_fixture_observed_used, 0);
     atomic_word_store(&gem_fixture_hide_completion, 1);
-    kernel_boot_log("gem-tx fixture: absent completion begins\n");
+    kernel_boot_log(bs"gem-tx fixture: absent completion begins\n");
     if (atomic_word_load(&gem_fixture_reply_path) != 0) { ready = gem_fixture_reply(ready, false); }
     else { ready = net_transmit_ready(ready, packet as [u8; 1514..], 64); }
     gem_fixture_require(atomic_word_load(&gem_fixture_observed_used) != 0,
-                        "a real USED observation was hidden");
+                        bs"a real USED observation was hidden");
     gem_fixture_require(atomic_word_load(&gem_fixture_submissions) == 7 && gem_fixture_tx_next(ready) == 1,
-                        "one unconfirmed submission");
+                        bs"one unconfirmed submission");
     gem_fixture_authority(atomic_word_load(&gem_fixture_hide_halt) == 0);
-    kernel_boot_log("gem-tx fixture: halt tsr=");
+    kernel_boot_log(bs"gem-tx fixture: halt tsr=");
     uart_put_udec(atomic_word_load(&gem_fixture_last_tsr));
-    kernel_boot_log(" ncr=");
+    kernel_boot_log(bs" ncr=");
     let ncr: u32 = gem.ncr;
     uart_put_udec(ncr as usize);
-    kernel_boot_log("\n");
+    kernel_boot_log(bs"\n");
     gem_fixture_require((ncr & ((1 << 2) | (1 << 3))) == 0,
-                        "physical RX and TX disabled");
+                        bs"physical RX and TX disabled");
 
     // A host frame received during the unconfirmed wait stays in the armed
     // RX descriptor. It lets the real reply entry exercise its Down branch
@@ -168,11 +168,11 @@ fn gem_fixture_run(ready_in: sink NetRxCanAcquire[net],
     ready = net_transmit_ready(ready, packet as [u8; 1514..], 64);
     ready = gem_fixture_reply(ready, true);
     gem_fixture_require(atomic_word_load(&gem_fixture_submissions) == 7 && gem_fixture_tx_next(ready) == 1,
-                        "later ready and reply sends were dropped");
+                        bs"later ready and reply sends were dropped");
     gem_fixture_authority(atomic_word_load(&gem_fixture_hide_halt) == 0);
     net_shutdown(ready);
     if (atomic_word_load(&gem_fixture_failed) == 0) {
-        kernel_boot_log("PASS gem-tx: completion, halt ownership, later sends dropped\n");
+        kernel_boot_log(bs"PASS gem-tx: completion, halt ownership, later sends dropped\n");
     }
 }
 

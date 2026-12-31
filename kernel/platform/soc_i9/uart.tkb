@@ -32,7 +32,7 @@ fn platform_init(phase: borrow BootPhase[boot]) {
     // masked until irq_uart_rx_unmask().
     uart.ier = 0;
     if (soc_i9_sswi_attach(phase) == false && soc_i9_one_hart() == false) {
-        ddb_puts("ipi: no usable riscv,aclint-sswi in the DTB; halting\n");
+        ddb_puts(bs"ipi: no usable riscv,aclint-sswi in the DTB; halting\n");
         kernel_invariant_stop();
     }
 }

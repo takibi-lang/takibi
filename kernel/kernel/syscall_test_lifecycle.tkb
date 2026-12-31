@@ -111,9 +111,9 @@ fn kernel_syscall_persistent_shell_active() -> bool {
 noinline fn kernel_syscall_persistent_shell_checkpoint_fork(pid: usize) {
     if (atomic_word_swap(&syscall_persistent_shell_checkpoint_fork_logged, 1) != 0) { return; }
     atomic_word_store(&syscall_persistent_shell_child_pid, pid);
-    kernel_boot_log("persistent shell: fork child pid=");
+    kernel_boot_log(bs"persistent shell: fork child pid=");
     uart_put_udec(pid);
-    kernel_boot_log("\n");
+    kernel_boot_log(bs"\n");
 }
 
 // Self-disarming: fires once, the first time the forked child (identified
@@ -132,9 +132,9 @@ noinline fn kernel_syscall_persistent_shell_checkpoint_selected() {
     if (atomic_word_swap(&syscall_persistent_shell_checkpoint_selected_logged, 1) != 0) {
         return;
     }
-    kernel_boot_log("persistent shell: child selected pid=");
+    kernel_boot_log(bs"persistent shell: child selected pid=");
     uart_put_udec(child_pid);
-    kernel_boot_log("\n");
+    kernel_boot_log(bs"\n");
 }
 
 // Both exec checkpoints below are scoped to the one tracked target pid (set
@@ -147,9 +147,9 @@ noinline fn kernel_syscall_persistent_shell_checkpoint_exec_prepare(pid: usize) 
         atomic_word_swap(&syscall_persistent_shell_checkpoint_exec_prepare_logged, 1) != 0) {
         return;
     }
-    kernel_boot_log("persistent shell: exec prepare pid=");
+    kernel_boot_log(bs"persistent shell: exec prepare pid=");
     uart_put_udec(pid);
-    kernel_boot_log("\n");
+    kernel_boot_log(bs"\n");
 }
 
 noinline fn kernel_syscall_persistent_shell_checkpoint_exec_commit(pid: usize) {
@@ -157,7 +157,7 @@ noinline fn kernel_syscall_persistent_shell_checkpoint_exec_commit(pid: usize) {
         atomic_word_swap(&syscall_persistent_shell_checkpoint_exec_commit_logged, 1) != 0) {
         return;
     }
-    kernel_boot_log("persistent shell: exec commit pid=");
+    kernel_boot_log(bs"persistent shell: exec commit pid=");
     uart_put_udec(pid);
-    kernel_boot_log("\n");
+    kernel_boot_log(bs"\n");
 }

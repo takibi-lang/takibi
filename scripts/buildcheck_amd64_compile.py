@@ -69,7 +69,7 @@ STUBS = {
         ("kernel/lib/slot_pool_wait.tkb",),
         "fn slot_pool_wait_release(pool: SlotPoolWaitPool) {}"),
     "uart_putc": ((), "fn uart_putc(c: u8) !{logs} {}"),
-    "kernel_boot_log": ((), "fn kernel_boot_log(message: *u8) {}"),
+    "kernel_boot_log": ((), "fn kernel_boot_log(message: []const u8) {}"),
     "boot_once_unwritten_stop": (
         (), "fn boot_once_unwritten_stop() {}"),
     # SpinLock is the type of the record's slot lock; its own file is pending.
