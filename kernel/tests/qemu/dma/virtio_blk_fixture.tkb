@@ -202,7 +202,6 @@ fn dma_fixture_net_contention() {
     let mut slots: [usize; 8];
     for i: usize in 0..<8 { slots[i] = virtio_net_rx_slot(ready, i); }
     let free_before: usize = virtio_pkt_free_index();
-    let out_before: usize = virtio_pkt_out_count();
     let guard = block_device_take_unaccounted();
     let address: usize = atomic_word_load(&virtio_net_used_addr[0]);
     let used: *io VirtqUsedRing = dma_fixture_ring(address);
@@ -225,8 +224,7 @@ fn dma_fixture_net_contention() {
     for i: usize in 0..<8 {
         dma_fixture_require(slots[i] == virtio_net_rx_slot(ready, i), "Busy changed net ownership");
     }
-    dma_fixture_require(free_before == virtio_pkt_free_index() &&
-        out_before == virtio_pkt_out_count(), "Busy changed net pool");
+    dma_fixture_require(free_before == virtio_pkt_free_index(), "Busy changed net pool");
     dma_fixture_require(atomic_word_load(&virtio_rx_irq_flag) == 1,
                         "Busy lost pending RX indication");
     // IRQs stay masked in this fixture; returning here requires the actual

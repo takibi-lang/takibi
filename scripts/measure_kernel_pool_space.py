@@ -10,7 +10,7 @@ import re
 import sys
 from pathlib import Path
 
-POOLS = {'process', 'tcp', 'retx', 'frame', 'backing', 'image',
+POOLS = {'process', 'tcp', 'segment', 'backing', 'image',
          'fd_context', 'fd_block', 'object', 'pipe', 'mmap_region',
          'thread_group'}
 FIELDS = ('object', 'pool', 'slot', 'chunk', 'chunks', 'capacity', 'nonfree', 'bytes')

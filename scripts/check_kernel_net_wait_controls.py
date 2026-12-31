@@ -53,6 +53,7 @@ class ClosingPeer:
 
     def __init__(self, peer, lost_acks=0, *, no_reply=False, bad_reply=False,
                  no_fin=False, bad_fin=False, closing_reply=False):
+        self.now = 0.0
         self.peer = peer
         self.lost_acks = lost_acks
         self.no_reply, self.bad_reply = no_reply, bad_reply
@@ -113,6 +114,7 @@ class ClosingPeer:
     def recvfrom(self, _size):
         if self.pending:
             return self.pending.pop(0), (self.peer.QEMU_HOST, self.peer.QEMU_PORT)
+        self.now += self.timeouts[-1]
         raise self.peer.socket.timeout()
 
 
@@ -120,7 +122,10 @@ def closing_ack_controls():
     def setup(*args, **kwargs):
         peer = load_peer(["peer", "100", "101"])
         assert peer.RETRIES == 30 and peer.RETRY_TIMEOUT_SECS == 0.5
-        return peer, ClosingPeer(peer, *args, **kwargs)
+        sock = ClosingPeer(peer, *args, **kwargs)
+        # A wait that times out takes its time on this clock only.
+        peer.time = types.SimpleNamespace(monotonic=lambda: sock.now)
+        return peer, sock
 
     # The original no-replay path fails after a lost final ACK. Replaying
     # before every bounded SYN also recovers if the first replay is lost.
@@ -193,9 +198,11 @@ def closing_ack_controls():
     start = len(sock.sent)
     assert peer.test_data_echo(sock)
     assert len(sock.sent) == start + 1
-    payload = b"unrelated caller"
-    sock.pending.append(b"reply")
-    assert peer.send_and_wait(sock, payload) == b"reply"
+    # A reply to another port is passed over.
+    payload = peer.build_tcp_frame(40009, 1, 0, peer.FLAG_SYN)
+    answer = sock.reply(40009, 1, 2, peer.FLAG_SYN | peer.FLAG_ACK)
+    sock.pending += [sock.reply(40010, 1, 2, peer.FLAG_RST | peer.FLAG_ACK), answer]
+    assert peer.send_and_wait(sock, payload) == answer
     assert sock.sent[-1] == (payload, (peer.QEMU_HOST, peer.QEMU_PORT))
 
 
@@ -287,7 +294,8 @@ def phase_controls():
             (200.0, "missing", "valid", 1),
             (200.0, "valid", "body", 1),
             (200.0, "valid", "type", 1),
-            (200.0, "valid", "missing", 1)):
+            (200.0, "valid", "missing", 1),
+            (200.0, "valid", "window", 1)):
         CASES.note()
         with tempfile.TemporaryDirectory() as directory:
             marker = Path(directory) / "ready"
@@ -298,7 +306,7 @@ def phase_controls():
             peer.STARTED_AT, peer.OUTER_BUDGET_SECONDS = 0.0, 270.0
             peer.HTTPD_IDLE_SECONDS = 31.0
             closing_ack = b"phase-control retained ACK"
-            peer.test_syn_wrong_port_silent = lambda *args: True
+            peer.test_syn_wrong_port_reset = lambda *args: True
             peer.test_syn_bad_checksum_silent = lambda *args: True
             peer.test_data_echo = lambda *args: True
             peer.test_close = lambda *args: (True, closing_ack)
@@ -367,6 +375,7 @@ def phase_controls():
                 return True
 
             peer.concurrent_http_requests = concurrent
+            peer.http_window_of_old_segment = lambda *args: http != "window"
             calls = []
 
             def response(sock, port, isn, path):
@@ -408,7 +417,7 @@ def phase_controls():
                 assert sock.final_arps == (30 if arp != "valid" else 1)
                 assert calls == ([] if arp != "valid" else
                                  ["/", "/index.html", "/about.html", "/icon.png"]
-                                 if http == "valid" else ["/"])
+                                 if http in ("valid", "window") else ["/"])
                 assert "name=peer state=" + ("passed" if expected == 0 else "failed") in text
 
 

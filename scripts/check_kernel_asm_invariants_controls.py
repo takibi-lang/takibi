@@ -632,7 +632,7 @@ def main():
         (0x3000, "bl 0x4000 <irq_mask_reset_el0>", "kernel_process_stack_switch_complete"),
         (0x3004, "ret", "kernel_process_stack_switch_complete"),
         (0x3400, "bl 0x3000 <kernel_process_stack_switch_complete>", "kernel_irq_return_complete"),
-        (0x3404, "bl 0x3c00 <kernel_net_retransmit_pass>", "kernel_irq_return_complete"),
+        (0x3404, "bl 0x3c00 <tcp_pump>", "kernel_irq_return_complete"),
         (0x3408, "bl 0x4000 <irq_mask_reset_el0>", "kernel_irq_return_complete"),
         (0x2000, "bl 0x3400 <kernel_irq_return_complete>", "el0_irq_entry"),
         (0x2004, "eret", "el0_irq_entry"),
@@ -709,7 +709,7 @@ def main():
         (0x3404, "bl 0x3000 <kernel_process_stack_switch_complete>",
          "kernel_irq_return_complete"),
         (0x3408, "msr DAIFClr, #0x2", "kernel_irq_return_complete"),
-        (0x340C, "bl 0x3c00 <kernel_net_retransmit_pass>",
+        (0x340C, "bl 0x3c00 <tcp_pump>",
          "kernel_irq_return_complete"),
         (0x3410, "msr DAIFSet, #0x2", "kernel_irq_return_complete"),
         (0x3414, "ldp x29, x30, [sp], #16", "kernel_irq_return_complete"),
@@ -723,7 +723,7 @@ def main():
     # GitHub issue #846: only the interrupt return reaches the pass.
     CASES.note()
     syscall_pass = handoff_ok + [
-        (0x3804, "bl 0x3c00 <kernel_net_retransmit_pass>",
+        (0x3804, "bl 0x3c00 <tcp_pump>",
          "kernel_signal_return_deliver")]
     failures = checker.check_process_stack_handoff_hook(syscall_pass)
     if len(failures) != 1 or "every syscall" not in failures[0]:

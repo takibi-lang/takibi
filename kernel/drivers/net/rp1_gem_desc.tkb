@@ -328,9 +328,7 @@ protocol GemPkt[inst: usize] retains region(GemPacket)[b, GEM_PKT_ONE] txrx {
     // GitHub issue #1416: whether the ring's completes observation saw this
     // buffer's descriptor done, noted on the owner by the driver (state data).
     state RxPosted[req] device { seen: u8 = 0; }
-    // GitHub issue #1416: a Kept buffer's frame length, carried by its Filled
-    // owner (state data) from the keeping completion to the claim.
-    state Filled access write { kept_len: u16 = 0; }
+    state Filled access write;
     state TxPosted[req] device access read { seen: u8 = 0; }
     state Unconfirmed[req] device;
     init Free;
@@ -341,7 +339,6 @@ protocol GemPkt[inst: usize] retains region(GemPacket)[b, GEM_PKT_ONE] txrx {
     transition gem_pkt_send(Free) tx -> TxPosted[fresh req];
     observe gem_pkt_sent(TxPosted[req]) -> PktSent[req] completes | PktPending;
     transition gem_pkt_done(TxPosted[req], PktSent[req]) -> Free;
-    transition gem_pkt_kept(TxPosted[req], PktSent[req]) -> Filled;
     observe gem_pkt_halted(TxPosted[req]) -> PktHalted[req] quiesces | PktRunning;
     transition gem_pkt_reclaim(TxPosted[req], PktHalted[req]) -> Free;
     transition gem_pkt_expire(TxPosted[req]) -> Unconfirmed[req];
@@ -373,56 +370,43 @@ fn gem_pkt_sent(s: borrow GemPkt_TxPosted[b, o, 1, r]) -> GemPkt_gem_pkt_sent_Ra
     return GemPkt_gem_pkt_sent_Raw::PktPending;
 }
 fn gem_pkt_done(s: borrow GemPkt_TxPosted[b, o, 1, r]) {}
-fn gem_pkt_kept(s: borrow GemPkt_TxPosted[b, o, 1, r]) {}
 fn gem_pkt_halted(s: borrow GemPkt_TxPosted[b, o, 1, r]) -> GemPkt_gem_pkt_halted_Raw {
     if (atomic_word_load(&gem_tx_halt_confirmed) != 0) { return GemPkt_gem_pkt_halted_Raw::PktHalted; }
     return GemPkt_gem_pkt_halted_Raw::PktRunning;
 }
 fn gem_pkt_reclaim(s: borrow GemPkt_TxPosted[b, o, 1, r]) {}
 fn gem_pkt_expire(s: borrow GemPkt_TxPosted[b, o, 1, r]) {}
-// A completed RX buffer can outlive the receive turn, with its checked
-// length and recycle slot still alongside the DMA owner.
-private linear struct NetRxRetained[pb: addr, po: usize] {
+// A completed RX buffer: its checked length and recycle slot alongside the
+// DMA owner.
+private linear struct NetRxHeld[pb: addr, po: usize] {
     private len: {0..<1515 as u16};
     private index: u8;
     private pkt: GemPkt_Filled[pb, po, 1];
 }
 
-// Only the RX completion can seal an extent with this packet. A
-// retransmission's Filled owner cannot enter this boundary.
+// Only the RX completion can seal an extent with this packet.
 fn net_rx_complete(length: {0..<1515 as i32}, index: u8,
         posted: sink GemPkt_RxPosted[pb, po, 1, request],
-        witness: sink GemPkt_PktReceived[request]) -> NetRxRetained[pb, po] {
+        witness: sink GemPkt_PktReceived[request]) -> NetRxHeld[pb, po] {
     let pkt = GemPkt_gem_pkt_fill(posted, witness);
     let len: {0..<1515 as u16} = length as u16;
-    let mut held: NetRxRetained[pb, po] = { len, index, pkt };
+    let mut held: NetRxHeld[pb, po] = { len, index, pkt };
     return held;
 }
 
-fn net_rx_retained_len(held: borrow NetRxRetained[pb, po]) -> {0..<1515 as u16} {
+fn net_rx_held_len(held: borrow NetRxHeld[pb, po]) -> {0..<1515 as u16} {
     return held.len;
 }
 
-fn net_rx_retained_slot(held: borrow NetRxRetained[pb, po]) -> usize {
-    return held.index as usize;
-}
-
-fn net_rx_retained_unpack(held: sink NetRxRetained[pb, po])
+fn net_rx_held_unpack(held: sink NetRxHeld[pb, po])
         -> (usize, GemPkt_Filled[pb, po, 1]) {
     let index: usize = held.index as usize;
     return (index, held.pkt);
 }
 
-fn net_rx_held_frame(held: borrow NetRxRetained[pb, po]) -> [u8; 1514..] @ pb {
+fn net_rx_held_frame(held: borrow NetRxHeld[pb, po]) -> [u8; 1514..] @ pb {
     let bytes = GemPkt_Filled_bytes(held.pkt, 0);
     return bytes[0..<1514];
-}
-
-fn net_rx_retained_bytes(held: borrow NetRxRetained[pb, po]) -> [const u8; 0..] @ pb
-        ensures init(result[0..<result.len]) {
-    let length: {0..<1515 as usize} = held.len as usize;
-    let bytes = GemPkt_Filled_bytes(held.pkt, 0);
-    return bytes[0..<length] as [const u8; 0..];
 }
 
 fn gem_pkt_recycle(s: borrow GemPkt_Filled[b, o, 1]) {}
@@ -452,8 +436,6 @@ variant GemPktHeld {
     RxPosted(exists b: addr. exists o: usize. exists r: usize. GemPkt_RxPosted[b, o, 1, r]);
     TxPosted(exists b: addr. exists o: usize. exists r: usize. GemPkt_TxPosted[b, o, 1, r]);
     Unconfirmed(exists b: addr. exists o: usize. exists r: usize. GemPkt_Unconfirmed[b, o, 1, r]);
-    // A transmitted packet kept for retransmission (#740), until claimed.
-    Kept(exists b: addr. exists o: usize. GemPkt_Filled[b, o, 1]);
 }
 
 struct GemPktSlot {
@@ -488,65 +470,6 @@ fn gem_pkt_park(i: usize, held: GemPktHeld) {
     }
 }
 
-// The ordinary slot still counts as out while its completed RX owner
-// is parked in this shared handoff.
-struct NetRxHandoff {
-    private mutex: SpinLock;
-    private reading: AtomicWord;
-    private packet: Place(exists pb: addr. exists po: usize. NetRxRetained[pb, po]);
-}
-private let mut net_rx_handoff: NetRxHandoff;
-
-must_use variant NetRxStore[pb: addr, po: usize] {
-    Stored;
-    Refused(NetRxRetained[pb, po]);
-}
-
-fn gem_pkt_park_rx(held: sink NetRxRetained[pb, po], restoring: bool) -> NetRxStore[pb, po] {
-    let guard = gem_ring_lock(&net_rx_handoff.mutex);
-    let reserved: bool = atomic_word_load(&net_rx_handoff.reading) != 0;
-    if (reserved != restoring) {
-        gem_ring_unlock(guard, &net_rx_handoff.mutex);
-        return NetRxStore::Refused(held);
-    }
-    if (restoring) { atomic_word_store(&net_rx_handoff.reading, 0); }
-    let prior = place_take(guard, &net_rx_handoff.mutex, net_rx_handoff.packet);
-    match prior {
-        Place::Empty => {
-            let Place::Empty = place_put(guard, &net_rx_handoff.mutex, net_rx_handoff.packet, held);
-            gem_ring_unlock(guard, &net_rx_handoff.mutex);
-            return NetRxStore::Stored;
-        }
-        Place::Full(existing) => {
-            let Place::Empty = place_put(guard, &net_rx_handoff.mutex, net_rx_handoff.packet, existing);
-            gem_ring_unlock(guard, &net_rx_handoff.mutex);
-            return NetRxStore::Refused(held);
-        }
-    }
-}
-
-fn gem_pkt_take_rx() -> Place(exists b: addr. exists o: usize. NetRxRetained[b, o]) {
-    let guard = gem_ring_lock(&net_rx_handoff.mutex);
-    let taken = place_take(guard, &net_rx_handoff.mutex, net_rx_handoff.packet);
-    match taken {
-        Place::Empty => {
-            gem_ring_unlock(guard, &net_rx_handoff.mutex);
-            return Place::Empty;
-        }
-        Place::Full(held) => {
-            atomic_word_store(&net_rx_handoff.reading, 1);
-            gem_ring_unlock(guard, &net_rx_handoff.mutex);
-            return Place::Full(held);
-        }
-    }
-}
-
-fn gem_pkt_finish_rx() {
-    let guard = gem_ring_lock(&net_rx_handoff.mutex);
-    atomic_word_store(&net_rx_handoff.reading, 0);
-    gem_ring_unlock(guard, &net_rx_handoff.mutex);
-}
-
 // The pool, claimed once by net_init: four buffers, all Free.
 fn gem_pkts_claim() -> bool {
     let RegionOf(GemPacket)::Taken(pool) = region_of(gem_pkt_pool) else {
@@ -562,64 +485,7 @@ fn gem_pkts_claim() -> bool {
     return true;
 }
 
-// How many buffers the stack has: empty slots (the packet of the current
-// RX turn, claimed kept packets) and slots parked Kept. Only the RX
-// capability's holder scans, one slot lock at a time, while other cores
-// may claim or free kept packets. kernel/models/PacketReserveScan.tla
-// checks that such interleavings can only make the count high, never
-// low, and that the ring keeps a posted descriptor.
-fn gem_pkt_out_count() -> usize {
-    let mut out: usize = 0;
-    for i: usize in 0..<4 {
-        match gem_pkt_take(i) {
-            Place::Empty => { out = out + 1; }
-            Place::Full(held) => {
-                match held {
-                    GemPktHeld::Kept(p) => { out = out + 1; gem_pkt_park(i, GemPktHeld::Kept(p)); }
-                    GemPktHeld::Free(p) => { gem_pkt_park(i, GemPktHeld::Free(p)); }
-                    GemPktHeld::RxPosted(p) => { gem_pkt_park(i, GemPktHeld::RxPosted(p)); }
-                    GemPktHeld::TxPosted(p) => { gem_pkt_park(i, GemPktHeld::TxPosted(p)); }
-                    GemPktHeld::Unconfirmed(p) => { gem_pkt_park(i, GemPktHeld::Unconfirmed(p)); }
-                }
-            }
-        }
-    }
-    return out;
-}
-
 // A slot holding a Free buffer, or GEM_PKTS when none is free.
-// Inspect a single spare candidate while the caller holds the RX turn.
-fn gem_pkt_is_free(index: usize) -> bool {
-    match gem_pkt_take(index) {
-        Place::Empty => { return false; }
-        Place::Full(held) => {
-            let free: bool = match held {
-                GemPktHeld::Free(value) => {
-                    gem_pkt_park(index, GemPktHeld::Free(value));
-                    true
-                }
-                GemPktHeld::RxPosted(value) => {
-                    gem_pkt_park(index, GemPktHeld::RxPosted(value));
-                    false
-                }
-                GemPktHeld::TxPosted(value) => {
-                    gem_pkt_park(index, GemPktHeld::TxPosted(value));
-                    false
-                }
-                GemPktHeld::Unconfirmed(value) => {
-                    gem_pkt_park(index, GemPktHeld::Unconfirmed(value));
-                    false
-                }
-                GemPktHeld::Kept(value) => {
-                    gem_pkt_park(index, GemPktHeld::Kept(value));
-                    false
-                }
-            };
-            return free;
-        }
-    }
-}
-
 fn gem_pkt_free_index() -> usize {
     for i: usize in 0..<4 {
         match gem_pkt_take(i) {
@@ -633,19 +499,9 @@ fn gem_pkt_free_index() -> usize {
                     GemPktHeld::RxPosted(p) => { gem_pkt_park(i, GemPktHeld::RxPosted(p)); }
                     GemPktHeld::TxPosted(p) => { gem_pkt_park(i, GemPktHeld::TxPosted(p)); }
                     GemPktHeld::Unconfirmed(p) => { gem_pkt_park(i, GemPktHeld::Unconfirmed(p)); }
-                    GemPktHeld::Kept(p) => { gem_pkt_park(i, GemPktHeld::Kept(p)); }
                 }
             }
         }
     }
     return GEM_PKTS;
-}
-
-// The length a keeping completion recorded on its Filled owner (#1416).
-fn gem_pkt_note_kept_len(s: borrow mut GemPkt_Filled[b, o, 1], len: {0..<1515 as i32}) {
-    GemPkt_Filled_set_kept_len(s, len as u16);
-}
-fn gem_pkt_kept_len(s: borrow GemPkt_Filled[b, o, 1]) -> {0..<1515 as i32} {
-    let v: i32 = GemPkt_Filled_kept_len(s) as i32;
-    return max(min(v, 1514), 0);
 }

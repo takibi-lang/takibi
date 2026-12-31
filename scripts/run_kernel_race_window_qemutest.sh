@@ -208,25 +208,6 @@ if [ -n "$ARMED_WITH" ] && [ "${KERNEL_QEMU_RACE_WINDOW_ARMED:-run}" = run ] &&
     echo "FAIL $LABEL: the combined armed boot did not report every window's hold ($ARMED_WITH)" >&2
     exit 1
 fi
-# GitHub issue #1481: the armed kernel must also have crossed the window --
-# the peer held the connection, the reaping task saw it Busy, parked on the
-# reserved continuation, was released and landed -- not merely passed.
-if [ "$WINDOW" = 1481-selected-busy ] &&
-        ! grep -aEq '^race-window 1481: selected fatal reap busy=[1-9][0-9]* resumed=[1-9][0-9]* released=1 landed same task$' \
-            "$ROOT/armed/uart.log"; then
-    echo "FAIL $LABEL: the armed kernel did not report a Busy park, release and same-task landing" >&2
-    grep -a '^race-window 1481' "$ROOT/armed/uart.log" | sed 's/^/  /' >&2 || true
-    exit 1
-fi
-# GitHub issue #1481 (D1): the armed kernel must have refused once and
-# found the fatal signal pending and the fd attached.
-if { [ "$WINDOW" = 1481-selected-refused ] || [ "$WINDOW" = 1481-landed-refused ]; } &&
-        ! grep -aEq '^race-window 1481: refused registration left signal 9 pending, fd attached=1$' \
-            "$ROOT/armed/uart.log"; then
-    echo "FAIL $LABEL: the armed kernel did not report a refused registration with SIGKILL pending and the fd attached" >&2
-    grep -a '^race-window 1481' "$ROOT/armed/uart.log" | sed 's/^/  /' >&2 || true
-    exit 1
-fi
 # The verdict below reads the signature from this file. A run that fails
 # before QEMU starts leaves an earlier run's capture there, whose signature
 # would pass for this one's (seen while repeating #2502's control).

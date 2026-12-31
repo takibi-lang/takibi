@@ -65,7 +65,6 @@ HANDLERS = {"syscall_pselect": "pselect6"}
 # registers. Shrink only: convert an arm to bindings and delete its row.
 # Every row is pre-#1904 code; #1925 converts them.
 UNBOUND_ARMS: dict = {
-    "accept/accept4": "#1925",
     "bind": "#1925",
     "brk": "#1925",
     "chdir": "#1925",

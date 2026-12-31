@@ -58,7 +58,7 @@ def rename_all(root: pathlib.Path) -> None:
 COUNTERS = (
     "process_image_record_missing_uses", "process_image_root_stale_fallback_uses",
     "address_space_backing_missing_uses", "unified_fd_record_missing_uses",
-    "scheduled_process_record_missing_uses", "tcp_absent_fallback_uses",
+    "scheduled_process_record_missing_uses",
 )
 
 
@@ -115,13 +115,13 @@ def main() -> int:
     status, report = run(REPO)
     if status != 0:
         failures.append(f"the repository itself does not pass: {report.strip()!r}")
-    elif "6 counters inventoried" not in report:
+    elif "5 counters inventoried" not in report:
         failures.append(f"the repository passed about an unexpected count: "
                         f"{report.strip()!r}")
 
     failures += graph_case("exact callee set", COUNTERS)
     failures += graph_case("missing direct edge", COUNTERS[:-1],
-                           "does not sum tcp_absent_fallback_uses()")
+                           "does not sum scheduled_process_record_missing_uses()")
     failures += graph_case("unexpected direct edge", (*COUNTERS, "unrelated_function"),
                            "calls unrelated_function()")
     failures += graph_case("missing sum row", None,

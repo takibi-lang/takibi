@@ -1,1 +1,1 @@
-tcp retransmit queue: five outstanding segments past the old ceiling of 4, per-segment records intact and in order, one connection's reset leaves another's, the emptied queue keeps its chunk ok
+tcp segment queue: five segments past the old ceiling of 4 in order, one connection's end leaves another's, everything given back ok

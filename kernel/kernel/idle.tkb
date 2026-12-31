@@ -18,6 +18,7 @@ use "kernel/kernel/process.tkb";
 use "kernel/kernel/stall_probe.tkb";
 use "kernel/kernel/syscall.tkb";
 use "kernel/kernel/workload_profile.tkb";
+use "kernel/net/tcp_pump.tkb";
 use "kernel/printk/log.tkb";
 
 // Every core's idle loop (GitHub issue #821; core 0 had its own before).
@@ -58,10 +59,9 @@ fn kernel_idle_loop(clean: sink IdleStackClean[0]) {
                 ordinary_resume_from_process(next);
             }
         }
-        // GitHub issue #846: an idle CPU retransmits what nobody
-        // reading or closing a connection would; nothing due costs a
-        // load and a branch.
-        kernel_net_retransmit_pass();
+        // GitHub issues #846, #1957: an idle CPU runs the network's pass;
+        // nothing to do costs a few loads and a branch.
+        tcp_pump();
         // GitHub issue #1626: inode reclaim deferred by a retirement
         // that ran with no task; nothing queued costs one pool lock.
         kernel_ext2_reclaim_idle_pass();

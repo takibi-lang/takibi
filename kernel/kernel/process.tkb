@@ -5875,14 +5875,6 @@ unsafe fn kernel_process_stack_switch_complete(frame_sp: usize) {
     }
 }
 
-// The generated selected edge adopts this generation's canonical EL0 frame.
-private linear view SelectedEl0Stack[process: usize];
-
-private inline fn process_selected_el0_stack(generation: usize @ process)
-        -> SelectedEl0Stack[process] {
-    return view SelectedEl0Stack[process];
-}
-
 // The dedicated generated restore enters only after selecting the successor's SP.
 //
 // Unsafe: as kernel_process_stack_switch_complete, for an EL0 frame.
@@ -5893,8 +5885,7 @@ unsafe fn kernel_process_selected_el0_stack_switch_complete(frame_sp: usize) !{m
     // The caller stands on the stack of that frame.
     unsafe { preempt_count_after_switch(); }
     kernel_process_stack_switch_take(frame);
-    kernel_signal_return_deliver_selected(
-        frame, process_running_new(generation), process_selected_el0_stack(generation));
+    kernel_signal_return_deliver_selected(frame, process_running_new(generation));
     kernel_activity_set(KernelActivity::None);
     irq_mask_reset_user();
 }
@@ -11924,19 +11915,6 @@ fn kernel_process_terminal_signal(
     }
 }
 
-// `sender_pid` is the pid of the process calling kill(2), which siginfo
-// reports as si_pid (GitHub issue #894).
-fn kernel_process_signal_send(pid: usize, signum: usize, sender_pid: usize)
-        -> ProcessSignalSendResult {
-    let mut kernel_ids: ProcessCredentials = { 0, 0, 0, 0, 0, 0 };
-    match kernel_process_kill(&kernel_ids, pid, signum, sender_pid) {
-        ProcessKillResult::Missing => { return ProcessSignalSendResult::Missing; }
-        // Not an answer to uid 0.
-        ProcessKillResult::NotPermitted => { return ProcessSignalSendResult::Missing; }
-        ProcessKillResult::Delivered => { return ProcessSignalSendResult::Delivered; }
-    }
-}
-
 must_use variant ProcessKillResult {
     Missing;
     NotPermitted;
@@ -17254,18 +17232,6 @@ fn kernel_process_close_slot_reserve(
     return ProcessCloseSlot::Refused;
 }
 
-// This path already adopted a canonical EL0 frame for the same Running
-// task. The selected call's linked local slot and fixed SP distance are
-// checked at build time. The ordinary close still uses its runtime reserve.
-fn kernel_process_selected_close_slot_reserve(
-        admitted: sink SelectedEl0Stack[process],
-        current: borrow ProcessCurrent[process, ProcessState::Running],
-        frame: borrow FrameRef[process, ExceptionLevel::El0],
-        words: borrow &mut CloseContinuationStorage @ storage)
-        -> CloseContinuationReserved[process, storage] {
-    return view CloseContinuationReserved[process, storage];
-}
-
 // The architecture borrows the slot until this task resumes. The dispatch
 // record stops naming it before the save call returns. It returns with
 // interrupts masked as the departures above do.
@@ -17349,25 +17315,6 @@ fn trial_process_close_park_readers(
         -> TrialClosePark[process] !{may_block} {
     return trial_process_close_park(reserved, words, frame, current,
         ProcessWaitReason::Ext2ReaderDrain, 8);
-}
-
-fn kernel_process_task_mutex_park_reserved(
-        reserved: borrow CloseContinuationReserved[process, storage],
-        words: borrow &mut CloseContinuationStorage @ storage,
-        frame: borrow FrameRef[process, ExceptionLevel::El0],
-        original: ProcessWaitIdentity)
-        -> bool !{may_block, requires_irq_unmasked, changes_witness_ProcessCurrent} {
-    let ProcessRunningHere::Running(current) = kernel_process_ext2_wait_complete(original) else {
-        ProcessRunningHere::Idle => { return false; }
-    };
-    match trial_process_close_park(reserved, words, frame, current, ProcessWaitReason::TaskMutex, 15) {
-        TrialClosePark::Retry(retry) => { process_current_end(retry); }
-        TrialClosePark::Resumed(landing) => {
-            process_current_end(trial_process_close_land(frame, landing));
-        }
-    }
-    kernel_process_ext2_keyed_wait_clear(original);
-    return true;
 }
 
 fn trial_process_close_land(

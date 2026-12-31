@@ -46,7 +46,7 @@ NO_PROCESS = ("no current process slot (a boot probe), so no process is "
 # same CPU, #1677)
 ALLOWED = {
     "kernel_syscall_dispatch_action": (
-        6, "transient: ext2 mutation in flight (including getdents without an "
+        5, "transient: ext2 mutation in flight (including getdents without an "
            "ordinary EL0 frame), listener claim busy, and the pass-through of "
            "an exit with no successor (#638 R2, D31)",
         "ext2 NoFrame: boot probes only, read once; listener claim: its "

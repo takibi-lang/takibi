@@ -636,8 +636,7 @@ fn initial_user_payload() {
     for index: usize in 8..<16 {
         fail_if(src_loc(), user_payload_rx_buf[index] != 0xA5);
     }
-    // Connection A's peer collects a byte stream, so split its header into
-    // two real TCP writev segments and retain the exact response content.
+    // Connection A's peer collects a byte stream: a header from two vectors.
     let header_first = io_write_span(socket_response[0..<9]);
     let header_last = io_write_span(socket_response[9..<19]);
     let header_written: usize = unsafe { io_writev(5, header_first, header_last) };
@@ -650,14 +649,14 @@ fn initial_user_payload() {
     for i in 0..<LARGE_LEN {
         user_payload_large_buf[i] = 0x5a;
     }
-    // A partial TCP segment ends writev before the following sentinel.
-    let large_body = io_write_span(user_payload_large_buf as []u8);
-    let large_sentinel = io_write_span(connection_b_response[0..<1]);
-    let large_written: usize = unsafe { io_writev(5, large_body, large_sentinel) };
-    io_span_end(large_sentinel);
+    // One call takes all that the peer's window has room for, though it is
+    // more than one segment (GitHub issue #1957).
+    let large_body = io_write_span(user_payload_large_buf[0..<1460]);
+    let large_tail = io_write_span(user_payload_large_buf[1460..<LARGE_LEN]);
+    let large_written: usize = unsafe { io_writev(5, large_body, large_tail) };
+    io_span_end(large_tail);
     io_span_end(large_body);
-    fail_if(src_loc(), large_written != 1460);
-    fail_if(src_loc(), svc5_buffer(64, 5, user_payload_large_buf[1460..<LARGE_LEN], 1, 0, 0) != 1);
+    fail_if(src_loc(), large_written != LARGE_LEN);
     // GitHub issue #1112: a zero-length write on a connected TCP socket
     // returns 0 and sends nothing, as on Linux; it was EINVAL.
     fail_if(src_loc(), svc5_buffer(64, 5, user_payload_large_buf[0..<LARGE_LEN], 0, 0, 0) != 0);
@@ -689,7 +688,7 @@ fn initial_user_payload() {
     fail_if(src_loc(), listener_answer != ENOTCONN_RC);
     fail_if(src_loc(), svc5_buffer(63, 5, user_payload_rx_buf[0..<8], 0, 0, 0) != 0);
     let socket_write_success: []const u8 =
-        bs"userspace socket partial write: 1460+1, empty ok\nuserspace socket write on a listener: EPIPE, SIGPIPE, MSG_NOSIGNAL ok\nuserspace socket read on a listener: ENOTCONN, empty read ok\nuserspace socket vectored io: split, empty, short ok\n";
+        bs"userspace socket write: 1460+1 in one call, empty ok\nuserspace socket write on a listener: EPIPE, SIGPIPE, MSG_NOSIGNAL ok\nuserspace socket read on a listener: ENOTCONN, empty read ok\nuserspace socket vectored io: split, empty, short ok\n";
     fail_if(src_loc(), el0_write(1, socket_write_success) !=
                        socket_write_success.len);
     // GitHub issue #842: the first segment of that response was dropped
@@ -830,13 +829,15 @@ fn initial_user_payload() {
     // GitHub issue #1908 (decision B): shutdown on any connected socket.
     // B took the peer's FIN: SHUT_RD is 0 and reads stay EOF; SHUT_WR
     // sends this side's FIN and releases the connection, after which a
-    // second shutdown is 0, a read EOF and a write EPIPE (MSG_NOSIGNAL
-    // here, so no SIGPIPE). A, reset by the peer, is Linux's TCP_CLOSE:
-    // ENOTCONN.
+    // second shutdown is 0, or ENOTCONN once the peer has acknowledged that
+    // FIN and nothing is left of the connection, a read EOF and a write
+    // EPIPE (MSG_NOSIGNAL here, so no SIGPIPE). A, reset by the peer, is
+    // Linux's TCP_CLOSE: ENOTCONN.
     fail_if(src_loc(), svc5_plain(210, 6, 0, 0, 0, 0) != 0);
     fail_if(src_loc(), svc5_buffer(63, 6, user_payload_rx_buf[0..<8], 8, 0, 0) != 0);
     fail_if(src_loc(), svc5_plain(210, 6, 1, 0, 0, 0) != 0);
-    fail_if(src_loc(), svc5_plain(210, 6, 2, 0, 0, 0) != 0);
+    let again: usize = svc5_plain(210, 6, 2, 0, 0, 0);
+    fail_if(src_loc(), again != 0 && again != ENOTCONN_RC);
     fail_if(src_loc(), svc5_buffer(63, 6, user_payload_rx_buf[0..<8], 8, 0, 0) != 0);
     fail_if(src_loc(), svc5_buffer(206, 6, user_payload_rx_buf[0..<8], 1, 0x4000, 0) != EPIPE_RC);
     // GitHub issue #1923: poll on the released fd. Linux's tcp_poll with
@@ -867,23 +868,25 @@ fn initial_user_payload() {
     fail_if(src_loc(), svc5_buffer(63, 5, user_payload_rx_buf[0..<8], 1, 0, 0) != 1);
     fail_if(src_loc(), user_payload_rx_buf[0] != 0x75);
     // GitHub issue #1901: the close is exec's. A forked child holds the
-    // last reference when it execs, and the peer's wait for the FIN
+    // last reference when it execs, and the peer's wait for the reset that
+    // tells it of the unread byte (Linux's tcp_close)
     // (kernel_net_test.py's init_close_with_unread_data) fails if exec
     // dropped the descriptor without closing the transport.
     accept4_cloexec_exec_probe();
-    // GitHub issue #1954: backlog overflow. listen(4, 1) above allows one
-    // queued connection. The host (kernel_net_test.py's
+    // GitHub issue #1954: backlog overflow. A second listen sets the backlog
+    // to 0, which allows one queued connection, as Linux's does. The host (kernel_net_test.py's
     // init_listener_queue_reset) opens C1 and, while C1's handshake
     // holds the one entry, sends C2's SYN: C2 must get no SYN-ACK. This
     // untimed ppoll drives both handshakes and returns once C1 is queued.
+    fail_if(src_loc(), svc5_plain(201, 4, 0, 0, 0, 0) != 0);
     payload_write_u64(signal_base, 0, 4 | (0x1 << 32));
     fail_if(src_loc(), unsafe { svc5(73, ptr_of(signal_base, 0), 1, 0, 0, 0) } != 1);
     fail_if(src_loc(), (payload_read_u64(signal_base, 0) >> 48) != 0x1);
     payload_write_u64(signal_base, 0, 0);
     // GitHub issue #1908 (decision B): on a listener SHUT_WR is 0 and
     // changes nothing; SHUT_RD stops listening (Linux's tcp_disconnect),
-    // so accept is EINVAL and another shutdown ENOTCONN. (The second
-    // listen below is #1953's; the fixture pins the count at 2, #1897.)
+    // so accept is EINVAL and another shutdown ENOTCONN. (The third
+    // listen below is #1953's; the fixture pins the count at 3, #1897.)
     // GitHub issue #1953: SHUT_RD also resets C1, still queued unaccepted
     // (tcp_disconnect -> inet_csk_listen_stop); the host waits for the RST.
     fail_if(src_loc(), svc5_plain(210, 4, 1, 0, 0, 0) != 0);

@@ -163,6 +163,7 @@ NOT_IN_UAPI = {
     "LINUX_MSG_DONTWAIT": "include/linux/socket.h",
     "LINUX_MSG_NOSIGNAL": "include/linux/socket.h",
     "LINUX_R_OK": "unistd.h of the C library",
+    "LINUX_SOMAXCONN": "include/linux/socket.h",
     "LINUX_ST_VALID": "include/linux/statfs.h",
     "LINUX_SYSLOG_ACTION_READ_ALL": "include/linux/syslog.h",
     "LINUX_SYSLOG_ACTION_SIZE_BUFFER": "include/linux/syslog.h",

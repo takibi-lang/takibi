@@ -1,4 +1,4 @@
---------------------------- MODULE TcpMutexWakeRepeat ---------------------------
+--------------------------- MODULE SlotPoolWait ---------------------------------
 (* Two waiters can also acquire and release while older wake checks remain outstanding. *)
 EXTENDS Integers
 

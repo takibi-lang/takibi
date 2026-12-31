@@ -4,9 +4,7 @@
 // to an RX descriptor (rx edge), comes back Filled when the device reports
 // it used, and is then recycled, or sent back out in place as the reply (tx
 // edge, its leading virtio_net_hdr reused). A kernel-built frame is written
-// into a Free buffer and sent from Free; a TCP segment kept for
-// retransmission comes back Filled at its confirmed completion
-// (virtio_pkt_kept) and is sent again from Filled. What it trusts:
+// into a Free buffer and sent from Free. What it trusts:
 //   - virtio_pkt_received: a snapshot of the RX used ring
 //     (kernel/drivers/virtio_used.tkb) showed its idx past the driver's
 //     shadow, and virtio_net.tkb took the entry's id from that snapshot as
@@ -49,9 +47,7 @@ struct VirtioPacket {
 protocol VirtioPkt[inst: usize] retains region(VirtioPacket)[b, VIRTIO_PKT_ONE] txrx {
     state Free access write;
     state RxPosted[req] device;
-    // GitHub issue #1416: a Kept buffer's frame length, carried by its Filled
-    // owner (state data) from the keeping completion to the claim.
-    state Filled access write { kept_len: u16 = 0; }
+    state Filled access write;
     state TxPosted[req] device access read;
     state Unconfirmed[req] device;
     init Free;
@@ -63,7 +59,6 @@ protocol VirtioPkt[inst: usize] retains region(VirtioPacket)[b, VIRTIO_PKT_ONE] 
     transition virtio_pkt_send(Free) tx -> TxPosted[fresh req];
     observe virtio_pkt_sent(TxPosted[req], used_shadow: u16) -> PktSent[req] completes | PktPending;
     transition virtio_pkt_done(TxPosted[req], PktSent[req]) -> Free;
-    transition virtio_pkt_kept(TxPosted[req], PktSent[req]) -> Filled;
     transition virtio_pkt_expire(TxPosted[req]) -> Unconfirmed[req];
     transition virtio_pkt_recycle(Filled) -> Free;
     property disjoint;
@@ -95,53 +90,40 @@ fn virtio_pkt_sent(s: borrow VirtioPkt_TxPosted[b, o, 1, r], used_shadow: u16)
     return VirtioPkt_virtio_pkt_sent_Raw::PktSent;
 }
 fn virtio_pkt_done(s: borrow VirtioPkt_TxPosted[b, o, 1, r]) {}
-fn virtio_pkt_kept(s: borrow VirtioPkt_TxPosted[b, o, 1, r]) {}
 fn virtio_pkt_expire(s: borrow VirtioPkt_TxPosted[b, o, 1, r]) {}
-// A completed RX buffer can outlive the receive turn, with its checked
-// length and recycle slot still alongside the DMA owner.
-private linear struct NetRxRetained[pb: addr, po: usize] {
+// A completed RX buffer: its checked length and recycle slot alongside the
+// DMA owner.
+private linear struct NetRxHeld[pb: addr, po: usize] {
     private len: {0..<1515 as u16};
     private slot: u8;
     private pkt: VirtioPkt_Filled[pb, po, 1];
 }
 
-// Only the RX completion can seal an extent with this packet. A
-// retransmission's Filled owner cannot enter this boundary.
+// Only the RX completion can seal an extent with this packet.
 fn net_rx_complete(length: {0..<2147483648 as i64}, slot: u8,
         posted: sink VirtioPkt_RxPosted[pb, po, 1, request],
-        witness: sink VirtioPkt_PktReceived[request]) -> NetRxRetained[pb, po] {
+        witness: sink VirtioPkt_PktReceived[request]) -> NetRxHeld[pb, po] {
     let pkt = VirtioPkt_virtio_pkt_fill(posted, witness);
     let payload_len: i32 = (length as i32) - (VIRTIO_NET_HDR_LEN as i32);
     let clipped: {0..<1515 as i32} = max(min(payload_len, 1514), 0);
     let len: {0..<1515 as u16} = clipped as u16;
-    let mut held: NetRxRetained[pb, po] = { len, slot, pkt };
+    let mut held: NetRxHeld[pb, po] = { len, slot, pkt };
     return held;
 }
 
-fn net_rx_retained_len(held: borrow NetRxRetained[pb, po]) -> {0..<1515 as u16} {
+fn net_rx_held_len(held: borrow NetRxHeld[pb, po]) -> {0..<1515 as u16} {
     return held.len;
 }
 
-fn net_rx_retained_slot(held: borrow NetRxRetained[pb, po]) -> usize {
-    return held.slot as usize;
-}
-
-fn net_rx_retained_unpack(held: sink NetRxRetained[pb, po])
+fn net_rx_held_unpack(held: sink NetRxHeld[pb, po])
         -> (usize, VirtioPkt_Filled[pb, po, 1]) {
     let slot: usize = held.slot as usize;
     return (slot, held.pkt);
 }
 
-fn net_rx_held_frame(held: borrow NetRxRetained[pb, po]) -> [u8; 1514..] @ pb {
+fn net_rx_held_frame(held: borrow NetRxHeld[pb, po]) -> [u8; 1514..] @ pb {
     let bytes = VirtioPkt_Filled_bytes(held.pkt, 0);
     return bytes[VIRTIO_NET_HDR_LEN..<VIRTIO_NET_HDR_LEN + 1514];
-}
-
-fn net_rx_retained_bytes(held: borrow NetRxRetained[pb, po]) -> [const u8; 0..] @ pb
-        ensures init(result[0..<result.len]) {
-    let length: {0..<1515 as usize} = held.len as usize;
-    let bytes = VirtioPkt_Filled_bytes(held.pkt, 0);
-    return bytes[VIRTIO_NET_HDR_LEN..<VIRTIO_NET_HDR_LEN + length] as [const u8; 0..];
 }
 
 fn virtio_pkt_recycle(s: borrow VirtioPkt_Filled[b, o, 1]) {}
@@ -157,15 +139,13 @@ fn virtio_pkt_tx_address(s: borrow VirtioPkt_TxPosted[b, o, 1, r]) -> VirtioDmaA
     return virtio_span_address(span);
 }
 
-// A buffer between operations: Free, with the device, or Kept. A Filled
-// buffer is parked here only as Kept; otherwise the stack holds it.
+// A buffer between operations: Free, or with the device. The stack holds a
+// Filled one.
 variant VirtioPktHeld {
     Free(exists b: addr. exists o: usize. VirtioPkt_Free[b, o, 1]);
     RxPosted(exists b: addr. exists o: usize. exists r: usize. VirtioPkt_RxPosted[b, o, 1, r]);
     TxPosted(exists b: addr. exists o: usize. exists r: usize. VirtioPkt_TxPosted[b, o, 1, r]);
     Unconfirmed(exists b: addr. exists o: usize. exists r: usize. VirtioPkt_Unconfirmed[b, o, 1, r]);
-    // A transmitted packet kept for retransmission (#740), until claimed.
-    Kept(exists b: addr. exists o: usize. VirtioPkt_Filled[b, o, 1]);
 }
 
 struct VirtioPktSlot {
@@ -176,8 +156,7 @@ private let mut virtio_pkt_slots: [VirtioPktSlot; 10];
 
 private linear struct VirtioPktGuard[lock: addr] { private held: SpinLockGuard[lock]; }
 
-// Packet slots and the retained receive handoff exchange owners
-// under this short guard.
+// Packet slots exchange owners under this short guard.
 private fn virtio_pkt_lock(lock: &SpinLock @ address)
         -> VirtioPktGuard[address]
         !{no_handler_lock, acquires_lock_30_virtio_pkt, lock_guard_30_virtio_pkt} {
@@ -221,65 +200,6 @@ fn virtio_pkt_park(i: usize, held: VirtioPktHeld) {
 
 private fn virtio_pkt_claim_one(i: usize, memory: region(VirtioPacket)[b, 1]) {
     virtio_pkt_park(i, VirtioPktHeld::Free(VirtioPkt_init(memory)));
-}
-
-// The ordinary slot still counts as out while its completed RX owner
-// is parked in this shared handoff.
-struct NetRxHandoff {
-    private mutex: SpinLock;
-    private reading: AtomicWord;
-    private packet: Place(exists pb: addr. exists po: usize. NetRxRetained[pb, po]);
-}
-private let mut net_rx_handoff: NetRxHandoff;
-
-must_use variant NetRxStore[pb: addr, po: usize] {
-    Stored;
-    Refused(NetRxRetained[pb, po]);
-}
-
-fn virtio_pkt_park_rx(held: sink NetRxRetained[pb, po], restoring: bool) -> NetRxStore[pb, po] {
-    let guard = virtio_pkt_lock(&net_rx_handoff.mutex);
-    let reserved: bool = atomic_word_load(&net_rx_handoff.reading) != 0;
-    if (reserved != restoring) {
-        virtio_pkt_unlock(guard, &net_rx_handoff.mutex);
-        return NetRxStore::Refused(held);
-    }
-    if (restoring) { atomic_word_store(&net_rx_handoff.reading, 0); }
-    let prior = place_take(guard, &net_rx_handoff.mutex, net_rx_handoff.packet);
-    match prior {
-        Place::Empty => {
-            let Place::Empty = place_put(guard, &net_rx_handoff.mutex, net_rx_handoff.packet, held);
-            virtio_pkt_unlock(guard, &net_rx_handoff.mutex);
-            return NetRxStore::Stored;
-        }
-        Place::Full(existing) => {
-            let Place::Empty = place_put(guard, &net_rx_handoff.mutex, net_rx_handoff.packet, existing);
-            virtio_pkt_unlock(guard, &net_rx_handoff.mutex);
-            return NetRxStore::Refused(held);
-        }
-    }
-}
-
-fn virtio_pkt_take_rx() -> Place(exists b: addr. exists o: usize. NetRxRetained[b, o]) {
-    let guard = virtio_pkt_lock(&net_rx_handoff.mutex);
-    let taken = place_take(guard, &net_rx_handoff.mutex, net_rx_handoff.packet);
-    match taken {
-        Place::Empty => {
-            virtio_pkt_unlock(guard, &net_rx_handoff.mutex);
-            return Place::Empty;
-        }
-        Place::Full(held) => {
-            atomic_word_store(&net_rx_handoff.reading, 1);
-            virtio_pkt_unlock(guard, &net_rx_handoff.mutex);
-            return Place::Full(held);
-        }
-    }
-}
-
-fn virtio_pkt_finish_rx() {
-    let guard = virtio_pkt_lock(&net_rx_handoff.mutex);
-    atomic_word_store(&net_rx_handoff.reading, 0);
-    virtio_pkt_unlock(guard, &net_rx_handoff.mutex);
 }
 
 // The descriptor tables and avail rings (virtio_queue.tkb, GitHub issue #2550).
@@ -343,64 +263,6 @@ fn virtio_pkts_claim() -> bool {
     return true;
 }
 
-// How many buffers the stack has: empty slots (the packet of the current
-// RX turn, claimed kept packets) and slots parked Kept. Only the RX
-// capability's holder scans, one slot lock at a time, while other cores
-// may claim or free kept packets. kernel/models/PacketReserveScan.tla
-// checks that such interleavings can only make the count high, never
-// low, and that the ring keeps a posted descriptor.
-fn virtio_pkt_out_count() -> usize {
-    let mut out: usize = 0;
-    for i: usize in 0..<10 {
-        match virtio_pkt_take(i) {
-            Place::Empty => { out = out + 1; }
-            Place::Full(held) => {
-                match held {
-                    VirtioPktHeld::Kept(p) => { out = out + 1; virtio_pkt_park(i, VirtioPktHeld::Kept(p)); }
-                    VirtioPktHeld::Free(p) => { virtio_pkt_park(i, VirtioPktHeld::Free(p)); }
-                    VirtioPktHeld::RxPosted(p) => { virtio_pkt_park(i, VirtioPktHeld::RxPosted(p)); }
-                    VirtioPktHeld::TxPosted(p) => { virtio_pkt_park(i, VirtioPktHeld::TxPosted(p)); }
-                    VirtioPktHeld::Unconfirmed(p) => { virtio_pkt_park(i, VirtioPktHeld::Unconfirmed(p)); }
-                }
-            }
-        }
-    }
-    return out;
-}
-
-// A slot holding a Free buffer, or VIRTIO_PKT_NONE when none is free.
-// Inspect a single spare candidate while the caller holds the RX turn.
-fn virtio_pkt_is_free(index: usize) -> bool {
-    match virtio_pkt_take(index) {
-        Place::Empty => { return false; }
-        Place::Full(held) => {
-            let free: bool = match held {
-                VirtioPktHeld::Free(value) => {
-                    virtio_pkt_park(index, VirtioPktHeld::Free(value));
-                    true
-                }
-                VirtioPktHeld::RxPosted(value) => {
-                    virtio_pkt_park(index, VirtioPktHeld::RxPosted(value));
-                    false
-                }
-                VirtioPktHeld::TxPosted(value) => {
-                    virtio_pkt_park(index, VirtioPktHeld::TxPosted(value));
-                    false
-                }
-                VirtioPktHeld::Unconfirmed(value) => {
-                    virtio_pkt_park(index, VirtioPktHeld::Unconfirmed(value));
-                    false
-                }
-                VirtioPktHeld::Kept(value) => {
-                    virtio_pkt_park(index, VirtioPktHeld::Kept(value));
-                    false
-                }
-            };
-            return free;
-        }
-    }
-}
-
 fn virtio_pkt_free_index() -> usize {
     for i: usize in 0..<10 {
         match virtio_pkt_take(i) {
@@ -414,19 +276,9 @@ fn virtio_pkt_free_index() -> usize {
                     VirtioPktHeld::RxPosted(p) => { virtio_pkt_park(i, VirtioPktHeld::RxPosted(p)); }
                     VirtioPktHeld::TxPosted(p) => { virtio_pkt_park(i, VirtioPktHeld::TxPosted(p)); }
                     VirtioPktHeld::Unconfirmed(p) => { virtio_pkt_park(i, VirtioPktHeld::Unconfirmed(p)); }
-                    VirtioPktHeld::Kept(p) => { virtio_pkt_park(i, VirtioPktHeld::Kept(p)); }
                 }
             }
         }
     }
     return VIRTIO_PKT_NONE;
-}
-
-// The length a keeping completion recorded on its Filled owner (#1416).
-fn virtio_pkt_note_kept_len(s: borrow mut VirtioPkt_Filled[b, o, 1], len: {0..<1515 as i32}) {
-    VirtioPkt_Filled_set_kept_len(s, len as u16);
-}
-fn virtio_pkt_kept_len(s: borrow VirtioPkt_Filled[b, o, 1]) -> {0..<1515 as i32} {
-    let v: i32 = VirtioPkt_Filled_kept_len(s) as i32;
-    return max(min(v, 1514), 0);
 }

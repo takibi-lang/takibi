@@ -41,15 +41,9 @@ fn kernel_pool_space_report(phase: *u8) {
             chunks, capacity, live, bytes);
     }
     {
-        let (chunks, capacity, live, bytes) = tcp_retx_pool_space_stats();
-        kernel_pool_space_row("retx", sizeof(RetxEntry),
-            sizeof(RegionPool(RetxEntry)), sizeof(RetxEntry), TCP_RETX_CHUNK_PAGES * PAGE_SIZE,
-            chunks, capacity, live, bytes);
-    }
-    {
-        let (chunks, capacity, live, bytes) = tcp_frame_pool_space_stats();
-        kernel_pool_space_row("frame", sizeof(NetFrame),
-            sizeof(RegionPool(NetFrame)), sizeof(NetFrame), TCP_FRAME_CHUNK_PAGES * PAGE_SIZE,
+        let (chunks, capacity, live, bytes) = tcp_segment_pool_space_stats();
+        kernel_pool_space_row("segment", sizeof(TcpSegment),
+            sizeof(RegionPool(TcpSegment)), sizeof(TcpSegment), TCP_SEGMENT_CHUNK_PAGES * PAGE_SIZE,
             chunks, capacity, live, bytes);
     }
     {

@@ -176,7 +176,6 @@ fn receive_id(ready: sink NetRxCanAcquire[net], id: u32) -> NetRxAcquire[net] {
 fn queue_contention_case(ready: sink NetRxCanAcquire[net]) -> NetRxCanAcquire[net] !{may_block} {
     let mut before: VirtioNetShadows = virtio_net_shadows(ready);
     let free_before: usize = virtio_pkt_free_index();
-    let out_before: usize = virtio_pkt_out_count();
     let mut slots: [usize; 8];
     for i: usize in 0..<8 { slots[i] = virtio_net_rx_slot(ready, i); }
     let guard = block_device_take_unaccounted();
@@ -195,7 +194,7 @@ fn queue_contention_case(ready: sink NetRxCanAcquire[net]) -> NetRxCanAcquire[ne
     for i: usize in 0..<8 {
         check(slots[i] == virtio_net_rx_slot(ready, i), "Busy changed descriptor ownership");
     }
-    check(free_before == virtio_pkt_free_index() && out_before == virtio_pkt_out_count(),
+    check(free_before == virtio_pkt_free_index(),
           "Busy changed packet pool ownership");
     check(atomic_word_load(&virtio_rx_irq_flag) == 1, "Busy lost pending RX indication");
     let waits_before: usize = atomic_word_load(&waits);
@@ -332,61 +331,6 @@ fn drain_pool_tx_case(ready: sink NetRxCanAcquire[net]) -> NetRxCanAcquire[net] 
     return ready;
 }
 
-// #740 step 2: a transmitted frame kept for retransmission. The pool has
-// ten buffers, eight posted, and VIRTIO_PKT_RESERVE 9 (every descriptor
-// full plus one Free buffer for a kernel-built frame), so one frame may be
-// kept and a second keep is refused at the reserve and sent as a plain
-// transmit. The kept buffer is resent from its slot and stays Kept; its
-// off-turn free touches no descriptor.
-fn tx_keep_case(ready: sink NetRxCanAcquire[net], packet: borrow &mut Packet) -> NetRxCanAcquire[net] !{may_block} {
-    check(virtio_pkt_out_count() == 0, "nothing kept before the keep case");
-    let slot: usize = net_tx_keep_slot();
-    check(slot != NET_KEPT_NONE, "the first keep passes the reserve");
-    packet.bytes[0] = 7;
-    reset_clock(500, 100, tx_used_shadow(ready));
-    let tx_before: VirtioRingIndex = tx_avail(ready);
-    let ready = match net_transmit_keep(ready, slot, packet.bytes as []u8, 60) {
-        NetTxKeep::Kept(cap) => { cap }
-        NetTxKeep::Sent(cap) => { check(false, "a keep below the reserve was refused"); cap }
-    };
-    check(tx_avail(ready) == virtio_ring_index_next(tx_before), "the kept frame was transmitted");
-    check(virtio_pkt_out_count() == 1, "the kept buffer counts as out");
-    // At the reserve: refused, and a stale slot is sent, not kept.
-    check(net_tx_keep_slot() == NET_KEPT_NONE, "a second keep is refused at the reserve");
-    reset_clock(500, 100, tx_used_shadow(ready));
-    let ready = match net_transmit_keep(ready, slot, packet.bytes as []u8, 60) {
-        NetTxKeep::Kept(cap) => { check(false, "a keep past the reserve was accepted"); cap }
-        NetTxKeep::Sent(cap) => { cap }
-    };
-    check(tx_avail(ready) == virtio_ring_index_next(virtio_ring_index_next(tx_before)),
-          "a refused keep still transmits the frame");
-    check(virtio_pkt_out_count() == 1, "a refused keep keeps nothing");
-    // Resent in place: transmitted again, Kept again in the same slot.
-    let mut resent = ready;
-    match net_packet_kept_claim(slot) {
-        NetKeptClaim::None => { check(false, "the kept frame is not claimable"); }
-        NetKeptClaim::Claimed(kept) => {
-            reset_clock(500, 100, tx_used_shadow(resent));
-            resent = net_packet_kept_resend(resent, kept);
-        }
-    }
-    check(tx_avail(resent) == virtio_ring_index_next(virtio_ring_index_next(
-              virtio_ring_index_next(tx_before))), "the resend transmits");
-    check(virtio_pkt_out_count() == 1, "the resent buffer is Kept again");
-    let rx_before: VirtioRingIndex = rx_avail(resent);
-    match net_packet_kept_claim(slot) {
-        NetKeptClaim::None => { check(false, "the resent frame is not claimable"); }
-        NetKeptClaim::Claimed(kept) => {
-            check(virtio_pkt_out_count() == 1, "a claimed buffer's empty slot still counts as out");
-            net_packet_free(kept);
-        }
-    }
-    check(rx_avail(resent) == rx_before, "an off-turn free touches no descriptor");
-    check(virtio_pkt_out_count() == 0, "the freed buffer is back");
-    check(net_tx_keep_slot() != NET_KEPT_NONE, "after the free a keep passes again");
-    return resent;
-}
-
 fn send_reply(ready: sink NetRxCanAcquire[net]) -> NetRxCanAcquire[net] !{may_block} {
     match receive(ready) {
         NetRxAcquire::Acquired(frame) => {
@@ -478,7 +422,6 @@ fn run_initialized_case(ready: sink NetRxCanAcquire[net], reply_timeout: bool) !
     let ready = drain_pool_case(ready);
     let ready = drain_pool_busy_release_case(ready);
     let ready = drain_pool_tx_case(ready);
-    let ready = tx_keep_case(ready, &packet);
     reset_clock(500, 100, tx_used_shadow(ready));
     let ready = send_reply(ready);
     check(atomic_word_load(&waits) > 1 && atomic_word_load(&timeout_logs) == 0, "normal reply completes and reposts RX");

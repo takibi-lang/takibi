@@ -162,10 +162,23 @@ def recv_reply(sock: socket.socket, sent_frame: bytes, timeout: float):
     return None
 
 
+def recv_for(sock: socket.socket, frame: bytes, timeout: float, flags: int = 0):
+    """The next reply to the port that `frame` came from, with `flags` set."""
+    deadline = time.monotonic() + timeout
+    while (remaining := deadline - time.monotonic()) > 0:
+        reply = recv_reply(sock, frame, remaining)
+        if reply is None:
+            return None
+        if (len(reply) >= 54 and reply[36:38] == frame[34:36] and
+                reply[47] & flags == flags):
+            return reply
+    return None
+
+
 def send_and_wait(sock: socket.socket, frame: bytes):
     for _attempt in range(RETRIES):
         sock.send(frame)
-        reply = recv_reply(sock, frame, RETRY_TIMEOUT_SECS)
+        reply = recv_for(sock, frame, RETRY_TIMEOUT_SECS)
         if reply is not None:
             return reply
     return None
@@ -186,15 +199,25 @@ def new_sock() -> socket.socket:
     return sock
 
 
-def test_syn_wrong_port_silent(client_mac: bytes) -> bool:
+def test_syn_wrong_port_reset(client_mac: bytes) -> bool:
+    """A SYN for a port that nobody listens on gets a reset that acknowledges
+    it (RFC 9293 3.10.7.1), so that the peer's connect fails at once."""
     sock = new_sock()
     global SERVER_PORT
     saved = SERVER_PORT
-    SERVER_PORT = 9999  # not tcp_echo_stm32's listening port
+    SERVER_PORT = 9999
     frame = build_frame(client_mac, client_port=40001, seq=100, ack=0, flags=FLAG_SYN)
     SERVER_PORT = saved
-    ok = expect_silence(sock, frame)
+    reply = send_and_wait(sock, frame)
     sock.close()
+    if reply is None:
+        print("  no reset")
+        return False
+    src_port, dst_port, seq, ack, _doff_res, flags = struct.unpack("!HHIIBB", reply[34:48])
+    ok = ((src_port, dst_port, seq, ack, flags) ==
+          (9999, 40001, 0, 101, FLAG_RST | FLAG_ACK))
+    if not ok:
+        print("  bad reset: seq=%d ack=%d flags=0x%02x" % (seq, ack, flags))
     return ok
 
 
@@ -254,7 +277,9 @@ def do_handshake(sock: socket.socket, client_mac: bytes, client_port: int, clien
 
     eth_dst, eth_src, ethertype = reply[0:6], reply[6:12], reply[12:14]
     ip = reply[14:34]
-    tcp = reply[34:54]  # exactly 20 bytes -- see module comment on TX-side padding
+    # Exactly the segment -- see the module comment on TX-side padding. The
+    # SYN-ACK says the largest segment that the guest takes, in an option.
+    tcp = reply[34:14 + struct.unpack("!H", ip[2:4])[0]]
     src_port, dst_port, seq, ack, _doff_res, flags = struct.unpack("!HHIIBB", tcp[0:14])
 
     pseudo = ip[12:16] + ip[16:20] + bytes([0, 6]) + struct.pack("!H", len(tcp))
@@ -339,7 +364,10 @@ def test_close(client_mac: bytes) -> bool:
     server_seq = seq_add(server_isn(HANDSHAKE_CLIENT_PORT), 1 + len(DATA_ECHO_PAYLOAD))
 
     fin = build_frame(client_mac, HANDSHAKE_CLIENT_PORT, client_seq, server_seq, FLAG_FIN | FLAG_ACK)
+    # The guest acknowledges our FIN, and then its listener closes too.
     reply = send_and_wait(sock, fin)
+    if reply is not None and reply[47] == FLAG_ACK:
+        reply = recv_for(sock, fin, 5.0, FLAG_FIN)
     if reply is None:
         print("  no FIN-ACK reply")
         sock.close()
@@ -383,21 +411,15 @@ def test_reconnect_after_close(client_mac: bytes) -> bool:
     return ok
 
 
-# GitHub issue #180: kernel/arch/arm64/kernel/user_entry.S's EL0 fixture
-# (used only by TCP_TEST_CONNECTED_IO=1, the userspace socket-syscall
-# path -- not the BusyBox/curl path) issues exactly 3 write(5, ...)
-# calls on connection A after connection B has also been accepted: 19 bytes
-# ("HTTP/1.0 200 OK\r\n\r\n"), 1461 bytes of 0x5a fill capped at 1460 by
-# the kernel's partial-write behavior, then the final byte. kernel/init/
-# main.tkb arms kernel_tcp_inject_drop_data_segment(1) before running
-# this fixture, so the MIDDLE (1460-byte) segment's first transmission
-# is always silently skipped and only reaches the wire via the kernel's
-# real timeout+retry queue (kernel/net/tcp.tkb's pending_tcp_service_once)
-# -- this one check therefore has to prove both the multi-segment queue's
-# happy path (segments 0 and 2) and its drop-recovery path (segment 1) at
-# once, since both happen in the same boot. Earlier versions of this
-# check only read the first reply frame and only verified the 19-byte
-# header; this reconstructs and byte-compares the complete response.
+# GitHub issue #180: the EL0 fixture (used only by TCP_TEST_CONNECTED_IO=1,
+# the userspace socket-syscall path -- not the BusyBox/curl path) writes a
+# 19-byte header ("HTTP/1.0 200 OK\r\n\r\n") and 1461 bytes of 0x5a on
+# connection A after connection B has also been accepted. The kernel drops
+# the first transmission of the 1460-byte segment (kernel/init/
+# test_driver.tkb), so it only reaches the wire by the retransmission timer;
+# this one check therefore has to prove both that segments in flight together
+# arrive and that a lost one is sent again. It reconstructs and byte-compares
+# the complete response.
 CONNECTED_LARGE_RESPONSE = CONNECTED_RESPONSE_PAYLOAD + (b"\x5a" * 1460) + b"\x5a"
 HTTPD_CLIENT_PORTS = (43320, 43321)
 HTTPD_CLIENT_ISNS = (5000, 6000)
@@ -420,11 +442,11 @@ def close_with_unread_data(client_mac: bytes) -> bool:
             if reply is None:
                 break
             if len(reply) >= 54 and struct.unpack("!HHIIBB", reply[34:48]) == (
-                    SERVER_PORT, client_port, server_seq, client_seq, 0x50, FLAG_FIN | FLAG_ACK):
-                sock.send(build_frame(client_mac, client_port, client_seq,
-                                      seq_add(server_seq, 1), FLAG_ACK))
+                    SERVER_PORT, client_port, server_seq, client_seq, 0x50, FLAG_RST | FLAG_ACK):
+                # The byte that the guest did not read makes its close a
+                # reset, as Linux's tcp_close: nothing to acknowledge.
                 return True
-    print("  close with unread TCP data did not send the expected FIN")
+    print("  close with unread TCP data did not send the expected reset")
     return False
 
 
@@ -432,10 +454,10 @@ def listener_queue_reset(client_mac: bytes) -> bool:
     """GitHub issues #1954 and #1953, after the unread-data close; the same
     exchange as kernel_net_test.py's init_listener_queue_reset.
 
-    The guest's listener has backlog 1. Once C1's handshake is abandoned
-    (#1961) C2's SYN goes out right behind C1's late final ACK, while the
-    abandoned C1 holds the one entry, and must get no SYN-ACK. The guest's SHUT_RD must reset C1, still queued; it listens
-    again, C3 is queued, and its close of the listener must reset C3.
+    The guest's listener has backlog 0, which admits one connection. C2's SYN
+    goes out while C1's handshake holds that entry (#1961), and must get no
+    SYN-ACK. The guest's SHUT_RD must reset C1, still queued; it listens again,
+    C3 is queued, and its close of the listener must reset C3.
     """
     c1_port, c2_port, c3_port = 43213, 43214, 43215
 
@@ -462,20 +484,20 @@ def listener_queue_reset(client_mac: bytes) -> bool:
             print("  listener queue: C1 got no SYN-ACK")
             return False
         server_next = seq_add(header(reply)[2], 1)
-        # GitHub issue #1961: wait for C1's give-up, shown by the fifth
-        # SYN-ACK (three retransmissions, then the abandoned one, #1399).
-        # The abandoned C1 must keep the one entry: C2's SYN is dropped.
+        # GitHub issue #1961: leave C1's handshake open for as long as
+        # three SYN-ACKs take (0, 1 and 3 s). C1 holds the one entry all that
+        # time: C2's SYN is dropped.
         synacks = 1
-        abandon_deadline = time.monotonic() + 5.0
-        while synacks < 5 and (remaining := abandon_deadline - time.monotonic()) > 0:
+        resend_deadline = time.monotonic() + 8.0
+        while synacks < 3 and (remaining := resend_deadline - time.monotonic()) > 0:
             frame = recv_reply(sock, syn1, min(remaining, 0.5))
             if (frame is not None and len(frame) >= 54 and
                     header(frame)[1] == c1_port and
                     header(frame)[5] == (FLAG_SYN | FLAG_ACK)):
                 synacks += 1
         print("  listener queue: C1 SYN-ACKs before C2: %d" % synacks)
-        if synacks < 5:
-            print("  listener queue: C1 was not abandoned")
+        if synacks < 3:
+            print("  listener queue: the SYN-ACK was not sent again")
             return False
         sock.send(build_frame(client_mac, c2_port, 1500, 0, FLAG_SYN))
         ack1 = build_frame(client_mac, c1_port, 1401, server_next, FLAG_ACK)
@@ -501,8 +523,6 @@ def listener_queue_reset(client_mac: bytes) -> bool:
               ("PASS" if c1_reset else "FAIL"))
         if not c1_reset:
             return False
-        # A stale C2 SYN may be answered once the guest listens again; that
-        # handshake gives up on its own and C3's SYN is retried meanwhile.
         syn3 = build_frame(client_mac, c3_port, 1600, 0, FLAG_SYN)
         reply = None
         for _attempt in range(RETRIES):
@@ -585,7 +605,7 @@ def test_connected_large_response(client_mac: bytes) -> bool:
     rx_stale_ready_ok = False
     # GitHub issue #846: after the short segment the fixture sends one byte
     # on A, dropped once, and blocks reading B; B gets its byte only once
-    # A's has arrived, which only the stack-wide retransmit pass can send.
+    # A's has arrived, which only a retransmission can bring.
     unread_ok = False
     # GitHub issue #1121: then the fixture sends "y" on B, which this peer
     # answers with a FIN, and "z" on A, answered with an RST. A reset
@@ -611,17 +631,11 @@ def test_connected_large_response(client_mac: bytes) -> bool:
                               second_client_seq, second_server_seq,
                               FLAG_FIN | FLAG_ACK))
         second_client_seq += 1
-    # Generous but bounded: the kernel's own retry budget for one dropped
-    # segment is TCP_RETRY_LIMIT(3) * retry_ticks(~200ms) =~ 600ms (see
-    # kernel/net/tcp.tkb's accept retry comment) -- 10s covers
-    # that many times over without masking a genuine hang as a slow pass.
-    # kernel/platform/rpi5/init.tkb also arms kernel_tcp_inject_drop_next_fin, so
-    # close()'s own FIN is silently unsent on its first attempt too and
-    # only reaches the wire via the same retry path -- this loop keeps
-    # running past a fully-collected body specifically to see and ACK
-    # that FIN once it (eventually) arrives; skipping it would leave
-    # kernel_tcp_injected_fin_recovered() permanently false, since it
-    # requires a real peer ACK, not merely a retransmit attempt.
+    # Generous but bounded: the kernel sends a dropped segment again after
+    # 200 ms, 600 ms and so on (kernel/net/tcp_pump.tkb), so 10 s covers it
+    # without passing a hang as a slow run. The first FIN of the fixture is
+    # dropped too (kernel_tcp_inject_drop_next_fin), and only a retransmission
+    # brings it, which this loop waits for and acknowledges.
     deadline = time.monotonic() + 10.0
     while (len(collected) < want or not second_response_ok or
            not rx_stale_ready_ok or not unread_ok or not fin_sent_b or
@@ -959,8 +973,8 @@ def main() -> int:
               (len(CONNECTED_LARGE_RESPONSE), "PASS" if io_ok else "FAIL"))
         return 0 if io_ok else 1
 
-    ok1 = test_syn_wrong_port_silent(client_mac)
-    print("  SYN to wrong port (silent):        %s" % ("PASS" if ok1 else "FAIL"))
+    ok1 = test_syn_wrong_port_reset(client_mac)
+    print("  SYN to a port of nobody (reset):   %s" % ("PASS" if ok1 else "FAIL"))
 
     ok2 = test_syn_bad_checksum_silent(client_mac)
     print("  SYN with bad TCP checksum (silent): %s" % ("PASS" if ok2 else "FAIL"))

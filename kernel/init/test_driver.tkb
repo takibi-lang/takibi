@@ -125,8 +125,7 @@ private fn dead_slot_fallback_uses() -> usize {
         + process_image_root_stale_fallback_uses()
         + address_space_backing_missing_uses()
         + unified_fd_record_missing_uses()
-        + scheduled_process_record_missing_uses()
-        + tcp_absent_fallback_uses();
+        + scheduled_process_record_missing_uses();
 }
 
 fn kernel_init_boot_fixture_reaped(reaper_pid: usize, status: ProcessEnd) {
@@ -576,12 +575,19 @@ fn kernel_init_boot_fixture_poll(current_authority: borrow ProcessCurrent[curren
 fn kernel_init_script_socket_evidence() {
     if (kernel_syscall_socket_evidence()) {
         kernel_boot_log("linux socket syscalls: two overlapping connections fd=5,6 independent ok port=8080\n");
+        return;
     }
-    // GitHub issue #740 step 2: a socket segment was queued for
-    // retransmission from the driver's kept buffer, not a copy.
-    if (atomic_word_load(&tcp_kept_segments) > 0) {
-        kernel_boot_log("linux socket retransmit queue: a sent segment kept in its driver buffer ok\n");
-    }
+    kernel_boot_log("linux socket syscalls: FAILED listen=");
+    uart_put_udec(syscall_test_evidence_listen_calls());
+    kernel_boot_log(" accept=");
+    uart_put_udec(syscall_test_evidence_accept_calls());
+    kernel_boot_log(" read=");
+    uart_put_udec(syscall_test_evidence_connected_read_calls());
+    kernel_boot_log(" write=");
+    uart_put_udec(syscall_test_evidence_connected_write_calls());
+    kernel_boot_log(" close=");
+    uart_put_udec(syscall_test_evidence_connected_close_calls());
+    kernel_boot_log("\n");
 }
 
 fn kernel_init_script_success_evidence(current_authority: borrow ProcessCurrent[current_process, ProcessState::Running]) {
@@ -900,33 +906,15 @@ fn kernel_test_common_probes() {
     } else {
         kernel_boot_log("asid pool: failed\n");
     }
-    // GitHub issue #837: both probes free connections, and a free walks the
-    // stack-wide retransmit chain under a borrow of the network capability.
-    // The link is up before these run (kernel_platform_net_link_up), so they
-    // take it like any other caller.
-    match network_capability_take_waiting() {
-        NetworkCapabilityWaitResult::NeverInstalled => {
-            kernel_boot_log("tcp connection pool: failed, no network capability\n");
-            kernel_boot_log("tcp retransmit queue: failed, no network capability\n");
-        }
-        NetworkCapabilityWaitResult::Ready(ready) => {
-            if (tcp_connection_pool_probe(ready)) {
-                kernel_boot_log("tcp connection pool: five concurrent connections past the old ceiling of 2, each its own storage, stale address refused, everything given back ok\n");
-            } else {
-                kernel_boot_log("tcp connection pool: failed\n");
-            }
-            if (pending_tcp_chain_probe(ready)) {
-                kernel_boot_log("tcp retransmit queue: five outstanding segments past the old ceiling of 4, per-segment records intact and in order, one connection's reset leaves another's, the emptied queue keeps its chunk ok\n");
-            } else {
-                kernel_boot_log("tcp retransmit queue: failed\n");
-            }
-            match network_capability_put(ready) {
-                NetworkCapabilityPutResult::Stored => {}
-                NetworkCapabilityPutResult::Conflict => {
-                    kernel_boot_log("tcp retransmit queue: network capability conflict\n");
-                }
-            }
-        }
+    if (tcp_connection_pool_probe()) {
+        kernel_boot_log("tcp connection pool: five concurrent connections past the old ceiling of 2, each its own storage, stale address refused, everything given back ok\n");
+    } else {
+        kernel_boot_log("tcp connection pool: failed\n");
+    }
+    if (tcp_segment_queue_probe()) {
+        kernel_boot_log("tcp segment queue: five segments past the old ceiling of 4 in order, one connection's end leaves another's, everything given back ok\n");
+    } else {
+        kernel_boot_log("tcp segment queue: failed\n");
     }
 }
 
@@ -1203,17 +1191,13 @@ irq_uart_rx_unmask();
     // -- shell_read's own ppoll()-based UART wait needs them
     // already active, not re-armed here; only the ring itself is
     // reset again, to clear whatever shell_read left behind.
-    // GitHub issue #180: drop the large body, after writev's two header
-    // segments (indices 0 and 1). Index 2 is the 1460-byte body; the final
-    // byte is index 3. Keep the genuine body drop as the vector shape changes.
-    kernel_tcp_inject_drop_data_segment(2);
-    // GitHub issue #846: then A's one-byte 'p' (index 4, after the final
-    // byte at 3), sent while the fixture blocks reading connection B, so
-    // only the stack-wide retransmit pass can resend it.
-    kernel_tcp_inject_drop_data_segment_again(4);
-    // ...and keep the stack-wide pass off the first drop, so #842's blocked
-    // read on A is still what must resend it.
-    kernel_tcp_hold_retransmit_pass_until_recovered();
+    // GitHub issue #180: drop the large body, connection A's second data
+    // segment (index 1), after its header. The final byte is index 2.
+    kernel_tcp_inject_drop_data_segment(1);
+    // GitHub issue #846: then A's one-byte 'p' (index 3), sent while the
+    // fixture blocks reading connection B: a connection that nobody waits
+    // for is resent all the same.
+    kernel_tcp_inject_drop_data_segment_again(3);
     kernel_tcp_inject_drop_next_fin();
     let rx_guard = process_run_lock();
     terminal_rx_reset(rx_guard);

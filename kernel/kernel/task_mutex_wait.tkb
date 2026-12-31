@@ -137,7 +137,7 @@ fn task_mutex_acquire(m: &TaskMutex @ id)
 // then sleep too: a spinning acquire on every core would keep the lock
 // holders those sleepers wait for off every CPU (KERNEL_PREEMPTIBLE is 0).
 //
-// Protocol, the TCP connection lock's (TcpMutexWakeRepeat): the waiter
+// Protocol (kernel/models/SlotPoolWait.tla): the waiter
 // registers the pool's key, then publishes the pool's sleeper word, then
 // scans once more, then sleeps; the release stores the free slot word, then
 // claims the sleeper word, then wakes the key. One side sees the other, and

@@ -85,3 +85,7 @@ fn write_u16be(bytes: borrow uninit [u8; 2..], value: i32)
     bytes[0] = (value >> 8) as u8;
     bytes[1] = value as u8;
 }
+
+fn socket_ip_any(ip: borrow [const u8; 4..]) -> bool {
+    return ip[0] == 0 && ip[1] == 0 && ip[2] == 0 && ip[3] == 0;
+}

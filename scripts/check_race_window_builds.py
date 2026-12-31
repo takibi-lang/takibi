@@ -35,7 +35,7 @@ CONTROLS_LINE = re.compile(r"^KERNEL_QEMU_RACE_CONTROLS\s*:=.*$", re.MULTILINE)
 
 
 # objects compiled, kernels linked; lower these when the count falls.
-RACE_IMAGES = {"objects": 37, "kernels": 24}
+RACE_IMAGES = {"objects": 31, "kernels": 18}
 
 
 def image_counts(extra_kernel=""):

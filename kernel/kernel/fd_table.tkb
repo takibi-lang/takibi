@@ -13,6 +13,8 @@ use "kernel/kernel/file_lock.tkb";
 use "kernel/lib/user_abi_layout.tkb";
 use "kernel/arch/@/kernel/user_abi_current.tkb";
 use "kernel/printk/number.tkb";
+use "kernel/net/tcp.tkb";
+use "kernel/net/wire.tkb";
 
 // Current limitations (2026-08-24, issues #295/#392/#391). Keep this list
 // current as call sites change; a limitation that goes stale here is
@@ -135,33 +137,6 @@ enum UnifiedFdKind: u8 {
     Framebuffer;
 }
 enum UnifiedListenerState: u8 { Closed; Created; Bound; Listening; }
-// GitHub issue #1945: a listener's accept queue, as Linux's request and
-// accept queues folded into one bounded table. An Embryo entry holds a
-// connection whose handshake RX holders drive (Listen or SynRcvd); a Ready
-// entry holds an established connection accept(2) may take. ppoll reports
-// POLLIN exactly when a Ready entry exists (inet_csk_listen_poll). The
-// backlog bounds Embryo plus Ready, clamped to [1, LISTENER_QUEUE_CAP].
-const LISTENER_QUEUE_CAP: usize = 4;
-enum AcceptEntryState: u8 { Free; Embryo; Ready; }
-must_use variant ListenerEntry {
-    Free;
-    Embryo((usize, usize));
-    Ready((usize, usize));
-}
-// GitHub issue #1953: what a stopped listener's queue held -- every non-Free
-// entry's pool pair, taken out of the queue in one hold of the refcount
-// lock (unified_listener_stop, or unified_listener_orphan_take after the
-// last release). The queue is Free afterwards and refuses new entries
-// until listen() runs again, so each connection is named by exactly one of
-// the queue or this value. listener_queue_abort (kernel/net/
-// listener_queue.tkb) consumes it: RST for an established one (Linux
-// inet_csk_listen_stop), then the free.
-struct ListenerQueuePairs {
-    live: [bool; LISTENER_QUEUE_CAP];
-    slot: [usize; LISTENER_QUEUE_CAP];
-    generation: [usize; LISTENER_QUEUE_CAP];
-}
-must_use variant ListenerQueueStop { Empty; Taken(ListenerQueuePairs); }
 // GitHub issue #393: one descriptor. What used to be four parallel arrays
 // indexed in lockstep by fd is one record per descriptor, for the same
 // reason issue #305 gave for SharedObject -- the arrays could disagree and
@@ -982,49 +957,13 @@ struct SharedObject {
     ipv6: bool;
     ipv6_only: bool;
     reuse_address: bool;
-    // GitHub issue #257 step 5: transport_slot is the connection's POOL
-    // ADDRESS now, not an index into a [TcpConnection; TCP_CONNECTION_MAX].
-    // The type did not change -- it was always a plain usize here -- but
-    // what checked it did.
-    //
-    // Every consumer used to narrow it to {0..<TCP_CONNECTION_MAX as usize}
-    // before indexing, so a wrong value was caught by the refinement
-    // before the generation check ever ran. An address is not in a range
-    // and there is nothing left for a refinement to say. What replaces it
-    // is intrusive_pool_matches / intrusive_pool_probe_slot in
-    // kernel/net/tcp.tkb, run on every use, which checks that the address
-    // lands on a real slot of that pool AND that the occupant is still the
-    // one transport_generation names.
-    //
-    // That is not a weaker check, it is a different and stronger one: the
-    // refinement could only say "in range", and being in range was never
-    // the interesting question -- a recycled slot is in range too. It IS
-    // one layer fewer, in that a garbage value now meets one check instead
-    // of two. The pair is written by exactly one place
-    // (unified_connection_create, from a value the pool minted at accept
-    // time) and read only through that validation, so the defence-in-depth
-    // the refinement provided was against kernel bugs, not against
-    // anything userspace supplies -- userspace supplies the fd, and that
-    // path is separately validated (unified_object_matches on the
-    // descriptor's own object address) before this field is ever reached.
+    // The TCP record (kernel/net/tcp.tkb) of a connection, or of a listener
+    // that listens, as the (address, generation) that its pool minted; zero
+    // for none. The pool checks the pair on every use, so one that names a
+    // freed record finds nothing. Written under the refcount lock. The last
+    // release asks the network to close the record, so none is forgotten.
     transport_slot: usize;
     transport_generation: usize;
-    // GitHub issue #1945 (replacing #469's single pending handshake): the
-    // listener's accept queue, indexed by {0..<LISTENER_QUEUE_CAP}. Each
-    // entry is an (address, generation) pair the connection pool minted,
-    // validated by the pool on every use. accept_order gives Ready entries
-    // their FIFO order, from accept_next_order.
-    accept_state: [AcceptEntryState; LISTENER_QUEUE_CAP];
-    accept_slot: [usize; LISTENER_QUEUE_CAP];
-    accept_generation: [usize; LISTENER_QUEUE_CAP];
-    accept_order: [u64; LISTENER_QUEUE_CAP];
-    accept_next_order: u64;
-    accept_backlog: {0..<LISTENER_QUEUE_CAP + 1 as usize};
-    // GitHub issue #1953: the last reference went while the queue still
-    // named connections. The object stays in the pool, unreachable by any
-    // descriptor, until unified_listener_orphan_take hands its queue to the
-    // network layer and frees it; so the queue cannot be lost.
-    listener_orphan: bool;
     // GitHub issue #1042: the pipe a PipeRead or PipeWrite end belongs to,
     // as the (address, generation) its pool minted. Written once, by
     // unified_pipe_end_create before the end is installed, and read by the
@@ -1387,37 +1326,6 @@ private fn unified_object_release_in(cleanup: borrow mut Ext2InodeCleanup[scope]
     }
 }
 
-// GitHub issue #1911: drops one reference only while another holder keeps
-// the object (StillHeld); the last reference is refused (Invalid, count
-// unchanged). Read and decremented under one hold of the refcount lock.
-private fn unified_object_release_copy(handle: UnifiedObjectHandle)
-        -> UnifiedObjectReleaseResult {
-    let guard = object_refcount_take();
-    if (unified_object_matches(handle) == false) {
-        object_refcount_give(guard);
-        return UnifiedObjectReleaseResult::Invalid;
-    }
-    let RegionPinned(SharedObject)::Pinned(object_pin) =
-            object_pin_handle(&object_pool, handle) else {
-        RegionPinned(SharedObject)::Stale => {
-            object_refcount_give(guard);
-            return UnifiedObjectReleaseResult::Invalid;
-        }
-    };
-    let object: &mut SharedObject = region_pin_record(object_pin);
-    let refs = guarded_ref(guard, object.refs);
-    let held: usize = refs;
-    if (held < 2) {
-        object_unpin(object_pin);
-        object_refcount_give(guard);
-        return UnifiedObjectReleaseResult::Invalid;
-    }
-    guarded_ref(guard, object.refs) = held - 1;
-    object_unpin(object_pin);
-    object_refcount_give(guard);
-    return UnifiedObjectReleaseResult::StillHeld;
-}
-
 // An object's kind and, for a pipe end, its pipe; (Empty, 0, 0) when stale.
 private fn unified_object_pipe_of(handle: UnifiedObjectHandle)
         -> (UnifiedFdKind, usize, usize) {
@@ -1460,16 +1368,11 @@ private fn unified_object_release_locked(
     }
     guarded_ref(guard, object.refs) = held - 1;
     if (held < 2) {
-        // GitHub issue #1953: every last release of a listener -- close(2),
-        // dup3 over it, exec's close-on-exec pass, an exiting process's
-        // reap, a failed clone's undo -- comes here. With connections still
-        // queued the listener is closed in this same hold (so no set_entry
-        // can add to the queue or take from it after) and kept as an
-        // orphan for unified_listener_orphan_take; the descriptor is gone
-        // either way. This file cannot free connections itself: the
-        // connection pool and the network capability are the net layer's.
-        if (listener_queue_orphan(object)) {
-            { let __object_result: UnifiedObjectReleaseResult = UnifiedObjectReleaseResult::Freed; object_unpin(object_pin); return __object_result; }
+        // GitHub issue #1953: every last release of a socket comes here:
+        // close(2), dup3 over it, exec's close-on-exec pass, an exiting
+        // process's reap, a failed clone's undo.
+        if (object.transport_slot != 0) {
+            tcp_connection_close_ask(object.transport_slot, object.transport_generation);
         }
         unified_object_free_in(cleanup, handle.slot, handle.generation);
         { let __object_result: UnifiedObjectReleaseResult = UnifiedObjectReleaseResult::Freed; object_unpin(object_pin); return __object_result; }
@@ -2398,15 +2301,6 @@ fn unified_listener_create(place: sink FdPlace[number], nonblocking: bool, ipv6:
             let mut unnamed: SocketName = { 0, {0, 0, 0, 0}, ipv6, false };
             socket_name_set(object, unnamed);
             object.reuse_address = false;
-            for index: usize in 0..<LISTENER_QUEUE_CAP {
-                object.accept_state[index] = AcceptEntryState::Free;
-                object.accept_slot[index] = 0;
-                object.accept_generation[index] = 0;
-                object.accept_order[index] = 0;
-            }
-            object.accept_next_order = 0;
-            object.accept_backlog = 1;
-            object.listener_orphan = false;
             match unified_fd_install(place, handle.slot, handle.generation) {
                 UnifiedFdInstallResult::Invalid => {
                     unified_object_free(handle.slot, handle.generation);
@@ -2571,11 +2465,7 @@ fn unified_fd_replace(process: usize, old_fd: usize, new_fd: usize, close_on_exe
             fd_table_hold_end(table);
         }
     }
-    // A connection's reference went in the hold.
-    if (done != UnifiedFdReplaced::Ok || was.kind == UnifiedFdKind::Empty ||
-        was.kind == UnifiedFdKind::Connection) {
-        return done;
-    }
+    if (done != UnifiedFdReplaced::Ok || was.kind == UnifiedFdKind::Empty) { return done; }
     let mut cleanup = ext2_inode_cleanup_begin(process);
     match fd_entry_release(cleanup, owner, was) {
         UnifiedFdResult::Invalid => {}
@@ -2602,25 +2492,6 @@ private fn fd_replace_in(ctx: borrow &mut ProcessFdContext, old_fd: usize, new_f
             return UnifiedFdReplaced::RefOverflow;
         }
         UnifiedObjectRetainResult::Ok => {}
-    }
-    if (was.kind == UnifiedFdKind::Connection) {
-        // The caller has closed a connection whose last reference was here.
-        // One that came since then stays, and the new reference goes again.
-        let mut left: UnifiedObjectHandle = { was.object, was.generation };
-        let mut stays: bool = false;
-        match unified_object_release_copy(left) {
-            UnifiedObjectReleaseResult::Invalid => { stays = true; }
-            UnifiedObjectReleaseResult::StillHeld => {}
-            UnifiedObjectReleaseResult::Freed => {}
-        }
-        if (stays) {
-            match unified_object_release_copy(handle) {
-                UnifiedObjectReleaseResult::Invalid => {}
-                UnifiedObjectReleaseResult::StillHeld => {}
-                UnifiedObjectReleaseResult::Freed => {}
-            }
-            return UnifiedFdReplaced::Busy;
-        }
     }
     entry.close_on_exec = close_on_exec;
     let stored: bool = fd_entry_put(ctx, new_fd, entry);
@@ -2837,12 +2708,12 @@ fn unified_listener_state(handle: UnifiedObjectHandle) -> UnifiedListenerState {
 //
 // There is no table beside the sockets: a port is taken while a socket has
 // it, so the sockets are the table, and a look at them under the refcount
-// lock, which every name is written under, cannot miss one.
+// lock, which every name is written under, cannot miss one. A connection that
+// no descriptor names any more, while TCP still closes it, is in TCP's pool
+// (tcp_port_in_use).
 //
 // Current limitations (2026-12-27, issues #2051 and #2170): a look walks every
-// shared object, not only the sockets of one port, with the scheduler off. A
-// connection leaves the walk when its last descriptor goes, though TCP may
-// still be closing it.
+// shared object, not only the sockets of one port, with the scheduler off.
 struct SocketName {
     port: u16;
     ip: [u8; 4];
@@ -2866,10 +2737,6 @@ private fn socket_name_set(object: borrow &mut SharedObject, name: SocketName) {
     slice_copy(object.local_ip as []u8, given.ip as []u8);
     object.ipv6 = given.ipv6;
     object.ipv6_only = given.ipv6_only;
-}
-
-fn socket_ip_any(ip: borrow [u8; 4..]) -> bool {
-    return ip[0] == 0 && ip[1] == 0 && ip[2] == 0 && ip[3] == 0;
 }
 
 // Would one peer's address reach both? A socket for IPv6 alone meets only
@@ -2937,7 +2804,8 @@ private fn socket_port_free(guard: borrow GuardedFieldGuard[&object_refcount_loc
     while (looked < SOCKET_PORT_COUNT) {
         let mask: u64 = socket_port_mask(guard, own, SOCKET_PORT_FIRST + offset, name, false);
         for bit: usize in 0..<64 {
-            if (offset + bit < SOCKET_PORT_COUNT && (mask & ((1 as u64) << (bit as u64))) == 0) {
+            if (offset + bit < SOCKET_PORT_COUNT && (mask & ((1 as u64) << (bit as u64))) == 0 &&
+                tcp_port_in_use((SOCKET_PORT_FIRST + offset + bit) as u16) == false) {
                 return (SOCKET_PORT_FIRST + offset + bit) as u16;
             }
         }
@@ -2979,7 +2847,8 @@ private fn listener_bind_locked(guard: borrow GuardedFieldGuard[&object_refcount
             taken.port = socket_port_free(guard, handle.slot, taken, start);
             if (taken.port != 0) { answer = UnifiedNameResult::Ok; }
         } else if ((socket_port_mask(guard, handle.slot, taken.port as usize, taken,
-                                     object.reuse_address) & 1) == 0) {
+                                     object.reuse_address) & 1) == 0 &&
+                   (object.reuse_address || tcp_port_in_use(taken.port) == false)) {
             answer = UnifiedNameResult::Ok;
         }
         if (answer == UnifiedNameResult::Ok) {
@@ -2994,7 +2863,7 @@ private fn listener_bind_locked(guard: borrow GuardedFieldGuard[&object_refcount
 // listen(2): a socket with no name gets a port, looked for from `start` on.
 // The port is asked for again, since sockets that share it may not both
 // listen. One that listens already takes the new backlog.
-fn unified_listener_listen(handle: UnifiedObjectHandle, backlog: usize, start: usize)
+fn unified_listener_listen(handle: UnifiedObjectHandle, start: usize)
         -> UnifiedNameResult {
     let mut any: SocketName = { 0, {0, 0, 0, 0}, false, false };
     let guard = object_refcount_take();
@@ -3014,7 +2883,6 @@ fn unified_listener_listen(handle: UnifiedObjectHandle, backlog: usize, start: u
                         answer = UnifiedNameResult::Ok;
                     }
                 }
-                if (answer == UnifiedNameResult::Ok) { listener_backlog_set(object, backlog); }
             }
             object_unpin(pin);
         }
@@ -3085,310 +2953,61 @@ fn unified_socket_option_set(handle: UnifiedObjectHandle, option: SocketOption, 
     return answer;
 }
 
-// GitHub issue #1953: empties the queue into a ListenerQueueStop. The
-// caller holds the refcount lock, which every entry write also takes.
-private fn listener_queue_take(object: borrow &mut SharedObject) -> ListenerQueueStop {
-    let mut pairs: ListenerQueuePairs;
-    let mut any: bool = false;
-    for index: usize in 0..<LISTENER_QUEUE_CAP {
-        let live: bool = object.accept_state[index] != AcceptEntryState::Free;
-        pairs.live[index] = live;
-        pairs.slot[index] = object.accept_slot[index];
-        pairs.generation[index] = object.accept_generation[index];
-        if (live) { any = true; }
-        object.accept_state[index] = AcceptEntryState::Free;
-        object.accept_slot[index] = 0;
-        object.accept_generation[index] = 0;
-    }
-    if (any == false) { return ListenerQueueStop::Empty; }
-    return ListenerQueueStop::Taken(pairs);
-}
-
-// GitHub issue #1953: listeners whose last reference went with connections
-// still queued (listener_orphan), for the syscall layer's cheap check.
-private let mut listener_orphans: AtomicWord;
-
-// The last release's check, under the refcount lock: a listener with a
-// non-empty queue becomes a Closed orphan and is counted. False (free it
-// now) for any other object.
-private fn listener_queue_orphan(object: borrow &mut SharedObject) -> bool {
-    if (object.kind != UnifiedFdKind::Listener) { return false; }
-    object.listener_state = UnifiedListenerState::Closed;
-    let mut queued: bool = false;
-    for index: usize in 0..<LISTENER_QUEUE_CAP {
-        if (object.accept_state[index] != AcceptEntryState::Free) { queued = true; }
-    }
-    if (queued == false) { return false; }
-    object.listener_orphan = true;
-    atomic_word_fetch_add(&listener_orphans, 1);
-    return true;
-}
-
-fn unified_listener_orphans_pending() -> bool {
-    return atomic_word_load(&listener_orphans) != 0;
-}
-
-// GitHub issue #1953: one orphaned listener's queue, taken and its object
-// freed; Empty when none is left. The walk finds a candidate under the pool
-// lock; the take re-checks it under the refcount lock, so two takers never
-// take one queue.
-fn unified_listener_orphan_take() -> ListenerQueueStop {
-    if (unified_listener_orphans_pending() == false) { return ListenerQueueStop::Empty; }
-    let mut found_slot: usize = 0;
-    let mut found_generation: usize = 0;
-    let mut found: bool = false;
-    let guard = object_pool_lock(&object_pool);
-    let mut cursor: RegionHandle(SharedObject) = region_handle_from(guard, 0, 0);
-    let mut walking: bool = true;
-    while (walking) {
-        match region_pool_next(guard, cursor) {
-            RegionNext(SharedObject)::End => { walking = false; }
-            RegionNext(SharedObject)::Next(handle) => {
-                cursor = handle;
-                if (found == false) {
-                    match region_pin(guard, handle) {
-                        RegionPinned(SharedObject)::Stale => {}
-                        RegionPinned(SharedObject)::Pinned(pin) => {
-                            if (region_pin_record(pin).kind == UnifiedFdKind::Listener &&
-                                region_pin_record(pin).listener_orphan) {
-                                found = true;
-                                found_slot = region_handle_address(handle);
-                                found_generation = region_handle_generation(handle);
-                                walking = false;
-                            }
-                            match region_unpin(pin) {
-                                RegionUnpin(SharedObject)::Unpinned => {}
-                                RegionUnpin(SharedObject)::Last(slot) => {
-                                    object_pool_unlock(guard);
-                                    object_slot_free(slot);
-                                    return ListenerQueueStop::Empty;
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-        }
-    }
-    object_pool_unlock(guard);
-    if (found == false) { return ListenerQueueStop::Empty; }
-    let mut handle: UnifiedObjectHandle =
-        unified_object_handle_new(found_slot, found_generation);
-    let refguard = object_refcount_take();
-    let RegionPinned(SharedObject)::Pinned(object_pin) =
-            object_pin_handle(&object_pool, handle) else {
-        RegionPinned(SharedObject)::Stale => {
-            object_refcount_give(refguard);
-            return ListenerQueueStop::Empty;
-        }
-    };
-    let object: &mut SharedObject = region_pin_record(object_pin);
-    if (object.listener_orphan == false) {
-        object_unpin(object_pin);
-        object_refcount_give(refguard);
-        return ListenerQueueStop::Empty;
-    }
-    object.listener_orphan = false;
-    // Written only under the refcount lock, so load and store suffice.
-    let orphans: usize = atomic_word_load(&listener_orphans);
-    if (orphans > 0) { atomic_word_store(&listener_orphans, orphans - 1); }
-    let stopped: ListenerQueueStop = listener_queue_take(object);
-    let mut cleanup = ext2_inode_cleanup_begin(0);
-    unified_object_free_in(cleanup, found_slot, found_generation);
-    ext2_inode_cleanup_defer(cleanup);
-    object_unpin(object_pin);
-    object_refcount_give(refguard);
-    return stopped;
-}
-
-// GitHub issue #1953: stop listening (shutdown SHUT_RD, #1908): the state
-// becomes `next` and the queue is handed back, in one hold of the refcount
-// lock. Empty when the handle is not a listener.
-fn unified_listener_stop(handle: UnifiedObjectHandle,
-                         next: UnifiedListenerState) -> ListenerQueueStop {
+// Gives a listener that listens its TCP record. False when the last descriptor
+// went meanwhile, or it listens no more: the record is still the caller's.
+fn unified_listener_transport_set(handle: UnifiedObjectHandle, slot: usize, generation: usize)
+        -> bool {
     let guard = object_refcount_take();
-    if (unified_object_matches(handle) == false) {
-        object_refcount_give(guard);
-        return ListenerQueueStop::Empty;
-    }
-    let RegionPinned(SharedObject)::Pinned(object_pin) =
-            object_pin_handle(&object_pool, handle) else {
-        RegionPinned(SharedObject)::Stale => {
-            object_refcount_give(guard);
-            return ListenerQueueStop::Empty;
-        }
-    };
-    let object: &mut SharedObject = region_pin_record(object_pin);
-    if (object.kind != UnifiedFdKind::Listener) {
-        object_unpin(object_pin);
-        object_refcount_give(guard);
-        return ListenerQueueStop::Empty;
-    }
-    object.listener_state = next;
-    let stopped: ListenerQueueStop = listener_queue_take(object);
-    object_unpin(object_pin);
-    object_refcount_give(guard);
-    return stopped;
-}
-
-// GitHub issue #1945: one entry of the listener's accept queue.
-fn unified_listener_entry(handle: UnifiedObjectHandle,
-                          index: {0..<LISTENER_QUEUE_CAP as usize}) -> ListenerEntry {
-    if (unified_object_matches(handle)) {
-        let RegionPinned(SharedObject)::Pinned(object_pin) =
-                object_pin_handle(&object_pool, handle) else {
-            RegionPinned(SharedObject)::Stale => { return ListenerEntry::Free; }
-        };
-        let object: &mut SharedObject = region_pin_record(object_pin);
-        if (object.kind == UnifiedFdKind::Listener) {
-            let pair = (object.accept_slot[index], object.accept_generation[index]);
-            let state: AcceptEntryState = object.accept_state[index];
-            object_unpin(object_pin);
-            match state {
-                AcceptEntryState::Free => { return ListenerEntry::Free; }
-                AcceptEntryState::Embryo => { return ListenerEntry::Embryo(pair); }
-                AcceptEntryState::Ready => { return ListenerEntry::Ready(pair); }
+    let mut stored: bool = false;
+    match object_pin_handle(&object_pool, handle) {
+        RegionPinned(SharedObject)::Stale => {}
+        RegionPinned(SharedObject)::Pinned(pin) => {
+            let object: &mut SharedObject = region_pin_record(pin);
+            let refs = guarded_ref(guard, object.refs);
+            stored = refs != 0 && object.kind == UnifiedFdKind::Listener &&
+                object.listener_state == UnifiedListenerState::Listening && object.transport_slot == 0;
+            if (stored) {
+                object.transport_slot = slot;
+                object.transport_generation = generation;
             }
+            object_unpin(pin);
         }
-        object_unpin(object_pin);
     }
-    return ListenerEntry::Free;
+    object_refcount_give(guard);
+    return stored;
 }
 
-// Writes one entry. A new Ready entry takes the next FIFO order.
-// GitHub issue #1953: a write names the entry's current contents, and is
-// refused (Invalid) unless they hold, under the refcount lock that
-// listener_queue_take also holds: Embryo only into a Free entry of a live
-// Listening listener; Ready only over the Embryo with the same pair; Free
-// only over an entry with the same pair. So once a stop or the last close
-// has taken the queue, no writer can add to it or take a connection out
-// of it again: the taker alone frees what it took.
-fn unified_listener_set_entry(handle: UnifiedObjectHandle,
-                              index: {0..<LISTENER_QUEUE_CAP as usize},
-                              state: AcceptEntryState, slot: usize,
-                              generation: usize) -> UnifiedFdResult {
+// GitHub issue #1953: stop listening (shutdown SHUT_RD, #1908). The connections
+// that wait for accept go with the listener's TCP record. The name stays.
+fn unified_listener_stop(handle: UnifiedObjectHandle) {
     let guard = object_refcount_take();
-    if (unified_object_matches(handle) == false) {
-        object_refcount_give(guard);
-        return UnifiedFdResult::Invalid;
-    }
-    let RegionPinned(SharedObject)::Pinned(object_pin) =
-            object_pin_handle(&object_pool, handle) else {
-        RegionPinned(SharedObject)::Stale => {
-            object_refcount_give(guard);
-            return UnifiedFdResult::Invalid;
-        }
-    };
-    let object: &mut SharedObject = region_pin_record(object_pin);
-    let refs = guarded_ref(guard, object.refs);
-    let live: bool = refs != 0 && object.kind == UnifiedFdKind::Listener;
-    let current: AcceptEntryState = object.accept_state[index];
-    let same: bool = object.accept_slot[index] == slot &&
-        object.accept_generation[index] == generation;
-    let allowed: bool = match state {
-        AcceptEntryState::Embryo => {
-            live && object.listener_state == UnifiedListenerState::Listening &&
-                current == AcceptEntryState::Free
-        }
-        AcceptEntryState::Ready => {
-            live && current == AcceptEntryState::Embryo && same
-        }
-        AcceptEntryState::Free => {
-            live && current != AcceptEntryState::Free && same
-        }
-    };
-    if (allowed == false) {
-        object_unpin(object_pin);
-        object_refcount_give(guard);
-        return UnifiedFdResult::Invalid;
-    }
-    if (state == AcceptEntryState::Ready) {
-        object.accept_order[index] = object.accept_next_order;
-        object.accept_next_order = object.accept_next_order + 1;
-    }
-    object.accept_state[index] = state;
-    object.accept_slot[index] = slot;
-    object.accept_generation[index] = generation;
-    if (state == AcceptEntryState::Free) {
-        object.accept_slot[index] = 0;
-        object.accept_generation[index] = 0;
-    }
-    object_unpin(object_pin);
-    object_refcount_give(guard);
-    return UnifiedFdResult::Ok;
-}
-
-must_use variant ListenerOldestReady { None; Found({0..<LISTENER_QUEUE_CAP as usize}); }
-
-// The Ready entry queued first, which accept(2) takes (FIFO, as Linux).
-fn unified_listener_oldest_ready(handle: UnifiedObjectHandle) -> ListenerOldestReady {
-    if (unified_object_matches(handle)) {
-        let RegionPinned(SharedObject)::Pinned(object_pin) =
-                object_pin_handle(&object_pool, handle) else {
-            RegionPinned(SharedObject)::Stale => { return ListenerOldestReady::None; }
-        };
-        let object: &mut SharedObject = region_pin_record(object_pin);
-        let mut found: bool = false;
-        let mut found_index: {0..<LISTENER_QUEUE_CAP as usize} = 0;
-        if (object.kind == UnifiedFdKind::Listener) {
-            let mut best: u64 = 0;
-            for index: usize in 0..<LISTENER_QUEUE_CAP {
-                if (object.accept_state[index] == AcceptEntryState::Ready &&
-                    (found == false || object.accept_order[index] < best)) {
-                    found = true;
-                    found_index = index;
-                    best = object.accept_order[index];
+    match object_pin_handle(&object_pool, handle) {
+        RegionPinned(SharedObject)::Stale => {}
+        RegionPinned(SharedObject)::Pinned(pin) => {
+            let object: &mut SharedObject = region_pin_record(pin);
+            if (object.kind == UnifiedFdKind::Listener &&
+                object.listener_state == UnifiedListenerState::Listening) {
+                object.listener_state = UnifiedListenerState::Bound;
+                if (object.transport_slot != 0) {
+                    tcp_connection_close_ask(object.transport_slot, object.transport_generation);
                 }
+                object.transport_slot = 0;
+                object.transport_generation = 0;
             }
-        }
-        object_unpin(object_pin);
-        if (found) { return ListenerOldestReady::Found(found_index); }
-        return ListenerOldestReady::None;
-    }
-    return ListenerOldestReady::None;
-}
-
-// listen(2)'s backlog, clamped as Linux clamps to somaxconn: a backlog of
-// zero or less still admits one connection.
-private fn listener_backlog_set(object: borrow &mut SharedObject, raw: usize) {
-    // The int argument: a negative backlog reads as a huge u32.
-    let backlog32: u32 = raw as u32;
-    if (backlog32 == 0 || backlog32 >= 0x80000000) {
-        object.accept_backlog = 1;
-    } else if (backlog32 >= (LISTENER_QUEUE_CAP as u32)) {
-        object.accept_backlog = LISTENER_QUEUE_CAP;
-    } else {
-        let narrowed: usize = backlog32 as usize;
-        if (narrowed >= 1 && narrowed < LISTENER_QUEUE_CAP + 1) {
-            object.accept_backlog = narrowed;
+            object_unpin(pin);
         }
     }
+    object_refcount_give(guard);
 }
 
-fn unified_listener_backlog(handle: UnifiedObjectHandle) -> usize {
-    if (unified_object_matches(handle)) {
-        let RegionPinned(SharedObject)::Pinned(object_pin) =
-                object_pin_handle(&object_pool, handle) else {
-            RegionPinned(SharedObject)::Stale => { return 1; }
-        };
-        let object: &mut SharedObject = region_pin_record(object_pin);
-        if (object.kind == UnifiedFdKind::Listener) {
-            let backlog: usize = object.accept_backlog;
-            object_unpin(object_pin);
-            return backlog;
-        }
-        object_unpin(object_pin);
-    }
-    return 1;
-}
-
-// Snapshot both words under one pin of the exact descriptor object.
+// A socket's TCP record, (0, 0) for none: both words under one pin of the exact
+// descriptor object.
 fn unified_connection_key(handle: UnifiedObjectHandle) -> (usize, usize) {
     match object_pin_handle(&object_pool, handle) {
         RegionPinned(SharedObject)::Stale => { return (0, 0); }
         RegionPinned(SharedObject)::Pinned(object_pin) => {
             let object: &mut SharedObject = region_pin_record(object_pin);
-            if (object.kind == UnifiedFdKind::Connection) {
+            if (object.kind == UnifiedFdKind::Connection || object.kind == UnifiedFdKind::Listener) {
                 let result = (object.transport_slot, object.transport_generation);
                 object_unpin(object_pin);
                 return result;
@@ -3397,16 +3016,6 @@ fn unified_connection_key(handle: UnifiedObjectHandle) -> (usize, usize) {
             return (0, 0);
         }
     }
-}
-
-fn unified_connection_slot(handle: UnifiedObjectHandle) -> usize {
-    let (slot, generation) = unified_connection_key(handle);
-    return slot;
-}
-
-fn unified_connection_generation(handle: UnifiedObjectHandle) -> usize {
-    let (slot, generation) = unified_connection_key(handle);
-    return generation;
 }
 
 fn unified_file_lookup(process: usize, fd: usize) -> UnifiedFileResult {
@@ -3632,35 +3241,10 @@ fn unified_fd_close(process: usize, fd: usize) -> UnifiedFdResult {
     return result;
 }
 
-// GitHub issue #1911: the generic close refuses the LAST reference of a
-// connected socket (Invalid, the slot kept), so no path -- exec's
-// close-on-exec pass, an exit's destroy, a plain close -- drops a
-// connection without the TCP release. A copy (another reference held, as
-// in a clone rollback) still closes here; the refusal is decided under the
-// refcount lock, so a racing holder's close cannot make both see a copy.
-// The TCP release itself clears its descriptor with
-// unified_fd_connection_clear.
 fn unified_fd_close_in(cleanup: borrow mut Ext2InodeCleanup[scope],
         process: usize, fd: usize) -> UnifiedFdResult {
-    return unified_fd_close_slot_in(cleanup, process, fd, false);
-}
-
-// GitHub issue #1911: the TCP release's own descriptor clear, after it has
-// closed (or found closed) the transport. The only caller that may drop a
-// connected socket's last reference.
-fn unified_fd_connection_clear(process: usize, fd: usize) -> UnifiedFdResult {
-    let mut cleanup = ext2_inode_cleanup_begin(process);
-    let result = unified_fd_close_slot_in(cleanup, process, fd, true);
-    ext2_inode_cleanup_defer(cleanup);
-    return result;
-}
-
-
-private fn unified_fd_close_slot_in(cleanup: borrow mut Ext2InodeCleanup[scope],
-        process: usize, fd: usize, last_connection: bool) -> UnifiedFdResult {
     let mut entry: FdEntry = { UnifiedFdKind::Empty, false, false, 0, 0 };
     let mut handle: UnifiedObjectHandle = { 0, 0 };
-    let mut released: bool = false;
     let mut owner: usize = 0;
     match fd_table_hold(process) {
         FdTableHeld::Missing => { return UnifiedFdResult::Invalid; }
@@ -3670,18 +3254,8 @@ private fn unified_fd_close_slot_in(cleanup: borrow mut Ext2InodeCleanup[scope],
             entry = fd_entry_of(ctx, fd);
             handle.slot = entry.object;
             handle.generation = entry.generation;
-            let mut refused: bool = entry.kind == UnifiedFdKind::Empty ||
+            let refused: bool = entry.kind == UnifiedFdKind::Empty ||
                 unified_object_matches(handle) == false;
-            if (refused == false && entry.kind == UnifiedFdKind::Connection &&
-                last_connection == false) {
-                // The entry stays when this is the last reference, and the
-                // two are decided in one hold.
-                match unified_object_release_copy(handle) {
-                    UnifiedObjectReleaseResult::Invalid => { refused = true; }
-                    UnifiedObjectReleaseResult::StillHeld => { released = true; }
-                    UnifiedObjectReleaseResult::Freed => { released = true; }
-                }
-            }
             // The block itself is kept, the way Linux keeps a grown fdtable
             // until the process exits: a closed descriptor is normally
             // reopened, and a block whose address a descriptor of another
@@ -3692,7 +3266,6 @@ private fn unified_fd_close_slot_in(cleanup: borrow mut Ext2InodeCleanup[scope],
             if (refused) { return UnifiedFdResult::Invalid; }
         }
     }
-    if (released) { return UnifiedFdResult::Ok; }
     return fd_entry_release(cleanup, owner, entry);
 }
 
@@ -4285,19 +3858,6 @@ fn unified_fd_table_probe() -> bool {
         UnifiedFdResult::Ok => {}
     }
     match unified_fd_destroy(child) {
-        UnifiedFdResult::Invalid => { scheduled_process_probe_slot_release(child_slot);
- { let __ctx_result: bool = false; fd_context_unpin(ctx_pin); return __ctx_result; } }
-        UnifiedFdResult::Ok => {}
-    }
-    // GitHub issue #1911: fd 5 now holds the connection's last reference.
-    // The generic close refuses it, so no path drops a connected socket
-    // without the TCP release (the child's copy above, refs 2, closed).
-    match unified_fd_close(process, 5) {
-        UnifiedFdResult::Ok => { scheduled_process_probe_slot_release(child_slot);
- { let __ctx_result: bool = false; fd_context_unpin(ctx_pin); return __ctx_result; } }
-        UnifiedFdResult::Invalid => {}
-    }
-    match unified_fd_connection_clear(process, 5) {
         UnifiedFdResult::Invalid => { scheduled_process_probe_slot_release(child_slot);
  { let __ctx_result: bool = false; fd_context_unpin(ctx_pin); return __ctx_result; } }
         UnifiedFdResult::Ok => {}

@@ -69,11 +69,14 @@ fn kernel_syscall_descriptor_resolved_note(fd: usize) {
         UnifiedFdResult::Ok => {}
     }
     if (action == FD_CALL_CLOSE_KILL) {
-        match kernel_process_signal_send(armed, FD_CALL_SIGKILL, armed) {
-            ProcessSignalSendResult::Missing => {
+        let mut kernel_ids: ProcessCredentials = { 0, 0, 0, 0, 0, 0 };
+        match kernel_process_kill(&kernel_ids, armed, FD_CALL_SIGKILL, armed) {
+            ProcessKillResult::Missing => {
                 kernel_boot_log("fd call: the signal was not sent\n");
             }
-            ProcessSignalSendResult::Delivered => {}
+            // Not an answer to uid 0.
+            ProcessKillResult::NotPermitted => {}
+            ProcessKillResult::Delivered => {}
         }
     }
 }

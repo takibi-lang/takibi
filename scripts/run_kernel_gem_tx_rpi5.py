@@ -133,14 +133,10 @@ def validate(text, frames, mode):
     text = text[text.index(marker):]
     if b'FAIL gem-tx:' in text or PASS not in text:
         raise RuntimeError('physical fixture did not pass')
-    if b'gem-tx fixture: keep refused at the reserve ok' not in text:
-        raise RuntimeError('kept-frame reserve evidence absent (#740)')
-    # Three ownership transfers plus four from the #740 keep case: two
-    # kept, one refused at the reserve and sent plainly, one resend.
-    # GitHub issue #1032 (B'): window-closed moves the inbound window before
-    # the seventh, which must then never reach the wire.
+    # Three ownership transfers. GitHub issue #1032 (B'): window-closed moves
+    # the inbound window before the third, which must then never reach the wire.
     closed = mode == 'window-closed'
-    expected = 6 if closed else 7
+    expected = 2 if closed else 3
     if len(frames) != expected:
         raise RuntimeError(f'expected {expected} physical transfers, observed {len(frames)}')
     if closed:

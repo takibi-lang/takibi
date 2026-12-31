@@ -210,19 +210,46 @@ check_model TickWake ListsMatchBlocked 6 \
     core0only:CInitCore0Only:temporal:ok \
     nounlink:CInitNoUnlink:ListsMatchBlocked:violated
 
-# GitHub issue #1371: the accept handshake with a late or lost peer ACK.
-# forget is the kernel before #876, routesynrcvd the route path before #1371.
-# leak is the listener close before #1953, which left its queue in the pool.
-# steal is the abandoned handshake before #1961, which took any peer's SYN.
+# GitHub issues #1371 and #1957: a listener, its backlog and accept queue.
+# forget is the kernel before #876, busydrop the receive paths before #1957;
+# busydroplive explores all of its space before it loses PeerAnswered.
 check_model TcpAccept Safety 10 \
-    fixed:CInitFixed:pass:ok \
+    fixed:CInitFixed:pass:ok:5 \
+    live:CInitLive:pass:ok:3 \
     forget:CInitForget:NoForgottenPeer:violated \
-    routesynrcvd:CInitRouteSynRcvd:DeliveredAckCompletes:violated \
-    busy:CInitBusy:pass:ok \
-    busynoretx:CInitBusyNoRetx:temporal:ok \
+    busydrop:CInitBusyDrop:DeliveredAckCompletes:violated \
+    busydroplive:CInitBusyDropLive:temporal:ok:3 \
+    uncounted:CInitUncounted:CountExact:violated \
+    completedonly:CInitCompletedOnly:BacklogHolds:violated \
     earlypoll:CInitEarlyPoll:PollMeansQueued:violated \
-    leak:CInitLeak:NoLeak:violated \
-    steal:CInitSteal:NoForgottenPeer:violated
+    leak:CInitLeak:NoLeak:violated
+
+# GitHub issue #1957: segments for a TCP connection that somebody holds. The
+# violations take 13 steps and more, so they are TLC's to find.
+check_model TcpBacklog Safety 4 \
+    fixed:CInitFixed:pass:ok \
+    norecheck:CInitNoRecheck:NothingStranded:ok \
+    nosecondlook:CInitNoSecondLook:NothingStranded:ok \
+    clearlate:CInitClearLate:NothingStranded:ok \
+    noturncheck:CInitNoTurnCheck:NothingPutOff:ok \
+    overtake:CInitOvertake:InOrder:ok
+
+# GitHub issue #1957: when the TCP pump must run by itself. The control leaves
+# the old time in place while the pump looks for the next one.
+check_model TcpDue Safety 8 \
+    fixed:CInitFixed:pass:ok \
+    keepold:CInitKeepOld:NothingForgotten:violated:13
+
+# GitHub issue #1957: a TCP connection from SYN to the last ACK, both ends.
+check_model TcpConn Safety 4 \
+    fixed:CInitFixed:pass:ok \
+    live:CInitLive:pass:ok \
+    noprobe:CInitNoProbe:deadlock:ok \
+    finonce:CInitFinOnce:deadlock:ok \
+    nowindow:CInitNoWindow:NoOverrun:violated:7 \
+    gapfin:CInitGapFin:EofComplete:ok \
+    ackspent:CInitAckSpent:temporal:ok \
+    oldwindow:CInitOldWindow:NoOverrun:ok
 
 # GitHub issue #1042: a pipe's wait and wake across two CPUs. Each unfixed
 # variant sleeps beside what it waits for.
@@ -239,9 +266,9 @@ check_model Ext2KeyedWait NoLostWakeup 8 \
     fixed:CInitFixed:pass:ok \
     noearly:CInitNoEarly:NoLostWakeup:violated
 
-# The TCP lock uses a wake hint and allows later owners to overlap an
-# outstanding unlock notification. Keep both publication controls.
-check_model TcpMutexWakeRepeat NoLostWakeup 11 \
+# A scratch slot's release uses a wake hint, and later owners may overlap an
+# outstanding notification. Keep both publication controls.
+check_model SlotPoolWait NoLostWakeup 11 \
     fixed:CInitFixed:pass:ok:4 \
     noearly:CInitNoEarly:NoLostWakeup:violated \
     nohint:CInitNoHint:NoLostWakeup:violated
@@ -419,24 +446,6 @@ check_model DmaTxReadBorrow Safety 7 \
     fixed:CInitFixed:pass:ok \
     writewhileposted:CInitWriteWhilePosted:DeviceReadsPosted:violated \
     noclean:CInitNoClean:DeviceReadsPosted:violated:4
-
-check_model PacketReserve Safety 8 \
-    fixed:CInitFixed:pass:ok:4 \
-    gem:CInitGem:pass:ok:4 \
-    reserved:CInitReserveD:TxNeverStarves:violated \
-    noreserve:CInitNoReserve:RingNeverDrains:violated \
-    norxgate:CInitNoRxGate:TxNeverStarves:violated
-
-check_model RxClose Exclusive 4 \
-    fixed:CInitFixed:pass:ok \
-    unfixed:CInitUnfixed:Exclusive:violated
-
-# Shallow for Apalache: the per-slot cardinalities make each step costly
-# (length 8 took over an hour); TLC covers the whole state space.
-check_model PacketReserveScan Safety 3 \
-    fixed:CInitFixed:pass:ok \
-    gem:CInitGem:pass:ok \
-    skipempty:CInitSkipEmpty:ScanNeverLow:violated:6
 
 check_model WorldStop NoUnstoppedRead 8 \
     fixed:CInitFixed:pass:ok \
