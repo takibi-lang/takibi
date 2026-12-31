@@ -207,6 +207,75 @@ hpet in port space: bad content; cpus 0 controllers 0 windows 0
 timer missing
 hpet at 0: bad content; cpus 0 controllers 0 windows 0
 timer missing
+-- iommu
+dmar two units: read; cpus 0 controllers 0 windows 0
+iommu 0 at 0xfed90000 bytes 4096
+iommu 1 at 0xfed92000 bytes 8192
+want dmar: bytes 104
+dmar again: duplicate; cpus 0 controllers 0 windows 0
+iommu 0 at 0xfed90000 bytes 4096
+iommu 1 at 0xfed92000 bytes 8192
+dmar size bits and a unit at 0: read; cpus 0 controllers 0 windows 0
+iommu 0 at 0x00000001_0x00000000 bytes 16384
+ivrs blocks of one iommu: read; cpus 0 controllers 0 windows 0
+iommu 0 at 0xfd000000 bytes 524288
+iommu 1 at 0xfd0c4000 bytes 16384
+dmar after ivrs: read; cpus 0 controllers 0 windows 0
+iommu 0 at 0xfd000000 bytes 524288
+iommu 1 at 0xfd0c4000 bytes 16384
+iommu 2 at 0xfed90000 bytes 4096
+ivrs one: read; cpus 0 controllers 0 windows 0
+iommu 0 at 0xfd000000 bytes 524288
+dmar structure past the end: bad content; cpus 0 controllers 0 windows 0
+iommu 0 at 0xfd000000 bytes 524288
+dmar then good: read; cpus 0 controllers 0 windows 0
+iommu 0 at 0xfd000000 bytes 524288
+iommu 1 at 0xfed91000 bytes 4096
+dmar length 47: bad length; cpus 0 controllers 0 windows 0
+dmar no structure: read; cpus 0 controllers 0 windows 0
+dmar half a head: bad content; cpus 0 controllers 0 windows 0
+dmar structure length 0: bad content; cpus 0 controllers 0 windows 0
+dmar structure length 3: bad content; cpus 0 controllers 0 windows 0
+dmar short unit: bad content; cpus 0 controllers 0 windows 0
+ivrs short block: bad content; cpus 0 controllers 0 windows 0
+dmar nine units: read; cpus 0 controllers 0 windows 0
+iommu 0 at 0x00000002_0x00000000 bytes 4096
+iommu 1 at 0x00000002_0x00001000 bytes 4096
+iommu 2 at 0x00000002_0x00002000 bytes 4096
+iommu 3 at 0x00000002_0x00003000 bytes 4096
+iommu 4 at 0x00000002_0x00004000 bytes 4096
+iommu 5 at 0x00000002_0x00005000 bytes 4096
+iommu 6 at 0x00000002_0x00006000 bytes 4096
+iommu 7 at 0x00000002_0x00007000 bytes 4096
+iommu 8 at 0x00000002_0x00008000 bytes 4096
+ivrs with a damaged end: bad content; cpus 0 controllers 0 windows 0
+iommu 0 at 0x00000002_0x00000000 bytes 4096
+iommu 1 at 0x00000002_0x00001000 bytes 4096
+iommu 2 at 0x00000002_0x00002000 bytes 4096
+iommu 3 at 0x00000002_0x00003000 bytes 4096
+iommu 4 at 0x00000002_0x00004000 bytes 4096
+iommu 5 at 0x00000002_0x00005000 bytes 4096
+iommu 6 at 0x00000002_0x00006000 bytes 4096
+iommu 7 at 0x00000002_0x00007000 bytes 4096
+iommu 8 at 0x00000002_0x00008000 bytes 4096
+ivrs eight more: read; cpus 0 controllers 0 windows 0
+iommu 0 at 0x00000002_0x00000000 bytes 4096
+iommu 1 at 0x00000002_0x00001000 bytes 4096
+iommu 2 at 0x00000002_0x00002000 bytes 4096
+iommu 3 at 0x00000002_0x00003000 bytes 4096
+iommu 4 at 0x00000002_0x00004000 bytes 4096
+iommu 5 at 0x00000002_0x00005000 bytes 4096
+iommu 6 at 0x00000002_0x00006000 bytes 4096
+iommu 7 at 0x00000002_0x00007000 bytes 4096
+iommu 8 at 0x00000002_0x00008000 bytes 4096
+iommu 9 at 0x00000003_0x00000000 bytes 524288
+iommu 10 at 0x00000003_0x00080000 bytes 524288
+iommu 11 at 0x00000003_0x00100000 bytes 524288
+iommu 12 at 0x00000003_0x00180000 bytes 524288
+iommu 13 at 0x00000003_0x00200000 bytes 524288
+iommu 14 at 0x00000003_0x00280000 bytes 524288
+iommu 15 at 0x00000003_0x00300000 bytes 524288
+iommu dropped
 -- pointers
 wild entry:
 entry 0xffffffff_0xfffffff0: unreadable

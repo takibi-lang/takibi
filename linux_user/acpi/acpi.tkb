@@ -743,6 +743,145 @@ fn hpet_cases(image: borrow [u8; IMAGE_BYTES..], hardware: &mut BootHardware,
     hpet_case(bs"hpet at 0", image, HPET_BYTES, hardware, platform);
 }
 
+// ---- DMAR and IVRS (GitHub issue #2836) ----
+
+// The good image has neither: a case writes one where the FADT is.
+const IOMMU_AT: usize = FADT_AT;
+
+// Start a table of `signature` there, all zero.
+fn iommu_start(image: borrow [u8; IMAGE_BYTES..], signature: []const u8) {
+    image_reset(image);
+    for i: usize in 0..<FADT_BYTES { poke8(image, IOMMU_AT + i, 0); }
+    for i: usize in 0..<4 {
+        if (i < signature.len) { poke8(image, IOMMU_AT + i, signature[i]); }
+    }
+}
+
+// A remapping unit of the DMAR at `at` in the table, 16 bytes.
+fn dmar_unit(image: borrow [u8; IMAGE_BYTES..], at: usize, size: u8,
+             address: u64) {
+    poke(image, IOMMU_AT + at + 2, 16, 2);
+    poke8(image, IOMMU_AT + at + 5, size);
+    poke(image, IOMMU_AT + at + 8, address, 8);
+}
+
+// A block of the IVRS of type `kind` and `length` bytes at `at`, with
+// `address` where a hardware block has its registers.
+fn ivrs_block(image: borrow [u8; IMAGE_BYTES..], at: usize, kind: u8,
+              length: u64, address: u64) {
+    poke8(image, IOMMU_AT + at, kind);
+    poke(image, IOMMU_AT + at + 2, length, 2);
+    poke(image, IOMMU_AT + at + 8, address, 8);
+}
+
+fn print_iommus(platform: &AcpiPlatform) {
+    for slot: usize in 0..<ACPI_IOMMU_MAX {
+        match acpi_iommu(platform, slot) {
+            AcpiMemoryResult::Absent => {}
+            AcpiMemoryResult::Found(block) => {
+                uart_puts("iommu ");
+                print_dec(slot);
+                uart_puts(" at ");
+                print_hex64(block.address);
+                uart_puts(" bytes ");
+                print_dec(block.bytes as usize);
+                uart_puts("\n");
+            }
+        }
+    }
+    if (acpi_iommu_dropped(platform)) { uart_puts("iommu dropped\n"); }
+}
+
+// Seal the table of `length` bytes and read it on top of the facts there are.
+fn iommu_read(name: *u8, image: borrow [u8; IMAGE_BYTES..], length: usize,
+              hardware: &mut BootHardware, platform: &mut AcpiPlatform) {
+    poke(image, IOMMU_AT + 4, length as u64, 4);
+    seal(image, IOMMU_AT, length);
+    read_one(name, image, IOMMU_AT, length, hardware, platform);
+    print_iommus(platform);
+}
+
+fn iommu_cases(image: borrow [u8; IMAGE_BYTES..], hardware: &mut BootHardware,
+               platform: &mut AcpiPlatform) {
+    boot_hardware_clear(hardware);
+    acpi_platform_clear(platform);
+    // A unit, a reserved memory range of the DMAR, and a unit of 8 KiB.
+    iommu_start(image, bs"DMAR");
+    dmar_unit(image, 48, 0, 0xFED90000);
+    poke8(image, IOMMU_AT + 64, 1);
+    poke8(image, IOMMU_AT + 66, 24);
+    poke(image, IOMMU_AT + 72, 0x7F000000, 8);
+    dmar_unit(image, 88, 1, 0xFED92000);
+    iommu_read("dmar two units", image, 104, hardware, platform);
+    want_case("want dmar", image, IOMMU_AT, ACPI_HEADER_BYTES);
+    iommu_read("dmar again", image, 104, hardware, platform);
+
+    // The reserved half of the size byte, and a unit at 0.
+    acpi_platform_clear(platform);
+    iommu_start(image, bs"DMAR");
+    dmar_unit(image, 48, 0xF2, 0x100000000);
+    dmar_unit(image, 64, 0, 0);
+    iommu_read("dmar size bits and a unit at 0", image, 80, hardware, platform);
+
+    // One IOMMU in a block of each type, a memory block, and a second IOMMU.
+    acpi_platform_clear(platform);
+    iommu_start(image, bs"IVRS");
+    ivrs_block(image, 48, 0x10, 24, 0xFD000000);
+    ivrs_block(image, 72, 0x11, 40, 0xFD000000);
+    ivrs_block(image, 112, 0x20, 32, 0x7F000000);
+    ivrs_block(image, 144, 0x40, 24, 0xFD0C4000);
+    iommu_read("ivrs blocks of one iommu", image, 168, hardware, platform);
+    iommu_start(image, bs"DMAR");
+    dmar_unit(image, 48, 0, 0xFED90000);
+    iommu_read("dmar after ivrs", image, 64, hardware, platform);
+
+    // A refused DMAR leaves what the IVRS gave, and a later good one is read.
+    acpi_platform_clear(platform);
+    iommu_start(image, bs"IVRS");
+    ivrs_block(image, 48, 0x10, 24, 0xFD000000);
+    iommu_read("ivrs one", image, 72, hardware, platform);
+    iommu_start(image, bs"DMAR");
+    dmar_unit(image, 48, 0, 0xFED90000);
+    poke8(image, IOMMU_AT + 66, 17);
+    iommu_read("dmar structure past the end", image, 80, hardware, platform);
+    iommu_start(image, bs"DMAR");
+    dmar_unit(image, 48, 0, 0xFED91000);
+    iommu_read("dmar then good", image, 64, hardware, platform);
+
+    acpi_platform_clear(platform);
+    iommu_start(image, bs"DMAR");
+    iommu_read("dmar length 47", image, 47, hardware, platform);
+    iommu_read("dmar no structure", image, 48, hardware, platform);
+    acpi_platform_clear(platform);
+    iommu_start(image, bs"DMAR");
+    iommu_read("dmar half a head", image, 50, hardware, platform);
+    // A length of 0 would not advance.
+    iommu_read("dmar structure length 0", image, 64, hardware, platform);
+    poke8(image, IOMMU_AT + 50, 3);
+    iommu_read("dmar structure length 3", image, 64, hardware, platform);
+    poke8(image, IOMMU_AT + 50, 15);
+    iommu_read("dmar short unit", image, 63, hardware, platform);
+    iommu_start(image, bs"IVRS");
+    ivrs_block(image, 48, 0x10, 15, 0xFD000000);
+    iommu_read("ivrs short block", image, 63, hardware, platform);
+
+    // 9 units and 8 IOMMUs: one more than is kept. With a damaged end the
+    // IVRS takes its 8 back.
+    iommu_start(image, bs"DMAR");
+    for i: usize in 0..<9 {
+        dmar_unit(image, 48 + i * 16, 0, 0x200000000 + (i as u64) * 0x1000);
+    }
+    iommu_read("dmar nine units", image, 192, hardware, platform);
+    iommu_start(image, bs"IVRS");
+    for i: usize in 0..<8 {
+        ivrs_block(image, 48 + i * 24, 0x10, 24,
+                   0x300000000 + (i as u64) * 0x80000);
+    }
+    iommu_read("ivrs with a damaged end", image, 242, hardware, platform);
+    iommu_read("ivrs eight more", image, 240, hardware, platform);
+    image_reset(image);
+}
+
 fn pointer_cases(image: borrow [u8; IMAGE_BYTES..], hardware: &mut BootHardware,
                  platform: &mut AcpiPlatform) {
     image_reset(image);
@@ -877,6 +1016,8 @@ fn app_main() {
     fadt_memory_cases(image, &hardware, &platform);
     uart_puts(bs"-- hpet\n");
     hpet_cases(image, &hardware, &platform);
+    uart_puts("-- iommu\n");
+    iommu_cases(image, &hardware, &platform);
     uart_puts(bs"-- pointers\n");
     pointer_cases(image, &hardware, &platform);
     uart_puts(bs"-- sweep, unsealed\n");

@@ -248,7 +248,7 @@ fn amd64_devices_open(phase: borrow BootPhase[boot],
                     }
                 }
             }
-            amd64_device_space_close_if_dropped(space, hardware);
+            amd64_device_space_close_if_dropped(space, hardware, platform);
             claim_cell_give(&amd64_device_space, held);
         }
     }

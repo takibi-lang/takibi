@@ -1405,6 +1405,87 @@ fn fixed_tables(table: borrow [u8; FIXED_TABLE_BYTES..], space_id: u8,
     table_read(table, FIXED_TABLE_BYTES, hardware, platform);
 }
 
+// A DMAR of `units` remapping units from `base`, `stride` apart, each of 4 KiB
+// times 2 to the power `size`.
+fn dmar_table(table: borrow [u8; FIXED_TABLE_BYTES..], base: u64, stride: u64,
+              units: usize, size: u8, hardware: &mut BootHardware,
+              platform: &mut AcpiPlatform) {
+    table_start(table, bs"DMAR");
+    for i: usize in 0..<13 {
+        if (i < units) {
+            table_poke(table, 50 + i * 16, 16, 2);
+            table_poke(table, 53 + i * 16, size as u64, 1);
+            table_poke(table, 56 + i * 16, base + (i as u64) * stride, 8);
+        }
+    }
+    table_read(table, 48 + units * 16, hardware, platform);
+}
+
+// An IVRS of one hardware block for each of `units` IOMMUs.
+fn ivrs_table(table: borrow [u8; FIXED_TABLE_BYTES..], base: u64, stride: u64,
+              units: usize, hardware: &mut BootHardware,
+              platform: &mut AcpiPlatform) {
+    table_start(table, bs"IVRS");
+    for i: usize in 0..<9 {
+        if (i < units) {
+            table_poke(table, 48 + i * 24, 0x10, 1);
+            table_poke(table, 50 + i * 24, 24, 2);
+            table_poke(table, 56 + i * 24, base + (i as u64) * stride, 8);
+        }
+    }
+    table_read(table, 48 + units * 24, hardware, platform);
+}
+
+// The registers of the IOMMUs that DMAR and IVRS name (GitHub issue #2836),
+// and a description of more IOMMUs than are kept.
+fn iommu_cases(space: &mut Amd64DeviceSpace,
+               image: borrow [u8; MAP_BYTES..]) {
+    let mut storage: [u8; FIXED_TABLE_BYTES];
+    for i: usize in 0..<FIXED_TABLE_BYTES { storage[i] = 0; }
+    let table: [u8; FIXED_TABLE_BYTES..] =
+        storage as [u8; FIXED_TABLE_BYTES..];
+    let mut hardware: BootHardware;
+    boot_hardware_clear(&hardware);
+    let mut platform: AcpiPlatform;
+    acpi_platform_clear(&platform);
+
+    memory_map(image);
+    start(space);
+    // Two units of 8 KiB with a page between them, and two AMD IOMMUs, one
+    // whose base allows the 512 KiB registers and one that has 16 KiB.
+    dmar_table(table, 0xFED90000, 0x3000, 2, 1, &hardware, &platform);
+    ivrs_table(table, 0xFD000000, 0xC4000, 2, &hardware, &platform);
+    amd64_device_space_reserve_acpi(space, &platform);
+    map_case(space, bs"a DMAR unit", image, 0xFED90000, 0x10);
+    map_case(space, bs"the second page of a DMAR unit", image, 0xFED91000,
+             0x10);
+    map_case(space, bs"the page between the DMAR units", image, 0xFED92000,
+             0x1000);
+    map_case(space, bs"the last page of the second unit", image, 0xFED94000,
+             0x10);
+    map_case(space, bs"the page after the DMAR units", image, 0xFED95000,
+             0x1000);
+    map_case(space, bs"the end of a 512 KiB IOMMU", image, 0xFD07F000, 0x1000);
+    map_case(space, bs"the page after that IOMMU", image, 0xFD080000, 0x1000);
+    map_case(space, bs"the end of a 16 KiB IOMMU", image, 0xFD0C7000, 0x1000);
+    map_case(space, bs"the page after a 16 KiB IOMMU", image, 0xFD0C8000,
+             0x1000);
+
+    // 9 and 7 are kept; 9 and 8 are one more than is kept.
+    start(space);
+    acpi_platform_clear(&platform);
+    dmar_table(table, 0x300000000, 0x10000, 9, 0, &hardware, &platform);
+    ivrs_table(table, 0x400000000, 0x100000, 7, &hardware, &platform);
+    amd64_device_space_close_if_dropped(space, &hardware, &platform);
+    map_case(space, bs"every IOMMU kept", image, 0x81010000, 0x1000);
+    start(space);
+    acpi_platform_clear(&platform);
+    dmar_table(table, 0x300000000, 0x10000, 9, 0, &hardware, &platform);
+    ivrs_table(table, 0x400000000, 0x100000, 8, &hardware, &platform);
+    amd64_device_space_close_if_dropped(space, &hardware, &platform);
+    map_case(space, bs"an IOMMU dropped", image, 0x81010000, 0x1000);
+}
+
 // What the HPET and FADT tables name (GitHub issue #2812), and a window that
 // there is no room to map.
 fn fixed_cases(space: &mut Amd64DeviceSpace,
@@ -1443,9 +1524,9 @@ fn fixed_cases(space: &mut Amd64DeviceSpace,
     map_case(space, bs"a page between two registers", image, 0xFED11000,
              0x1000);
 
-    // The list holds the HPET and the FADT beside all that a full description
-    // reserves: the local APIC's three, every I/O APIC and every window.
-    // start() has reserved two of those.
+    // The list holds the HPET, the FADT and every IOMMU that is kept beside all
+    // that a full description reserves: the local APIC's three, every I/O APIC
+    // and every window. start() has reserved two of those.
     start(space);
     let others: usize = 1 + BOOT_LINE_CONTROLLERS_MAX + BOOT_PCI_WINDOWS_MAX;
     for i: usize in 0..<others {
@@ -1453,6 +1534,8 @@ fn fixed_cases(space: &mut Amd64DeviceSpace,
                                    0x1000, Amd64Reserved::Kernel);
     }
     fixed_tables(table, 0, &hardware, &platform);
+    dmar_table(table, 0x300000000, 0x10000, 8, 0, &hardware, &platform);
+    ivrs_table(table, 0x400000000, 0x100000, 8, &hardware, &platform);
     amd64_device_space_reserve_acpi(space, &platform);
     map_case(space, bs"beside a full description", image, 0xFED11000, 0x1000);
 
@@ -1493,7 +1576,9 @@ fn dropped_case(space: &mut Amd64DeviceSpace,
             BootPciWindowAddResult::Overlaps => { uart_puts("overlap\n"); }
         }
     }
-    amd64_device_space_close_if_dropped(space, &hardware);
+    let mut platform: AcpiPlatform;
+    acpi_platform_clear(&platform);
+    amd64_device_space_close_if_dropped(space, &hardware, &platform);
     map_case(space, name, image, 0x81010000, 0x1000);
 }
 
@@ -1572,6 +1657,7 @@ fn device_cases() {
     dropped_case(&space, image, bs"every controller and window kept", 8, 8);
     dropped_case(&space, image, bs"a controller dropped", 9, 0);
     dropped_case(&space, image, bs"a window dropped", 0, 9);
+    iommu_cases(&space, image);
     fill_cases(&space, image);
     closed_case(&space, image);
     ecam_cases();

@@ -10,9 +10,9 @@
 // - no page that the firmware's memory map names as anything but device
 //   registers (RAM above all);
 // - no page of a range reserved for the kernel: the local APIC, the I/O APICs,
-//   the configuration windows, which only their own accesses reach, and the
-//   registers that the HPET and FADT tables put in memory
-//   (amd64_device_space_reserve_acpi). The registers of an I/O APIC are given
+//   the configuration windows, which only their own accesses reach, the
+//   registers that the HPET and FADT tables put in memory and the IOMMUs'
+//   that DMAR and IVRS name (amd64_device_space_reserve_acpi). The registers of an I/O APIC are given
 //   out once, to a request of its driver and never of a device
 //   (DeviceRangeUse), and that driver is given nothing else. A range that
 //   cannot be reserved stops all later mappings.
@@ -20,14 +20,15 @@
 // An entry goes from not present to present and never back, so no TLB flush
 // is needed: the CPU keeps no translation of a page that was not present.
 //
-// Current limitations (2026-12-30). Keep this list current as call sites
+// Current limitations (2026-12-31). Keep this list current as call sites
 // change.
 // - Nothing is unmapped, and a range mapped twice takes new addresses each
 //   time.
 // - No lock: one caller at a time changes a space.
-// - Registers that a table which is not read names (an IOMMU's) or that AML
-//   names are not known, and the firmware's flash, which no table names, is
-//   not reserved.
+// - Registers that a table which is not read names (a TPM's control area in
+//   TPM2, a serial port's in SPCR and DBG2, a watchdog's in WDAT, the error
+//   registers of APEI, the counters of LPIT) or that AML names are not known,
+//   and the firmware's flash, which no table names, is not reserved.
 // - A table that was refused names nothing, and only the first HPET table is
 //   read.
 // - The HPET's registers are given to nobody: a driver will need an opening
@@ -51,10 +52,10 @@ const AMD64_DEVICE_LEAF_TABLES: usize = 8;
 const AMD64_DEVICE_LEAF_WORDS: usize = 4096;
 // The local APIC (the interrupt message addresses, and where the CPU and the
 // tables say its registers are), the I/O APICs, the configuration windows,
-// the HPET and the FADT's registers.
+// the HPET, the FADT's registers and the IOMMUs'.
 const AMD64_DEVICE_RESERVED: usize =
     3 + BOOT_LINE_CONTROLLERS_MAX + BOOT_PCI_WINDOWS_MAX + 1 +
-    ACPI_FADT_MEMORY_MAX;
+    ACPI_FADT_MEMORY_MAX + ACPI_IOMMU_MAX;
 // The registers that an I/O APIC is opened for (ioapic_registers.tkb).
 const AMD64_IOAPIC_BYTES: u64 = 0x20;
 // A block of HPET registers (IA-PC HPET 1.0a).
@@ -136,8 +137,8 @@ fn amd64_device_space_reserve(space: &mut Amd64DeviceSpace, base: u64,
     space.reserved_count = index + 1;
 }
 
-// Reserve the HPET's registers and the registers of the FADT that are in
-// memory: no code of the kernel maps them, and no device's range may.
+// Reserve the HPET's registers, the registers of the FADT that are in memory
+// and the IOMMUs': no code of the kernel maps them, and no device's range may.
 fn amd64_device_space_reserve_acpi(space: &mut Amd64DeviceSpace,
                                    platform: borrow &AcpiPlatform) {
     match acpi_timer(platform) {
@@ -156,13 +157,24 @@ fn amd64_device_space_reserve_acpi(space: &mut Amd64DeviceSpace,
             }
         }
     }
+    for slot: usize in 0..<ACPI_IOMMU_MAX {
+        match acpi_iommu(platform, slot) {
+            AcpiMemoryResult::Absent => {}
+            AcpiMemoryResult::Found(block) => {
+                amd64_device_space_reserve(space, block.address, block.bytes,
+                                           Amd64Reserved::Kernel);
+            }
+        }
+    }
 }
 
-// A controller or a window that the description counts and does not keep is
-// a range that cannot be reserved. After the kept windows are mapped.
+// A controller, a window or an IOMMU that a table names and that is not kept
+// is a range that cannot be reserved. After the kept windows are mapped.
 fn amd64_device_space_close_if_dropped(space: &mut Amd64DeviceSpace,
-                                       hardware: borrow &BootHardware) {
-    if (boot_hardware_line_controllers_found(hardware) >
+                                       hardware: borrow &BootHardware,
+                                       platform: borrow &AcpiPlatform) {
+    if (acpi_iommu_dropped(platform) ||
+        boot_hardware_line_controllers_found(hardware) >
             boot_hardware_line_controller_count(hardware) ||
         boot_hardware_pci_windows_found(hardware) >
             boot_hardware_pci_window_count(hardware)) {
