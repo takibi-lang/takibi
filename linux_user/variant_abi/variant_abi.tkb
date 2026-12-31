@@ -58,55 +58,55 @@ noinline fn many(a: End, b: End, c: End, d: End, e: End,
 }
 
 fn app_main() {
-    uart_puts("direct (exit 3, signal 9, exit 300): ");
+    uart_puts(bs"direct (exit 3, signal 9, exit 300): ");
     uart_print(end_code(end_exit(3)));
-    uart_puts(" ");
+    uart_puts(bs" ");
     uart_print(end_code(end_signal(9)));
-    uart_puts(" ");
+    uart_puts(bs" ");
     uart_print(end_code(end_exit(300)));
-    uart_puts("\n");
+    uart_puts(bs"\n");
 
-    uart_puts("pass-through and flip: ");
+    uart_puts(bs"pass-through and flip: ");
     uart_print(end_code(end_pass(end_pass(end_signal(5)))));
-    uart_puts(" ");
+    uart_puts(bs" ");
     uart_print(end_code(end_flip(end_exit(6))));
-    uart_puts("\n");
+    uart_puts(bs"\n");
 
-    uart_puts("struct field round trip: ");
+    uart_puts(bs"struct field round trip: ");
     let mut held: Holder = { 0, End::Exited(0), 0 };
     held.before = 1;
     held.after = 0xFFFFFFFF;
     held.end = end_signal(11);
     uart_print(end_code(end_pass(held.end)));
-    uart_puts(" ");
+    uart_puts(bs" ");
     uart_print(held.before as usize);
-    uart_puts(" ");
+    uart_puts(bs" ");
     uart_print(held.after as usize);
-    uart_puts("\n");
+    uart_puts(bs"\n");
 
-    uart_puts("wide payloads (u16, u64 high bits, bool, none): ");
+    uart_puts(bs"wide payloads (u16, u64 high bits, bool, none): ");
     uart_print(wide_code(Wide::Small(65535)) as usize);
-    uart_puts(" ");
+    uart_puts(bs" ");
     let big: u64 = 0x8000000000000001;
     uart_print((wide_code(Wide::Large(big)) >> 32) as usize);
-    uart_puts(" ");
+    uart_puts(bs" ");
     uart_print(wide_code(Wide::Flag(true)) as usize);
-    uart_puts(" ");
+    uart_puts(bs" ");
     uart_print(wide_code(Wide::Nothing) as usize);
-    uart_puts("\n");
+    uart_puts(bs"\n");
 
-    uart_puts("pointer payload: ");
+    uart_puts(bs"pointer payload: ");
     let mut marker: u8 = 77;
     let p: *u8 = &marker as *u8;
     uart_print(where_code(Where::At(p)));
-    uart_puts(" ");
+    uart_puts(bs" ");
     uart_print(where_code(Where::Count(12)));
-    uart_puts("\n");
+    uart_puts(bs"\n");
 
-    uart_puts("nine arguments: ");
+    uart_puts(bs"nine arguments: ");
     uart_print(many(end_exit(1), end_exit(2), end_signal(3), end_exit(4),
                     end_signal(5), Wide::Small(6), Wide::Large(7),
                     Where::Count(8), end_signal(9)) as usize);
-    uart_puts("\n");
-    uart_puts("done\n");
+    uart_puts(bs"\n");
+    uart_puts(bs"done\n");
 }

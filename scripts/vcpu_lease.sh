@@ -209,6 +209,15 @@ kernelcheck-qemu-fdt-multibank kernelcheck-gdb-helpers-qemu
 kernelcheck-dma-qemu kernelcheck-console-gdb-qemu kernelcheck-churn-gdb-qemu
 kernelcheck-invariant-qemu kernelcheck-debug-return-abi-qemu}"
 
+# resource_lease_now -- seconds since the epoch with milliseconds. Cut from
+# %N in the shell: uutils date 0.10.0 (Ubuntu 26.04) prints %3N of 007123456
+# ns as 712 (GitHub issue #2910).
+resource_lease_now() {
+    local t
+    t="$(date +%s.%N)"
+    printf '%s\n' "${t%??????}"
+}
+
 # The ticket's name sorts into grant order.
 resource_lease_vcpu_ticket_key() {
     local began="$1" lane="${TAKIBI_AWAIT_TIMING_LANE:-}" origin="" rank=999 i=0 name
@@ -269,7 +278,7 @@ resource_lease_vcpu_ticket_take() {
     local dir="$1" target="$2" queue key tmp
     queue="$dir/queue"
     mkdir -p "$queue"
-    key="$(resource_lease_vcpu_ticket_key "$(date +%s.%3N)")"
+    key="$(resource_lease_vcpu_ticket_key "$(resource_lease_now)")"
     tmp="$queue/.$key.tmp"
     exec {RESOURCE_LEASE_VCPU_TICKET_FD}>"$tmp"
     flock -n "$RESOURCE_LEASE_VCPU_TICKET_FD"
@@ -483,7 +492,7 @@ resource_lease_land_wait() {
         return 0
     fi
     local began marker deadline left outcome=""
-    began="$(date +%s.%3N)"
+    began="$(resource_lease_now)"
     echo "[lease] waiting for a land's allcheck to finish before starting $target:" \
          "$(resource_lease_holder_line "$holder")" >&2
     # GitHub issue #1683: name this checkout as queued, not running, for
@@ -516,7 +525,7 @@ resource_lease_land_wait() {
         resource_lease_land_record_wait "$target" "$began" null
         return 1
     fi
-    resource_lease_land_record_wait "$target" "$began" "$(date +%s.%3N)"
+    resource_lease_land_record_wait "$target" "$began" "$(resource_lease_now)"
     if [ "$outcome" = released ]; then
         echo "[lease] the land released the host; starting $target" >&2
     else
@@ -557,7 +566,7 @@ resource_lease_vcpu_acquire() {
         return 1
     fi
 
-    began="$(date +%s.%3N)"
+    began="$(resource_lease_now)"
     dir="$(resource_lease_vcpu_dir)"
     mkdir -p "$dir"
     resource_lease_vcpu_ticket_take "$dir" "$target"
@@ -622,7 +631,7 @@ resource_lease_vcpu_acquire() {
         done
     done
     exec {alloc}>&-
-    resource_lease_vcpu_wait_end "$(date +%s.%3N)"
+    resource_lease_vcpu_wait_end "$(resource_lease_now)"
     [ "$announced" -eq 0 ] || echo "[lease] got $want vCPUs" >&2
 }
 

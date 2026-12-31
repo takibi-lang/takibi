@@ -42,7 +42,7 @@ def instrument(text, retain):
         body = replace_once(body, anchor, f'RegionGrow({ty})::Grown => {{\n                    {prefix}_grows = {prefix}_grows + 1;\n                    {prefix}_grow_ticks = {prefix}_grow_ticks + ((counter_read() - started) as usize);\n                    return true;\n                }}')
         text = text[:start]+body+text[stop:]
         text += f'''
-private fn {prefix}_report(phase: *u8) {{
+private fn {prefix}_report(phase: []const u8) {{
     let guard = {pool}_pool_lock(&{pool}_pool);
     let grows: usize = {prefix}_grows;
     let shrinks: usize = {prefix}_shrinks;
@@ -50,20 +50,20 @@ private fn {prefix}_report(phase: *u8) {{
     let shrink_ticks: usize = {prefix}_shrink_ticks;
     let (chunks, capacity, live, bytes) = region_pool_space_stats(guard);
     {pool}_pool_unlock(guard);
-    kernel_boot_log("retention stats: phase="); kernel_boot_log(phase);
-    kernel_boot_log(" pool={pool} retain={retain} grows="); uart_put_udec(grows);
-    kernel_boot_log(" shrinks="); uart_put_udec(shrinks);
-    kernel_boot_log(" grow_ticks="); uart_put_udec(grow_ticks);
-    kernel_boot_log(" shrink_ticks="); uart_put_udec(shrink_ticks);
-    kernel_boot_log(" chunks="); uart_put_udec(chunks);
-    kernel_boot_log(" capacity="); uart_put_udec(capacity);
-    kernel_boot_log(" live="); uart_put_udec(live);
-    kernel_boot_log(" bytes="); uart_put_udec(bytes);
-    kernel_boot_log(" frequency="); uart_put_udec_u64(counter_frequency());
-    kernel_boot_log("\\n");
+    kernel_boot_log(bs"retention stats: phase="); kernel_boot_log(phase);
+    kernel_boot_log(bs" pool={pool} retain={retain} grows="); uart_put_udec(grows);
+    kernel_boot_log(bs" shrinks="); uart_put_udec(shrinks);
+    kernel_boot_log(bs" grow_ticks="); uart_put_udec(grow_ticks);
+    kernel_boot_log(bs" shrink_ticks="); uart_put_udec(shrink_ticks);
+    kernel_boot_log(bs" chunks="); uart_put_udec(chunks);
+    kernel_boot_log(bs" capacity="); uart_put_udec(capacity);
+    kernel_boot_log(bs" live="); uart_put_udec(live);
+    kernel_boot_log(bs" bytes="); uart_put_udec(bytes);
+    kernel_boot_log(bs" frequency="); uart_put_udec_u64(counter_frequency());
+    kernel_boot_log(bs"\\n");
 }}
 '''
-    return text+'\nfn retention_report(phase: *u8) {\n    retention_fd_block_report(phase);\n    retention_object_report(phase);\n}\n'
+    return text+'\nfn retention_report(phase: []const u8) {\n    retention_fd_block_report(phase);\n    retention_object_report(phase);\n}\n'
 
 
 def main():
@@ -88,9 +88,9 @@ def main():
     fd = out/'kernel/kernel/fd_table.tkb'
     fd.write_text(instrument(fd.read_text(), args.retain))
     driver = out/'kernel/init/test_driver.tkb'
-    driver.write_text(replace_once(driver.read_text(), '    if (kernel_test_init_script) {', '    if (kernel_test_init_script) {\n    retention_report("launch");'))
+    driver.write_text(replace_once(driver.read_text(), '    if (kernel_test_init_script) {', '    if (kernel_test_init_script) {\n    retention_report(bs"launch");'))
     space = out/'kernel/init/pool_space.tkb'
-    space.write_text(replace_once(space.read_text(), '    kernel_boot_log("pool space: end=");', '    retention_report(phase);\n    kernel_boot_log("pool space: end=");'))
+    space.write_text(replace_once(space.read_text(), '    kernel_boot_log(bs"pool space: end=");', '    retention_report(phase);\n    kernel_boot_log(bs"pool space: end=");'))
     platform = args.platform
     sources = [f'kernel/platform/{platform}/uart.tkb', 'kernel/platform/rpi5/pcie.tkb']
     if platform == 'qemu':

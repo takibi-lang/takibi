@@ -98,8 +98,7 @@ kernel/kernel/cpu_authority.tkb	16	0	0	the preempt count behind CpuHere: each bl
 kernel/mm/user_access.tkb	3	0	0	the two ends of the linear user-access window, each one call of an assembly helper (#2137); unsafe 2 -> 3: the call of user_copy inside the window (#2372)
 kernel/tests/riscv32_core/core_program.tkb	1	0	0	the entry of the idle loop after the boot handoff, one call of an extern function, in a test root (#2137)
 kernel/tests/riscv32_bare/range_words_test.tkb	1	0	0	test: slice_copy between overlapping parts of one buffer, the case that the word loop of #2517 must get right; two slices that may overlap are a compile error (#2135), so the source is made from a pointer
-kernel/kernel/ddb_output.tkb	2	0	0	ddb_puts walks a string literal to its NUL, two raw reads that had no mark before #2137; a slice parameter would end them
-kernel/printk/log.tkb	4	0	0	uart_puts walks a string literal to its NUL, two raw reads that had no mark before #2137; a slice parameter would end them; unsafe 2 -> 4: making an authority says unsafe (#2137)
+kernel/printk/log.tkb	2	0	0	the two boot-only log snapshots make their authority in unsafe (#2137); the NUL walk of uart_puts is gone (#2137 C1)
 kernel/drivers/block/block_slot.tkb	1	0	0	makes an authority where its claim is established; the reason stands at each literal (#2137)
 kernel/drivers/block/device_lock.tkb	2	0	0	makes an authority where its claim is established; the reason stands at each literal (#2137)
 kernel/drivers/block/virtio_blk_dma.tkb	1	0	0	makes an authority where its claim is established; the reason stands at each literal (#2137)

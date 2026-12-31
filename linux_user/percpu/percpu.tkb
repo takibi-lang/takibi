@@ -42,14 +42,14 @@ fn percpu_bump() -> i32 {
 }
 
 fn app_main() {
-    uart_puts("cpu_id: ");
+    uart_puts(bs"cpu_id: ");
     uart_print(cpu_id());
-    uart_puts("\r\n");
-    uart_puts("bump: ");
+    uart_puts(bs"\r\n");
+    uart_puts(bs"bump: ");
     uart_print(percpu_bump());
-    uart_puts("\r\n");
-    uart_puts("bump: ");
+    uart_puts(bs"\r\n");
+    uart_puts(bs"bump: ");
     uart_print(percpu_bump());
-    uart_puts("\r\n");
-    uart_puts("done\r\n");
+    uart_puts(bs"\r\n");
+    uart_puts(bs"done\r\n");
 }

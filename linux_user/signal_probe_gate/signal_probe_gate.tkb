@@ -14,5 +14,5 @@ fn app_main() {
     if (late != SIGNAL_PROBE_ABANDONED || signal_probe_gate_can_open(late)) {
         linux_exit(3);
     }
-    uart_puts("signal probe gate: drained can reopen, abandoned stays closed\n");
+    uart_puts(bs"signal probe gate: drained can reopen, abandoned stays closed\n");
 }

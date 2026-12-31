@@ -7,16 +7,14 @@ struct BumpAlloc {
     offset: isize;
 }
 
+fn print_text(s: borrow []const u8) {
+    for index: usize in 0..<s.len { uart_putc(s[index]); }
+}
+
 fn bump_alloc(alloc: &mut BumpAlloc, size: isize) -> *u8 {
     let result: *u8 = alloc.heap + alloc.offset;
     alloc.offset = alloc.offset + size;
     return result;
-}
-
-fn print_text(s: borrow *u8) {
-    let mut i: isize = 0;
-    // The callers pass text that ends in a NUL.
-    while (unsafe { s[i] } != 0) { uart_putc(unsafe { s[i] }); i = i + 1; }
 }
 
 fn app_main() {
@@ -30,9 +28,9 @@ fn app_main() {
         buf1[1] = 'B';
         buf1[2] = 'C';
         buf1[3] = '\0';
+        print_text(buf1[0..<3]);
     }
-    print_text(buf1);
-    uart_puts("\r\n");
+    uart_puts(bs"\r\n");
 
     let buf2: *u8 = bump_alloc(&alloc, 4);
     unsafe {
@@ -40,11 +38,11 @@ fn app_main() {
         buf2[1] = 'Y';
         buf2[2] = 'Z';
         buf2[3] = '\0';
+        print_text(buf2[0..<3]);
     }
-    print_text(buf2);
-    uart_puts("\r\n");
+    uart_puts(bs"\r\n");
 
-    uart_puts("used: ");
+    uart_puts(bs"used: ");
     uart_print(alloc.offset);
-    uart_puts(" bytes\r\n");
+    uart_puts(bs" bytes\r\n");
 }

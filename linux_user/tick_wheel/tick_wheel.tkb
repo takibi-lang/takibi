@@ -53,7 +53,7 @@ private fn put(wheel: &mut Wheel, i: {0..<ENTRIES as usize}, at: u64) {
     if (wheel.earliest == 0 || at < wheel.earliest) { wheel.earliest = at; }
 }
 
-private fn fail(what: *u8) {
+private fn fail(what: []const u8) {
     uart_puts(what);
     linux_exit(1);
 }
@@ -110,7 +110,7 @@ fn app_main() {
         }
         for i: usize in 0..<ENTRIES {
             if (wheel.due[i] != 0 && wheel.due[i] <= now) {
-                fail("FAIL: a deadline that has passed was not found\n");
+                fail(bs"FAIL: a deadline that has passed was not found\n");
             }
         }
         // A few waiters come back at a time, so ticks with nothing due exist.
@@ -118,9 +118,9 @@ fn app_main() {
             if (wheel.due[i] == 0 && draw(&wheel, 12) == 0) { insert(&wheel, i, now); }
         }
     }
-    if (found < 300 || skipped < 20) { fail("FAIL: the run did not cover the cases\n"); }
+    if (found < 300 || skipped < 20) { fail(bs"FAIL: the run did not cover the cases\n"); }
     // The wheel looks at 1.6 waiters for each deadline that it finds. A look at
     // every bucket at every tick makes that 4.9.
-    if (looked > found * 3) { fail("FAIL: the ticks look at too many waiters\n"); }
-    uart_puts("tick wheel: every deadline found by the first tick after it, none early\n");
+    if (looked > found * 3) { fail(bs"FAIL: the ticks look at too many waiters\n"); }
+    uart_puts(bs"tick wheel: every deadline found by the first tick after it, none early\n");
 }

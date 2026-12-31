@@ -29,13 +29,13 @@ fn test_packed() {
     // byte layout: [0x11] [pad] [0x44] [0x33]  (little-endian, 2-byte aligned)
     let pn: []const u8 = &n as []const u8;
     if (pn.len != 4) { return; }
-    uart_puts("normal: ");
+    uart_puts(bs"normal: ");
     uart_print_hex(pn[0] as i32);  // 0x11
-    uart_puts(" ");
+    uart_puts(bs" ");
     uart_print_hex(pn[1] as i32);  // 0x00 (padding)
-    uart_puts(" ");
+    uart_puts(bs" ");
     uart_print_hex(pn[2] as i32);  // 0x44
-    uart_puts("\r\n");
+    uart_puts(bs"\r\n");
 
     // --- packed struct ---
     let mut p: Packed;
@@ -44,15 +44,15 @@ fn test_packed() {
     // byte layout: [0x11] [0x44] [0x33]  (no padding)
     let pp: []const u8 = &p as []const u8;
     if (pp.len != 3) { return; }
-    uart_puts("packed: ");
+    uart_puts(bs"packed: ");
     uart_print_hex(pp[0] as i32);  // 0x11
-    uart_puts(" ");
+    uart_puts(bs" ");
     uart_print_hex(pp[1] as i32);  // 0x44
-    uart_puts(" ");
+    uart_puts(bs" ");
     uart_print_hex(pp[2] as i32);  // 0x33
-    uart_puts("\r\n");
+    uart_puts(bs"\r\n");
 
-    uart_puts("done\r\n");
+    uart_puts(bs"done\r\n");
 }
 
 fn app_main() {

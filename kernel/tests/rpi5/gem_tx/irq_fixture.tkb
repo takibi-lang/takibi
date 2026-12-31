@@ -69,7 +69,7 @@ fn gem_probe_peer(ready_in: sink NetRxCanAcquire[net])
             }
         }
     }
-    kernel_boot_log("FAIL gem-probe: real host handshake\n");
+    kernel_boot_log(bs"FAIL gem-probe: real host handshake\n");
     return ready;
 }
 
@@ -79,9 +79,9 @@ fn gem_probe_peer(ready_in: sink NetRxCanAcquire[net])
 fn gem_probe_run(ready_in: sink NetRxCanAcquire[net],
         phase: borrow TestDriverPhase[driver]) !{may_block} {
     let mut ready = ready_in;
-    kernel_boot_log("gem-probe: imr0="); uart_put_udec(gem.imr as usize);
-    kernel_boot_log(" frequency="); uart_put_udec_u64(counter_frequency());
-    kernel_boot_log("\n");
+    kernel_boot_log(bs"gem-probe: imr0="); uart_put_udec(gem.imr as usize);
+    kernel_boot_log(bs" frequency="); uart_put_udec_u64(counter_frequency());
+    kernel_boot_log(bs"\n");
     ready = gem_probe_peer(ready);
     // Clear pre-sample status, without manufacturing any completion.
     let pending: u32 = gem.isr;
@@ -99,22 +99,22 @@ fn gem_probe_run(ready_in: sink NetRxCanAcquire[net],
         ready = net_transmit_ready(ready, packet as [u8; 1514..], 64);
     }
     atomic_word_store(&gem_probe_index, 32);
-    kernel_boot_log("gem-probe: final isr0="); uart_put_udec(gem.isr as usize);
-    kernel_boot_log(" tx_irqs="); uart_put_udec(atomic_word_load(&gem_probe_tx_irqs));
-    kernel_boot_log("\n");
+    kernel_boot_log(bs"gem-probe: final isr0="); uart_put_udec(gem.isr as usize);
+    kernel_boot_log(bs" tx_irqs="); uart_put_udec(atomic_word_load(&gem_probe_tx_irqs));
+    kernel_boot_log(bs"\n");
     for sample: usize in 0..<32 {
-        kernel_boot_log("gem-probe: sample="); uart_put_udec(sample);
-        kernel_boot_log(" start="); uart_put_udec_u64(atomic_u64_cell_load(&gem_probe_start[sample]));
-        kernel_boot_log(" done="); uart_put_udec_u64(atomic_u64_cell_load(&gem_probe_done[sample]));
-        kernel_boot_log(" wake="); uart_put_udec_u64(atomic_u64_cell_load(&gem_probe_wake[sample]));
-        kernel_boot_log(" wakes="); uart_put_udec(atomic_word_load(&gem_probe_wakes[sample]));
-        kernel_boot_log(" irq_delta="); uart_put_udec(atomic_word_load(&gem_probe_irq_delta[sample]));
-        kernel_boot_log(" irq_tick="); uart_put_udec_u64(atomic_u64_cell_load(&gem_probe_irq_tick[sample]));
-        kernel_boot_log("\n");
+        kernel_boot_log(bs"gem-probe: sample="); uart_put_udec(sample);
+        kernel_boot_log(bs" start="); uart_put_udec_u64(atomic_u64_cell_load(&gem_probe_start[sample]));
+        kernel_boot_log(bs" done="); uart_put_udec_u64(atomic_u64_cell_load(&gem_probe_done[sample]));
+        kernel_boot_log(bs" wake="); uart_put_udec_u64(atomic_u64_cell_load(&gem_probe_wake[sample]));
+        kernel_boot_log(bs" wakes="); uart_put_udec(atomic_word_load(&gem_probe_wakes[sample]));
+        kernel_boot_log(bs" irq_delta="); uart_put_udec(atomic_word_load(&gem_probe_irq_delta[sample]));
+        kernel_boot_log(bs" irq_tick="); uart_put_udec_u64(atomic_u64_cell_load(&gem_probe_irq_tick[sample]));
+        kernel_boot_log(bs"\n");
     }
     net_shutdown(ready);
     let halted: bool = gem_halt();
     gem.idr = 0xFFFFFFFF;
-    if (halted) { kernel_boot_log("PASS gem-probe: complete and masked\n"); }
-    else { kernel_boot_log("FAIL gem-probe: final halt\n"); }
+    if (halted) { kernel_boot_log(bs"PASS gem-probe: complete and masked\n"); }
+    else { kernel_boot_log(bs"FAIL gem-probe: final halt\n"); }
 }

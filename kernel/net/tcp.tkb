@@ -434,14 +434,14 @@ fn tcp_segment_free(parked: sink RegionSlot(TcpSegment)[p, k]) {
     match segment_next_take(region_slot_record(parked)) {
         Place::Empty => {}
         Place::Full(stray) => {
-            kernel_boot_log("tcp: a freed segment still had a link\n");
+            kernel_boot_log(bs"tcp: a freed segment still had a link\n");
             region_slot_abandon(stray);
         }
     }
     let guard = tcp_segment_pool_lock(&tcp_segment_pool);
     match region_slot_adopt(guard, parked) {
         RegionAdopt(TcpSegment)::Foreign(foreign) => {
-            kernel_boot_log("tcp: a queued segment is not this pool's\n");
+            kernel_boot_log(bs"tcp: a queued segment is not this pool's\n");
             region_slot_abandon(foreign);
         }
         RegionAdopt(TcpSegment)::Adopted(mine) => {
@@ -480,7 +480,7 @@ private fn segment_link(segment: sink RegionSlot(TcpSegment)[p, k],
             match displaced {
                 Place::Empty => {}
                 Place::Full(stray) => {
-                    kernel_boot_log("tcp: a segment had a link already\n");
+                    kernel_boot_log(bs"tcp: a segment had a link already\n");
                     region_slot_abandon(stray);
                 }
             }
@@ -493,7 +493,7 @@ private fn segment_stray(displaced: Place(exists p: addr. exists k: usize. Regio
     match displaced {
         Place::Empty => {}
         Place::Full(stray) => {
-            kernel_boot_log("tcp: a queue was not empty when its list came back\n");
+            kernel_boot_log(bs"tcp: a queue was not empty when its list came back\n");
             region_slot_abandon(stray);
         }
     }
@@ -758,7 +758,7 @@ private fn tcp_connection_slot_free(slot: sink RegionReleaseSlot(TcpRecord)[p, k
     let guard = tcp_connection_pool_lock(&tcp_connection_pool);
     match region_slot_adopt(guard, slot) {
         RegionReleaseAdopt(TcpRecord)::Foreign(stray) => {
-            kernel_boot_log("tcp: a freed connection is not this pool's\n");
+            kernel_boot_log(bs"tcp: a freed connection is not this pool's\n");
             region_slot_abandon(stray);
         }
         RegionReleaseAdopt(TcpRecord)::Adopted(mine) => {
@@ -845,7 +845,7 @@ fn tcp_connection_new(name: TcpName) -> TcpConnectionAllocResult {
     }
     tcp_connection_pool_unlock(guard);
     kernel_boot_log_resource_exhausted(
-        "TCP connection pool (out of pages)", 0);
+        bs"TCP connection pool (out of pages)", 0);
     return TcpConnectionAllocResult::Full;
 }
 
@@ -887,7 +887,7 @@ private fn tcp_connection_open_slot(pool: &RegionPool(TcpRecord) @ conns,
     tcp_connection_pool_unlock(opening);
     let RegionPinned(TcpRecord)::Pinned(pin) = pinned else {
         RegionPinned(TcpRecord)::Stale => {
-            kernel_boot_log("tcp: a new connection could not be pinned\n");
+            kernel_boot_log(bs"tcp: a new connection could not be pinned\n");
             return TcpConnectionAllocResult::Full;
         }
     };
@@ -1920,13 +1920,13 @@ fn tcp_pool_lock_wait_cost_log() !{acquires_lock_40_tcp_connection_pool, single_
         if (sample == 0 || s1 - s0 < plain) { plain = s1 - s0; }
         if (sample == 0 || s2 - s1 < counted) { counted = s2 - s1; }
     }
-    kernel_boot_log("RECORDED pool lock wait cost: pairs=4096 plain=");
+    kernel_boot_log(bs"RECORDED pool lock wait cost: pairs=4096 plain=");
     uart_put_udec(plain as usize);
-    kernel_boot_log(" counted=");
+    kernel_boot_log(bs" counted=");
     uart_put_udec(counted as usize);
-    kernel_boot_log(" freq=");
+    kernel_boot_log(bs" freq=");
     uart_put_udec_u64(counter_frequency());
-    kernel_boot_log("\n");
+    kernel_boot_log(bs"\n");
 }
 
 // Empty critical-section cost, separate from handle and object-lock work.

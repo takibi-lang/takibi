@@ -39,21 +39,21 @@ fn kernel_init_image_publish(init: ProcessHandle,
     // execve, so PID 1's own execve replaces it the same way.
     match process_image_exec_install_ordinary(pages) {
         ProcessImageExecInstallResult::AlreadyInstalled => {
-            kernel_boot_log("init: image already installed\n");
+            kernel_boot_log(bs"init: image already installed\n");
             return KernelInitStartResult::NotStarted;
         }
         ProcessImageExecInstallResult::OutOfMemory => {
-            kernel_boot_log("init: image record out of memory\n");
+            kernel_boot_log(bs"init: image record out of memory\n");
             return KernelInitStartResult::NotStarted;
         }
         ProcessImageExecInstallResult::NoTarget => {
-            kernel_boot_log("init: image has no target root\n");
+            kernel_boot_log(bs"init: image has no target root\n");
             return KernelInitStartResult::NotStarted;
         }
         ProcessImageExecInstallResult::Installed => {}
     }
     if (kernel_process_init_publish(init, entry, stack) == false) {
-        kernel_boot_log("init: PID 1 could not be published\n");
+        kernel_boot_log(bs"init: PID 1 could not be published\n");
         return KernelInitStartResult::NotStarted;
     }
     return KernelInitStartResult::Published;

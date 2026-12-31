@@ -86,36 +86,36 @@ fn valid_image_init(image: &mut Image) {
     put_u64(image, 112, 8);      // p_align
 }
 
-fn print_result(image: &mut Image, label: *u8, expected_valid: bool, image_len: usize) {
+fn print_result(image: &mut Image, label: []const u8, expected_valid: bool, image_len: usize) {
     uart_puts(label);
     let result: Elf64Validation = elf64_validate_load(
         image as usize, image_len, 0x40000000);
     match result {
         Elf64Validation::Invalid => {
-            if (expected_valid == false) { uart_puts("PASS\n"); }
-            else { uart_puts("FAIL\n"); }
+            if (expected_valid == false) { uart_puts(bs"PASS\n"); }
+            else { uart_puts(bs"FAIL\n"); }
         }
         Elf64Validation::Valid(info) => {
-            if (expected_valid == true) { uart_puts("PASS\n"); }
-            else { uart_puts("FAIL\n"); }
+            if (expected_valid == true) { uart_puts(bs"PASS\n"); }
+            else { uart_puts(bs"FAIL\n"); }
         }
     }
     // Run the same input through the maintained kernel implementation too.
     // Its program-count limit is 16, rather than the common validator's 8;
     // the nine-entry fixture below lacks a complete table in either case.
-    uart_puts("kernel ");
+    uart_puts(bs"kernel ");
     uart_puts(label);
     let bytes = image_bytes(image);
-    if (image_len > bytes.len) { uart_puts("FAIL\n"); return; }
+    if (image_len > bytes.len) { uart_puts(bs"FAIL\n"); return; }
     let checked = bytes[0..<image_len];
     match distro_elf_validate_with_length(checked, image_len, USER_WINDOW) {
         DistroElfResult::Invalid => {
-            if (expected_valid == false) { uart_puts("PASS\n"); }
-            else { uart_puts("FAIL\n"); }
+            if (expected_valid == false) { uart_puts(bs"PASS\n"); }
+            else { uart_puts(bs"FAIL\n"); }
         }
         DistroElfResult::Valid(plan) => {
-            if (expected_valid) { uart_puts("PASS\n"); }
-            else { uart_puts("FAIL\n"); }
+            if (expected_valid) { uart_puts(bs"PASS\n"); }
+            else { uart_puts(bs"FAIL\n"); }
         }
     }
 }
@@ -123,17 +123,17 @@ fn print_result(image: &mut Image, label: *u8, expected_valid: bool, image_len: 
 // GitHub issue #1058: inputs only the maintained kernel validator refuses,
 // because its mapper would otherwise refuse them after execve's point of no
 // return. The common validator does not judge them.
-fn print_kernel_result(image: &mut Image, label: *u8, expected_valid: bool) {
-    uart_puts("kernel ");
+fn print_kernel_result(image: &mut Image, label: []const u8, expected_valid: bool) {
+    uart_puts(bs"kernel ");
     uart_puts(label);
     match distro_elf_validate_with_length(image_bytes(image), 256, USER_WINDOW) {
         DistroElfResult::Invalid => {
-            if (expected_valid == false) { uart_puts("PASS\n"); }
-            else { uart_puts("FAIL\n"); }
+            if (expected_valid == false) { uart_puts(bs"PASS\n"); }
+            else { uart_puts(bs"FAIL\n"); }
         }
         DistroElfResult::Valid(plan) => {
-            if (expected_valid) { uart_puts("PASS\n"); }
-            else { uart_puts("FAIL\n"); }
+            if (expected_valid) { uart_puts(bs"PASS\n"); }
+            else { uart_puts(bs"FAIL\n"); }
         }
     }
 }
@@ -155,23 +155,23 @@ fn second_load_init(image: &mut Image, virtual_address: u64) {
 fn kernel_mapper_agreement_probe(image: &mut Image) {
     valid_image_init(image);
     put_u32(image, 68, 5);
-    print_kernel_result(image, "text flags: ", true);
+    print_kernel_result(image, bs"text flags: ", true);
     valid_image_init(image);
     put_u32(image, 68, 6);
-    print_kernel_result(image, "data flags: ", true);
+    print_kernel_result(image, bs"data flags: ", true);
     valid_image_init(image);
     put_u32(image, 68, 0);
-    print_kernel_result(image, "no flags: ", false);
+    print_kernel_result(image, bs"no flags: ", false);
     valid_image_init(image);
     put_u32(image, 68, 7);
-    print_kernel_result(image, "write+execute flags: ", false);
+    print_kernel_result(image, bs"write+execute flags: ", false);
     second_load_init(image, 0x1080);
-    print_kernel_result(image, "disjoint pages: ", true);
+    print_kernel_result(image, bs"disjoint pages: ", true);
     second_load_init(image, 0x800);
-    print_kernel_result(image, "shared page: ", false);
+    print_kernel_result(image, bs"shared page: ", false);
     // Starts in page 0, the first segment's page, and ends in page 1.
     second_load_init(image, 0xFF8);
-    print_kernel_result(image, "straddling shared page: ", false);
+    print_kernel_result(image, bs"straddling shared page: ", false);
 }
 
 // GitHub issue #2495: a file of `object_type` with one R+X PT_LOAD of the
@@ -190,7 +190,7 @@ fn fixed_image_init(image: &mut Image, object_type: u16, address: u64) {
 
 // PASS if the file is refused and `offset` is ~0, or if its entry lies at
 // `offset` in the user window and its program header table 64 bytes on.
-fn check_place(image: &mut Image, label: *u8, offset: usize) {
+fn check_place(image: &mut Image, label: []const u8, offset: usize) {
     uart_puts(label);
     let mut found: usize = ~(0 as usize);
     match distro_elf_validate_with_length(image_bytes(image), 256, USER_WINDOW) {
@@ -205,7 +205,7 @@ fn check_place(image: &mut Image, label: *u8, offset: usize) {
             }
         }
     }
-    if (found == offset) { uart_puts("PASS\n"); } else { uart_puts("FAIL\n"); }
+    if (found == offset) { uart_puts(bs"PASS\n"); } else { uart_puts(bs"FAIL\n"); }
 }
 
 // A PT_INTERP string of PATH_MAX bytes, and of one more, in a file whose
@@ -221,9 +221,9 @@ fn kernel_interpreter_length_probe(image: &mut Image) {
             DistroElfResult::Invalid => {}
             DistroElfResult::Valid(plan) => { found = plan.interpreter_length as usize; }
         }
-        if (longer == 0) { uart_puts("kernel longest interpreter name: "); }
-        else { uart_puts("kernel interpreter name one byte longer: "); }
-        if (found == 4096 * (1 - longer)) { uart_puts("PASS\n"); } else { uart_puts("FAIL\n"); }
+        if (longer == 0) { uart_puts(bs"kernel longest interpreter name: "); }
+        else { uart_puts(bs"kernel interpreter name one byte longer: "); }
+        if (found == 4096 * (1 - longer)) { uart_puts(bs"PASS\n"); } else { uart_puts(bs"FAIL\n"); }
     }
 }
 
@@ -233,42 +233,42 @@ fn kernel_interpreter_length_probe(image: &mut Image) {
 fn kernel_fixed_address_probe(image: &mut Image) {
     let refused: usize = ~(0 as usize);
     fixed_image_init(image, 3, 0x10000);
-    check_place(image, "kernel moving: ", 0x10000);
+    check_place(image, bs"kernel moving: ", 0x10000);
     fixed_image_init(image, 2, 0x80010000);
-    check_place(image, "kernel fixed: ", 0x10000);
+    check_place(image, bs"kernel fixed: ", 0x10000);
     fixed_image_init(image, 2, 0x80000000);
-    check_place(image, "kernel fixed at the window's start: ", 0);
+    check_place(image, bs"kernel fixed at the window's start: ", 0);
     fixed_image_init(image, 2, 0x8FFFF000);
     put_u64(image, 104, 0x1000);
-    check_place(image, "kernel fixed, up to the last byte: ", 0xFFFF000);
+    check_place(image, bs"kernel fixed, up to the last byte: ", 0xFFFF000);
     put_u64(image, 104, 0x1001);
-    check_place(image, "kernel fixed, one byte more: ", refused);
+    check_place(image, bs"kernel fixed, one byte more: ", refused);
     fixed_image_init(image, 2, 0x400000);
-    check_place(image, "kernel fixed at GNU ld's address: ", refused);
+    check_place(image, bs"kernel fixed at GNU ld's address: ", refused);
     fixed_image_init(image, 2, 0x200000);
-    check_place(image, "kernel fixed at lld's address: ", refused);
+    check_place(image, bs"kernel fixed at lld's address: ", refused);
     fixed_image_init(image, 2, 0x40010000);
-    check_place(image, "kernel fixed in the kernel: ", refused);
+    check_place(image, bs"kernel fixed in the kernel: ", refused);
     fixed_image_init(image, 2, 0xB0000000);
-    check_place(image, "kernel fixed in the mmap region: ", refused);
+    check_place(image, bs"kernel fixed in the mmap region: ", refused);
     fixed_image_init(image, 2, 0xBFFFF000);
-    check_place(image, "kernel fixed on the stack: ", refused);
+    check_place(image, bs"kernel fixed on the stack: ", refused);
     fixed_image_init(image, 2, 0xC0000000);
-    check_place(image, "kernel fixed past the window: ", refused);
+    check_place(image, bs"kernel fixed past the window: ", refused);
     // Its low 32 bits are an address of the window.
     fixed_image_init(image, 2, 0x180010000);
-    check_place(image, "kernel fixed 4 GiB higher: ", refused);
+    check_place(image, bs"kernel fixed 4 GiB higher: ", refused);
     fixed_image_init(image, 2, 0xFFFFFFFFFFFFF000);
     put_u64(image, 104, 0x1000);
-    check_place(image, "kernel fixed, end past 2^64: ", refused);
+    check_place(image, bs"kernel fixed, end past 2^64: ", refused);
     fixed_image_init(image, 2, 0x80010000);
     // The end wraps to 0xFFF0 in the window, above this entry.
     put_u64(image, 24, 0x80000000);
     put_u64(image, 104, 0xFFFFFFFFFFFFFFF0);
-    check_place(image, "kernel fixed, size past 2^64: ", refused);
+    check_place(image, bs"kernel fixed, size past 2^64: ", refused);
     fixed_image_init(image, 2, 0x80010000);
     put_u64(image, 24, 0x10000);
-    check_place(image, "kernel fixed, entry below the window: ", refused);
+    check_place(image, bs"kernel fixed, entry below the window: ", refused);
     fixed_image_init(image, 2, 0x80010000);
     put_u32(image, 64, 3);
     put_u16(image, 56, 2);
@@ -277,9 +277,9 @@ fn kernel_fixed_address_probe(image: &mut Image) {
     put_u64(image, 136, 0x80010000);
     put_u64(image, 152, 256);
     put_u64(image, 160, 256);
-    check_place(image, "kernel fixed with an interpreter: ", refused);
+    check_place(image, bs"kernel fixed with an interpreter: ", refused);
     put_u32(image, 64, 0);
-    check_place(image, "kernel the same without: ", 0x10000);
+    check_place(image, bs"kernel the same without: ", 0x10000);
 }
 
 // GitHub issue #1081: whether plan slot `index` is a PT_LOAD with this
@@ -312,7 +312,7 @@ fn kernel_plan_segments_probe(image: &mut Image) {
     put_u32(image, 68, 5);       // first PT_LOAD: PF_R|PF_X
     match distro_elf_validate_with_length(image_bytes(image), 256, USER_WINDOW) {
         DistroElfResult::Invalid => {
-            uart_puts("kernel plan segments: FAIL\n");
+            uart_puts(bs"kernel plan segments: FAIL\n");
         }
         DistroElfResult::Valid(mut plan) => {
             let mut past_ok: bool = false;
@@ -333,9 +333,9 @@ fn kernel_plan_segments_probe(image: &mut Image) {
                 DistroElfPlanSegment::Load(segment) => {}
             }
             if (accepted && refused_ok) {
-                uart_puts("kernel plan segments: PASS\n");
+                uart_puts(bs"kernel plan segments: PASS\n");
             } else {
-                uart_puts("kernel plan segments: FAIL\n");
+                uart_puts(bs"kernel plan segments: FAIL\n");
             }
         }
     }
@@ -356,70 +356,70 @@ fn kernel_header_copy_probe(image: &mut Image) {
     let ok: bool = header.ident[0] == 0x7f && header.object_type == 3 &&
         header.machine == 183 && header.program_offset == 64 &&
         program.segment_type == 1 && program.file_size == 16;
-    if (ok) { uart_puts("kernel header copies: PASS\n"); }
-    else { uart_puts("kernel header copies: FAIL\n"); }
+    if (ok) { uart_puts(bs"kernel header copies: PASS\n"); }
+    else { uart_puts(bs"kernel header copies: FAIL\n"); }
 }
 
 fn app_main() {
     image_backing_claim();
     let image: &mut Image = unsafe { image_storage() as &mut Image };
     valid_image_init(image);
-    print_result(image, "valid: ", true, 256);
+    print_result(image, bs"valid: ", true, 256);
 
     // GitHub issue #2695: a file for another machine.
     valid_image_init(image);
     put_u16(image, 18, 243);     // EM_RISCV
-    print_result(image, "EM_RISCV: ", false, 256);
+    print_result(image, bs"EM_RISCV: ", false, 256);
 
     valid_image_init(image);
     put_u16(image, 18, 62);      // EM_X86_64
-    print_result(image, "EM_X86_64: ", false, 256);
+    print_result(image, bs"EM_X86_64: ", false, 256);
 
     valid_image_init(image);
-    print_result(image, "truncated header: ", false, 63);
+    print_result(image, bs"truncated header: ", false, 63);
 
     valid_image_init(image);
-    print_result(image, "empty header: ", false, 0);
+    print_result(image, bs"empty header: ", false, 0);
 
     valid_image_init(image);
-    print_result(image, "truncated program header: ", false, 119);
+    print_result(image, bs"truncated program header: ", false, 119);
 
     valid_image_init(image);
     put_u64(image, 32, 240);
-    print_result(image, "phoff outside table: ", false, 256);
+    print_result(image, bs"phoff outside table: ", false, 256);
 
     valid_image_init(image);
     put_u16(image, 54, 55);
-    print_result(image, "bad phentsize: ", false, 256);
+    print_result(image, bs"bad phentsize: ", false, 256);
 
     valid_image_init(image);
     put_u16(image, 56, 9);
-    print_result(image, "too many phdrs: ", false, 256);
+    print_result(image, bs"too many phdrs: ", false, 256);
 
     valid_image_init(image);
     put_u64(image, 96, 17);
-    print_result(image, "filesz over memsz: ", false, 256);
+    print_result(image, bs"filesz over memsz: ", false, 256);
 
     valid_image_init(image);
     put_u64(image, 80, 0xFFFFFFFFFFFFFFF8);
     put_u64(image, 104, 16);
-    print_result(image, "wrapped segment extent: ", false, 256);
+    print_result(image, bs"wrapped segment extent: ", false, 256);
 
     valid_image_init(image);
     put_u64(image, 112, 3);
-    print_result(image, "non-power-two align: ", false, 256);
+    print_result(image, bs"non-power-two align: ", false, 256);
 
     valid_image_init(image);
     put_u64(image, 80, 1);
-    print_result(image, "incongruent alignment: ", false, 256);
+    print_result(image, bs"incongruent alignment: ", false, 256);
 
     valid_image_init(image);
     put_u64(image, 112, 0);
-    print_result(image, "zero alignment: ", true, 256);
+    print_result(image, bs"zero alignment: ", true, 256);
 
     valid_image_init(image);
     put_u64(image, 112, 1);
-    print_result(image, "unit alignment: ", true, 256);
+    print_result(image, bs"unit alignment: ", true, 256);
     kernel_header_copy_probe(image);
     kernel_mapper_agreement_probe(image);
     kernel_plan_segments_probe(image);

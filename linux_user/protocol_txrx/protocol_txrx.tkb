@@ -41,21 +41,21 @@ fn post_rx(s: borrow Pkt_RxPosted[b, o, 64, r]) {
     // Raw writes (#2158): this test stands in for the device, which owns the
     // frame here.
     for i: usize in 0..<8 { unsafe { frame[i as isize] = (i + 1) as u8; } }
-    uart_puts("rx posted\n");
+    uart_puts(bs"rx posted\n");
 }
 fn rx_done(s: borrow Pkt_RxPosted[b, o, 64, r]) -> Pkt_rx_done_Raw {
     return Pkt_rx_done_Raw::Received;
 }
-fn fill(s: borrow Pkt_RxPosted[b, o, 64, r]) { uart_puts("filled\n"); }
+fn fill(s: borrow Pkt_RxPosted[b, o, 64, r]) { uart_puts(bs"filled\n"); }
 fn post_tx(s: borrow Pkt_TxPosted[b, o, 64, r]) {
     let mut span: DmaDeviceSpan = Pkt_TxPosted_span(s);
     atomic_word_store(&sent_at, unsafe { dma_span_address(span) });
-    uart_puts("tx posted\n");
+    uart_puts(bs"tx posted\n");
 }
 fn tx_done(s: borrow Pkt_TxPosted[b, o, 64, r]) -> Pkt_tx_done_Raw {
     return Pkt_tx_done_Raw::Sent;
 }
-fn sent(s: borrow Pkt_TxPosted[b, o, 64, r]) { uart_puts("sent\n"); }
+fn sent(s: borrow Pkt_TxPosted[b, o, 64, r]) { uart_puts(bs"sent\n"); }
 fn expire(s: borrow Pkt_TxPosted[b, o, 64, r]) {}
 
 private region let mut packet: [u8; 64] align(64);
@@ -65,7 +65,7 @@ fn waiting(p: sink Pkt_RxPosted[b, o, 64, r]) { waiting(p); }
 
 fn app_main() {
     let RegionOf(u8)::Taken(memory) = region_of(packet) else {
-        RegionOf(u8)::Gone => { uart_puts("packet: already taken\n"); return; }
+        RegionOf(u8)::Gone => { uart_puts(bs"packet: already taken\n"); return; }
     };
     let free = Pkt_init(memory);
     match Pkt_post_rx(free) {
@@ -83,20 +83,20 @@ fn app_main() {
                         Pkt_post_tx_Result::TxPosted(out) => {
                             // A retransmit queue may read what it sent while
                             // the device still reads it (access read).
-                            uart_puts("posted byte 0: ");
+                            uart_puts(bs"posted byte 0: ");
                             uart_print(Pkt_TxPosted_read(out, 0) as usize);
-                            uart_puts("\n");
+                            uart_puts(bs"\n");
                             match Pkt_tx_done(out) {
                                 Pkt_tx_done_Outcome::Pending => { stuck(Pkt_expire(out)); }
                                 Pkt_tx_done_Outcome::Sent(done) => {
                                     let back = Pkt_sent(out, done);
-                                    uart_puts("same buffer: ");
+                                    uart_puts(bs"same buffer: ");
                                     uart_print((atomic_word_load(&sent_at) == atomic_word_load(&posted_at)) as usize);
-                                    uart_puts(", reply bytes: ");
+                                    uart_puts(bs", reply bytes: ");
                                     uart_print(Pkt_Free_read_or_zero(back, 0));
-                                    uart_puts(" ");
+                                    uart_puts(bs" ");
                                     uart_print(Pkt_Free_read_or_zero(back, 1));
-                                    uart_puts("\n");
+                                    uart_puts(bs"\n");
                                     region_release(Pkt_release(back));
                                 }
                             }

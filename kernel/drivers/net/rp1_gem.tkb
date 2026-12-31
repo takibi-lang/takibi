@@ -718,7 +718,7 @@ private fn gem_tx_pkt(index: usize) -> GemPktHeld {
 // either way no later frame is sent this boot.
 private fn gem_tx_unconfirmed(r: borrow mut NetRxCanAcquire[net], index: usize) {
     atomic_word_fetch_add(&gem_tx_timeouts, 1);
-    kernel_boot_log("rp1 gem: tx completion unconfirmed; halting tx\n");
+    kernel_boot_log(bs"rp1 gem: tx completion unconfirmed; halting tx\n");
     atomic_word_store(&gem_tx_down, 1);
     let GemPktHeld::TxPosted(posted) = gem_tx_pkt(index) else {
         GemPktHeld::Free(p) => { gem_pkt_lost(GemPktHeld::Free(p)); return; }
@@ -738,7 +738,7 @@ private fn gem_tx_unconfirmed(r: borrow mut NetRxCanAcquire[net], index: usize) 
             }
         }
     } else {
-        kernel_boot_log("rp1 gem: halt unconfirmed; tx buffer stays with the device\n");
+        kernel_boot_log(bs"rp1 gem: halt unconfirmed; tx buffer stays with the device\n");
         gem_pkt_park(index, GemPktHeld::Unconfirmed(GemPkt_gem_pkt_expire(posted)));
     }
 }

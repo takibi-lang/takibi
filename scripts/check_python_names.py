@@ -23,7 +23,9 @@ import sys
 from pass_line import report_pass
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
-KNOWN = set(dir(builtins)) | {"__file__"}
+# __conditional_annotations__: Python 3.14 makes it itself in a module that
+# annotates a name inside a block (PEP 649); no source binds it.
+KNOWN = set(dir(builtins)) | {"__file__", "__conditional_annotations__"}
 
 # (source, the names that must be reported)
 CONTROLS = [
@@ -38,6 +40,7 @@ CONTROLS = [
     ("def a(n):\n    return lambda: [n + i for i in range(len(__file__))]\n", []),
     ("import os.path as p\ntry:\n    p\nexcept OSError as e:\n    print(e)\n", []),
     ("class C:\n    k = 1\n    j = k\n    def m(self):\n        return __class__\n", []),
+    ("try:\n    n: int = 1\nexcept OSError:\n    n = 2\n", []),
 ]
 
 

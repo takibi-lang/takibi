@@ -109,12 +109,12 @@ fn app_main() {
     let mut outer: DiagnosticReservation = diagnostic_begin(&diagnostic_test_ring, 0);
     diagnostic_record(&diagnostic_test_ring, 0, 0x101, 22);
     diagnostic_commit(&diagnostic_test_ring, outer, 0x100, 11, 0, 0, 0);
-    uart_puts("nested-valid: ");
+    uart_puts(bs"nested-valid: ");
     uart_println(diagnostic_valid_count(&diagnostic_test_ring, 0));
 
     // CPU 1 owns independent sequence and storage state.
     diagnostic_record(&diagnostic_test_ring, 1, 0x200, 33);
-    uart_puts("cpu1-valid: ");
+    uart_puts(bs"cpu1-valid: ");
     uart_println(diagnostic_valid_count(&diagnostic_test_ring, 1));
 
     // Wrap CPU 0 past its four-record retention window.
@@ -122,9 +122,9 @@ fn app_main() {
     diagnostic_record(&diagnostic_test_ring, 0, 0x103, 55);
     diagnostic_record(&diagnostic_test_ring, 0, 0x104, 66);
     diagnostic_record(&diagnostic_test_ring, 0, 0x105, 77);
-    uart_puts("wrapped-valid: ");
+    uart_puts(bs"wrapped-valid: ");
     uart_println(diagnostic_valid_count(&diagnostic_test_ring, 0));
-    uart_puts("overwritten: ");
+    uart_puts(bs"overwritten: ");
     uart_println(unsafe {
         atomic_load_acquire(&diagnostic_test_ring.next[0] as usize)
     } - DIAGNOSTIC_EVENTS);
@@ -132,8 +132,8 @@ fn app_main() {
     // An uncommitted newest reservation is visible as damaged/missing, never
     // as the record previously occupying that slot.
     let mut unfinished: DiagnosticReservation = diagnostic_begin(&diagnostic_test_ring, 0);
-    uart_puts("in-progress-valid: ");
+    uart_puts(bs"in-progress-valid: ");
     uart_println(diagnostic_valid_count(&diagnostic_test_ring, 0));
-    uart_puts("in-progress-seq: ");
+    uart_puts(bs"in-progress-seq: ");
     uart_println(unfinished.sequence);
 }
