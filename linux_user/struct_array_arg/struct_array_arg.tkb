@@ -18,7 +18,7 @@ fn put_name(n: Named) {
     for i: usize in 0..<6 {
         uart_putc(n.name[i]);
     }
-    uart_puts("\r\n");
+    uart_puts(bs"\r\n");
 }
 
 fn scribble(n: Named) -> usize {
@@ -58,14 +58,14 @@ noinline fn take_in_loops() -> usize {
 }
 
 fn test_struct_array_arg() {
-    uart_puts("=== struct array arg ===\r\n");
+    uart_puts(bs"=== struct array arg ===\r\n");
     let mut a: Named;
     a.id = 7;
     for i: usize in 0..<6 { a.name[i] = 'a' + (i as u8); }
     let got = scribble(a);
-    if (got == 107) { uart_puts("callee id ok\r\n"); }
+    if (got == 107) { uart_puts(bs"callee id ok\r\n"); }
     put_name(a);
-    if (a.id == 7) { uart_puts("caller id kept\r\n"); }
+    if (a.id == 7) { uart_puts(bs"caller id kept\r\n"); }
 
     let mut table: [Named; 2];
     table[0] = a;
@@ -78,8 +78,8 @@ fn test_struct_array_arg() {
     h.inner = a;
     h.inner.name[2] = '#';
     put_name(h.inner);
-    if (take_in_loops() == 33333) { uart_puts("loop copies ok\r\n"); }
-    uart_puts("done\r\n");
+    if (take_in_loops() == 33333) { uart_puts(bs"loop copies ok\r\n"); }
+    uart_puts(bs"done\r\n");
 }
 
 fn app_main() {

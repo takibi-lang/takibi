@@ -19,7 +19,7 @@ private let mut region_wanted: AtomicWord = atomic_word_initial(10);
 
 fn test_region() {
     let RegionOf(Node)::Taken(nodes) = region_of(region_arena) else {
-        RegionOf(Node)::Gone => { uart_puts("arena: already taken\n"); return; }
+        RegionOf(Node)::Gone => { uart_puts(bs"arena: already taken\n"); return; }
     };                                          // region(Node)[b, 64]
 
     // A split whose point is a constant within the count: proved at
@@ -34,21 +34,21 @@ fn test_region() {
     // whole when it does not fit. No trap.
     match region_split(rest, atomic_word_load(&region_wanted)) {
         RegionSplit(Node)::TooShort(whole) => {
-            uart_puts("too many\n");
+            uart_puts(bs"too many\n");
             region_release(region_merge(first, whole));
         }
         RegionSplit(Node)::Split(parts) => {
             let (taken, left) = parts;          // taken: region(Node)[b + 3, k]
-            uart_puts("taken: ");
+            uart_puts(bs"taken: ");
             uart_print(region_count(taken));
-            uart_puts(", keys: ");
+            uart_puts(bs", keys: ");
             uart_print(region_at(first, 0).key + region_at(first, 2).key);
-            uart_puts("\n");
+            uart_puts(bs"\n");
             let back = region_merge(taken, left);   // region(Node)[b + 3, 61]
             let all = region_merge(first, back);    // region(Node)[b, 64]
-            uart_puts("arena: ");
+            uart_puts(bs"arena: ");
             uart_print(region_count(all));
-            uart_puts(" nodes whole again\n");
+            uart_puts(bs" nodes whole again\n");
             region_release(all);
         }
     }
@@ -62,27 +62,27 @@ private region let mut pool_arena: [Node; 4];
 
 fn test_table() {
     let RegionTableOf(Node)::Taken(pool) = region_table_of(pool_arena) else {
-        RegionTableOf(Node)::Gone => { uart_puts("pool: already taken\n"); return; }
+        RegionTableOf(Node)::Gone => { uart_puts(bs"pool: already taken\n"); return; }
     };
     match region_alloc(pool) {
-        RegionAlloc(Node)::Full => { uart_puts("pool: full\n"); }
+        RegionAlloc(Node)::Full => { uart_puts(bs"pool: full\n"); }
         RegionAlloc(Node)::Allocated(slot) => {
             region_slot_zero(slot);
             region_slot_record(slot).key = 42;
             let mut handle: RegionHandle(Node) = region_give(pool, slot);
             match region_take(pool, handle) {
-                RegionTake(Node)::Stale => { uart_puts("pool: stale\n"); }
+                RegionTake(Node)::Stale => { uart_puts(bs"pool: stale\n"); }
                 RegionTake(Node)::Taken(again) => {
-                    uart_puts("pool: key ");
+                    uart_puts(bs"pool: key ");
                     uart_print(region_slot_record(again).key);
-                    uart_puts("\n");
+                    uart_puts(bs"\n");
                     region_free(pool, again);
                 }
             }
             match region_take(pool, handle) {           // freed since
-                RegionTake(Node)::Stale => { uart_puts("pool: old handle refused\n"); }
+                RegionTake(Node)::Stale => { uart_puts(bs"pool: old handle refused\n"); }
                 RegionTake(Node)::Taken(wrong) => {
-                    uart_puts("pool: old handle accepted\n");
+                    uart_puts(bs"pool: old handle accepted\n");
                     region_free(pool, wrong);
                 }
             }
@@ -102,7 +102,7 @@ fn test_locked_table() {
     let pool = region_table_lock(shared_arena);
     match region_alloc(pool) {
         RegionAlloc(Node)::Full => {
-            uart_puts("shared: full\n");
+            uart_puts(bs"shared: full\n");
             region_table_unlock(pool);
         }
         RegionAlloc(Node)::Allocated(slot) => {
@@ -112,7 +112,7 @@ fn test_locked_table() {
             let again = region_table_lock(shared_arena);
             let mut handle: RegionHandle(Node) = region_give(again, slot);
             region_table_unlock(again);
-            uart_puts("shared: given back under a second lock\n");
+            uart_puts(bs"shared: given back under a second lock\n");
         }
     }
 }
@@ -126,16 +126,16 @@ private region let mut page_arena: [u8; 2048] align(16);
 // Observe the allocator's real headers under the same guard as its callers.
 fn print_pool_space(pool: borrow RegionPoolGuard(Node)[identity]) {
     let (chunks, capacity, live, bytes) = region_pool_space_stats(pool);
-    uart_puts("space: chunks="); uart_print(chunks);
-    uart_puts(" capacity="); uart_print(capacity);
-    uart_puts(" nonfree="); uart_print(live);
-    uart_puts(" bytes="); uart_print(bytes);
-    uart_puts("\n");
+    uart_puts(bs"space: chunks="); uart_print(chunks);
+    uart_puts(bs" capacity="); uart_print(capacity);
+    uart_puts(bs" nonfree="); uart_print(live);
+    uart_puts(bs" bytes="); uart_print(bytes);
+    uart_puts(bs"\n");
 }
 
 fn test_pool() {
     let RegionOf(u8)::Taken(pages) = region_of(page_arena) else {
-        RegionOf(u8)::Gone => { uart_puts("pages: already taken\n"); return; }
+        RegionOf(u8)::Gone => { uart_puts(bs"pages: already taken\n"); return; }
     };
     let (first, second) = region_split_static(pages, 1024);
     let pool = region_pool_lock(&connections);
@@ -150,7 +150,7 @@ fn test_pool() {
     let mut last: usize = 0;
     while (full == false) {
         match region_alloc(pool) {
-            RegionPoolAlloc(Node)::Exhausted => { full = true; uart_puts("pool: exhausted unexpectedly\n"); }
+            RegionPoolAlloc(Node)::Exhausted => { full = true; uart_puts(bs"pool: exhausted unexpectedly\n"); }
             RegionPoolAlloc(Node)::Full => { full = true; }
             RegionPoolAlloc(Node)::Allocated(slot) => {
                 allocated = allocated + 1;
@@ -160,9 +160,9 @@ fn test_pool() {
             }
         }
     }
-    uart_puts("pool: ");
+    uart_puts(bs"pool: ");
     uart_print(allocated);
-    uart_puts(" slots in one chunk\n");
+    uart_puts(bs" slots in one chunk\n");
     print_pool_space(pool);
     match region_pool_grow(pool, second) {             // a second chunk
         RegionGrow(Node)::Grown => {}
@@ -171,19 +171,19 @@ fn test_pool() {
     }
     print_pool_space(pool);
     match region_alloc(pool) {
-        RegionPoolAlloc(Node)::Exhausted => { uart_puts("pool: exhausted unexpectedly\n"); }
-        RegionPoolAlloc(Node)::Full => { uart_puts("pool: still full\n"); }
+        RegionPoolAlloc(Node)::Exhausted => { uart_puts(bs"pool: exhausted unexpectedly\n"); }
+        RegionPoolAlloc(Node)::Full => { uart_puts(bs"pool: still full\n"); }
         RegionPoolAlloc(Node)::Allocated(slot) => {
-            uart_puts("pool: grew\n");
+            uart_puts(bs"pool: grew\n");
             region_free(pool, slot);
         }
     }
     match region_pool_shrink(pool) {                    // the empty chunk
-        RegionShrink(Node)::Nothing => { uart_puts("pool: nothing to give back\n"); }
+        RegionShrink(Node)::Nothing => { uart_puts(bs"pool: nothing to give back\n"); }
         RegionShrink(Node)::Chunk(bytes) => {
-            uart_puts("pool: gave back ");
+            uart_puts(bs"pool: gave back ");
             uart_print(region_count(bytes));
-            uart_puts(" bytes\n");
+            uart_puts(bs" bytes\n");
             region_release(bytes);
         }
     }
@@ -199,7 +199,7 @@ private region let mut shared_pages: [u8; 1024] align(16);
 
 fn test_pins() {
     let RegionOf(u8)::Taken(pages) = region_of(shared_pages) else {
-        RegionOf(u8)::Gone => { uart_puts("pins: pages taken\n"); return; }
+        RegionOf(u8)::Gone => { uart_puts(bs"pins: pages taken\n"); return; }
     };
     let pool = region_pool_lock(&shared_objects);
     match region_pool_grow(pool, pages) {
@@ -208,7 +208,7 @@ fn test_pins() {
         RegionGrow(Node)::Misaligned(back) => { region_release(back); }
     }
     let RegionPoolAlloc(Node)::Allocated(slot) = region_alloc(pool) else {
-        RegionPoolAlloc(Node)::Exhausted => { region_pool_unlock(pool); uart_puts("pool: exhausted unexpectedly\n"); return; }
+        RegionPoolAlloc(Node)::Exhausted => { region_pool_unlock(pool); uart_puts(bs"pool: exhausted unexpectedly\n"); return; }
         RegionPoolAlloc(Node)::Full => { region_pool_unlock(pool); return; }
     };
     region_slot_zero(slot);
@@ -233,9 +233,9 @@ fn test_pins() {
     let generation: usize = region_pin_generation(first);
     let mut again: RegionHandle(Node) = region_handle_from(pool, address, generation);
     match region_pin(pool, again) {
-        RegionPinned(Node)::Stale => { uart_puts("pins: by address refused\n"); }
+        RegionPinned(Node)::Stale => { uart_puts(bs"pins: by address refused\n"); }
         RegionPinned(Node)::Pinned(third) => {
-            uart_puts("pins: by address and generation\n");
+            uart_puts(bs"pins: by address and generation\n");
             match region_unpin(third) {
                 RegionUnpin(Node)::Unpinned => {}
                 RegionUnpin(Node)::Last(lost) => { region_slot_abandon(lost); }
@@ -244,9 +244,9 @@ fn test_pins() {
     }
     let mut misdated: RegionHandle(Node) = region_handle_from(pool, address, generation + 1);
     match region_pin(pool, misdated) {
-        RegionPinned(Node)::Stale => { uart_puts("pins: wrong generation refused\n"); }
+        RegionPinned(Node)::Stale => { uart_puts(bs"pins: wrong generation refused\n"); }
         RegionPinned(Node)::Pinned(bad) => {
-            uart_puts("pins: wrong generation accepted\n");
+            uart_puts(bs"pins: wrong generation accepted\n");
             match region_unpin(bad) {
                 RegionUnpin(Node)::Unpinned => {}
                 RegionUnpin(Node)::Last(lost) => { region_slot_abandon(lost); }
@@ -256,7 +256,7 @@ fn test_pins() {
     let mut current: RegionHandle(Node) = region_handle_current(pool, address);
     if (region_handle_generation(current) == generation &&
         region_handle_address(current) == address) {
-        uart_puts("pins: current handle matches\n");
+        uart_puts(bs"pins: current handle matches\n");
     }
     let mut walked: usize = 0;
     let mut cursor: RegionHandle(Node) = region_handle_from(pool, 0, 0);
@@ -267,31 +267,31 @@ fn test_pins() {
             RegionNext(Node)::Next(found) => { walked = walked + 1; cursor = found; }
         }
     }
-    uart_puts("pins: walk finds ");
+    uart_puts(bs"pins: walk finds ");
     uart_print(walked);
-    uart_puts("\n");
-    uart_puts("pins: two holders see key ");
+    uart_puts(bs"\n");
+    uart_puts(bs"pins: two holders see key ");
     uart_print(region_pin_record(first).key + region_pin_record(second).key - 9);
-    uart_puts("\n");
+    uart_puts(bs"\n");
     match region_take(pool, h) {                       // in use: refused
-        RegionTake(Node)::Stale => { uart_puts("pins: take refused while pinned\n"); }
+        RegionTake(Node)::Stale => { uart_puts(bs"pins: take refused while pinned\n"); }
         RegionTake(Node)::Taken(wrong) => {
-            uart_puts("pins: take accepted while pinned\n");
+            uart_puts(bs"pins: take accepted while pinned\n");
             region_free(pool, wrong);
         }
     }
     match region_retire(first) {
         RegionRetire(Node)::Retired(early) => {
-            uart_puts("pins: retired with a pin left\n");
+            uart_puts(bs"pins: retired with a pin left\n");
             region_free(pool, early);
         }
-        RegionRetire(Node)::Pending => { uart_puts("pins: retire waits for the other pin\n"); }
+        RegionRetire(Node)::Pending => { uart_puts(bs"pins: retire waits for the other pin\n"); }
     }
     print_pool_space(pool);
     match region_pin(pool, h) {                         // retired: no new pins
-        RegionPinned(Node)::Stale => { uart_puts("pins: new pin refused after retire\n"); }
+        RegionPinned(Node)::Stale => { uart_puts(bs"pins: new pin refused after retire\n"); }
         RegionPinned(Node)::Pinned(late) => {
-            uart_puts("pins: new pin accepted after retire\n");
+            uart_puts(bs"pins: new pin accepted after retire\n");
             match region_unpin(late) {
                 RegionUnpin(Node)::Unpinned => {}
                 RegionUnpin(Node)::Last(lost) => { region_slot_abandon(lost); }
@@ -299,18 +299,18 @@ fn test_pins() {
         }
     }
     match region_unpin(second) {
-        RegionUnpin(Node)::Unpinned => { uart_puts("pins: last unpin got nothing\n"); }
+        RegionUnpin(Node)::Unpinned => { uart_puts(bs"pins: last unpin got nothing\n"); }
         RegionUnpin(Node)::Last(freed) => {
-            uart_puts("pins: last unpin frees it\n");
+            uart_puts(bs"pins: last unpin frees it\n");
             region_free(pool, freed);
         }
     }
-    uart_puts("pins: live ");
+    uart_puts(bs"pins: live ");
     uart_print(region_pool_live_count(pool));
-    uart_puts("\n");
+    uart_puts(bs"\n");
     print_pool_space(pool);
     match region_pool_shrink(pool) {
-        RegionShrink(Node)::Nothing => { uart_puts("space: final shrink missing\n"); }
+        RegionShrink(Node)::Nothing => { uart_puts(bs"space: final shrink missing\n"); }
         RegionShrink(Node)::Chunk(bytes) => { region_release(bytes); }
     }
     print_pool_space(pool);
@@ -338,17 +338,17 @@ fn test_chunk_regrow() {
         match region_pool_grow(guard, bytes, 4096) {
             RegionGrow(Node)::TooSmall(back) => {
                 region_release(back); region_pool_unlock(guard);
-                uart_puts("regrow: growth failed\n"); return;
+                uart_puts(bs"regrow: growth failed\n"); return;
             }
             RegionGrow(Node)::Misaligned(back) => {
                 region_release(back); region_pool_unlock(guard);
-                uart_puts("regrow: growth failed\n"); return;
+                uart_puts(bs"regrow: growth failed\n"); return;
             }
             RegionGrow(Node)::Grown => {}
         }
         let RegionPoolAlloc(Node)::Allocated(slot) = region_alloc(guard) else {
-            RegionPoolAlloc(Node)::Full => { region_pool_unlock(guard); uart_puts("regrow: full\n"); return; }
-            RegionPoolAlloc(Node)::Exhausted => { region_pool_unlock(guard); uart_puts("regrow: exhausted\n"); return; }
+            RegionPoolAlloc(Node)::Full => { region_pool_unlock(guard); uart_puts(bs"regrow: full\n"); return; }
+            RegionPoolAlloc(Node)::Exhausted => { region_pool_unlock(guard); uart_puts(bs"regrow: exhausted\n"); return; }
         };
         region_slot_zero(slot);
         let mut handle: RegionHandle(Node) = region_give(guard, slot);
@@ -360,7 +360,7 @@ fn test_chunk_regrow() {
                 RegionTake(Node)::Stale => {}
                 RegionTake(Node)::Taken(wrong) => {
                     region_free(guard, wrong); region_pool_unlock(guard);
-                    uart_puts("regrow: old take accepted\n"); return;
+                    uart_puts(bs"regrow: old take accepted\n"); return;
                 }
             }
             match region_pin(guard, old) {
@@ -370,34 +370,34 @@ fn test_chunk_regrow() {
                         RegionUnpin(Node)::Unpinned => {}
                         RegionUnpin(Node)::Last(lost) => { region_slot_abandon(lost); }
                     }
-                    region_pool_unlock(guard); uart_puts("regrow: old pin accepted\n"); return;
+                    region_pool_unlock(guard); uart_puts(bs"regrow: old pin accepted\n"); return;
                 }
             }
         }
         if (cycle != 0 && (current_generation <= previous_generation ||
                             current_address != previous_address)) {
-            region_pool_unlock(guard); uart_puts("regrow: identity mismatch\n"); return;
+            region_pool_unlock(guard); uart_puts(bs"regrow: identity mismatch\n"); return;
         }
         let RegionTake(Node)::Taken(current) = region_take(guard, handle) else {
-            RegionTake(Node)::Stale => { region_pool_unlock(guard); uart_puts("regrow: current refused\n"); return; }
+            RegionTake(Node)::Stale => { region_pool_unlock(guard); uart_puts(bs"regrow: current refused\n"); return; }
         };
         region_free(guard, current);
         let RegionShrink(Node)::Chunk(detached) = region_pool_shrink(guard) else {
-            RegionShrink(Node)::Nothing => { region_pool_unlock(guard); uart_puts("regrow: shrink failed\n"); return; }
+            RegionShrink(Node)::Nothing => { region_pool_unlock(guard); uart_puts(bs"regrow: shrink failed\n"); return; }
         };
         if (region_bytes_address(detached) != address || region_count(detached) != 4096) {
             region_release(detached); region_pool_unlock(guard);
-            uart_puts("regrow: wrong returned page\n"); return;
+            uart_puts(bs"regrow: wrong returned page\n"); return;
         }
         region_release(detached);
         previous_address = current_address;
         previous_generation = current_generation;
     }
     if (region_pool_live_count(guard) != 0) {
-        region_pool_unlock(guard); uart_puts("regrow: leaked slot\n"); return;
+        region_pool_unlock(guard); uart_puts(bs"regrow: leaked slot\n"); return;
     }
     region_pool_unlock(guard);
-    uart_puts("regrow: four incarnations reject old take and pin\n");
+    uart_puts(bs"regrow: four incarnations reject old take and pin\n");
 }
 
 fn test_generation_exhaustion() {
@@ -413,57 +413,57 @@ fn test_generation_exhaustion() {
     unsafe { atomic_store_relaxed(&metadata.words[2] as usize, 0x3ffffffffffe); }
     match region_alloc(guard) {
         RegionPoolAlloc(Node)::Full => {}
-        RegionPoolAlloc(Node)::Exhausted => { region_pool_unlock(guard); uart_puts("exhaustion: full burned a stamp\n"); return; }
-        RegionPoolAlloc(Node)::Allocated(wrong) => { region_free(guard, wrong); region_pool_unlock(guard); uart_puts("exhaustion: unexpected slot\n"); return; }
+        RegionPoolAlloc(Node)::Exhausted => { region_pool_unlock(guard); uart_puts(bs"exhaustion: full burned a stamp\n"); return; }
+        RegionPoolAlloc(Node)::Allocated(wrong) => { region_free(guard, wrong); region_pool_unlock(guard); uart_puts(bs"exhaustion: unexpected slot\n"); return; }
     }
     let address: usize = unsafe { &recycling_page.bytes[0] as usize };
     let RegionBytes::Assumed(bytes) = unsafe { region_bytes_assume(address, 4096) } else {};
     match region_pool_grow(guard, bytes, 4096) {
-        RegionGrow(Node)::TooSmall(back) => { region_release(back); region_pool_unlock(guard); uart_puts("exhaustion: growth failed\n"); return; }
-        RegionGrow(Node)::Misaligned(back) => { region_release(back); region_pool_unlock(guard); uart_puts("exhaustion: growth failed\n"); return; }
+        RegionGrow(Node)::TooSmall(back) => { region_release(back); region_pool_unlock(guard); uart_puts(bs"exhaustion: growth failed\n"); return; }
+        RegionGrow(Node)::Misaligned(back) => { region_release(back); region_pool_unlock(guard); uart_puts(bs"exhaustion: growth failed\n"); return; }
         RegionGrow(Node)::Grown => {}
     }
     let RegionPoolAlloc(Node)::Allocated(slot) = region_alloc(guard) else {
-        RegionPoolAlloc(Node)::Full => { region_pool_unlock(guard); uart_puts("exhaustion: full early\n"); return; }
-        RegionPoolAlloc(Node)::Exhausted => { region_pool_unlock(guard); uart_puts("exhaustion: refused final stamp\n"); return; }
+        RegionPoolAlloc(Node)::Full => { region_pool_unlock(guard); uart_puts(bs"exhaustion: full early\n"); return; }
+        RegionPoolAlloc(Node)::Exhausted => { region_pool_unlock(guard); uart_puts(bs"exhaustion: refused final stamp\n"); return; }
     };
     region_slot_zero(slot);
     let mut handle: RegionHandle(Node) = region_give(guard, slot);
     if (region_handle_generation(handle) != 0x3fffffffffff) {
-        region_pool_unlock(guard); uart_puts("exhaustion: wrong final stamp\n"); return;
+        region_pool_unlock(guard); uart_puts(bs"exhaustion: wrong final stamp\n"); return;
     }
     let RegionPinned(Node)::Pinned(pin) = region_pin(guard, handle) else {
-        RegionPinned(Node)::Stale => { region_pool_unlock(guard); uart_puts("exhaustion: final pin refused\n"); return; }
+        RegionPinned(Node)::Stale => { region_pool_unlock(guard); uart_puts(bs"exhaustion: final pin refused\n"); return; }
     };
     let RegionRetire(Node)::Retired(dead) = region_retire(pin) else {
-        RegionRetire(Node)::Pending => { region_pool_unlock(guard); uart_puts("exhaustion: single pin pending\n"); return; }
+        RegionRetire(Node)::Pending => { region_pool_unlock(guard); uart_puts(bs"exhaustion: single pin pending\n"); return; }
     };
     match region_take(guard, handle) {
         RegionTake(Node)::Stale => {}
-        RegionTake(Node)::Taken(wrong) => { region_free(guard, wrong); region_slot_abandon(dead); region_pool_unlock(guard); uart_puts("exhaustion: retired handle accepted\n"); return; }
+        RegionTake(Node)::Taken(wrong) => { region_free(guard, wrong); region_slot_abandon(dead); region_pool_unlock(guard); uart_puts(bs"exhaustion: retired handle accepted\n"); return; }
     }
     region_free(guard, dead);
     let RegionShrink(Node)::Chunk(detached) = region_pool_shrink(guard) else {
-        RegionShrink(Node)::Nothing => { region_pool_unlock(guard); uart_puts("exhaustion: shrink failed\n"); return; }
+        RegionShrink(Node)::Nothing => { region_pool_unlock(guard); uart_puts(bs"exhaustion: shrink failed\n"); return; }
     };
     match region_pool_grow(guard, detached, 4096) {
-        RegionGrow(Node)::TooSmall(back) => { region_release(back); region_pool_unlock(guard); uart_puts("exhaustion: regrow failed\n"); return; }
-        RegionGrow(Node)::Misaligned(back) => { region_release(back); region_pool_unlock(guard); uart_puts("exhaustion: regrow failed\n"); return; }
+        RegionGrow(Node)::TooSmall(back) => { region_release(back); region_pool_unlock(guard); uart_puts(bs"exhaustion: regrow failed\n"); return; }
+        RegionGrow(Node)::Misaligned(back) => { region_release(back); region_pool_unlock(guard); uart_puts(bs"exhaustion: regrow failed\n"); return; }
         RegionGrow(Node)::Grown => {}
     }
     for attempt: usize in 0..<2 {
         match region_alloc(guard) {
             RegionPoolAlloc(Node)::Exhausted => {}
-            RegionPoolAlloc(Node)::Full => { region_pool_unlock(guard); uart_puts("exhaustion: reported full\n"); return; }
-            RegionPoolAlloc(Node)::Allocated(wrong) => { region_free(guard, wrong); region_pool_unlock(guard); uart_puts("exhaustion: wrapped\n"); return; }
+            RegionPoolAlloc(Node)::Full => { region_pool_unlock(guard); uart_puts(bs"exhaustion: reported full\n"); return; }
+            RegionPoolAlloc(Node)::Allocated(wrong) => { region_free(guard, wrong); region_pool_unlock(guard); uart_puts(bs"exhaustion: wrapped\n"); return; }
         }
     }
     let RegionShrink(Node)::Chunk(last) = region_pool_shrink(guard) else {
-        RegionShrink(Node)::Nothing => { region_pool_unlock(guard); uart_puts("exhaustion: leaked slot\n"); return; }
+        RegionShrink(Node)::Nothing => { region_pool_unlock(guard); uart_puts(bs"exhaustion: leaked slot\n"); return; }
     };
     region_release(last);
     region_pool_unlock(guard);
-    uart_puts("exhaustion: final stamp retires safely and regrow stays exhausted\n");
+    uart_puts(bs"exhaustion: final stamp retires safely and regrow stays exhausted\n");
 }
 
 // Where a chunk may start and how small it may be (#2444, #2540). Sizes and
@@ -538,13 +538,13 @@ fn test_chunk_places() {
     for start: usize in 1..<8 {
         if (try_chunk(base + start, 512, 0) != ChunkAnswer::Misaligned) { wrong = wrong + 1; }
     }
-    uart_puts("chunks: wrong answers or places ");
+    uart_puts(bs"chunks: wrong answers or places ");
     uart_print(wrong);
-    uart_puts("\n");
+    uart_puts(bs"\n");
     // A chunk shorter than its caller said.
     if (try_chunk(base, 512, 513) == ChunkAnswer::TooSmall &&
             try_chunk(base, 512, 512) == ChunkAnswer::Holds) {
-        uart_puts("chunks: a short one is refused\n");
+        uart_puts(bs"chunks: a short one is refused\n");
     }
 }
 
@@ -574,7 +574,7 @@ private region let mut retained_region_arena: [u8; 8];
 
 fn test_retained_region() {
     let RegionOf(u8)::Taken(memory) = region_of(retained_region_arena) else {
-        RegionOf(u8)::Gone => { uart_puts("retained: already claimed\n"); return; }
+        RegionOf(u8)::Gone => { uart_puts(bs"retained: already claimed\n"); return; }
     };
     let (head, tail) = region_split_static(memory, 3);
     let stored = store_region_probe(retain_region_probe(tail));
@@ -582,20 +582,20 @@ fn test_retained_region() {
     match stored {
         Place::Empty => {
             region_release(head);
-            uart_puts("retained: unexpectedly empty\n");
+            uart_puts(bs"retained: unexpectedly empty\n");
         }
         Place::Full(pending) => {
             let back = restore_region_probe(pending);
             unsafe { *region_at(back, 0) = 9; }
             let whole = region_merge(head, back);
-            uart_puts("retained: prefix=");
+            uart_puts(bs"retained: prefix=");
             // `whole` owns the bytes.
             uart_print(unsafe { *region_at(whole, 0) } as usize);
-            uart_puts(" tail=");
+            uart_puts(bs" tail=");
             uart_print(unsafe { *region_at(whole, 3) } as usize);
-            uart_puts(" count=");
+            uart_puts(bs" count=");
             uart_print(region_count(whole));
-            uart_puts("\n");
+            uart_puts(bs"\n");
             region_release(whole);
         }
     }

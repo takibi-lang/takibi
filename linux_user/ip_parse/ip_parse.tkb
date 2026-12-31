@@ -12,10 +12,10 @@ use "linux_user/common/netutil.tkb";
 
 fn print_protocol_name(proto: u8) {
     match proto {
-        1  => { uart_puts("ICMP"); }
-        6  => { uart_puts("TCP"); }
-        17 => { uart_puts("UDP"); }
-        _  => { uart_puts("unknown"); }
+        1  => { uart_puts(bs"ICMP"); }
+        6  => { uart_puts(bs"TCP"); }
+        17 => { uart_puts(bs"UDP"); }
+        _  => { uart_puts(bs"unknown"); }
     }
 }
 
@@ -45,20 +45,20 @@ fn parse_ipv4(pkt: borrow [u8; 20..], len: i32) {
     let protocol: u8 = pkt[9];
     let checksum: i32 = inet_checksum(pkt[0..<ihl_idx]);
 
-    uart_puts("IPv4 packet:\r\n");
-    uart_puts("  version:   "); uart_println(version);
-    uart_puts("  ihl:       "); uart_println(ihl);
-    uart_puts("  total_len: "); uart_println(total_len);
-    uart_puts("  ttl:       "); uart_println(ttl);
-    uart_puts("  protocol:  "); uart_print(protocol);
-    uart_puts(" (");           print_protocol_name(protocol); uart_puts(")\r\n");
-    uart_puts("  src:       "); print_ip(pkt[12..<16]); uart_puts("\r\n");
-    uart_puts("  dst:       "); print_ip(pkt[16..<20]); uart_puts("\r\n");
-    uart_puts("  checksum:  ");
+    uart_puts(bs"IPv4 packet:\r\n");
+    uart_puts(bs"  version:   "); uart_println(version);
+    uart_puts(bs"  ihl:       "); uart_println(ihl);
+    uart_puts(bs"  total_len: "); uart_println(total_len);
+    uart_puts(bs"  ttl:       "); uart_println(ttl);
+    uart_puts(bs"  protocol:  "); uart_print(protocol);
+    uart_puts(bs" (");           print_protocol_name(protocol); uart_puts(bs")\r\n");
+    uart_puts(bs"  src:       "); print_ip(pkt[12..<16]); uart_puts(bs"\r\n");
+    uart_puts(bs"  dst:       "); print_ip(pkt[16..<20]); uart_puts(bs"\r\n");
+    uart_puts(bs"  checksum:  ");
     if (checksum == 0) {
-        uart_puts("OK\r\n");
+        uart_puts(bs"OK\r\n");
     } else {
-        uart_puts("BAD\r\n");
+        uart_puts(bs"BAD\r\n");
     }
 }
 
@@ -73,14 +73,14 @@ fn test_ip_parse() {
     pkt[12] = 0xac as u8; pkt[13] = 0x10 as u8; pkt[14] = 0x0a as u8; pkt[15] = 0x63 as u8;
     pkt[16] = 0xac as u8; pkt[17] = 0x10 as u8; pkt[18] = 0x0a as u8; pkt[19] = 0x0c as u8;
 
-    uart_puts("=== valid packet ===\r\n");
+    uart_puts(bs"=== valid packet ===\r\n");
     parse_ipv4(pkt as []u8, 20);
 
     // Corrupt TTL after the checksum was computed for the original bytes,
     // so the checksum field no longer matches the header -- demonstrates
     // detecting a corrupted/tampered header.
     pkt[8] = 1 as u8;
-    uart_puts("=== corrupted packet (TTL changed after checksum) ===\r\n");
+    uart_puts(bs"=== corrupted packet (TTL changed after checksum) ===\r\n");
     parse_ipv4(pkt as []u8, 20);
 }
 

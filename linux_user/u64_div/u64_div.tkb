@@ -32,9 +32,9 @@ fn app_main() {
     for i: usize in 0..<192 {
         for j: usize in 0..<192 { wrong = wrong + check(edge(i), edge(j)); }
     }
-    uart_puts("edges wrong=");
+    uart_puts(bs"edges wrong=");
     uart_put_udec(wrong);
-    uart_puts("\n");
+    uart_puts(bs"\n");
     wrong = 0;
     let mut state: u64 = 0x9E3779B97F4A7C15;
     for round: usize in 0..<2000 {
@@ -45,12 +45,12 @@ fn app_main() {
         wrong = wrong + check(n, d >> (n & 63));
         wrong = wrong + check(n >> (d & 63), d >> (n & 63));
     }
-    uart_puts("random wrong=");
+    uart_puts(bs"random wrong=");
     uart_put_udec(wrong);
-    uart_puts("\n");
+    uart_puts(bs"\n");
     if (u64_div(7, 0) == 0xFFFFFFFFFFFFFFFF && u64_rem(7, 0) == 7 &&
         u64_div(0x100000000, 0) == 0xFFFFFFFFFFFFFFFF &&
         u64_rem(0x100000000, 0) == 0x100000000) {
-        uart_puts("zero divisor as divu and remu\n");
+        uart_puts(bs"zero divisor as divu and remu\n");
     }
 }

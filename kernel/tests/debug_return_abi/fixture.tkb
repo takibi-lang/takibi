@@ -209,7 +209,10 @@ noinline fn debug_abi_scopes(arm: u64, a: u64) -> u64 {
 
 // The runner's GDB forces only the second round, whose keys are
 // 0x50 to 0x55 in the high half.
-fn debug_abi_main() {
+//
+// The whole fixture runs with the MMU off, where an unaligned access faults
+// (QEMU 10.2 does that; 8.2 did not), so the root says `mmu_off`.
+fn debug_abi_main() !{mmu_off} {
     let seed: u64 = debug_abi_seed();
     let arms: u64 = debug_abi_scopes(seed + 1, seed + 100) + debug_abi_scopes(seed + 2, seed + 100);
     if (arms == 411 && debug_abi_scopes(seed + 3, seed) == 26) {

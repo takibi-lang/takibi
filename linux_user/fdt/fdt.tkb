@@ -62,48 +62,48 @@ let fdt_seed_nested_fixture: [u8; 4400] =
 // a board whose peripherals live above 4 GiB, so print both halves.
 fn println_hex64(value: usize) {
     uart_print_hex((value >> 32) as i32);
-    uart_puts(" ");
+    uart_puts(bs" ");
     uart_print_hex((value & 0xFFFFFFFF) as i32);
-    uart_puts("\n");
+    uart_puts(bs"\n");
 }
 
 fn report_region(result: FdtMemoryRegionResult) {
     match result {
         FdtMemoryRegionResult::Invalid => {
-            uart_puts("region invalid\n");
+            uart_puts(bs"region invalid\n");
         }
         FdtMemoryRegionResult::OutOfRange => {
-            uart_puts("region out of range\n");
+            uart_puts(bs"region out of range\n");
         }
         FdtMemoryRegionResult::Found(region) => {
-            uart_puts("region ");
+            uart_puts(bs"region ");
             uart_print_hex((region.base >> 32) as i32);
-            uart_puts(" ");
+            uart_puts(bs" ");
             uart_print_hex((region.base & 0xFFFFFFFF) as i32);
-            uart_puts(" size ");
+            uart_puts(bs" size ");
             uart_print_hex((region.size >> 32) as i32);
-            uart_puts(" ");
+            uart_puts(bs" ");
             uart_print_hex((region.size & 0xFFFFFFFF) as i32);
-            uart_puts("\n");
+            uart_puts(bs"\n");
         }
     }
 }
 
 // GitHub issue #1227: the words fdt_find_boot_seed folded, or Missing.
-fn report_seed(name: *u8, result: FdtBootSeedResult) {
+fn report_seed(name: []const u8, result: FdtBootSeedResult) {
     uart_puts(name);
     match result {
-        FdtBootSeedResult::Missing => { uart_puts(" missing\n"); }
+        FdtBootSeedResult::Missing => { uart_puts(bs" missing\n"); }
         FdtBootSeedResult::Found(seed) => {
-            uart_puts(" ");
+            uart_puts(bs" ");
             uart_print_hex((seed.word0 >> 32) as i32);
-            uart_puts(" ");
+            uart_puts(bs" ");
             uart_print_hex((seed.word0 & 0xFFFFFFFF) as i32);
-            uart_puts(" ");
+            uart_puts(bs" ");
             uart_print_hex((seed.word1 >> 32) as i32);
-            uart_puts(" ");
+            uart_puts(bs" ");
             uart_print_hex((seed.word1 & 0xFFFFFFFF) as i32);
-            uart_puts("\n");
+            uart_puts(bs"\n");
         }
     }
 }
@@ -112,23 +112,23 @@ fn report_seed(name: *u8, result: FdtBootSeedResult) {
 // (GitHub issue #1018, the frame API rule).
 fn report_memory(result: FdtMemoryResult, blob: usize) {
     match result {
-        FdtMemoryResult::Invalid => { uart_puts("memory invalid\n"); }
-        FdtMemoryResult::NotFound => { uart_puts("memory not found\n"); }
+        FdtMemoryResult::Invalid => { uart_puts(bs"memory invalid\n"); }
+        FdtMemoryResult::NotFound => { uart_puts(bs"memory not found\n"); }
         FdtMemoryResult::Found(found) => {
-            uart_puts("memory regions ");
+            uart_puts(bs"memory regions ");
             uart_print_hex(fdt_memory_region_count(found) as i32);
-            uart_puts("\n");
-            uart_puts("memory reservations ");
+            uart_puts(bs"\n");
+            uart_puts(bs"memory reservations ");
             uart_print_hex(fdt_memory_reservation_count(found) as i32);
-            uart_puts("\n");
-            uart_puts("memory base ");
+            uart_puts(bs"\n");
+            uart_puts(bs"memory base ");
             let base: usize = match fdt_memory_region_at(found, 0) {
                 FdtMemoryRegionResult::Found(region) => { region.base }
                 FdtMemoryRegionResult::Invalid => { 0 }
                 FdtMemoryRegionResult::OutOfRange => { 0 }
             };
             println_hex64(base);
-            uart_puts("memory size ");
+            uart_puts(bs"memory size ");
             println_hex64(fdt_memory_total_size(found));
             // The enumeration this map exists for. Walking it is what says
             // the count and the total above were not both computed from one
@@ -136,166 +136,166 @@ fn report_memory(result: FdtMemoryResult, blob: usize) {
             for index: usize in 0..<6 {
                 report_region(fdt_memory_region_at(found, index));
             }
-            uart_puts("memory verifies ");
+            uart_puts(bs"memory verifies ");
             if (fdt_memory_map_verify(found)) {
-                uart_puts("yes\n");
+                uart_puts(bs"yes\n");
             } else {
-                uart_puts("no\n");
+                uart_puts(bs"no\n");
             }
-            uart_puts("blob overlap ");
+            uart_puts(bs"blob overlap ");
             if (fdt_blob_overlaps(found, blob, 1) &&
                 fdt_blob_overlaps(found, blob + 4319, 1) ==
                     false) {
-                uart_puts("yes\n");
+                uart_puts(bs"yes\n");
             } else {
-                uart_puts("no\n");
+                uart_puts(bs"no\n");
             }
         }
     }
 }
 
-fn report_device(label: *u8, result: FdtDeviceRegionResult) {
+fn report_device(label: []const u8, result: FdtDeviceRegionResult) {
     uart_puts(label);
     match result {
-        FdtDeviceRegionResult::Invalid => { uart_puts(" invalid\n"); }
-        FdtDeviceRegionResult::NotFound => { uart_puts(" not found\n"); }
+        FdtDeviceRegionResult::Invalid => { uart_puts(bs" invalid\n"); }
+        FdtDeviceRegionResult::NotFound => { uart_puts(bs" not found\n"); }
         FdtDeviceRegionResult::Found(region) => {
-            uart_puts(" base ");
+            uart_puts(bs" base ");
             uart_print_hex((region.base >> 32) as i32);
-            uart_puts(" ");
+            uart_puts(bs" ");
             uart_print_hex((region.base & 0xFFFFFFFF) as i32);
-            uart_puts("\n");
-            uart_puts("size ");
+            uart_puts(bs"\n");
+            uart_puts(bs"size ");
             uart_print_hex((region.size >> 32) as i32);
-            uart_puts(" ");
+            uart_puts(bs" ");
             uart_print_hex((region.size & 0xFFFFFFFF) as i32);
-            uart_puts("\n");
+            uart_puts(bs"\n");
         }
     }
 }
 
-fn report_interrupt(label: *u8, result: FdtGicInterruptResult) {
+fn report_interrupt(label: []const u8, result: FdtGicInterruptResult) {
     uart_puts(label);
     match result {
-        FdtGicInterruptResult::Invalid => { uart_puts(" invalid\n"); }
-        FdtGicInterruptResult::NotFound => { uart_puts(" not found\n"); }
+        FdtGicInterruptResult::Invalid => { uart_puts(bs" invalid\n"); }
+        FdtGicInterruptResult::NotFound => { uart_puts(bs" not found\n"); }
         FdtGicInterruptResult::Found(interrupt) => {
-            uart_puts(" intid ");
+            uart_puts(bs" intid ");
             uart_print_hex(interrupt.intid as i32);
-            uart_puts(" flags ");
+            uart_puts(bs" flags ");
             uart_print_hex(interrupt.flags as i32);
-            uart_puts("\n");
+            uart_puts(bs"\n");
         }
     }
 }
 
-fn report_gic(label: *u8, result: FdtGicV2RegionsResult) {
+fn report_gic(label: []const u8, result: FdtGicV2RegionsResult) {
     uart_puts(label);
     match result {
-        FdtGicV2RegionsResult::Invalid => { uart_puts(" invalid\n"); }
-        FdtGicV2RegionsResult::NotFound => { uart_puts(" not found\n"); }
+        FdtGicV2RegionsResult::Invalid => { uart_puts(bs" invalid\n"); }
+        FdtGicV2RegionsResult::NotFound => { uart_puts(bs" not found\n"); }
         FdtGicV2RegionsResult::Found(gic) => {
-            uart_puts(" distributor ");
+            uart_puts(bs" distributor ");
             uart_print_hex((gic.distributor.base >> 32) as i32);
-            uart_puts(" ");
+            uart_puts(bs" ");
             uart_print_hex((gic.distributor.base & 0xFFFFFFFF) as i32);
-            uart_puts(" cpu ");
+            uart_puts(bs" cpu ");
             uart_print_hex((gic.cpu_interface.base >> 32) as i32);
-            uart_puts(" ");
+            uart_puts(bs" ");
             uart_print_hex((gic.cpu_interface.base & 0xFFFFFFFF) as i32);
-            uart_puts("\n");
+            uart_puts(bs"\n");
         }
     }
 }
 
-fn report_rp1_gpio(label: *u8, result: FdtRp1GpioRegionsResult) {
+fn report_rp1_gpio(label: []const u8, result: FdtRp1GpioRegionsResult) {
     uart_puts(label);
     match result {
-        FdtRp1GpioRegionsResult::Invalid => { uart_puts(" invalid\n"); }
-        FdtRp1GpioRegionsResult::NotFound => { uart_puts(" not found\n"); }
+        FdtRp1GpioRegionsResult::Invalid => { uart_puts(bs" invalid\n"); }
+        FdtRp1GpioRegionsResult::NotFound => { uart_puts(bs" not found\n"); }
         FdtRp1GpioRegionsResult::Found(regions) => {
-            uart_puts(" ctrl ");
+            uart_puts(bs" ctrl ");
             uart_print_hex((regions.ctrl.base >> 32) as i32);
-            uart_puts(" ");
+            uart_puts(bs" ");
             uart_print_hex((regions.ctrl.base & 0xFFFFFFFF) as i32);
-            uart_puts(" rio ");
+            uart_puts(bs" rio ");
             uart_print_hex((regions.rio.base >> 32) as i32);
-            uart_puts(" ");
+            uart_puts(bs" ");
             uart_print_hex((regions.rio.base & 0xFFFFFFFF) as i32);
-            uart_puts(" pads ");
+            uart_puts(bs" pads ");
             uart_print_hex((regions.pads.base >> 32) as i32);
-            uart_puts(" ");
+            uart_puts(bs" ");
             uart_print_hex((regions.pads.base & 0xFFFFFFFF) as i32);
-            uart_puts("\n");
+            uart_puts(bs"\n");
         }
     }
 }
 
-fn report_mip(label: *u8, result: FdtMipRegionsResult) {
+fn report_mip(label: []const u8, result: FdtMipRegionsResult) {
     uart_puts(label);
     match result {
-        FdtMipRegionsResult::Invalid => { uart_puts(" invalid\n"); }
-        FdtMipRegionsResult::NotFound => { uart_puts(" not found\n"); }
+        FdtMipRegionsResult::Invalid => { uart_puts(bs" invalid\n"); }
+        FdtMipRegionsResult::NotFound => { uart_puts(bs" not found\n"); }
         FdtMipRegionsResult::Found(regions) => {
-            uart_puts(" controller ");
+            uart_puts(bs" controller ");
             uart_print_hex((regions.controller.base >> 32) as i32);
-            uart_puts(" ");
+            uart_puts(bs" ");
             uart_print_hex((regions.controller.base & 0xFFFFFFFF) as i32);
-            uart_puts(" target ");
+            uart_puts(bs" target ");
             uart_print_hex((regions.target.base >> 32) as i32);
-            uart_puts(" ");
+            uart_puts(bs" ");
             uart_print_hex((regions.target.base & 0xFFFFFFFF) as i32);
-            uart_puts("\n");
+            uart_puts(bs"\n");
         }
     }
 }
 
-fn report_pcie_map(label: *u8, result: FdtPcieAddressMapResult) {
+fn report_pcie_map(label: []const u8, result: FdtPcieAddressMapResult) {
     uart_puts(label);
     match result {
-        FdtPcieAddressMapResult::Invalid => { uart_puts(" invalid\n"); }
-        FdtPcieAddressMapResult::NotFound => { uart_puts(" not found\n"); }
+        FdtPcieAddressMapResult::Invalid => { uart_puts(bs" invalid\n"); }
+        FdtPcieAddressMapResult::NotFound => { uart_puts(bs" not found\n"); }
         FdtPcieAddressMapResult::Found(address_map) => {
-            uart_puts(" outbound ");
+            uart_puts(bs" outbound ");
             uart_print_hex((address_map.outbound_cpu_base >> 32) as i32);
-            uart_puts(" ");
+            uart_puts(bs" ");
             uart_print_hex(
                 (address_map.outbound_cpu_base & 0xFFFFFFFF) as i32);
-            uart_puts(" dma_offset ");
+            uart_puts(bs" dma_offset ");
             uart_print_hex((address_map.dma_pci_offset >> 32) as i32);
-            uart_puts(" ");
+            uart_puts(bs" ");
             uart_print_hex((address_map.dma_pci_offset & 0xFFFFFFFF) as i32);
-            uart_puts("\n");
+            uart_puts(bs"\n");
         }
     }
 }
 
-fn report_transport(label: *u8, result: FdtMmioTransportResult) {
+fn report_transport(label: []const u8, result: FdtMmioTransportResult) {
     uart_puts(label);
     match result {
-        FdtMmioTransportResult::Invalid => { uart_puts(" invalid\n"); }
-        FdtMmioTransportResult::NotFound => { uart_puts(" not found\n"); }
+        FdtMmioTransportResult::Invalid => { uart_puts(bs" invalid\n"); }
+        FdtMmioTransportResult::NotFound => { uart_puts(bs" not found\n"); }
         FdtMmioTransportResult::Found(transport) => {
-            uart_puts(" base ");
+            uart_puts(bs" base ");
             uart_print_hex((transport.base >> 32) as i32);
-            uart_puts(" ");
+            uart_puts(bs" ");
             uart_print_hex((transport.base & 0xFFFFFFFF) as i32);
-            uart_puts(" intid ");
+            uart_puts(bs" intid ");
             uart_print_hex(transport.interrupt.intid as i32);
-            uart_puts(" flags ");
+            uart_puts(bs" flags ");
             uart_print_hex(transport.interrupt.flags as i32);
-            uart_puts("\n");
+            uart_puts(bs"\n");
         }
     }
 }
 
-fn report_psci(label: *u8, result: FdtPsciMethodResult) {
+fn report_psci(label: []const u8, result: FdtPsciMethodResult) {
     uart_puts(label);
     match result {
-        FdtPsciMethodResult::Invalid => { uart_puts(" invalid\n"); }
-        FdtPsciMethodResult::NotFound => { uart_puts(" not found\n"); }
-        FdtPsciMethodResult::Hvc => { uart_puts(" hvc\n"); }
-        FdtPsciMethodResult::Smc => { uart_puts(" smc\n"); }
+        FdtPsciMethodResult::Invalid => { uart_puts(bs" invalid\n"); }
+        FdtPsciMethodResult::NotFound => { uart_puts(bs" not found\n"); }
+        FdtPsciMethodResult::Hvc => { uart_puts(bs" hvc\n"); }
+        FdtPsciMethodResult::Smc => { uart_puts(bs" smc\n"); }
     }
 }
 
@@ -358,110 +358,110 @@ fn app_main() {
     // and lives until the last report.
     let mut blob: FdtBlob =
         unsafe { fdt_blob_at((fdt_fixture_copy as *u8) as usize) };
-    report_device("qemu pl011",
+    report_device(bs"qemu pl011",
                   fdt_find_compatible_reg(blob, bs"arm,pl011"));
-    report_device("rpi5 system timer", fdt_find_compatible_reg(
+    report_device(bs"rpi5 system timer", fdt_find_compatible_reg(
         blob, bs"brcm,bcm2835-system-timer"));
-    report_device("rpi5 pcie2", fdt_find_compatible_reg(
+    report_device(bs"rpi5 pcie2", fdt_find_compatible_reg(
         blob, bs"brcm,bcm2712-pcie"));
-    report_mip("rpi5 mip0", fdt_find_compatible_mip_regions(
+    report_mip(bs"rpi5 mip0", fdt_find_compatible_mip_regions(
         blob, bs"brcm,bcm2712-mip", 0x1000130000));
-    report_pcie_map("rpi5 pcie map", fdt_find_pcie_address_map(
+    report_pcie_map(bs"rpi5 pcie map", fdt_find_pcie_address_map(
         blob, bs"brcm,bcm2712-pcie", 0x1000120000));
-    report_device("rpi5 pcie rescal", fdt_find_compatible_reg(
+    report_device(bs"rpi5 pcie rescal", fdt_find_compatible_reg(
         blob, bs"brcm,bcm7216-pcie-sata-rescal"));
-    report_device("rpi5 bcm reset", fdt_find_compatible_reg(
+    report_device(bs"rpi5 bcm reset", fdt_find_compatible_reg(
         blob, bs"brcm,brcmstb-reset"));
-    report_device("rpi5 rp1 uart", fdt_find_compatible_pcie_reg(
+    report_device(bs"rpi5 rp1 uart", fdt_find_compatible_pcie_reg(
         blob, bs"arm,pl011-axi"));
-    report_device("rpi5 rp1 clocks", fdt_find_compatible_pcie_reg(
+    report_device(bs"rpi5 rp1 clocks", fdt_find_compatible_pcie_reg(
         blob, bs"raspberrypi,rp1-clocks"));
-    report_device("rpi5 rp1 gem", fdt_find_compatible_pcie_reg(
+    report_device(bs"rpi5 rp1 gem", fdt_find_compatible_pcie_reg(
         blob, bs"raspberrypi,rp1-gem"));
-    report_device("rpi5 rp1 usb0", fdt_find_compatible_pcie_reg_at(
+    report_device(bs"rpi5 rp1 usb0", fdt_find_compatible_pcie_reg_at(
         blob, bs"snps,dwc3", 0xC040200000));
-    report_rp1_gpio("rpi5 rp1 gpio",
+    report_rp1_gpio(bs"rpi5 rp1 gpio",
         fdt_find_compatible_rp1_gpio_regions(
             blob, bs"raspberrypi,rp1-gpio"));
     let mut invalid_pcie_ranges_blob: FdtBlob =
         unsafe { fdt_blob_at((fdt_invalid_pcie_ranges_fixture_copy as *u8) as usize) };
-    report_device("invalid pcie ranges", fdt_find_compatible_pcie_reg(
+    report_device(bs"invalid pcie ranges", fdt_find_compatible_pcie_reg(
         invalid_pcie_ranges_blob, bs"arm,pl011-axi"));
-    report_pcie_map("invalid pcie map", fdt_find_pcie_address_map(
+    report_pcie_map(bs"invalid pcie map", fdt_find_pcie_address_map(
         invalid_pcie_ranges_blob, bs"brcm,bcm2712-pcie", 0x1000120000));
     let mut invalid_pcie_dma_ranges_blob: FdtBlob =
         unsafe { fdt_blob_at((fdt_invalid_pcie_dma_ranges_fixture_copy as *u8) as usize) };
-    report_pcie_map("invalid pcie dma map", fdt_find_pcie_address_map(
+    report_pcie_map(bs"invalid pcie dma map", fdt_find_pcie_address_map(
         invalid_pcie_dma_ranges_blob,
         bs"brcm,bcm2712-pcie", 0x1000120000));
-    report_device("missing device",
+    report_device(bs"missing device",
                   fdt_find_compatible_reg(blob, bs"not,a-device"));
     let mut invalid_device_blob: FdtBlob =
         unsafe { fdt_blob_at((fdt_invalid_device_fixture_copy as *u8) as usize) };
-    report_device("invalid device", fdt_find_compatible_reg(
+    report_device(bs"invalid device", fdt_find_compatible_reg(
         invalid_device_blob, bs"arm,pl011"));
-    report_mip("invalid mip0", fdt_find_compatible_mip_regions(
+    report_mip(bs"invalid mip0", fdt_find_compatible_mip_regions(
         invalid_device_blob, bs"brcm,bcm2712-mip", 0x1000130000));
-    report_rp1_gpio("invalid rp1 gpio",
+    report_rp1_gpio(bs"invalid rp1 gpio",
         fdt_find_compatible_rp1_gpio_regions(
             invalid_device_blob, bs"raspberrypi,rp1-gpio"));
-    report_device("invalid rp1 usb0", fdt_find_compatible_pcie_reg_at(
+    report_device(bs"invalid rp1 usb0", fdt_find_compatible_pcie_reg_at(
         invalid_device_blob, bs"snps,dwc3", 0xC040200000));
-    report_interrupt("qemu pl011 interrupt",
+    report_interrupt(bs"qemu pl011 interrupt",
                      fdt_find_compatible_gic_interrupt(
                          blob, bs"arm,pl011"));
-    report_interrupt("rpi5 generic timer interrupt",
+    report_interrupt(bs"rpi5 generic timer interrupt",
                      fdt_find_armv8_timer_interrupt(blob));
-    report_transport("qemu virtio 0",
+    report_transport(bs"qemu virtio 0",
         fdt_find_compatible_gic_transport_index(
             blob, bs"virtio,mmio", 0));
-    report_transport("qemu virtio 1",
+    report_transport(bs"qemu virtio 1",
         fdt_find_compatible_gic_transport_index(
             blob, bs"virtio,mmio", 1));
-    report_transport("qemu virtio 2",
+    report_transport(bs"qemu virtio 2",
         fdt_find_compatible_gic_transport_index(
             blob, bs"virtio,mmio", 2));
-    report_psci("psci default", fdt_find_psci_method(blob));
+    report_psci(bs"psci default", fdt_find_psci_method(blob));
     let mut psci_smc_blob: FdtBlob =
         unsafe { fdt_blob_at((fdt_psci_smc_fixture_copy as *u8) as usize) };
-    report_psci("psci smc", fdt_find_psci_method(psci_smc_blob));
-    report_interrupt("missing interrupt", fdt_find_compatible_gic_interrupt(
+    report_psci(bs"psci smc", fdt_find_psci_method(psci_smc_blob));
+    report_interrupt(bs"missing interrupt", fdt_find_compatible_gic_interrupt(
         blob, bs"not,a-device"));
     let mut invalid_interrupt_blob: FdtBlob =
         unsafe { fdt_blob_at((fdt_invalid_interrupt_fixture_copy as *u8) as usize) };
-    report_interrupt("invalid interrupt", fdt_find_compatible_gic_interrupt(
+    report_interrupt(bs"invalid interrupt", fdt_find_compatible_gic_interrupt(
         invalid_interrupt_blob, bs"arm,pl011"));
-    report_psci("psci malformed",
+    report_psci(bs"psci malformed",
                 fdt_find_psci_method(invalid_device_blob));
-    report_interrupt("invalid timer interrupt",
+    report_interrupt(bs"invalid timer interrupt",
                      fdt_find_armv8_timer_interrupt(invalid_interrupt_blob));
     let mut missing_interrupt_blob: FdtBlob =
         unsafe { fdt_blob_at((fdt_missing_interrupt_fixture_copy as *u8) as usize) };
-    report_interrupt("missing interrupt property",
+    report_interrupt(bs"missing interrupt property",
                      fdt_find_compatible_gic_interrupt(
                          missing_interrupt_blob, bs"arm,pl011"));
-    report_interrupt("missing timer interrupt",
+    report_interrupt(bs"missing timer interrupt",
                      fdt_find_armv8_timer_interrupt(missing_interrupt_blob));
-    report_psci("psci missing",
+    report_psci(bs"psci missing",
                 fdt_find_psci_method(missing_interrupt_blob));
-    report_transport("missing virtio interrupt",
+    report_transport(bs"missing virtio interrupt",
         fdt_find_compatible_gic_transport_index(
             missing_interrupt_blob, bs"virtio,mmio", 0));
     let mut invalid_virtio_blob: FdtBlob =
         unsafe { fdt_blob_at((fdt_invalid_virtio_fixture_copy as *u8) as usize) };
-    report_transport("invalid virtio 1",
+    report_transport(bs"invalid virtio 1",
         fdt_find_compatible_gic_transport_index(
             invalid_virtio_blob, bs"virtio,mmio", 1));
-    report_gic("qemu gic", fdt_find_compatible_gicv2_regions(
+    report_gic(bs"qemu gic", fdt_find_compatible_gicv2_regions(
         blob, bs"arm,cortex-a15-gic"));
-    report_gic("rpi5 gic", fdt_find_compatible_gicv2_regions(
+    report_gic(bs"rpi5 gic", fdt_find_compatible_gicv2_regions(
         blob, bs"arm,gic-400"));
     let mut invalid_gic_blob: FdtBlob =
         unsafe { fdt_blob_at((fdt_invalid_gic_fixture_copy as *u8) as usize) };
-    report_psci("psci disabled", fdt_find_psci_method(invalid_gic_blob));
-    report_gic("invalid gic", fdt_find_compatible_gicv2_regions(
+    report_psci(bs"psci disabled", fdt_find_psci_method(invalid_gic_blob));
+    report_gic(bs"invalid gic", fdt_find_compatible_gicv2_regions(
         invalid_gic_blob, bs"arm,cortex-a15-gic"));
-    report_gic("invalid rpi5 gic", fdt_find_compatible_gicv2_regions(
+    report_gic(bs"invalid rpi5 gic", fdt_find_compatible_gicv2_regions(
         invalid_gic_blob, bs"arm,gic-400"));
     report_memory(fdt_detect_memory(blob),
                   (fdt_fixture_copy as *u8) as usize);
@@ -482,21 +482,21 @@ fn app_main() {
                   (fdt_invalid_tree_reservation_fixture_copy as *u8) as usize);
 
     // GitHub issue #1227: /chosen seeds. The plain blob has no /chosen.
-    report_seed("seed none", fdt_find_boot_seed(blob));
-    report_seed("seed rng",
+    report_seed(bs"seed none", fdt_find_boot_seed(blob));
+    report_seed(bs"seed rng",
         fdt_find_boot_seed(unsafe { fdt_blob_at((fdt_seed_rng_fixture_copy as *u8) as usize) }));
-    report_seed("seed kaslr",
+    report_seed(bs"seed kaslr",
         fdt_find_boot_seed(unsafe { fdt_blob_at((fdt_seed_kaslr_fixture_copy as *u8) as usize) }));
-    report_seed("seed zero-rng",
+    report_seed(bs"seed zero-rng",
         fdt_find_boot_seed(unsafe { fdt_blob_at((fdt_seed_zero_rng_fixture_copy as *u8) as usize) }));
-    report_seed("seed short",
+    report_seed(bs"seed short",
         fdt_find_boot_seed(unsafe { fdt_blob_at((fdt_seed_short_fixture_copy as *u8) as usize) }));
-    report_seed("seed nested",
+    report_seed(bs"seed nested",
         fdt_find_boot_seed(unsafe { fdt_blob_at((fdt_seed_nested_fixture_copy as *u8) as usize) }));
     // One byte into the header the magic no longer matches, and every
     // reader refuses before it reads anything else.
     let inside: usize = (fdt_fixture_copy as *u8) as usize + 1;
     let mut shifted: FdtBlob = unsafe { fdt_blob_at(inside) };
     report_memory(fdt_detect_memory(shifted), inside);
-    report_seed("seed bad magic", fdt_find_boot_seed(shifted));
+    report_seed(bs"seed bad magic", fdt_find_boot_seed(shifted));
 }

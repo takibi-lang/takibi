@@ -145,22 +145,22 @@ fn fd_refcount_contention_secondary_run(cpu: {0..<KERNEL_MAX_CORES as usize}) {
     peer_tally_leave(&fd_refcount_probe_tally, cpu);
 }
 
-private fn fd_refcount_contention_report(stage: *u8, refs: usize,
+private fn fd_refcount_contention_report(stage: []const u8, refs: usize,
                                          baseline: usize) {
-    kernel_boot_log("fd refcount contention stage: ");
+    kernel_boot_log(bs"fd refcount contention stage: ");
     kernel_boot_log(stage);
-    kernel_boot_log("\n");
-    kernel_boot_log("fd refcount contention counts:");
+    kernel_boot_log(bs"\n");
+    kernel_boot_log(bs"fd refcount contention counts:");
     peer_tally_put_counts(&fd_refcount_probe_tally);
-    kernel_boot_log(" refs=");
+    kernel_boot_log(bs" refs=");
     uart_put_udec(refs);
-    kernel_boot_log(" baseline=");
+    kernel_boot_log(bs" baseline=");
     uart_put_udec(baseline);
-    kernel_boot_log(" refused=");
+    kernel_boot_log(bs" refused=");
     uart_put_udec(atomic_word_load(&fd_refcount_probe_refused));
-    kernel_boot_log(" overlap=");
+    kernel_boot_log(bs" overlap=");
     uart_put_udec(atomic_word_load(&fd_refcount_probe_overlap));
-    kernel_boot_log("\n");
+    kernel_boot_log(bs"\n");
 }
 
 fn fd_refcount_contention_probe() -> bool {
@@ -175,7 +175,7 @@ fn fd_refcount_contention_probe() -> bool {
         let ScheduledProcessRunningTakeResult::Running(resources) =
             scheduled_process_probe_root_acquire() else {
             ScheduledProcessRunningTakeResult::Missing => {
-                fd_refcount_contention_report("no-process", 0, 0);
+                fd_refcount_contention_report(bs"no-process", 0, 0);
                 return false;
             }
         };
@@ -190,12 +190,12 @@ fn fd_refcount_contention_probe() -> bool {
         match unified_object_alloc_first(UnifiedFdKind::OpenFile) {
             UnifiedObjectResult::Invalid => {
                 scheduled_process_probe_root_release(owner, running);
-                fd_refcount_contention_report("no-object", 0, 0);
+                fd_refcount_contention_report(bs"no-object", 0, 0);
                 return false;
             }
             UnifiedObjectResult::Full => {
                 scheduled_process_probe_root_release(owner, running);
-                fd_refcount_contention_report("pool-full", 0, 0);
+                fd_refcount_contention_report(bs"pool-full", 0, 0);
                 return false;
             }
             UnifiedObjectResult::Allocated(allocated) => {
@@ -206,7 +206,7 @@ fn fd_refcount_contention_probe() -> bool {
                         unified_object_free(unified_object_handle_slot(allocated),
                                             unified_object_handle_generation(allocated));
                         scheduled_process_probe_root_release(owner, running);
-                        fd_refcount_contention_report("already-published", 0, 0);
+                        fd_refcount_contention_report(bs"already-published", 0, 0);
                         return false;
                     }
                     SetOnceBegin::Claimed(claim) => {
@@ -237,7 +237,7 @@ fn fd_refcount_contention_probe() -> bool {
         match unified_fd_context_ensure(process) {
             ProcessFdContextReady::Ready(evidence) => {}
             ProcessFdContextReady::Missing => {
-                fd_refcount_contention_report("no-context", 0, 0);
+                fd_refcount_contention_report(bs"no-context", 0, 0);
                 return false;
             }
         }
@@ -246,15 +246,15 @@ fn fd_refcount_contention_probe() -> bool {
                                  key.generation) {
             UnifiedFdInstallResult::Ok => {}
             UnifiedFdInstallResult::Invalid => {
-                fd_refcount_contention_report("install-invalid", 0, 0);
+                fd_refcount_contention_report(bs"install-invalid", 0, 0);
                 return false;
             }
             UnifiedFdInstallResult::NoMemory => {
-                fd_refcount_contention_report("install-nomem", 0, 0);
+                fd_refcount_contention_report(bs"install-nomem", 0, 0);
                 return false;
             }
             UnifiedFdInstallResult::RefOverflow => {
-                fd_refcount_contention_report("install-overflow", 0, 0);
+                fd_refcount_contention_report(bs"install-overflow", 0, 0);
                 return false;
             }
         }
@@ -265,11 +265,11 @@ fn fd_refcount_contention_probe() -> bool {
         match unified_object_retain(unified_object_handle_new(key.slot, key.generation)) {
             UnifiedObjectRetainResult::Ok => {}
             UnifiedObjectRetainResult::Invalid => {
-                fd_refcount_contention_report("baseline-invalid", 0, 0);
+                fd_refcount_contention_report(bs"baseline-invalid", 0, 0);
                 return false;
             }
             UnifiedObjectRetainResult::Overflow => {
-                fd_refcount_contention_report("baseline-overflow", 0, 0);
+                fd_refcount_contention_report(bs"baseline-overflow", 0, 0);
                 return false;
             }
         }
@@ -287,7 +287,7 @@ fn fd_refcount_contention_probe() -> bool {
         &fd_refcount_probe_tally, PeerTickPolicy::Entry);
     if (entered == false) {
         atomic_word_store(&fd_refcount_probe_armed, 0);
-        fd_refcount_contention_report("secondary-never-entered",
+        fd_refcount_contention_report(bs"secondary-never-entered",
                                       baseline, baseline);
         return false;
     }
@@ -300,7 +300,7 @@ fn fd_refcount_contention_probe() -> bool {
     if (peer_tally_peers_reached(&fd_refcount_probe_tally, 1,
                                  PeerTickPolicy::Entry) == false) {
         atomic_word_store(&fd_refcount_probe_armed, 0);
-        fd_refcount_contention_report("secondary-never-started",
+        fd_refcount_contention_report(bs"secondary-never-started",
                                       baseline, baseline);
         return false;
     }
@@ -326,16 +326,16 @@ fn fd_refcount_contention_probe() -> bool {
 
     let refs: usize = unified_object_refs_of(unified_object_handle_new(key.slot, key.generation));
     if (finished == false) {
-        fd_refcount_contention_report("secondary-never-finished",
+        fd_refcount_contention_report(bs"secondary-never-finished",
                                       refs, baseline);
         return false;
     }
     if (settled == false) {
-        fd_refcount_contention_report("secondary-never-left",
+        fd_refcount_contention_report(bs"secondary-never-left",
                                       refs, baseline);
         return false;
     }
-    fd_refcount_contention_report("complete", refs, baseline);
+    fd_refcount_contention_report(bs"complete", refs, baseline);
     let overlap: usize = atomic_word_load(&fd_refcount_probe_overlap);
     return refs == baseline &&
            unified_object_double_release_count() == doubles_before &&

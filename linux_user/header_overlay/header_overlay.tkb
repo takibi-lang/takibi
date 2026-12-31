@@ -28,13 +28,13 @@ fn app_main() {
     frame_bytes[0] = 0x08;
     frame_bytes[1] = 0x06;
     let kind: u16 = rewrite(frame_bytes as [u8; 12..]);
-    uart_puts("kind: ");
+    uart_puts(bs"kind: ");
     uart_print_hex(kind as i32);
-    uart_puts("\r\nlen bytes: ");
+    uart_puts(bs"\r\nlen bytes: ");
     uart_print_hex(frame_bytes[2] as i32);
-    uart_puts(" ");
+    uart_puts(bs" ");
     uart_print_hex(frame_bytes[3] as i32);
-    uart_puts("\r\nlen: ");
+    uart_puts(bs"\r\nlen: ");
     uart_print_hex(peek(frame_bytes as [u8; 12..]) as i32);
-    uart_puts("\r\ndone\r\n");
+    uart_puts(bs"\r\ndone\r\n");
 }

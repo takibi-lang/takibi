@@ -53,40 +53,40 @@ use "linux_user/growable_pool/growable_pool_lib.tkb";
 // app_main flushes it after this function returns, including early failures.
 fn growable_pool_exercise() {
     page_allocator_init();
-    uart_puts("growable_pool\n");
+    uart_puts(bs"growable_pool\n");
 
-    uart_puts("pages consumed before first insert: ");
+    uart_puts(bs"pages consumed before first insert: ");
     uart_print(page_allocator_live_count());
-    uart_puts("\n");
+    uart_puts(bs"\n");
 
     let mut pool_a: GrowablePool(usize, 2, 3, 6);
     growable_pool_init(&pool_a);
 
     let a0: exists s0: usize. FreelistOwner[s0] = match growable_pool_insert(&pool_a) {
         GrowablePoolInsertResult::OutOfMemory => {
-            uart_puts("pool_a insert 0 failed\n");
+            uart_puts(bs"pool_a insert 0 failed\n");
             return;
         }
         GrowablePoolInsertResult::Allocated(o) => { o }
     };
     let a1: exists s1: usize. FreelistOwner[s1] = match growable_pool_insert(&pool_a) {
         GrowablePoolInsertResult::OutOfMemory => {
-            uart_puts("pool_a insert 1 failed\n");
+            uart_puts(bs"pool_a insert 1 failed\n");
             growable_pool_remove(&pool_a, a0);
             return;
         }
         GrowablePoolInsertResult::Allocated(o) => { o }
     };
 
-    uart_puts("chunks active after filling one chunk (want 1): ");
+    uart_puts(bs"chunks active after filling one chunk (want 1): ");
     uart_print(growable_pool_active_chunks(&pool_a));
-    uart_puts("\n");
+    uart_puts(bs"\n");
 
     // A third insert on a SLOTS_PER_CHUNK=2 pool must cross into a second
     // chunk, pulling a second real page from the shared provider.
     let a2: exists s2: usize. FreelistOwner[s2] = match growable_pool_insert(&pool_a) {
         GrowablePoolInsertResult::OutOfMemory => {
-            uart_puts("pool_a insert 2 failed\n");
+            uart_puts(bs"pool_a insert 2 failed\n");
             growable_pool_remove(&pool_a, a0);
             growable_pool_remove(&pool_a, a1);
             return;
@@ -94,12 +94,12 @@ fn growable_pool_exercise() {
         GrowablePoolInsertResult::Allocated(o) => { o }
     };
 
-    uart_puts("chunks active after crossing a chunk boundary (want 2): ");
+    uart_puts(bs"chunks active after crossing a chunk boundary (want 2): ");
     uart_print(growable_pool_active_chunks(&pool_a));
-    uart_puts("\n");
-    uart_puts("pages consumed by pool_a alone (want 2): ");
+    uart_puts(bs"\n");
+    uart_puts(bs"pages consumed by pool_a alone (want 2): ");
     uart_print(page_allocator_live_count());
-    uart_puts("\n");
+    uart_puts(bs"\n");
 
     // Raw writes (#2158): a reference is written while its slot is allocated to
     // this test.
@@ -112,32 +112,32 @@ fn growable_pool_exercise() {
     let read_a0: usize = unsafe { *growable_pool_ref(&pool_a, a0) };
     let read_a1: usize = unsafe { *growable_pool_ref(&pool_a, a1) };
     let read_a2: usize = unsafe { *growable_pool_ref(&pool_a, a2) };
-    uart_puts("cross-chunk values distinct and unaliased: ");
+    uart_puts(bs"cross-chunk values distinct and unaliased: ");
     uart_print(read_a0 == 111 && read_a1 == 222 && read_a2 == 333);
-    uart_puts("\n");
+    uart_puts(bs"\n");
 
     let stale_index: usize = freelist_owner_index(a1);
     let stale_generation: usize = freelist_owner_generation(a1);
     growable_pool_remove(&pool_a, a1);
-    uart_puts("stale handle rejected immediately after remove: ");
+    uart_puts(bs"stale handle rejected immediately after remove: ");
     uart_print(
         growable_pool_matches(&pool_a, stale_index, stale_generation) == false);
-    uart_puts("\n");
+    uart_puts(bs"\n");
 
     let a1b: exists s1b: usize. FreelistOwner[s1b] = match growable_pool_insert(&pool_a) {
         GrowablePoolInsertResult::OutOfMemory => {
-            uart_puts("pool_a reinsert failed\n");
+            uart_puts(bs"pool_a reinsert failed\n");
             growable_pool_remove(&pool_a, a0);
             growable_pool_remove(&pool_a, a2);
             return;
         }
         GrowablePoolInsertResult::Allocated(o) => { o }
     };
-    uart_puts("stale handle still rejected after reuse (proves generation, ");
-    uart_puts("not mere occupancy, gates the check): ");
+    uart_puts(bs"stale handle still rejected after reuse (proves generation, ");
+    uart_puts(bs"not mere occupancy, gates the check): ");
     uart_print(
         growable_pool_matches(&pool_a, stale_index, stale_generation) == false);
-    uart_puts("\n");
+    uart_puts(bs"\n");
 
     // A genuine double free: free a2 for real first (so its slot's
     // occupant_generation really is 0), then free it again through a
@@ -154,10 +154,10 @@ fn growable_pool_exercise() {
         // A second owner of the same slot, to see the pool refuse it.
         unsafe { freelist_owner_new(a2_index, a2_generation) };
     growable_pool_remove(&pool_a, dup);
-    uart_puts("double free of a2's already-freed slot counted: ");
+    uart_puts(bs"double free of a2's already-freed slot counted: ");
     uart_print(
         growable_pool_double_remove_count(&pool_a) == before_double_free + 1);
-    uart_puts("\n");
+    uart_puts(bs"\n");
 
     growable_pool_remove(&pool_a, a0);
     growable_pool_remove(&pool_a, a1b);
@@ -168,7 +168,7 @@ fn growable_pool_exercise() {
     growable_pool_init(&pool_c);
     let c0: exists sc: usize. FreelistOwner[sc] = match growable_pool_insert(&pool_c) {
         GrowablePoolInsertResult::OutOfMemory => {
-            uart_puts("pool_c insert 0 failed\n");
+            uart_puts(bs"pool_c insert 0 failed\n");
             return;
         }
         GrowablePoolInsertResult::Allocated(o) => { o }
@@ -176,13 +176,13 @@ fn growable_pool_exercise() {
     let pages_before_pool_c_ceiling: usize = page_allocator_live_count();
     match growable_pool_insert(&pool_c) {
         GrowablePoolInsertResult::OutOfMemory => {
-            uart_puts("pool_c hit its own MAX_CHUNKS ceiling ");
-            uart_puts("while the page provider still had a page free: ");
+            uart_puts(bs"pool_c hit its own MAX_CHUNKS ceiling ");
+            uart_puts(bs"while the page provider still had a page free: ");
             uart_print(pages_before_pool_c_ceiling < PAGE_COUNT);
-            uart_puts("\n");
+            uart_puts(bs"\n");
         }
         GrowablePoolInsertResult::Allocated(unexpected) => {
-            uart_puts("pool_c unexpectedly grew past its own MAX_CHUNKS\n");
+            uart_puts(bs"pool_c unexpectedly grew past its own MAX_CHUNKS\n");
             growable_pool_remove(&pool_c, unexpected);
         }
     }
@@ -196,44 +196,44 @@ fn growable_pool_exercise() {
     growable_pool_init(&pool_b);
     let b0: exists sb0: usize. FreelistOwner[sb0] = match growable_pool_insert(&pool_b) {
         GrowablePoolInsertResult::OutOfMemory => {
-            uart_puts("pool_b insert 0 failed\n");
+            uart_puts(bs"pool_b insert 0 failed\n");
             return;
         }
         GrowablePoolInsertResult::Allocated(o) => { o }
     };
-    uart_puts("pages consumed after pool_a+pool_c+pool_b (want 4): ");
+    uart_puts(bs"pages consumed after pool_a+pool_c+pool_b (want 4): ");
     uart_print(page_allocator_live_count());
-    uart_puts("\n");
+    uart_puts(bs"\n");
     growable_pool_remove(&pool_b, b0);
 
     // pool_d: growable_pool_ensure/_ref_at's own version of pool_a's
     // coverage above.
     let mut pool_d: GrowablePool(usize, 2, 3, 6);
     growable_pool_init(&pool_d);
-    uart_puts("pool_d chunks active before first ensure (want 0): ");
+    uart_puts(bs"pool_d chunks active before first ensure (want 0): ");
     uart_print(growable_pool_active_chunks(&pool_d));
-    uart_puts("\n");
+    uart_puts(bs"\n");
 
     if (ensure_ok(&pool_d, 0) == false) {
-        uart_puts("pool_d ensure(0) failed\n");
+        uart_puts(bs"pool_d ensure(0) failed\n");
         return;
     }
     let chunks_after_first_ensure: usize = growable_pool_active_chunks(&pool_d);
     if (ensure_ok(&pool_d, 1) == false) {
-        uart_puts("pool_d ensure(1) failed\n");
+        uart_puts(bs"pool_d ensure(1) failed\n");
         return;
     }
-    uart_puts("pool_d ensure(1) after ensure(0) grows nothing new (idempotent): ");
+    uart_puts(bs"pool_d ensure(1) after ensure(0) grows nothing new (idempotent): ");
     uart_print(growable_pool_active_chunks(&pool_d) == chunks_after_first_ensure);
-    uart_puts("\n");
+    uart_puts(bs"\n");
 
     if (ensure_ok(&pool_d, 3) == false) {
-        uart_puts("pool_d ensure(3) failed\n");
+        uart_puts(bs"pool_d ensure(3) failed\n");
         return;
     }
-    uart_puts("pool_d chunks active after crossing a chunk boundary (want 2): ");
+    uart_puts(bs"pool_d chunks active after crossing a chunk boundary (want 2): ");
     uart_print(growable_pool_active_chunks(&pool_d));
-    uart_puts("\n");
+    uart_puts(bs"\n");
 
     unsafe {
         *growable_pool_ref_at(&pool_d, 0) = 111;
@@ -243,17 +243,17 @@ fn growable_pool_exercise() {
     let pool_d_read0: usize = unsafe { *growable_pool_ref_at(&pool_d, 0) };
     let pool_d_read2: usize = unsafe { *growable_pool_ref_at(&pool_d, 2) };
     let pool_d_read3: usize = unsafe { *growable_pool_ref_at(&pool_d, 3) };
-    uart_puts("pool_d cross-chunk values distinct, and slot 2 (never ");
-    uart_puts("written, same fresh chunk as slot 3) reads back zeroed: ");
+    uart_puts(bs"pool_d cross-chunk values distinct, and slot 2 (never ");
+    uart_puts(bs"written, same fresh chunk as slot 3) reads back zeroed: ");
     uart_print(pool_d_read0 == 111 && pool_d_read2 == 0 && pool_d_read3 == 333);
-    uart_puts("\n");
+    uart_puts(bs"\n");
 
     // Named, not merely rejected: an index past N is IndexOutOfRange, and
     // saying so distinguishes it from the pool's own chunk ceiling and
     // from the provider running out -- three failures this file used to
     // see as one `false` (issue #366, and the distinction #295 asked for).
-    uart_puts("pool_d ensure(index >= N) is rejected AS out-of-range, ");
-    uart_puts("without touching the page provider: ");
+    uart_puts(bs"pool_d ensure(index >= N) is rejected AS out-of-range, ");
+    uart_puts(bs"without touching the page provider: ");
     let pages_before_pool_d_ceiling: usize = page_allocator_live_count();
     let mut pool_d_ceiling_ok: bool = false;
     match growable_pool_ensure(&pool_d, 6) {
@@ -264,19 +264,19 @@ fn growable_pool_exercise() {
     }
     uart_print(
         pool_d_ceiling_ok && page_allocator_live_count() == pages_before_pool_d_ceiling);
-    uart_puts("\n");
+    uart_puts(bs"\n");
 
     // pool_e: ensure() can grow straight to a target index without ever
     // having been asked for the indices below it.
     let mut pool_e: GrowablePool(usize, 1, 3, 3);
     growable_pool_init(&pool_e);
     if (ensure_ok(&pool_e, 1) == false) {
-        uart_puts("pool_e ensure(1) failed\n");
+        uart_puts(bs"pool_e ensure(1) failed\n");
         return;
     }
-    uart_puts("pool_e chunks active after ensure(1) alone (want 2): ");
+    uart_puts(bs"pool_e chunks active after ensure(1) alone (want 2): ");
     uart_print(growable_pool_active_chunks(&pool_e));
-    uart_puts("\n");
+    uart_puts(bs"\n");
 
     // pool_f: the ensure-mode counterpart to pool_b/pool_c above -- proves
     // OutOfMemory can come from the underlying page provider running out
@@ -285,12 +285,12 @@ fn growable_pool_exercise() {
     growable_pool_init(&pool_f);
     let pages_before_pool_f: usize = page_allocator_live_count();
     if (ensure_ok(&pool_f, 0) == false) {
-        uart_puts("pool_f ensure(0) failed\n");
+        uart_puts(bs"pool_f ensure(0) failed\n");
         return;
     }
-    uart_puts("pool_f ensure(0) consumed exactly one more page: ");
+    uart_puts(bs"pool_f ensure(0) consumed exactly one more page: ");
     uart_print(page_allocator_live_count() == pages_before_pool_f + 1);
-    uart_puts("\n");
+    uart_puts(bs"\n");
     // GitHub issue #350 raised this stand-in's arena from 9 pages to 64,
     // so the provider being empty by now is no longer a side effect of
     // the stages above having used everything. Drain it on purpose, which
@@ -307,10 +307,10 @@ fn growable_pool_exercise() {
             }
         }
     }
-    uart_puts("the shared provider is drained on purpose before the ");
-    uart_puts("exhaustion case: ");
+    uart_puts(bs"the shared provider is drained on purpose before the ");
+    uart_puts(bs"exhaustion case: ");
     uart_print(drained > 0);
-    uart_puts("\n");
+    uart_puts(bs"\n");
     // This is the assertion the old copy could not make. It wanted to say
     // "the PROVIDER ran out, not this pool's own ceiling", and had to
     // infer it from a bare false plus a chunk count. The variant says it.
@@ -322,16 +322,16 @@ fn growable_pool_exercise() {
         GrowablePoolEnsureResult::IndexOutOfRange => {}
         GrowablePoolEnsureResult::Ok => {}
     }
-    uart_puts("pool_f ensure(1) reports the PROVIDER out of memory, not ");
-    uart_puts("its own chunk ceiling (provider, own ceiling, chunks < MAX): ");
+    uart_puts(bs"pool_f ensure(1) reports the PROVIDER out of memory, not ");
+    uart_puts(bs"its own chunk ceiling (provider, own ceiling, chunks < MAX): ");
     uart_print(pool_f_provider_ran_out);
-    uart_puts(" ");
+    uart_puts(bs" ");
     uart_print(pool_f_own_ceiling);
-    uart_puts(" ");
+    uart_puts(bs" ");
     uart_print(growable_pool_active_chunks(&pool_f) < 3);
-    uart_puts("\n");
+    uart_puts(bs"\n");
 
-    uart_puts("done\n");
+    uart_puts(bs"done\n");
 }
 
 // GitHub issue #366: growable_pool_ensure returns a four-case variant --

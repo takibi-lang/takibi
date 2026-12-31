@@ -89,9 +89,9 @@ private fn security_property_meaning(property: SecurityProperty) -> []const u8 {
 fn security_floor_degrade(property: SecurityProperty,
                           phase: borrow BootPhase[boot]) -> SecurityFloor {
     if (SECURITY_FLOOR_STRICT != 0) {
-        kernel_boot_log("security floor: refused ");
-        kernel_boot_log_text(security_property_log_name(property));
-        kernel_boot_log("\n");
+        kernel_boot_log(bs"security floor: refused ");
+        kernel_boot_log(security_property_log_name(property));
+        kernel_boot_log(bs"\n");
         return SecurityFloor::Refused;
     }
     let bit: usize = security_property_bit(property);
@@ -99,11 +99,11 @@ fn security_floor_degrade(property: SecurityProperty,
     while (atomic_word_compare_exchange(&security_floor_degraded, old, old | bit) == false) {
         old = atomic_word_load(&security_floor_degraded);
     }
-    kernel_boot_log("WARNING security floor: degraded ");
-    kernel_boot_log_text(security_property_log_name(property));
-    kernel_boot_log(": ");
-    kernel_boot_log_text(security_property_meaning(property));
-    kernel_boot_log("\n");
+    kernel_boot_log(bs"WARNING security floor: degraded ");
+    kernel_boot_log(security_property_log_name(property));
+    kernel_boot_log(bs": ");
+    kernel_boot_log(security_property_meaning(property));
+    kernel_boot_log(bs"\n");
     return SecurityFloor::Degraded;
 }
 

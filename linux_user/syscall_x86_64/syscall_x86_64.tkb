@@ -12,9 +12,9 @@ let linux_numbers = embed_file("kernel/LINUX_SYSCALL_NUMBERS.tsv");
 // epoll_ctl: the one call that arm64 has and the table withholds (#2589).
 const WITHHELD: usize = 233;
 
-fn expect(label: *u8, ok: bool) {
+fn expect(label: []const u8, ok: bool) {
     uart_puts(label);
-    if (ok) { uart_puts("PASS\n"); } else { uart_puts("FAIL\n"); }
+    if (ok) { uart_puts(bs"PASS\n"); } else { uart_puts(bs"FAIL\n"); }
 }
 
 // The calls only x86-64 has that the translation answers itself.
@@ -102,9 +102,9 @@ fn walk_row(walk: borrow &mut Walk, number: usize, has_arm64: bool, arm64: usize
     else { walk.other_x86_only = walk.other_x86_only + 1; }
     if (row_agrees(number, has_arm64, arm64) == false) {
         walk.disagreements = walk.disagreements + 1;
-        uart_puts("disagrees: ");
+        uart_puts(bs"disagrees: ");
         uart_print(number);
-        uart_puts("\n");
+        uart_puts(bs"\n");
     }
     if (number < 512) { walk.seen_number[number] = true; }
     let canonical: usize = syscall_number_x86_64(number);
@@ -164,18 +164,18 @@ fn app_main() {
         walk.seen_canonical[i] = false;
     }
     walk_copy(&walk);
-    uart_puts("rows of the copy: ");
+    uart_puts(bs"rows of the copy: ");
     uart_print(walk.rows);
-    uart_puts(", with an arm64 number: ");
+    uart_puts(bs", with an arm64 number: ");
     uart_print(walk.with_arm64);
-    uart_puts(", old calls: ");
+    uart_puts(bs", old calls: ");
     uart_print(walk.old_calls);
-    uart_puts(", other x86-64 only: ");
+    uart_puts(bs", other x86-64 only: ");
     uart_print(walk.other_x86_only);
-    uart_puts("\n");
-    expect("table and translation agree with every row: ",
+    uart_puts(bs"\n");
+    expect(bs"table and translation agree with every row: ",
            walk.disagreements == 0);
-    expect("no canonical number twice: ", walk.duplicates == 0);
+    expect(bs"no canonical number twice: ", walk.duplicates == 0);
 
     // Every number that the copy lacks has no canonical number.
     let mut extra: usize = 0;
@@ -186,62 +186,62 @@ fn app_main() {
             extra = extra + 1;
         }
     }
-    expect("absent where the copy has no number: ", extra == 0);
+    expect(bs"absent where the copy has no number: ", extra == 0);
 
     // Controls: a row with a wrong arm64 number (read as write), a row of an
     // old call with an arm64 number, and a wrong expected call are seen.
-    expect("control: a wrong row disagrees: ", row_agrees(0, true, 64) == false);
-    expect("control: an old call with an arm64 number disagrees: ",
+    expect(bs"control: a wrong row disagrees: ", row_agrees(0, true, 64) == false);
+    expect(bs"control: an old call with an arm64 number disagrees: ",
            row_agrees(2, true, 56) == false);
-    expect("control: a wrong expected call is seen: ",
+    expect(bs"control: a wrong expected call is seen: ",
            becomes(4, 79, -100 as usize, 11, 22, 256) == false);
 
     let cwd: usize = -100 as usize;
     // openat(dirfd, path, flags, mode)
-    expect("open: ", becomes(2, 56, cwd, 11, 22, 33));
-    expect("creat: ", becomes(85, 56, cwd, 11, 0x241, 22));
+    expect(bs"open: ", becomes(2, 56, cwd, 11, 22, 33));
+    expect(bs"creat: ", becomes(85, 56, cwd, 11, 0x241, 22));
     // newfstatat(dirfd, path, buf, flags)
-    expect("stat: ", becomes(4, 79, cwd, 11, 22, 0));
-    expect("lstat: ", becomes(6, 79, cwd, 11, 22, 0x100));
-    expect("access: ", becomes(21, 48, cwd, 11, 22, 0));
-    expect("pipe: ", becomes(22, 59, 11, 0, 0, 0));
-    expect("dup2: ", becomes(33, 24, 11, 22, 0, 0));
-    expect("rename: ", becomes(82, 38, cwd, 11, cwd, 22));
-    expect("mkdir: ", becomes(83, 34, cwd, 11, 22, 0));
-    expect("rmdir: ", becomes(84, 35, cwd, 11, 0x200, 0));
-    expect("unlink: ", becomes(87, 35, cwd, 11, 0, 0));
-    expect("readlink: ", becomes(89, 78, cwd, 11, 22, 33));
-    expect("chmod: ", becomes(90, 53, cwd, 11, 22, 0));
+    expect(bs"stat: ", becomes(4, 79, cwd, 11, 22, 0));
+    expect(bs"lstat: ", becomes(6, 79, cwd, 11, 22, 0x100));
+    expect(bs"access: ", becomes(21, 48, cwd, 11, 22, 0));
+    expect(bs"pipe: ", becomes(22, 59, 11, 0, 0, 0));
+    expect(bs"dup2: ", becomes(33, 24, 11, 22, 0, 0));
+    expect(bs"rename: ", becomes(82, 38, cwd, 11, cwd, 22));
+    expect(bs"mkdir: ", becomes(83, 34, cwd, 11, 22, 0));
+    expect(bs"rmdir: ", becomes(84, 35, cwd, 11, 0x200, 0));
+    expect(bs"unlink: ", becomes(87, 35, cwd, 11, 0, 0));
+    expect(bs"readlink: ", becomes(89, 78, cwd, 11, 22, 33));
+    expect(bs"chmod: ", becomes(90, 53, cwd, 11, 22, 0));
     // clone(flags, stack, ptid, tls, ctid)
-    expect("fork: ", becomes(57, 220, 17, 0, 0, 0));
-    expect("vfork: ", becomes(58, 220, 0x4111, 0, 0, 0));
-    expect("pause: ", becomes(34, 73, 0, 0, 0, 0));
-    expect("getpgrp: ", becomes(111, 155, 0, 0, 0, 0));
+    expect(bs"fork: ", becomes(57, 220, 17, 0, 0, 0));
+    expect(bs"vfork: ", becomes(58, 220, 0x4111, 0, 0, 0));
+    expect(bs"pause: ", becomes(34, 73, 0, 0, 0, 0));
+    expect(bs"getpgrp: ", becomes(111, 155, 0, 0, 0, 0));
 
     // dup2 of a descriptor to itself; an unsigned int, so the upper bits of
     // the register are not part of it.
-    expect("dup2 of equal descriptors: ", needs_code(33, 7, 7, 33, 55, 1));
-    expect("dup2 compares 32 bits: ",
+    expect(bs"dup2 of equal descriptors: ", needs_code(33, 7, 7, 33, 55, 1));
+    expect(bs"dup2 compares 32 bits: ",
            needs_code(33, 7, 0x100000007, 33, 55, 1));
     // poll: -1 as a 64-bit and as a zero-extended 32-bit int is no limit.
-    expect("poll without a limit: ",
+    expect(bs"poll without a limit: ",
            becomes_all(7, 11, 22, -1 as usize, 44, 55, 66, 0,
                        73, 11, 22, 0, 0, 0, 0) &&
            becomes_all(7, 11, 22, 0xFFFFFFFF, 44, 55, 66, 0,
                        73, 11, 22, 0, 0, 0, 0));
-    expect("poll with a timeout: ",
+    expect(bs"poll with a timeout: ",
            needs_code(7, 11, 22, 0, 55, 2) && needs_code(7, 11, 22, 1000, 55, 2));
-    expect("select without a timeout: ",
+    expect(bs"select without a timeout: ",
            becomes_all(23, 11, 22, 33, 44, 0, 66, 0, 72, 11, 22, 33, 44, 0, 0));
-    expect("select with a timeout: ", needs_code(23, 11, 22, 33, 55, 3));
-    expect("alarm: ", needs_code(37, 11, 22, 33, 55, 4));
-    expect("time: ", needs_code(201, 11, 22, 33, 55, 5));
-    expect("utimes to now: ",
+    expect(bs"select with a timeout: ", needs_code(23, 11, 22, 33, 55, 3));
+    expect(bs"alarm: ", needs_code(37, 11, 22, 33, 55, 4));
+    expect(bs"time: ", needs_code(201, 11, 22, 33, 55, 5));
+    expect(bs"utimes to now: ",
            becomes_all(235, 11, 0, 33, 44, 55, 66, 0, 88, cwd, 11, 0, 0, 0, 0));
-    expect("utimes with times: ", needs_code(235, 11, 22, 33, 55, 6));
+    expect(bs"utimes with times: ", needs_code(235, 11, 22, 33, 55, 6));
 
     // The 15 numbers that the header names and Linux answers with ENOSYS.
-    expect("the 15 empty slots are absent: ",
+    expect(bs"the 15 empty slots are absent: ",
            syscall_number_x86_64(134) == SYSCALL_X86_64_ABSENT &&
            syscall_number_x86_64(156) == SYSCALL_X86_64_ABSENT &&
            syscall_number_x86_64(174) == SYSCALL_X86_64_ABSENT &&
@@ -259,14 +259,14 @@ fn app_main() {
            syscall_number_x86_64(236) == SYSCALL_X86_64_ABSENT);
     // Linux takes a 32-bit int: (1 << 32) | 39 is getpid, the x32 bit and a
     // negative number are not calls.
-    expect("the number is 32 bits: ",
+    expect(bs"the number is 32 bits: ",
            becomes_all(0x100000027, 0, 0, 0, 0, 0, 0, 0, 172, 0, 0, 0, 0, 0, 0));
-    expect("x32 and negative numbers are absent: ",
+    expect(bs"x32 and negative numbers are absent: ",
            becomes_all(0x40000027, 0, 0, 0, 0, 0, 0, 0, SYSCALL_X86_64_ABSENT,
                        0, 0, 0, 0, 0, 0) &&
            becomes_all(-1 as usize, 0, 0, 0, 0, 0, 0, 0, SYSCALL_X86_64_ABSENT,
                        0, 0, 0, 0, 0, 0));
-    expect("Takibi's private numbers are kept: ",
+    expect(bs"Takibi's private numbers are kept: ",
            becomes_all(TAKIBI_NR_PRIVATE_BASE, 11, 22, 33, 44, 55, 66, 0,
                        TAKIBI_NR_PRIVATE_BASE, 11, 22, 33, 44, 55, 66));
 }
