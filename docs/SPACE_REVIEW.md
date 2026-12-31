@@ -5061,3 +5061,19 @@ image compiles a changed `.tkb` file; no arm64 image size was measured. The
 image was not booted.
 
 Assessment: adopted.
+
+## 2026-12-30 #51: the AMD64 branches joined onto the nine
+
+Against 4a80db0bb (`join-nine-3`), with `scripts/space_delta.py`. Both arm64
+`kernel.elf` text sizes grow by 228 bytes. Production text grows 180 bytes on
+QEMU and 188 on RPi5, and both production images differ byte for byte. Data,
+BSS, the end of the usable RAM reservation and every data and read-only data
+symbol are unchanged. The arm64 release boot stack depths are unchanged
+(7,184 and 7,088 bytes, 80 left in each budget) and the fixture image keeps
+132 free blocks over a floor of 128. On AMD64 the boot image's stack depth is
+3,104 bytes, 368 below its row, and `amd64_boot_main`'s frame is 1,872 bytes.
+No workload was run and riscv32 image sizes were not measured. The reviews of
+the joined branches above measured each change on its own base.
+
+Assessment: adopted. No new record, pool, stack or allocation class in an
+arm64 image.
