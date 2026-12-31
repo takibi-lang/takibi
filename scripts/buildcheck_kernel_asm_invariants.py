@@ -1194,6 +1194,43 @@ def check_process_stack_handoff_hook(insns):
                 "could acquire the process stack before this CPU leaves it"
                 % (fn, hook))
     failures += check_retransmit_pass_placement(expand_arch_wrappers(insns))
+    failures += check_signal_delivery_remask(expand_arch_wrappers(insns))
+    return failures
+
+
+# GitHub issue #2738: a signal delivery at a return to EL0 unmasks IRQs
+# before it takes the address space's maps lock. The restore that follows a
+# return hook writes ELR_EL1 with no DAIFSet of its own, so each hook sets
+# DAIF.I again after the delivery returns, before it calls or branches
+# anywhere. (The hook, then its delivery.)
+SIGNAL_DELIVERY_HOOKS = (
+    (STACK_SWITCH_HOOK, "kernel_signal_return_deliver"),
+    ("kernel_process_selected_el0_stack_switch_complete",
+     "kernel_signal_return_deliver_selected"),
+)
+
+
+def check_signal_delivery_remask(insns):
+    failures = []
+    mask = re.compile(r"^msr\s+DAIFSet,\s*#0x[2-9a-f]$", re.I)
+    leaves = re.compile(r"^(?:bl|blr|br|b|b\.\w+|cbn?z|tbn?z|ret|eret)\b", re.I)
+    for hook, delivery in SIGNAL_DELIVERY_HOOKS:
+        body = [text for _, text, fn in insns if fn == hook]
+        call = re.compile(r"^bl\s+.*<%s>$" % delivery)
+        calls = [index for index, text in enumerate(body) if call.match(text)]
+        # A hook that is in the image and calls no delivery has it inlined,
+        # or has lost it: either way this rule would read nothing.
+        if body and not calls:
+            failures.append(
+                "issue #2738 regression: %s does not call %s, so the mask "
+                "after its delivery cannot be read" % (hook, delivery))
+        for index in calls:
+            following = next((text for text in body[index + 1:]
+                              if mask.match(text) or leaves.match(text)), "")
+            if not mask.match(following):
+                failures.append(
+                    "issue #2738 regression: %s does not set DAIF.I again "
+                    "after %s, which may unmask IRQs" % (hook, delivery))
     return failures
 
 
@@ -1920,6 +1957,23 @@ def check_l3_linked_order(body, before, after, reset):
     return reached == after and before <= reachable
 
 
+def linked_walk_step(insns, body, target, step):
+    """The calls of `body` that reach `target`: its own, or those of the step
+    that the walks of a root's user tables share (#2738), which a debug build
+    keeps as a call. Such a step counts only when it is straight-line code that
+    calls `target` once, so that calling it is calling `target`."""
+    direct = set(linked_calls(body, target))
+    through = set(linked_calls(body, step))
+    if not through:
+        return direct
+    inner = linked_function_body(insns, step)
+    branches = any(linked_transfer(text) and text != "ret"
+                   and not text.startswith("bl ") for text in inner.values())
+    if direct or branches or len(linked_calls(inner, target)) != 1:
+        return set()
+    return through
+
+
 def check_owned_user_l3_retirement(insns, release):
     """Check the scoped batch, architecture guard and physical owner return."""
     complete_name = "address_space_leaf_table_complete_batch"
@@ -1928,8 +1982,10 @@ def check_owned_user_l3_retirement(insns, release):
     complete = linked_function_body(insns, complete_name)
     flush = linked_function_body(insns, flush_name)
     owner_return = linked_function_body(insns, return_name)
-    lookup = set(linked_calls(release, "mmu_user_leaf_physical"))
-    unlink = set(linked_calls(release, "mmu_user_leaf_remove"))
+    lookup = linked_walk_step(insns, release, "mmu_user_leaf_physical",
+                              "address_space_walk_branch")
+    unlink = linked_walk_step(insns, release, "mmu_user_leaf_remove",
+                              "address_space_walk_unlink")
     detached = set(linked_calls(release, "address_space_leaf_table_mark_detached"))
     completed = set(linked_calls(release, complete_name))
     if not (lookup and unlink and detached and completed):

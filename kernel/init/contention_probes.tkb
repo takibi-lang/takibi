@@ -209,7 +209,7 @@ private fn contention_probes_run() {
     // claim. Its production reader asks rather than waits, so what a peer
     // is TOLD is the property, measured with core 0 holding and not holding.
     if (ext2_mutation_contention_probe()) {
-        kernel_boot_log("ext2 mutation contention: every peer is told no mutation is in flight while core 0 holds nothing, told there is one while it holds the guard, and a mutation on any core waits for readers already inside on the others ok\n");
+        kernel_boot_log("ext2 mutation contention: peers told none in flight while core 0 holds nothing and one while it holds the guard, a mutation waits for other cores' readers ok\n");
     } else {
         kernel_boot_log("ext2 mutation contention: failed\n");
     }

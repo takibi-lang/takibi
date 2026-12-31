@@ -418,7 +418,8 @@ fn kernel_platform_boot_start(phase: borrow BootPhase[boot]) {
             uart_put_udec(gpio_rio);
             kernel_boot_log(" gpio_pads_bytes=");
             uart_put_udec(gpio_pads);
-            kernel_boot_log(" applied_to_driver=yes\n");
+            // One slot of the log ring (159 characters and the newline).
+            kernel_boot_log(" applied=yes\n");
         }
     }
 
