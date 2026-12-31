@@ -79,7 +79,7 @@ def positive_line(sources) -> str | None:
         text = code(path)
         match = re.search(
             r"if \(" + GATE + r"\(\) == 0\) \{\s*"
-            r'kernel_boot_log\("([^"]*)\\n"\);',
+            r'kernel_boot_log\(bs"([^"]*)\\n"\);',
             text)
         if match:
             return match.group(1)

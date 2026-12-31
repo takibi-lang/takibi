@@ -11,9 +11,9 @@
 fn show(result: CheckedU64) {
     match result {
         CheckedU64::Value(value) => { uart_put_udec_u64(value); }
-        CheckedU64::Overflow => { uart_puts("overflow"); }
+        CheckedU64::Overflow => { uart_puts(bs"overflow"); }
     }
-    uart_puts("\n");
+    uart_puts(bs"\n");
 }
 
 fn app_main() {

@@ -154,9 +154,9 @@ private fn rpi5_arm_clock_request(hz: u32) -> bool {
 }
 
 private fn rpi5_arm_clock_failed(reason: []const u8) {
-    kernel_boot_log("cpu clock: left to the firmware, request failed: ");
+    kernel_boot_log(bs"cpu clock: left to the firmware, request failed: ");
     for byte in reason { uart_putc(byte); }
-    kernel_boot_log("\n");
+    kernel_boot_log(bs"\n");
 }
 
 // One request. A failure is one line, and never stops the boot.
@@ -196,20 +196,20 @@ private fn rpi5_arm_clock_raise(before: PlatformClock) {
         PlatformClockResult::Read(after) => {
             // Two lines: the first is the same on every boot
             // (kernel/tests/rpi5/views/boot), the second is a reading.
-            kernel_boot_log("cpu clock: source=firmware set_hz=");
+            kernel_boot_log(bs"cpu clock: source=firmware set_hz=");
             uart_put_udec(after.requested_hz);
-            kernel_boot_log(" max_hz=");
+            kernel_boot_log(bs" max_hz=");
             uart_put_udec(after.max_hz);
-            kernel_boot_log("\n");
-            kernel_boot_log("cpu clock now: measured_hz=");
+            kernel_boot_log(bs"\n");
+            kernel_boot_log(bs"cpu clock now: measured_hz=");
             uart_put_udec(after.measured_hz);
-            kernel_boot_log(" was_hz=");
+            kernel_boot_log(bs" was_hz=");
             uart_put_udec(before.measured_hz);
-            kernel_boot_log(" millidegrees=");
+            kernel_boot_log(bs" millidegrees=");
             uart_put_udec(after.millidegrees);
-            kernel_boot_log(" throttled=");
+            kernel_boot_log(bs" throttled=");
             uart_put_hex(after.throttled);
-            kernel_boot_log("\n");
+            kernel_boot_log(bs"\n");
         }
     }
 }

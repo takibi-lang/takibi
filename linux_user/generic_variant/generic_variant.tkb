@@ -41,30 +41,30 @@ fn nested(m: Maybe(Maybe(u8))) -> usize {
 }
 
 fn app_main() {
-    uart_puts("instances of one variant (usize, nothing): ");
+    uart_puts(bs"instances of one variant (usize, nothing): ");
     uart_print(or_zero(just(41)) + 1);
-    uart_puts(" ");
+    uart_puts(bs" ");
     uart_print(or_zero(Maybe::Nothing));
-    uart_puts("\n");
+    uart_puts(bs"\n");
 
-    uart_puts("a nested instance (just just, just nothing, nothing): ");
+    uart_puts(bs"a nested instance (just just, just nothing, nothing): ");
     uart_print(nested(Maybe::Just(Maybe::Just(7 as u8))));
-    uart_puts(" ");
+    uart_puts(bs" ");
     uart_print(nested(Maybe::Just(Maybe::Nothing)));
-    uart_puts(" ");
+    uart_puts(bs" ");
     uart_print(nested(Maybe::Nothing));
-    uart_puts("\n");
+    uart_puts(bs"\n");
 
     let mut event_slot: Event = { 0, 0 };
     let mut event_copy: Event = { 0, 0 };
     let mut pair_slot: Pair = { 0, 0, 0 };
     let mut pair_copy: Pair = { 0, 0, 0 };
-    uart_puts("a snapshot before publication is refused: ");
+    uart_puts(bs"a snapshot before publication is refused: ");
     match unsafe { copy_of(&event_slot, &event_copy) } {
         Snapshot::Unpublished => { uart_print(true); }
         Snapshot::Copied(_) => { uart_print(false); }
     }
-    uart_puts("\n");
+    uart_puts(bs"\n");
 
     let w = publish_begin(&event_slot);
     w.code = 9;
@@ -73,17 +73,17 @@ fn app_main() {
     p.left = 3;
     p.right = 4;
     publish_commit(p, 1);
-    uart_puts("snapshots of two record types (code, left + right): ");
+    uart_puts(bs"snapshots of two record types (code, left + right): ");
     match unsafe { copy_of(&event_slot, &event_copy) } {
         Snapshot::Unpublished => { uart_print(0 as usize); }
         // Each payload is a local of this function.
         Snapshot::Copied(e) => { uart_print(unsafe { e.code }); }
     }
-    uart_puts(" ");
+    uart_puts(bs" ");
     match unsafe { copy_of(&pair_slot, &pair_copy) } {
         Snapshot::Unpublished => { uart_print(0 as usize); }
         Snapshot::Copied(q) => { uart_print((unsafe { q.left } + unsafe { q.right }) as usize); }
     }
-    uart_puts("\n");
-    uart_puts("done\n");
+    uart_puts(bs"\n");
+    uart_puts(bs"done\n");
 }

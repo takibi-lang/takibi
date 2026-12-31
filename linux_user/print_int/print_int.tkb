@@ -1,7 +1,7 @@
 // Demo of signed integer output to UART. Uses as cast and unary minus (-n).
 
 fn test_print_int() {
-    uart_puts("=== uart_print_int test ===\r\n");
+    uart_puts(bs"=== uart_print_int test ===\r\n");
     uart_print(0 as i32);
     uart_putc('\r');
     uart_putc('\n');
@@ -41,7 +41,7 @@ fn test_print_int() {
     uart_println(isizev);
     uart_println(usizev);
     uart_println(i64min);
-    uart_puts("done\r\n");
+    uart_puts(bs"done\r\n");
 }
 
 fn app_main() {

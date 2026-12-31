@@ -2022,9 +2022,9 @@ fn kernel_process_protocol_trace_close() -> ProtocolTraceCloseResult {
     // #638 stage 8: the switches themselves, which the trace's labels cannot
     // tell from a syscall return's (the replay accepts either as PreemptEL1).
     if (el1_preempt_spin_switches_read() == 2 && el1_preempt_irq_return_resumes_read() >= 1) {
-        kernel_boot_log("scheduler: el1 preempt: 2 real switches, resumed through the el0 irq return and taken on another cpu\n");
+        kernel_boot_log(bs"scheduler: el1 preempt: 2 real switches, resumed through the el0 irq return and taken on another cpu\n");
     } else {
-        kernel_boot_log("scheduler: el1 preempt: failed\n");
+        kernel_boot_log(bs"scheduler: el1 preempt: failed\n");
     }
     let done_guard = process_run_lock();
     protocol_trace_end_report(done_guard);
@@ -2868,9 +2868,9 @@ private fn kernel_process_monitor_put_command(snapshot: ProcessDiagnosticSnapsho
 // stopped, and the UART frontend does not become a second process model.
 fn kernel_process_monitor_ps(stopped: borrow MachineStopped[&kernel_world_stop]) {
     if (kernel_process_stopped_metadata_busy(stopped)) {
-        ddb_puts("ps: unavailable reason=pool-busy\n"); return;
+        ddb_puts(bs"ps: unavailable reason=pool-busy\n"); return;
     }
-    ddb_puts("ps: pid ppid state pages command\n");
+    ddb_puts(bs"ps: pid ppid state pages command\n");
     let mut after: usize = 0;
     let mut walking: bool = true;
     while (walking) {
@@ -2879,16 +2879,16 @@ fn kernel_process_monitor_ps(stopped: borrow MachineStopped[&kernel_world_stop])
         else {
             match scheduled_process_diagnostic_copy(stopped, pid) {
                 ProcessStoppedDiagnosticResult::Missing => {}
-                ProcessStoppedDiagnosticResult::Busy => { ddb_puts("ps: unavailable reason=pool-busy\n"); }
-                ProcessStoppedDiagnosticResult::Stale => { ddb_puts("ps: unavailable reason=stale-image\n"); }
+                ProcessStoppedDiagnosticResult::Busy => { ddb_puts(bs"ps: unavailable reason=pool-busy\n"); }
+                ProcessStoppedDiagnosticResult::Stale => { ddb_puts(bs"ps: unavailable reason=stale-image\n"); }
                 ProcessStoppedDiagnosticResult::Found(snapshot) => {
-                    ddb_puts("ps: "); ddb_put_udec(snapshot.pid);
-                    ddb_puts(" "); ddb_put_udec(snapshot.ppid);
-                    ddb_puts(" "); uart_debug_putc(snapshot.state);
-                    ddb_puts(" "); ddb_put_udec(snapshot.resident_pages);
-                    ddb_puts(" ");
+                    ddb_puts(bs"ps: "); ddb_put_udec(snapshot.pid);
+                    ddb_puts(bs" "); ddb_put_udec(snapshot.ppid);
+                    ddb_puts(bs" "); uart_debug_putc(snapshot.state);
+                    ddb_puts(bs" "); ddb_put_udec(snapshot.resident_pages);
+                    ddb_puts(bs" ");
                     kernel_process_monitor_put_command(snapshot);
-                    ddb_puts("\n");
+                    ddb_puts(bs"\n");
                 }
             }
             after = pid;
@@ -2898,11 +2898,11 @@ fn kernel_process_monitor_ps(stopped: borrow MachineStopped[&kernel_world_stop])
 
 fn kernel_process_monitor_proc(stopped: borrow MachineStopped[&kernel_world_stop], pid: usize) {
     if (kernel_process_stopped_metadata_busy(stopped)) {
-        ddb_puts("proc: unavailable reason=pool-busy\n"); return;
+        ddb_puts(bs"proc: unavailable reason=pool-busy\n"); return;
     }
     let mut slot: ProcessSlot = match scheduled_process_slot_for_pid_stopped(stopped, pid) {
         ProcessSlotForPidResult::Missing => {
-            ddb_puts("proc: no such pid\n");
+            ddb_puts(bs"proc: no such pid\n");
             return;
         }
         ProcessSlotForPidResult::Found(found) => { found }
@@ -2910,17 +2910,17 @@ fn kernel_process_monitor_proc(stopped: borrow MachineStopped[&kernel_world_stop
     let snapshot: ProcessDiagnosticSnapshot =
         match scheduled_process_diagnostic_copy(stopped, pid) {
             ProcessStoppedDiagnosticResult::Missing => {
-                ddb_puts("proc: no such pid\n");
+                ddb_puts(bs"proc: no such pid\n");
                 return;
             }
-            ProcessStoppedDiagnosticResult::Busy => { ddb_puts("proc: unavailable reason=pool-busy\n"); return; }
-            ProcessStoppedDiagnosticResult::Stale => { ddb_puts("proc: unavailable reason=stale-image\n"); return; }
+            ProcessStoppedDiagnosticResult::Busy => { ddb_puts(bs"proc: unavailable reason=pool-busy\n"); return; }
+            ProcessStoppedDiagnosticResult::Stale => { ddb_puts(bs"proc: unavailable reason=stale-image\n"); return; }
             ProcessStoppedDiagnosticResult::Found(found) => { found }
         };
-    ddb_puts("proc: pid="); ddb_put_udec(snapshot.pid);
-    ddb_puts(" ppid="); ddb_put_udec(snapshot.ppid);
-    ddb_puts(" state="); uart_debug_putc(snapshot.state);
-    ddb_puts(" wait=");
+    ddb_puts(bs"proc: pid="); ddb_put_udec(snapshot.pid);
+    ddb_puts(bs" ppid="); ddb_put_udec(snapshot.ppid);
+    ddb_puts(bs" state="); uart_debug_putc(snapshot.state);
+    ddb_puts(bs" wait=");
     let mut wait_reason: ProcessWaitReason = ProcessWaitReason::None;
     let mut saved_sp: usize = 0;
     match scheduled_process_record_stopped(stopped, stopped, slot) {
@@ -2953,12 +2953,12 @@ fn kernel_process_monitor_proc(stopped: borrow MachineStopped[&kernel_world_stop
         ProcessWaitReason::Futex => { ddb_put_udec(17); }
         ProcessWaitReason::PipeIo => { ddb_put_udec(18); }
     }
-    ddb_puts(" saved_sp=");
+    ddb_puts(bs" saved_sp=");
     ddb_put_hex(saved_sp);
-    ddb_puts(" pages="); ddb_put_udec(snapshot.resident_pages);
-    ddb_puts(" command=");
+    ddb_puts(bs" pages="); ddb_put_udec(snapshot.resident_pages);
+    ddb_puts(bs" command=");
     kernel_process_monitor_put_command(snapshot);
-    ddb_puts("\n");
+    ddb_puts(bs"\n");
 }
 
 // GitHub issue #693 step 5: the exec staging setters take the run guard
@@ -3594,7 +3594,7 @@ private fn scheduled_process_slot_remove(
     match region_take_held(pool_guard, held) {
         RegionTake(ProcessRecord)::Stale => {
             process_pool_unlock(pool_guard);
-            kernel_boot_log("process table: releasing a record -- not held\n");
+            kernel_boot_log(bs"process table: releasing a record -- not held\n");
             match displaced {
                 Place::Empty => {}
                 // The record was found under this run lock hold.
@@ -3953,7 +3953,7 @@ private fn scheduled_process_alloc_unpublished(sharing: ProcessSharing)
     match process_pool_alloc_held() {
         ProcessPoolAlloc::OutOfMemory => {
             kernel_boot_log_resource_exhausted(
-                "physical page allocator",
+                bs"physical page allocator",
                 page_allocator_total_count());
             return ScheduledProcessAllocResult::Full;
         }
@@ -4044,7 +4044,7 @@ fn scheduled_process_alloc_boot_thread() -> ScheduledPooledProcessAllocResult {
     match process_pool_alloc_held() {
         ProcessPoolAlloc::OutOfMemory => {
             kernel_boot_log_resource_exhausted(
-                "physical page allocator",
+                bs"physical page allocator",
                 page_allocator_total_count());
             return ScheduledPooledProcessAllocResult::Full;
         }
@@ -4067,7 +4067,7 @@ fn scheduled_process_alloc_boot_thread() -> ScheduledPooledProcessAllocResult {
                 ProcessFdContextReady::Ready(evidence) => {}
                 ProcessFdContextReady::Missing => {
                     kernel_boot_log_resource_exhausted(
-                        "physical page allocator",
+                        bs"physical page allocator",
                         page_allocator_total_count());
                     let rollback_guard = process_run_lock();
                     scheduled_process_slot_remove(rollback_guard, slot);
@@ -4089,6 +4089,117 @@ fn scheduled_process_alloc_boot_thread() -> ScheduledPooledProcessAllocResult {
         }
     }
 }
+
+// GitHub issue #2868: what scheduled_process_alloc_resources has taken and
+// still owes back. The address-space root, the image record and the fd context
+// are each a linear view from the acquisition until one of two things ends it:
+// the release below, or the publication of all three, which hands them to the
+// record for its abandon or reap to give back. So a failure arm that skips a
+// release does not compile. Publication takes all three, so an arm that holds
+// only some of them can end them only by releasing.
+//
+// Trusted: the acquisitions, releases and publication here (that each owes a
+// view exactly when it took something, and gives it back). The views are
+// private to this file, so any function of it can end one; only the functions
+// here do.
+private linear view ProcessRootOwed[process: usize];
+private linear view ProcessImageOwed[process: usize];
+private linear view ProcessFdOwed[process: usize];
+
+must_use variant ProcessRootAcquired[process: usize] {
+    OutOfMemory;
+    Owed(ProcessRootOwed[process]);
+}
+
+must_use variant ProcessImageAcquired[process: usize] {
+    OutOfMemory;
+    Owed(ProcessImageOwed[process]);
+}
+
+must_use variant ProcessFdAcquired[process: usize] {
+    OutOfMemory;
+    Owed(ProcessFdOwed[process]);
+}
+
+// The root, or nothing: a refusal gives back what it had taken.
+private inline fn process_root_acquire(creating: borrow ScheduledProcessOwner[process])
+        -> ProcessRootAcquired[process] {
+    match address_space_ensure_root_owned(creating) {
+        AddressSpaceEnsureResult::Ok => {
+            return ProcessRootAcquired::Owed(view ProcessRootOwed[process]);
+        }
+        AddressSpaceEnsureResult::InvalidRoot => {
+            address_space_backing_release(creating, scheduled_process_address_space_root_owned(creating));
+            return ProcessRootAcquired::OutOfMemory;
+        }
+        AddressSpaceEnsureResult::OutOfMemory => {
+            kernel_boot_log_resource_exhausted(
+                bs"physical page allocator",
+                page_allocator_total_count());
+            // GitHub issue #414: a backing RECORD exists by now even
+            // though the root does not -- address_space_ensure_root asks
+            // for the record before it asks the page allocator for the
+            // tables. Releasing it here is the difference between a
+            // refused allocation that costs nothing and one that costs a
+            // pool slot per attempt. It must come before the process
+            // record goes, because the handle naming it lives there.
+            address_space_backing_release(creating, scheduled_process_address_space_root_owned(creating));
+            return ProcessRootAcquired::OutOfMemory;
+        }
+    }
+}
+
+private inline fn process_root_release(creating: borrow ScheduledProcessOwner[process],
+                                       root: sink ProcessRootOwed[process]) {
+    address_space_release_allocating_root(creating);
+}
+
+// The image record's handle is in the root, so the root is held first.
+private inline fn process_image_acquire(creating: borrow ScheduledProcessOwner[process],
+                                        root: borrow ProcessRootOwed[process])
+        -> ProcessImageAcquired[process] {
+    match process_image_record_ensure(scheduled_process_address_space_root_owned(creating)) {
+        ProcessImageRecordReady::Ready(evidence) => {
+            return ProcessImageAcquired::Owed(view ProcessImageOwed[process]);
+        }
+        ProcessImageRecordReady::Missing => {
+            kernel_boot_log_resource_exhausted(
+                bs"physical page allocator",
+                page_allocator_total_count());
+            return ProcessImageAcquired::OutOfMemory;
+        }
+    }
+}
+
+private inline fn process_image_release(creating: borrow ScheduledProcessOwner[process],
+                                        image: sink ProcessImageOwed[process]) {
+    process_image_record_release(scheduled_process_address_space_root_owned(creating));
+}
+
+// GitHub issue #392: the fd context is a per-process resource like the stack
+// run and the address-space root, so it is acquired in the same rollback
+// chain rather than materialising on first use inside fd_table.tkb. A live
+// slot therefore always has one.
+private inline fn process_fd_acquire(creating: borrow ScheduledProcessOwner[process])
+        -> ProcessFdAcquired[process] {
+    let mut slot: ProcessSlot = scheduled_process_owner_slot(creating);
+    match unified_fd_context_ensure(process_slot_address(slot)) {
+        ProcessFdContextReady::Ready(evidence) => {
+            return ProcessFdAcquired::Owed(view ProcessFdOwed[process]);
+        }
+        ProcessFdContextReady::Missing => {
+            kernel_boot_log_resource_exhausted(
+                bs"physical page allocator",
+                page_allocator_total_count());
+            return ProcessFdAcquired::OutOfMemory;
+        }
+    }
+}
+
+// Hands all three to the record.
+private inline fn process_resources_publish(root: sink ProcessRootOwed[process],
+                                            image: sink ProcessImageOwed[process],
+                                            fd: sink ProcessFdOwed[process]) {}
 
 must_use variant ProcessResources { Ready; OutOfMemory; }
 
@@ -4114,55 +4225,25 @@ private noinline fn scheduled_process_alloc_resources(creating: borrow Scheduled
             }
         }
     }
-    match address_space_ensure_root_owned(creating) {
-        AddressSpaceEnsureResult::Ok => {}
-        AddressSpaceEnsureResult::InvalidRoot => {
-            address_space_backing_release(creating, scheduled_process_address_space_root_owned(creating));
+    // From here the root, the image record and the fd context are owed: see
+    // above.
+    let ProcessRootAcquired::Owed(root) = process_root_acquire(creating) else {
+        ProcessRootAcquired::OutOfMemory => { return ProcessResources::OutOfMemory; }
+    };
+    let ProcessImageAcquired::Owed(image) = process_image_acquire(creating, root) else {
+        ProcessImageAcquired::OutOfMemory => {
+            process_root_release(creating, root);
             return ProcessResources::OutOfMemory;
         }
-        AddressSpaceEnsureResult::OutOfMemory => {
-            kernel_boot_log_resource_exhausted(
-                "physical page allocator",
-                page_allocator_total_count());
-            // GitHub issue #414: a backing RECORD exists by now even
-            // though the root does not -- address_space_ensure_root asks
-            // for the record before it asks the page allocator for the
-            // tables. Releasing it here is the difference between a
-            // refused allocation that costs nothing and one that costs a
-            // pool slot per attempt. It must come before the process
-            // record goes, because the handle naming it lives there.
-            address_space_backing_release(creating, scheduled_process_address_space_root_owned(creating));
+    };
+    let ProcessFdAcquired::Owed(fd) = process_fd_acquire(creating) else {
+        ProcessFdAcquired::OutOfMemory => {
+            process_image_release(creating, image);
+            process_root_release(creating, root);
             return ProcessResources::OutOfMemory;
         }
-    }
-    // GitHub issue #392: the fd context is a per-process resource like
-    // the stack run and the address-space root above, so it is acquired
-    // here, in the same rollback chain, rather than materialising on
-    // first use inside kernel/kernel/fd_table.tkb. A live slot therefore
-    // always has one, which is what lets every entry point there test
-    // "does this process have an fd table" instead of "is this index in
-    // range".
-    match process_image_record_ensure(scheduled_process_address_space_root_owned(creating)) {
-        ProcessImageRecordReady::Ready(evidence) => {}
-        ProcessImageRecordReady::Missing => {
-            kernel_boot_log_resource_exhausted(
-                "physical page allocator",
-                page_allocator_total_count());
-            address_space_release_allocating_root(creating);
-            return ProcessResources::OutOfMemory;
-        }
-    }
-    match unified_fd_context_ensure(process_slot_address(slot)) {
-        ProcessFdContextReady::Ready(evidence) => {}
-        ProcessFdContextReady::Missing => {
-            kernel_boot_log_resource_exhausted(
-                "physical page allocator",
-                page_allocator_total_count());
-            process_image_record_release(scheduled_process_address_space_root_owned(creating));
-            address_space_release_allocating_root(creating);
-            return ProcessResources::OutOfMemory;
-        }
-    }
+    };
+    process_resources_publish(root, image, fd);
     return ProcessResources::Ready;
 }
 
@@ -4219,7 +4300,7 @@ private fn scheduled_process_alloc_finish(address: RegionHeld(ProcessRecord),
             match page_stack_backing_alloc() {
                 StackBackingAlloc::OutOfMemory => {
                     kernel_boot_log_resource_exhausted(
-                        "physical page allocator",
+                        bs"physical page allocator",
                         page_allocator_total_count());
                     let rollback_guard = process_run_lock();
                     scheduled_process_slot_remove(rollback_guard, slot);
@@ -4237,7 +4318,7 @@ private fn scheduled_process_alloc_finish(address: RegionHeld(ProcessRecord),
                         ProcessStackMapResult::Unavailable => {
                             page_stack_backing_free(run);
                             kernel_boot_log_resource_exhausted(
-                                "process kernel stack mapping", page_allocator_total_count());
+                                bs"process kernel stack mapping", page_allocator_total_count());
                             let rollback_guard = process_run_lock();
                             scheduled_process_slot_remove(rollback_guard, slot);
                             process_run_unlock(rollback_guard);
@@ -5967,15 +6048,15 @@ private fn kernel_process_root_authorities_check(incoming: ProcessHandle,
         scheduled_process_address_space_root_lookup(slot));
     let hardware_l1: usize = mmu_root_table_of(crash_snapshot_read_user_root());
     if (record_l1 == hardware_l1) { return; }
-    kernel_boot_log("oops: root authorities disagree at EL0 return: pid=");
+    kernel_boot_log(bs"oops: root authorities disagree at EL0 return: pid=");
     uart_put_udec(scheduled_process_pid_of_handle(incoming));
-    kernel_boot_log(" slot=");
+    kernel_boot_log(bs" slot=");
     uart_put_udec(slot.word);
-    kernel_boot_log(" record_l1=");
+    kernel_boot_log(bs" record_l1=");
     uart_put_hex(record_l1);
-    kernel_boot_log(" ttbr0_l1=");
+    kernel_boot_log(bs" ttbr0_l1=");
     uart_put_hex(hardware_l1);
-    kernel_boot_log("\n");
+    kernel_boot_log(bs"\n");
     kernel_invariant_stop_with_frame(frame);
 }
 
@@ -6936,19 +7017,19 @@ fn kernel_process_exec_failure_render() {
     if (atomic_enum_load(&kernel_process_exec_failure_reason) == KernelExecFailureReason::None) {
         return;
     }
-    ddb_puts("oops: exec prepare=");
+    ddb_puts(bs"oops: exec prepare=");
     match atomic_enum_load(&kernel_process_exec_failure_reason) {
-        KernelExecFailureReason::None => { ddb_puts("none\n"); }
-        KernelExecFailureReason::CloneVmMissing => { ddb_puts("clone-vm-missing\n"); }
-        KernelExecFailureReason::DynamicResolveInvalid => { ddb_puts("dynamic-resolve-invalid\n"); }
-        KernelExecFailureReason::DynamicPairInvalid => { ddb_puts("dynamic-pair-invalid\n"); }
-        KernelExecFailureReason::ImageAlreadyInstalled => { ddb_puts("image-already-installed\n"); }
-        KernelExecFailureReason::ImageNoTargetRoot => { ddb_puts("image-no-target-root\n"); }
-        KernelExecFailureReason::NoImageResolved => { ddb_puts("no-image-resolved\n"); }
-        KernelExecFailureReason::StaticImageInvalid => { ddb_puts("static-image-invalid\n"); }
-        KernelExecFailureReason::StaticMapOutOfMemory => { ddb_puts("static-map-out-of-memory\n"); }
-        KernelExecFailureReason::ImageRecordOutOfMemory => { ddb_puts("image-record-out-of-memory\n"); }
-        KernelExecFailureReason::DebuggerAfterCommit => { ddb_puts("debugger-after-commit\n"); }
+        KernelExecFailureReason::None => { ddb_puts(bs"none\n"); }
+        KernelExecFailureReason::CloneVmMissing => { ddb_puts(bs"clone-vm-missing\n"); }
+        KernelExecFailureReason::DynamicResolveInvalid => { ddb_puts(bs"dynamic-resolve-invalid\n"); }
+        KernelExecFailureReason::DynamicPairInvalid => { ddb_puts(bs"dynamic-pair-invalid\n"); }
+        KernelExecFailureReason::ImageAlreadyInstalled => { ddb_puts(bs"image-already-installed\n"); }
+        KernelExecFailureReason::ImageNoTargetRoot => { ddb_puts(bs"image-no-target-root\n"); }
+        KernelExecFailureReason::NoImageResolved => { ddb_puts(bs"no-image-resolved\n"); }
+        KernelExecFailureReason::StaticImageInvalid => { ddb_puts(bs"static-image-invalid\n"); }
+        KernelExecFailureReason::StaticMapOutOfMemory => { ddb_puts(bs"static-map-out-of-memory\n"); }
+        KernelExecFailureReason::ImageRecordOutOfMemory => { ddb_puts(bs"image-record-out-of-memory\n"); }
+        KernelExecFailureReason::DebuggerAfterCommit => { ddb_puts(bs"debugger-after-commit\n"); }
     }
 }
 
@@ -7106,47 +7187,47 @@ fn kernel_process_crash_trace_copy(output: borrow uninit [usize; KERNEL_CRASH_TR
 // keeps the same field order and representation.
 fn kernel_process_trace_render(
         trace: borrow [usize; KERNEL_CRASH_TRACE_WORDS..],
-        count: usize, prefix: *u8) {
+        count: usize, prefix: []const u8) {
     ddb_puts(prefix);
-    ddb_puts(" count=");
+    ddb_puts(bs" count=");
     ddb_put_udec(count);
-    ddb_puts("\n");
+    ddb_puts(bs"\n");
     for item: usize in 0..<KERNEL_CRASH_TRACE_EVENTS {
         if (item < count) {
             let base: usize = item * KERNEL_PROCESS_TRACE_WORDS_PER_EVENT;
             ddb_puts(prefix);
-            ddb_puts(" seq=");
+            ddb_puts(bs" seq=");
             ddb_put_udec(trace[
                 base + KERNEL_PROCESS_TRACE_SEQUENCE_WORD]);
-            ddb_puts(" cpu=");
+            ddb_puts(bs" cpu=");
             ddb_put_udec(trace[base + KERNEL_PROCESS_TRACE_CPU_WORD]);
-            ddb_puts(" event=");
+            ddb_puts(bs" event=");
             ddb_put_udec(trace[base + KERNEL_PROCESS_TRACE_EVENT_WORD]);
-            ddb_puts(" pid=");
+            ddb_puts(bs" pid=");
             ddb_put_udec(trace[base + KERNEL_PROCESS_TRACE_PID_WORD]);
-            ddb_puts(" gen=");
+            ddb_puts(bs" gen=");
             ddb_put_udec(trace[
                 base + KERNEL_PROCESS_TRACE_GENERATION_WORD]);
-            ddb_puts(" peer=");
+            ddb_puts(bs" peer=");
             ddb_put_udec(trace[
                 base + KERNEL_PROCESS_TRACE_PEER_PID_WORD]);
-            ddb_puts(" peer-gen=");
+            ddb_puts(bs" peer-gen=");
             ddb_put_udec(trace[
                 base + KERNEL_PROCESS_TRACE_PEER_GENERATION_WORD]);
-            ddb_puts(" state=");
+            ddb_puts(bs" state=");
             ddb_put_udec(trace[base + KERNEL_PROCESS_TRACE_STATE_WORD]);
-            ddb_puts(" wait=");
+            ddb_puts(bs" wait=");
             ddb_put_udec(trace[
                 base + KERNEL_PROCESS_TRACE_WAIT_REASON_WORD]);
-            ddb_puts(" root=");
+            ddb_puts(bs" root=");
             ddb_put_udec(trace[base + KERNEL_PROCESS_TRACE_ROOT_WORD]);
-            ddb_puts(" sp=");
+            ddb_puts(bs" sp=");
             ddb_put_hex(
                 trace[base + KERNEL_PROCESS_TRACE_SAVED_SP_WORD]);
-            ddb_puts(" aux=");
+            ddb_puts(bs" aux=");
             ddb_put_hex(
                 trace[base + KERNEL_PROCESS_TRACE_AUX_WORD]);
-            ddb_puts("\n");
+            ddb_puts(bs"\n");
         }
     }
 }
@@ -7158,7 +7239,7 @@ fn kernel_process_trace_report() {
     let mut trace: [usize; KERNEL_CRASH_TRACE_WORDS];
     let count: usize = kernel_process_crash_trace_copy(trace as []usize);
     kernel_process_trace_render(
-        trace as []usize, count, "process trace:");
+        trace as []usize, count, bs"process trace:");
 }
 
 must_use variant ProcessUartProgressResult { Invalid; Recorded; }
@@ -8345,11 +8426,11 @@ private fn kernel_process_idle_starvation_note(
     }
     if (passes == KERNEL_IDLE_STARVATION_PASSES &&
         atomic_word_swap(&kernel_idle_starvation_reported, 1) == 0) {
-        kernel_boot_log("sched: STARVED cpu=");
+        kernel_boot_log(bs"sched: STARVED cpu=");
         uart_put_udec(raw_cpu);
-        kernel_boot_log(" idled beside Ready pid=");
+        kernel_boot_log(bs" idled beside Ready pid=");
         uart_put_udec(left);
-        kernel_boot_log(" it may run\n");
+        kernel_boot_log(bs" it may run\n");
     }
 }
 
@@ -8836,25 +8917,25 @@ const KERNEL_STACK_WITNESS_BYTES: usize = 64;
 // pool address now, and "the boot stack" used to be spelled as a slot one
 // past the end of an array that no longer exists. An explicit bool says
 // it instead, because a sentinel that has to be out of range needs a range.
-private fn kernel_stack_guard_fail(reason: *u8, word: usize,
+private fn kernel_stack_guard_fail(reason: []const u8, word: usize,
                                    process_stack: bool, base: usize,
                                    frame: borrow FrameRef[process, ExceptionLevel::El0]) {
     // The process the failure is about; none for the boot stack.
     let mut slot: ProcessSlot = process_slot_from_pool(word);
     kernel_log_enter_emergency();
-    kernel_boot_log("kernel stack: OVERFLOW -- ");
+    kernel_boot_log(bs"kernel stack: OVERFLOW -- ");
     kernel_boot_log(reason);
-    kernel_boot_log(" (issues #373/#377) pid=");
+    kernel_boot_log(bs" (issues #373/#377) pid=");
     if (process_stack) {
         uart_put_udec(scheduled_process_pid_of_slot(slot));
     } else {
-        kernel_boot_log("none (boot stack)");
+        kernel_boot_log(bs"none (boot stack)");
     }
-    kernel_boot_log(" bottom=");
+    kernel_boot_log(bs" bottom=");
     uart_put_udec(base);
-    kernel_boot_log(" sp=");
+    kernel_boot_log(bs" sp=");
     uart_put_udec(frame_ref_address(frame));
-    kernel_boot_log(" size=");
+    kernel_boot_log(bs" size=");
     uart_put_udec(KERNEL_PROCESS_STACK_SIZE);
     // How far past the bottom, when it is already past: the number a
     // guard page would have read off the faulting address.
@@ -8863,16 +8944,16 @@ private fn kernel_stack_guard_fail(reason: *u8, word: usize,
         over = kernel_stack_overflow_bytes(slot);
     }
     if (over != 0) {
-        kernel_boot_log(" past-end=");
+        kernel_boot_log(bs" past-end=");
         uart_put_udec(over);
     }
-    kernel_boot_log("\n");
+    kernel_boot_log(bs"\n");
     while (true) { }
 }
 
 must_use variant KernelStackGuardResult {
     Intact;
-    Failed((*u8, usize, bool, usize));
+    Failed(([]const u8, usize, bool, usize));
 }
 
 private fn kernel_stack_guard_inspect()
@@ -8883,7 +8964,7 @@ private fn kernel_stack_guard_inspect()
     // never see it.
     if (kernel_boot_stack_witness_disturbed()) {
         return KernelStackGuardResult::Failed(
-            ("boot stack wrote past its end",
+            (bs"boot stack wrote past its end",
              0, false, boot_stack_bottom));
     }
     let ProcessCurrentRead::Running(current_task) = kernel_process_current_read() else {
@@ -8910,13 +8991,13 @@ private fn kernel_stack_guard_inspect()
             KERNEL_PROCESS_STACK_SIZE - KERNEL_STACK_WITNESS_BYTES,
             KERNEL_STACK_WITNESS_BYTES) != 0) {
         return KernelStackGuardResult::Failed(
-            ("stack wrote past its end, into the run below it",
+            (bs"stack wrote past its end, into the run below it",
              slot.word, true, bottom));
     }
     if (kernel_stack_run_depth(slot, KERNEL_PROCESS_STACK_SIZE,
                                KERNEL_STACK_WITNESS_BYTES) != 0) {
         return KernelStackGuardResult::Failed(
-            ("stack reached its own bottom", slot.word, true, bottom));
+            (bs"stack reached its own bottom", slot.word, true, bottom));
     }
     return KernelStackGuardResult::Intact;
 }
@@ -9010,26 +9091,26 @@ fn kernel_linker_stacks_well_shaped() -> bool {
 // context left to resume even if the stack were sound.
 fn kernel_stack_overflow_fail_stop(sp: usize) {
     kernel_log_enter_emergency();
-    kernel_boot_log("kernel stack: OVERFLOW at exception entry (issue #377) sp=");
+    kernel_boot_log(bs"kernel stack: OVERFLOW at exception entry (issue #377) sp=");
     uart_put_udec(sp);
-    kernel_boot_log(" ");
-    let name: *u8 = match kernel_stack_owner_name(sp) {
-        StaticStackName::Boot => { "below the boot stack" }
-        StaticStackName::Secondary1 => { "below the CPU 1 secondary-core stack" }
-        StaticStackName::Secondary2 => { "below the CPU 2 secondary-core stack" }
-        StaticStackName::Secondary3 => { "below the CPU 3 secondary-core stack" }
-        StaticStackName::Overflow0 => { "below the overflow stack itself" }
-        StaticStackName::Irq0 => { "below the IRQ stack" }
-        StaticStackName::Overflow1 => { "below the CPU 1 overflow stack" }
-        StaticStackName::Irq1 => { "below the CPU 1 IRQ stack" }
-        StaticStackName::Overflow2 => { "below the CPU 2 overflow stack" }
-        StaticStackName::Irq2 => { "below the CPU 2 IRQ stack" }
-        StaticStackName::Overflow3 => { "below the CPU 3 overflow stack" }
-        StaticStackName::Irq3 => { "below the CPU 3 IRQ stack" }
+    kernel_boot_log(bs" ");
+    let name: []const u8 = match kernel_stack_owner_name(sp) {
+        StaticStackName::Boot => { bs"below the boot stack" }
+        StaticStackName::Secondary1 => { bs"below the CPU 1 secondary-core stack" }
+        StaticStackName::Secondary2 => { bs"below the CPU 2 secondary-core stack" }
+        StaticStackName::Secondary3 => { bs"below the CPU 3 secondary-core stack" }
+        StaticStackName::Overflow0 => { bs"below the overflow stack itself" }
+        StaticStackName::Irq0 => { bs"below the IRQ stack" }
+        StaticStackName::Overflow1 => { bs"below the CPU 1 overflow stack" }
+        StaticStackName::Irq1 => { bs"below the CPU 1 IRQ stack" }
+        StaticStackName::Overflow2 => { bs"below the CPU 2 overflow stack" }
+        StaticStackName::Irq2 => { bs"below the CPU 2 IRQ stack" }
+        StaticStackName::Overflow3 => { bs"below the CPU 3 overflow stack" }
+        StaticStackName::Irq3 => { bs"below the CPU 3 IRQ stack" }
         StaticStackName::Other => { kernel_dynamic_stack_owner_name(sp) }
     };
     kernel_boot_log(name);
-    kernel_boot_log("\n");
+    kernel_boot_log(bs"\n");
     while (true) { }
 }
 
@@ -9091,7 +9172,7 @@ private inline fn kernel_stack_owner_name(sp: usize) -> StaticStackName {
     return StaticStackName::Other;
 }
 
-private fn kernel_dynamic_stack_owner_name(sp: usize) -> *u8 {
+private fn kernel_dynamic_stack_owner_name(sp: usize) -> []const u8 {
     let mut cursor = scheduled_process_first_slot();
     let mut walking: bool = true;
     while (walking) {
@@ -9104,7 +9185,7 @@ private fn kernel_dynamic_stack_owner_name(sp: usize) -> *u8 {
                 };
                 if (base != 0 && sp >= base &&
                     sp < base + KERNEL_STACK_RUN_BYTES) {
-                    return "below a process kernel stack";
+                    return bs"below a process kernel stack";
                 }
                 cursor = scheduled_process_next_slot(slot);
             }
@@ -9127,7 +9208,7 @@ private fn kernel_dynamic_stack_owner_name(sp: usize) -> *u8 {
             scheduled_process_spare_unlock(
                 spare_guard, &scheduled_process_spare.mutex);
             if (sp >= spare && sp < spare + KERNEL_STACK_RUN_BYTES) {
-                return "below a reaped process kernel stack";
+                return bs"below a reaped process kernel stack";
             }
             // A name for a stack that failed, which the caller prints.
             return unsafe { page_owner_description_reporter(sp) };
@@ -9339,7 +9420,7 @@ private fn kernel_stack_guard_timing_report() {
         }
     }
     if (found == false) {
-        kernel_boot_log("RECORDED stack guard timing: no process stack\n");
+        kernel_boot_log(bs"RECORDED stack guard timing: no process stack\n");
         return;
     }
     let mut disturbed: usize = 0;
@@ -9372,17 +9453,17 @@ private fn kernel_stack_guard_timing_report() {
         }
     }
     let plain_ticks: u64 = counter_read() - plain_start;
-    kernel_boot_log("RECORDED stack guard timing: rounds=");
+    kernel_boot_log(bs"RECORDED stack guard timing: rounds=");
     uart_put_udec(STACK_GUARD_TIMING_ROUNDS);
-    kernel_boot_log(" permission_ticks=");
+    kernel_boot_log(bs" permission_ticks=");
     uart_put_udec(held_ticks as usize);
-    kernel_boot_log(" integer_ticks=");
+    kernel_boot_log(bs" integer_ticks=");
     uart_put_udec(plain_ticks as usize);
-    kernel_boot_log(" disturbed=");
+    kernel_boot_log(bs" disturbed=");
     uart_put_udec(disturbed);
-    kernel_boot_log(" freq=");
+    kernel_boot_log(bs" freq=");
     uart_put_udec_u64(counter_frequency());
-    kernel_boot_log("\n");
+    kernel_boot_log(bs"\n");
 }
 
 // One byte of a slot's lowest witness, written through the run's permission
@@ -9421,7 +9502,7 @@ private fn kernel_stack_witness_fill(slot: ProcessSlot, value: u8) {
 private fn kernel_stack_guard_probe() {
     let mut slot: ProcessSlot = scheduled_process_probe_slot_acquire();
     if (process_slot_is_none(slot)) {
-        kernel_boot_log("kernel stack guard: no probe process\n");
+        kernel_boot_log(bs"kernel stack guard: no probe process\n");
         return;
     }
     let clean: bool = kernel_stack_bottom(slot) != 0 &&
@@ -9435,9 +9516,9 @@ private fn kernel_stack_guard_probe() {
                                                 KERNEL_STACK_WITNESS_BYTES) == 0;
     scheduled_process_probe_slot_release(slot);
     if (clean && reported && restored) {
-        kernel_boot_log("kernel stack guard: a pooled process witness clean, a disturbed byte reported, poison restored\n");
+        kernel_boot_log(bs"kernel stack guard: a pooled process witness clean, a disturbed byte reported, poison restored\n");
     } else {
-        kernel_boot_log("kernel stack guard: pooled process check FAILED\n");
+        kernel_boot_log(bs"kernel stack guard: pooled process check FAILED\n");
     }
 }
 
@@ -9450,9 +9531,9 @@ fn kernel_stack_watermark_report() {
     kernel_stack_guard_timing_report();
     kernel_stack_guard_probe();
     let deepest: usize = kernel_stack_deepest_bytes();
-    kernel_boot_log("kernel stack watermark: size=");
+    kernel_boot_log(bs"kernel stack watermark: size=");
     uart_put_udec(KERNEL_PROCESS_STACK_SIZE);
-    kernel_boot_log(" deepest=");
+    kernel_boot_log(bs" deepest=");
     uart_put_udec(deepest);
     // A watermark equal to the size is SATURATED: the poison ran out, so
     // this is a floor on what the deepest path needs and not the number
@@ -9460,40 +9541,40 @@ fn kernel_stack_watermark_report() {
     // measure in, or a guard page that reports how far past the end the
     // faulting access was (#377).
     if (deepest >= KERNEL_PROCESS_STACK_SIZE) {
-        kernel_boot_log(" SATURATED (a floor, not the requirement)");
+        kernel_boot_log(bs" SATURATED (a floor, not the requirement)");
     }
     // The boot stack, measured the same way and reported beside them: it
     // is the deepest stack this kernel actually has, and the one nothing
     // used to be able to say anything about.
-    kernel_boot_log(" boot=");
+    kernel_boot_log(bs" boot=");
     uart_put_udec(kernel_boot_stack_used_bytes());
-    kernel_boot_log("/");
+    kernel_boot_log(bs"/");
     uart_put_udec(boot_stack_top - boot_stack_bottom);
     let boot_over: usize = kernel_boot_stack_overflow_bytes();
     if (boot_over != 0) {
-        kernel_boot_log("+");
+        kernel_boot_log(bs"+");
         uart_put_udec(boot_over);
-        kernel_boot_log("OVER");
+        kernel_boot_log(bs"OVER");
     }
     // The interrupt path, separately -- which is the whole point of it
     // having a stack of its own. A per-slot number that no longer
     // includes this is a per-slot number that means something.
-    kernel_boot_log(" irq=");
+    kernel_boot_log(bs" irq=");
     uart_put_udec(kernel_irq_stack_used_bytes());
-    kernel_boot_log("/");
+    kernel_boot_log(bs"/");
     uart_put_udec(irq_stack_top - irq_stack_bottom);
     let irq_over: usize = kernel_irq_stack_overflow_bytes();
     if (irq_over != 0) {
-        kernel_boot_log("+");
+        kernel_boot_log(bs"+");
         uart_put_udec(irq_over);
-        kernel_boot_log("OVER");
+        kernel_boot_log(bs"OVER");
     }
     // Per LIVE process, by pid -- a reaped process's run is recycled now,
     // so there is nothing left to read its poison out of. What those
     // processes reached is in `deepest` above, taken at their reap.
-    kernel_boot_log(" reaped-deepest=");
+    kernel_boot_log(bs" reaped-deepest=");
     uart_put_udec(atomic_word_load(&scheduled_process_stack_deepest_reaped));
-    kernel_boot_log(" per-process=");
+    kernel_boot_log(bs" per-process=");
     let mut report_cursor = scheduled_process_first_slot();
     let mut reporting: bool = true;
     while (reporting) {
@@ -9503,7 +9584,7 @@ fn kernel_stack_watermark_report() {
         let used: usize = kernel_stack_used_bytes(slot);
         if (used != 0) {
             uart_put_udec(scheduled_process_pid_of_slot(slot));
-            kernel_boot_log(":");
+            kernel_boot_log(bs":");
             uart_put_udec(used);
             // Depth PAST the end, which only the region below the stack
             // can answer and which the old one-page stack had no way to
@@ -9511,17 +9592,17 @@ fn kernel_stack_watermark_report() {
             // kernel this half of the line never appears.
             let over: usize = kernel_stack_overflow_bytes(slot);
             if (over != 0) {
-                kernel_boot_log("+");
+                kernel_boot_log(bs"+");
                 uart_put_udec(over);
-                kernel_boot_log("OVER");
+                kernel_boot_log(bs"OVER");
             }
-            kernel_boot_log(" ");
+            kernel_boot_log(bs" ");
         }
         report_cursor = scheduled_process_next_slot(slot);
         }
       }
     }
-    kernel_boot_log("\n");
+    kernel_boot_log(bs"\n");
 }
 
 // What the timer tick decided. `Resume` is the frame to return to, the
@@ -9672,7 +9753,7 @@ fn kernel_process_el1_preempt_real_open() -> usize {
 fn kernel_process_el1_preempt_real_close(answers_ok: usize) -> usize {
     let switches: usize = el1_preempt_real_close();
     if (switches != 0 && answers_ok == 1) {
-        kernel_boot_log("scheduler: el1 preempt real: an ext2 read syscall preempted at EL1 and resumed, every answer intact\n");
+        kernel_boot_log(bs"scheduler: el1 preempt real: an ext2 read syscall preempted at EL1 and resumed, every answer intact\n");
     }
     return switches;
 }
@@ -9684,7 +9765,7 @@ fn kernel_process_el1_preempt_real_close_cross(answers_ok: usize) -> usize {
     let cross: usize = el1_preempt_real_cross_read();
     let switches: usize = el1_preempt_real_close();
     if (switches != 0 && cross != 0 && answers_ok == 1) {
-        kernel_boot_log("scheduler: el1 preempt real: an ext2 read syscall preempted on one CPU and resumed on another, every answer intact\n");
+        kernel_boot_log(bs"scheduler: el1 preempt real: an ext2 read syscall preempted on one CPU and resumed on another, every answer intact\n");
     }
     return cross;
 }
@@ -11948,7 +12029,9 @@ fn kernel_process_terminal_reader(
 // asleep, without a new UART interrupt. Wake Linux retrying readers only;
 // the internal scalar waiter must receive a real byte from the RX handler.
 fn kernel_process_terminal_settings_wake(
-        guard: borrow ProcessRunGuard[&scheduled_process_run_lock]) {
+        guard: borrow ProcessRunGuard[&scheduled_process_run_lock],
+        owed: sink TerminalWakeOwed) {
+    terminal_wake_owed_settle(owed);
     let mut cursor = scheduled_process_first_slot();
     let mut walking: bool = true;
     while (walking) {
@@ -12055,22 +12138,22 @@ fn kernel_process_pid_log_wait(
         pid: usize) {
     match scheduled_process_slot_for_pid_locked(guard, pid) {
         ProcessSlotForPidResult::Missing => {
-            kernel_boot_log("workload: reader pid is gone\n");
+            kernel_boot_log(bs"workload: reader pid is gone\n");
         }
         ProcessSlotForPidResult::Found(slot) => {
-            kernel_boot_log("workload: reader pid="); uart_put_udec(pid);
-            kernel_boot_log(" state=");
+            kernel_boot_log(bs"workload: reader pid="); uart_put_udec(pid);
+            kernel_boot_log(bs" state=");
             uart_put_udec(kernel_process_protocol_state(
                 scheduled_process_record_state_locked(guard, slot)));
-            kernel_boot_log(" wait=");
+            kernel_boot_log(bs" wait=");
             uart_put_udec(kernel_process_protocol_reason(
                 scheduled_process_record_wait_reason_locked(guard, slot)));
-            kernel_boot_log(" delivery=");
+            kernel_boot_log(bs" delivery=");
             match scheduled_process_uart_block_delivery(guard, slot) {
                 UartBlockDelivery::Read => { uart_put_udec(1); }
                 UartBlockDelivery::Scalar => { uart_put_udec(0); }
             }
-            kernel_boot_log("\n");
+            kernel_boot_log(bs"\n");
         }
     }
 }
@@ -12990,7 +13073,7 @@ fn kernel_process_block_uart(current: borrow FrameRef[process, level])
 
 private fn kernel_process_uart_block_published(fixture_block: bool) {
     if (process_test_evidence_record_uart_block(fixture_block)) {
-        kernel_boot_log("uart rx: scheduler child blocked\n");
+        kernel_boot_log(bs"uart rx: scheduler child blocked\n");
     }
 }
 
@@ -13761,7 +13844,7 @@ private fn kernel_process_probe_pending(target: ProcessHandle) -> u64 {
 fn kernel_process_fanout_probe() -> bool !{changes_witness_ProcessCurrent} {
     kernel_process_execution_reset();
     if (kernel_process_fork_signal_probe() == false) {
-        kernel_boot_log("fork and signals: failed\n");
+        kernel_boot_log(bs"fork and signals: failed\n");
         return false;
     }
     let parent_pid: usize = kernel_process_current_pid();
@@ -13835,7 +13918,7 @@ fn kernel_process_fanout_probe() -> bool !{changes_witness_ProcessCurrent} {
         }
     }
     if (kernel_process_ready_order_probe(pids[1], pids[2], pids[0]) == false) {
-        kernel_boot_log("ready order: failed\n");
+        kernel_boot_log(bs"ready order: failed\n");
         return false;
     }
     // Complete all three synthetic clones and drive them to Exited without
@@ -14134,13 +14217,13 @@ private fn execution_publication_cost_log() -> bool {
     process_run_unlock(guard);
     if (plain <= 0 || published <= 0 || live_zero == false ||
         protocol_trace_is_active()) { return false; }
-    kernel_boot_log("RECORDED execution publication cost: pairs=4096 plain=");
+    kernel_boot_log(bs"RECORDED execution publication cost: pairs=4096 plain=");
     uart_put_udec(plain as usize);
-    kernel_boot_log(" published=");
+    kernel_boot_log(bs" published=");
     uart_put_udec(published as usize);
-    kernel_boot_log(" samples=3 live_pid=0 trace=0 freq=");
+    kernel_boot_log(bs" samples=3 live_pid=0 trace=0 freq=");
     uart_put_udec_u64(counter_frequency());
-    kernel_boot_log("\n");
+    kernel_boot_log(bs"\n");
     return true;
 }
 
@@ -17831,7 +17914,7 @@ private fn kernel_process_ext2_limited_park(
         preempt_off (cpu) {
             if (el1_position_probe_on_holder_core(cpu_here_index(cpu))) {
                 if (ext2_watched) {
-                    kernel_boot_log("same-core ext2: waiter published Blocked on the holder's core\n");
+                    kernel_boot_log(bs"same-core ext2: waiter published Blocked on the holder's core\n");
                 }
                 el1_position_probe_note_blocked();
             }
@@ -17848,7 +17931,7 @@ private fn kernel_process_ext2_limited_park(
     if (watched) {
         preempt_off (cpu) {
             if (el1_position_probe_on_holder_core(cpu_here_index(cpu)) && ext2_watched) {
-                kernel_boot_log("same-core ext2: waiter resumed on the holder's core\n");
+                kernel_boot_log(bs"same-core ext2: waiter resumed on the holder's core\n");
             }
         }
         el1_position_probe_disarm();

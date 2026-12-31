@@ -48122,6 +48122,8 @@ fn arch_b(i: {0..<BIT as u64}) -> u64 { return helper() + BIT + i; }|}]);
   module_refused "module: a private const is refused outside the module in an array size"
     "private constant"
     [module_root; module_a; "kernel/x.tkb", "fn x(i: {0..<BIT as u64}) -> u64 { return i; }"];
+  module_refused "module: a private const is refused in another file's static argument (#2519)"
+    "private constant" ["a.tkb", "private const K: u64 = 1;"; "b.tkb", "fn b(i: u64 @ K) {}"];
   module_refused "module: a private const is refused in another file with no module"
     "private constant" ["a.tkb", "private const K: u64 = 1;"; "b.tkb", "fn b() -> u64 { return K; }"];
   Alcotest.test_case "module: a grant opens a declaration to the named module" `Quick
@@ -51027,14 +51029,14 @@ let constant_index_tests =
   issue 2519 ~before:{|const SIZE: usize = 8;
 linear struct T[n: usize] { private id: usize @ n; }
 affine struct U[n: usize] { private id: usize @ n; }|} ~after:"" [
-    "a parameter", "fn f(t: sink T[SIZE]) { let c = t.id; }", Some "'SIZE' is a constant";
-    "a borrowed parameter", "fn f(t: borrow U[SIZE]) {}", Some "'SIZE' is a constant";
-    "a singleton", "fn f(i: usize @ SIZE) {}", Some "'SIZE' is a constant";
-    "in arithmetic", "fn f(t: sink U[k + SIZE]) {}", Some "'SIZE' is a constant";
-    "an extern fn", "extern fn f(t: borrow U[SIZE]);", Some "'SIZE' is a constant";
-    "a result", "extern fn f(i: usize @ k) -> U[SIZE];", Some "'SIZE' is a constant";
+    "a parameter", "fn f(t: sink T[SIZE]) { let c = t.id; }", None;
+    "a borrowed parameter", "fn f(t: borrow U[SIZE]) {}", None;
+    "a singleton", "fn f(i: usize @ SIZE) {}", None;
+    "in arithmetic", "fn f(t: sink U[k + SIZE]) {}", None;
+    "an extern fn", "extern fn f(t: borrow U[SIZE]);", None;
+    "a result", "extern fn f(i: usize @ k) -> U[SIZE];", None;
     "a constant above 2^62", "const BIG: u64 = 0xFFFFFFFFFFFFFFFF;\nfn f(i: u64 @ BIG) {}",
-      Some "'BIG' is a constant";
+      Some "the constant 'BIG' is 18446744073709551615, which is too large";
     "a constant declared later", "fn f(i: usize @ LATE) {}\nconst LATE: usize = 1;",
       Some "'LATE' is a constant";
     "a struct's own parameter", "affine struct V[SIZE: usize] { private id: usize @ SIZE; }",
@@ -51048,14 +51050,40 @@ affine struct U[n: usize] { private id: usize @ n; }|} ~after:"" [
       Some "'SIZE' is a constant";
     "an ordinary struct's own parameter", "struct V[SIZE: usize] { id: usize @ SIZE; }",
       Some "'SIZE' is a constant";
-    "a function type", "fn f(g: fn(borrow U[SIZE])) {}", Some "'SIZE' is a constant";
+    "a function type", "fn f(g: fn(usize @ SIZE)) {}", None;
     "a generic variant's payload",
       "generic variant V(X: type) { N; J(X); K(exists SIZE: usize. U[SIZE]); }\n\
        fn f(m: sink V(u8)) {}", Some "'SIZE' is a constant";
-    "a pointer's address name", "fn f(p: *u8 @ SIZE) {}", Some "'SIZE' is a constant";
-    "a where clause", "fn f(i: usize @ k) where k < SIZE {}", Some "'SIZE' is a constant";
-    "a sum in a where clause", "fn f(i: usize @ k) where k + SIZE <= 9 {}",
-      Some "'SIZE' is a constant";
+    "a pointer's address name", "fn f(p: *u8 @ SIZE) {}",
+      Some "static integer 8 cannot be used where addr";
+    "a where clause", "fn f(i: usize @ k) where k < SIZE {}", None;
+    "a sum in a where clause", "fn f(i: usize @ k) where k + SIZE <= 9 {}", None;
+    "another index is refused, and the message names the constant",
+      "fn f(t: sink T[SIZE]) { let c = t.id; }\nfn g(t: sink T[9]) { f(t); }",
+      Some "8 (the value of SIZE)";
+    "an unknown index is refused",
+      "fn f(t: sink T[SIZE]) { let c = t.id; }\nfn g(t: sink T[n]) { f(t); }",
+      Some "8 (the value of SIZE)";
+    "the same index is accepted",
+      "fn f(t: sink T[SIZE]) { let c = t.id; }\nfn g(t: sink T[8]) { f(t); }", None;
+    "a sum with the constant is refused",
+      "fn f(t: sink T[SIZE + 1]) { let c = t.id; }\nfn g(t: sink T[8]) { f(t); }",
+      Some "static value mismatch";
+    "a sum with the constant is accepted",
+      "fn f(t: sink T[SIZE + 1]) { let c = t.id; }\nfn g(t: sink T[9]) { f(t); }", None;
+    "a constant made of constants",
+      "const TWICE: usize = SIZE * 2;\nfn f(t: sink T[TWICE]) { let c = t.id; }\n\
+       fn g(t: sink T[SIZE]) { f(t); }", Some "16 (the value of TWICE)";
+    "a singleton gets another number",
+      "fn f(i: usize @ SIZE) {}\nfn g() { f(9); }", Some "8 (the value of SIZE)";
+    "a where clause is asked of the caller",
+      "fn f(i: usize @ k) where k < SIZE {}\nfn g() { f(8); }", Some "f requires 8 < 8, which is false here";
+    "a where clause that holds",
+      "fn f(i: usize @ k) where k < SIZE {}\nfn g() { f(7); }", None;
+    "a constant that does not fit the sort",
+      "const WIDE: usize = 300;\nfn f(i: u8 @ WIDE) {}", Some "does not fit its declared sort";
+    "a negative constant that does not fit the sort",
+      "const LOW: i32 = 0 - 4;\nfn f(i: usize @ LOW) {}", Some "does not fit its declared sort";
     "control: the number", "fn f(t: sink T[8]) { let c = t.id; }", None;
     "control: a new name", "fn f(t: sink T[size]) { let c = t.id; }", None;
     "control: the constant in an array and a bound",

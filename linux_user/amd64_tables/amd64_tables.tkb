@@ -38,19 +38,19 @@ fn print_hex_digits(value: u64, digits: usize) {
 
 fn print_hex64(value: u64) { print_hex_digits(value, 16); }
 
-fn newline() { uart_puts("\r\n"); }
+fn newline() { uart_puts(bs"\r\n"); }
 
-fn print_map(name: *u8, result: Amd64MapResult) {
+fn print_map(name: []const u8, result: Amd64MapResult) {
     uart_puts(name);
-    uart_puts(": ");
+    uart_puts(bs": ");
     match result {
-        Amd64MapResult::Mapped => { uart_puts("mapped"); }
-        Amd64MapResult::Unaligned => { uart_puts("unaligned"); }
-        Amd64MapResult::OutsideKernel => { uart_puts("outside the kernel half"); }
-        Amd64MapResult::BadPhysical => { uart_puts("bad physical address"); }
-        Amd64MapResult::AlreadyMapped => { uart_puts("already mapped"); }
-        Amd64MapResult::OutOfTables => { uart_puts("out of tables"); }
-        Amd64MapResult::ForeignTable => { uart_puts("foreign table"); }
+        Amd64MapResult::Mapped => { uart_puts(bs"mapped"); }
+        Amd64MapResult::Unaligned => { uart_puts(bs"unaligned"); }
+        Amd64MapResult::OutsideKernel => { uart_puts(bs"outside the kernel half"); }
+        Amd64MapResult::BadPhysical => { uart_puts(bs"bad physical address"); }
+        Amd64MapResult::AlreadyMapped => { uart_puts(bs"already mapped"); }
+        Amd64MapResult::OutOfTables => { uart_puts(bs"out of tables"); }
+        Amd64MapResult::ForeignTable => { uart_puts(bs"foreign table"); }
     }
     newline();
 }
@@ -66,7 +66,7 @@ fn entry_at(tables: &Amd64PageTables, table_physical: u64,
 
 fn translate(tables: &Amd64PageTables, address: u64) {
     print_hex64(address);
-    uart_puts(" -> ");
+    uart_puts(bs" -> ");
     let mut table: u64 = amd64_pt_root(tables);
     let mut writable: bool = true;
     let mut user: bool = true;
@@ -76,7 +76,7 @@ fn translate(tables: &Amd64PageTables, address: u64) {
     for level: usize in 0..<4 {
         entry = entry_at(tables, table, ((address >> (shift & 63)) as usize) % 512);
         if ((entry & 1) == 0) {
-            uart_puts("unmapped");
+            uart_puts(bs"unmapped");
             newline();
             return;
         }
@@ -87,14 +87,14 @@ fn translate(tables: &Amd64PageTables, address: u64) {
         if (level < 3) { shift = shift - 9; }
     }
     print_hex64(table + (address & 0xFFF));
-    uart_puts(" r");
-    if (writable) { uart_puts("w"); } else { uart_puts("-"); }
-    if (no_execute) { uart_puts("-"); } else { uart_puts("x"); }
-    if (user) { uart_puts(" user"); }
-    if ((entry & 0x100) != 0) { uart_puts(" global"); }
-    if ((entry & 0x18) == 0x18) { uart_puts(" uncached"); }
-    if ((entry & 0x20) != 0) { uart_puts(" A"); }
-    if ((entry & 0x40) != 0) { uart_puts(" D"); }
+    uart_puts(bs" r");
+    if (writable) { uart_puts(bs"w"); } else { uart_puts(bs"-"); }
+    if (no_execute) { uart_puts(bs"-"); } else { uart_puts(bs"x"); }
+    if (user) { uart_puts(bs" user"); }
+    if ((entry & 0x100) != 0) { uart_puts(bs" global"); }
+    if ((entry & 0x18) == 0x18) { uart_puts(bs" uncached"); }
+    if ((entry & 0x20) != 0) { uart_puts(bs" A"); }
+    if ((entry & 0x40) != 0) { uart_puts(bs" D"); }
     newline();
 }
 
@@ -143,13 +143,13 @@ fn count_leaves(tables: &Amd64PageTables) {
             count_under(tables, entry & 0x000FFFFFFFFFF000, &count);
         }
     }
-    uart_puts("leaves ");
+    uart_puts(bs"leaves ");
     uart_print(count.leaves);
-    uart_puts(", written and executed ");
+    uart_puts(bs", written and executed ");
     uart_print(count.written_and_executed);
-    uart_puts(", reachable by ring 3 ");
+    uart_puts(bs", reachable by ring 3 ");
     uart_print(count.reachable_by_ring3);
-    uart_puts(", table pages ");
+    uart_puts(bs", table pages ");
     uart_print(tables.used);
     newline();
 }
@@ -158,19 +158,19 @@ fn count_leaves(tables: &Amd64PageTables) {
 
 // Text, read-only data, data with a hole below a stack, and one device page.
 fn image_cases(tables: &mut Amd64PageTables) {
-    print_map("text", amd64_pt_map(tables, IMAGE_VA + 0x1000,
+    print_map(bs"text", amd64_pt_map(tables, IMAGE_VA + 0x1000,
         IMAGE_PA, 0x2000, Amd64PageKind::KernelText));
-    print_map("rodata", amd64_pt_map(tables, IMAGE_VA + 0x3000,
+    print_map(bs"rodata", amd64_pt_map(tables, IMAGE_VA + 0x3000,
         IMAGE_PA + 0x2000, 0x1000, Amd64PageKind::KernelRodata));
-    print_map("data", amd64_pt_map(tables, IMAGE_VA + 0x4000,
+    print_map(bs"data", amd64_pt_map(tables, IMAGE_VA + 0x4000,
         IMAGE_PA + 0x3000, 0x1000, Amd64PageKind::KernelData));
     // IMAGE_VA + 0x5000 stays unmapped: the guard below a stack.
-    print_map("stack", amd64_pt_map(tables, IMAGE_VA + 0x6000,
+    print_map(bs"stack", amd64_pt_map(tables, IMAGE_VA + 0x6000,
         IMAGE_PA + 0x5000, 0x2000, Amd64PageKind::KernelData));
     // Across a 2 MiB boundary, which takes a second table of leaves.
-    print_map("high data", amd64_pt_map(tables, IMAGE_VA + 0x1FF000,
+    print_map(bs"high data", amd64_pt_map(tables, IMAGE_VA + 0x1FF000,
         IMAGE_PA + 0x10000, 0x2000, Amd64PageKind::KernelData));
-    print_map("device", amd64_pt_map(tables, 0xFFFFFF0000000000,
+    print_map(bs"device", amd64_pt_map(tables, 0xFFFFFF0000000000,
         0xFEE00000, 0x1000, Amd64PageKind::Device));
     translate(tables, IMAGE_VA);
     translate(tables, IMAGE_VA + 0x1000);
@@ -189,36 +189,36 @@ fn image_cases(tables: &mut Amd64PageTables) {
 
 fn refused_cases(tables: &mut Amd64PageTables) {
     let kind_data: u64 = IMAGE_VA + 0x100000;
-    print_map("again", amd64_pt_map(tables, IMAGE_VA + 0x1000, IMAGE_PA,
+    print_map(bs"again", amd64_pt_map(tables, IMAGE_VA + 0x1000, IMAGE_PA,
         0x1000, Amd64PageKind::KernelData));
-    print_map("odd address", amd64_pt_map(tables, kind_data + 8, IMAGE_PA,
+    print_map(bs"odd address", amd64_pt_map(tables, kind_data + 8, IMAGE_PA,
         0x1000, Amd64PageKind::KernelData));
-    print_map("odd frame", amd64_pt_map(tables, kind_data, IMAGE_PA + 1,
+    print_map(bs"odd frame", amd64_pt_map(tables, kind_data, IMAGE_PA + 1,
         0x1000, Amd64PageKind::KernelData));
-    print_map("odd length", amd64_pt_map(tables, kind_data, IMAGE_PA, 0x1001,
+    print_map(bs"odd length", amd64_pt_map(tables, kind_data, IMAGE_PA, 0x1001,
         Amd64PageKind::KernelData));
-    print_map("no length", amd64_pt_map(tables, kind_data, IMAGE_PA, 0,
+    print_map(bs"no length", amd64_pt_map(tables, kind_data, IMAGE_PA, 0,
         Amd64PageKind::KernelData));
-    print_map("lower half", amd64_pt_map(tables, 0x400000, IMAGE_PA, 0x1000,
+    print_map(bs"lower half", amd64_pt_map(tables, 0x400000, IMAGE_PA, 0x1000,
         Amd64PageKind::KernelData));
-    print_map("non-canonical", amd64_pt_map(tables, 0x0000800000000000,
+    print_map(bs"non-canonical", amd64_pt_map(tables, 0x0000800000000000,
         IMAGE_PA, 0x1000, Amd64PageKind::KernelData));
-    print_map("past the top", amd64_pt_map(tables, 0xFFFFFFFFFFFFF000,
+    print_map(bs"past the top", amd64_pt_map(tables, 0xFFFFFFFFFFFFF000,
         IMAGE_PA, 0x2000, Amd64PageKind::KernelData));
-    print_map("frame past 52 bits", amd64_pt_map(tables, kind_data,
+    print_map(bs"frame past 52 bits", amd64_pt_map(tables, kind_data,
         0x10000000000000, 0x1000, Amd64PageKind::KernelData));
-    print_map("frames past 52 bits", amd64_pt_map(tables, kind_data,
+    print_map(bs"frames past 52 bits", amd64_pt_map(tables, kind_data,
         0xFFFFFFFFFF000, 0x2000, Amd64PageKind::KernelData));
-    print_map("last page", amd64_pt_map(tables, 0xFFFFFFFFFFFFF000, IMAGE_PA,
+    print_map(bs"last page", amd64_pt_map(tables, 0xFFFFFFFFFFFFF000, IMAGE_PA,
         0x1000, Amd64PageKind::KernelData));
     translate(tables, 0xFFFFFFFFFFFFFFFF);
     // An entry that names a table outside these.
     let root_slot: usize = ((0xFFFF900000000000 as u64 >> 39) as usize) % 512;
     tables.words[root_slot] = 0x9000000 | 3;
-    print_map("foreign entry", amd64_pt_map(tables, 0xFFFF900000000000,
+    print_map(bs"foreign entry", amd64_pt_map(tables, 0xFFFF900000000000,
         IMAGE_PA, 0x1000, Amd64PageKind::KernelData));
     tables.words[root_slot] = POOL_PHYSICAL | 3;
-    print_map("entry naming the top table", amd64_pt_map(tables,
+    print_map(bs"entry naming the top table", amd64_pt_map(tables,
         0xFFFF900000000000, IMAGE_PA, 0x1000, Amd64PageKind::KernelData));
     tables.words[root_slot] = 0;
 }
@@ -243,23 +243,23 @@ fn exhaustion(tables: &mut Amd64PageTables) {
             Amd64MapResult::BadPhysical => {}
             Amd64MapResult::AlreadyMapped => {}
             Amd64MapResult::OutOfTables => {
-                uart_puts("out of tables at mapping ");
+                uart_puts(bs"out of tables at mapping ");
                 uart_print(i);
                 newline();
             }
             Amd64MapResult::ForeignTable => {}
         }
     }
-    uart_puts("mapped ");
+    uart_puts(bs"mapped ");
     uart_print(mapped);
-    uart_puts(", table pages ");
+    uart_puts(bs", table pages ");
     uart_print(tables.used);
     newline();
     amd64_pt_init(tables, POOL_PHYSICAL + 8);
-    print_map("tables not on a page", amd64_pt_map(tables, IMAGE_VA, IMAGE_PA,
+    print_map(bs"tables not on a page", amd64_pt_map(tables, IMAGE_VA, IMAGE_PA,
         0x1000, Amd64PageKind::KernelData));
     amd64_pt_init(tables, 0xFFFFFFFFC0000);
-    print_map("tables past 52 bits", amd64_pt_map(tables, IMAGE_VA, IMAGE_PA,
+    print_map(bs"tables past 52 bits", amd64_pt_map(tables, IMAGE_VA, IMAGE_PA,
         0x1000, Amd64PageKind::KernelData));
 }
 
@@ -267,62 +267,62 @@ fn exhaustion(tables: &mut Amd64PageTables) {
 
 const TSS_ADDRESS: u64 = 0xFFFFFFFF80ABCDE8;
 
-fn print_segment(name: *u8, gdt: &Amd64Gdt, selector: u16) {
+fn print_segment(name: []const u8, gdt: &Amd64Gdt, selector: u16) {
     let index: usize = (selector as usize) / 8;
     if (index >= 7) { return; }
     let word: u64 = gdt.words[index];
     uart_puts(name);
-    uart_puts(" selector ");
+    uart_puts(bs" selector ");
     print_hex_digits(selector as u64, 2);
-    uart_puts(" access ");
+    uart_puts(bs" access ");
     print_hex_digits((word >> 40) & 0xFF, 2);
-    uart_puts(" privilege ");
+    uart_puts(bs" privilege ");
     uart_print(((word >> 45) & 3) as usize);
-    if (((word >> 43) & 1) != 0) { uart_puts(" code"); }
-    else { uart_puts(" data"); }
-    if (((word >> 53) & 1) != 0) { uart_puts(" long"); }
+    if (((word >> 43) & 1) != 0) { uart_puts(bs" code"); }
+    else { uart_puts(bs" data"); }
+    if (((word >> 53) & 1) != 0) { uart_puts(bs" long"); }
     newline();
 }
 
 fn gdt_case(gdt: &Amd64Gdt) {
     for i: usize in 0..<7 {
-        uart_puts("gdt ");
+        uart_puts(bs"gdt ");
         uart_print(i);
-        uart_puts(" ");
+        uart_puts(bs" ");
         print_hex64(gdt.words[i]);
         newline();
     }
-    print_segment("kernel code", gdt, AMD64_KERNEL_CS);
-    print_segment("kernel data", gdt, AMD64_KERNEL_SS);
-    print_segment("user data", gdt, AMD64_USER_SS);
-    print_segment("user code", gdt, AMD64_USER_CS);
+    print_segment(bs"kernel code", gdt, AMD64_KERNEL_CS);
+    print_segment(bs"kernel data", gdt, AMD64_KERNEL_SS);
+    print_segment(bs"user data", gdt, AMD64_USER_SS);
+    print_segment(bs"user code", gdt, AMD64_USER_CS);
     let low: u64 = gdt.words[(AMD64_TSS_SELECTOR as usize) / 8 % 7];
     let high: u64 = gdt.words[((AMD64_TSS_SELECTOR as usize) / 8 + 1) % 7];
     let base: u64 = ((low >> 16) & 0xFFFFFF) | ((low >> 56) << 24) |
         (high << 32);
-    uart_puts("tss descriptor base ");
+    uart_puts(bs"tss descriptor base ");
     print_hex64(base);
-    uart_puts(" limit ");
+    uart_puts(bs" limit ");
     uart_print((low & 0xFFFF) as usize);
-    uart_puts(" type ");
+    uart_puts(bs" type ");
     uart_print(((low >> 40) & 0xF) as usize);
-    uart_puts(" present ");
+    uart_puts(bs" present ");
     uart_print(((low >> 47) & 1) as usize);
     newline();
 }
 
 fn tss_case(tss: &Amd64Tss) {
-    uart_puts("tss rsp0 ");
+    uart_puts(bs"tss rsp0 ");
     print_hex64(tss.rsp0);
-    uart_puts(" ist1 ");
+    uart_puts(bs" ist1 ");
     print_hex64(tss.ist1);
-    uart_puts(" ist2 ");
+    uart_puts(bs" ist2 ");
     print_hex64(tss.ist2);
-    uart_puts(" ist3 ");
+    uart_puts(bs" ist3 ");
     print_hex64(tss.ist3);
-    uart_puts(" io map at ");
+    uart_puts(bs" io map at ");
     uart_print(tss.io_map_base as usize);
-    uart_puts(" of ");
+    uart_puts(bs" of ");
     uart_print(sizeof(Amd64Tss));
     newline();
 }
@@ -333,15 +333,15 @@ fn print_gate(idt: &Amd64Idt, vector: {0..<256 as usize}) {
     let offset: u64 = (idt.gates[vector].offset_low as u64) |
         ((idt.gates[vector].offset_middle as u64) << 16) |
         ((idt.gates[vector].offset_high as u64) << 32);
-    uart_puts("gate ");
+    uart_puts(bs"gate ");
     uart_print(vector);
-    uart_puts(" offset ");
+    uart_puts(bs" offset ");
     print_hex64(offset);
-    uart_puts(" selector ");
+    uart_puts(bs" selector ");
     print_hex_digits(idt.gates[vector].selector as u64, 2);
-    uart_puts(" ist ");
+    uart_puts(bs" ist ");
     uart_print(idt.gates[vector].ist as usize);
-    uart_puts(" attributes ");
+    uart_puts(bs" attributes ");
     print_hex_digits(idt.gates[vector].attributes as u64, 2);
     newline();
 }
@@ -366,43 +366,43 @@ fn idt_case(idt: &Amd64Idt) {
         }
         if (idt.gates[v].ist != 0) { with_stack = with_stack + 1; }
     }
-    uart_puts("gates to their stub ");
+    uart_puts(bs"gates to their stub ");
     uart_print(as_stated);
-    uart_puts(", on a stack of their own ");
+    uart_puts(bs", on a stack of their own ");
     uart_print(with_stack);
     newline();
 }
 
 // ---- control registers ----
 
-fn features_case(name: *u8, basic: usize, leaf7: usize, extended: usize,
+fn features_case(name: []const u8, basic: usize, leaf7: usize, extended: usize,
                  extended1: usize) {
     let mut features: Amd64CpuFeatures =
         amd64_cpu_features(basic, leaf7, extended, extended1);
     uart_puts(name);
-    uart_puts(": nx ");
+    uart_puts(bs": nx ");
     uart_print(features.no_execute);
-    uart_puts(" smep ");
+    uart_puts(bs" smep ");
     uart_print(features.smep);
-    uart_puts(" smap ");
+    uart_puts(bs" smap ");
     uart_print(features.smap);
-    uart_puts(" cr4 ");
+    uart_puts(bs" cr4 ");
     // PAE off and PGE on, as a firmware might leave them.
     print_hex64(amd64_cr4_for_kernel(0x80, &features) as u64);
     newline();
 }
 
 fn control_case() {
-    features_case("all", 13, 0x100080, 0x80000008, 0x100000);
-    features_case("none", 13, 0, 0x80000008, 0);
-    features_case("old leaves", 6, 0x100080, 0x80000000, 0x100000);
-    uart_puts("cr4 before the tables ");
+    features_case(bs"all", 13, 0x100080, 0x80000008, 0x100000);
+    features_case(bs"none", 13, 0, 0x80000008, 0);
+    features_case(bs"old leaves", 6, 0x100080, 0x80000000, 0x100000);
+    uart_puts(bs"cr4 before the tables ");
     print_hex64(amd64_cr4_before_tables(0x80) as u64);
     newline();
     // Paging and protection on, caches off, as at no sane hand-over.
-    uart_puts("cr0 ");
+    uart_puts(bs"cr0 ");
     print_hex64(amd64_cr0_for_kernel(0xE0000011) as u64);
-    uart_puts(" efer ");
+    uart_puts(bs" efer ");
     print_hex64(amd64_efer_for_kernel(0x500) as u64);
     newline();
 }
@@ -438,11 +438,11 @@ fn app_main() {
     idt_case(&idt);
     let mut pointer: Amd64TablePointer;
     amd64_table_pointer_fill(&pointer, 0xFFFFFFFF80200000, (sizeof(Amd64Idt) - 1) as u16);
-    uart_puts("idt pointer limit ");
+    uart_puts(bs"idt pointer limit ");
     uart_print(pointer.limit as usize);
-    uart_puts(" base ");
+    uart_puts(bs" base ");
     print_hex64(pointer.base);
     newline();
     control_case();
-    uart_puts("done\r\n");
+    uart_puts(bs"done\r\n");
 }

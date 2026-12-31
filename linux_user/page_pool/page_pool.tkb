@@ -14,16 +14,16 @@ use "linux_user/page_pool/page_pool_core.tkb";
 
 fn app_main() {
     page_pool_init();
-    uart_puts("page_pool\n");
+    uart_puts(bs"page_pool\n");
 
     match page_alloc() {
         PageAllocResult::OutOfMemory => {
-            uart_puts("first allocation failed\n");
+            uart_puts(bs"first allocation failed\n");
         }
         PageAllocResult::Allocated(first) => {
             match page_alloc() {
                 PageAllocResult::OutOfMemory => {
-                    uart_puts("second allocation failed\n");
+                    uart_puts(bs"second allocation failed\n");
                     page_free(first);
                 }
                 PageAllocResult::Allocated(second) => {
@@ -31,34 +31,34 @@ fn app_main() {
                     { let bytes = page_bytes(first); bytes[0] = 17; bytes[4095] = 18; }
                     { let bytes = page_bytes(second); bytes[0] = 34; }
 
-                    uart_puts("allocated: ");
+                    uart_puts(bs"allocated: ");
                     uart_print(page_index(first));
-                    uart_puts(" ");
+                    uart_puts(bs" ");
                     uart_print(page_index(second));
-                    uart_puts("\nvalues: ");
+                    uart_puts(bs"\nvalues: ");
                     { let bytes = page_bytes(first);
                       uart_print(bytes[0]);
-                      uart_puts(" ");
+                      uart_puts(bs" ");
                       uart_print(bytes[4095]); }
-                    uart_puts(" ");
+                    uart_puts(bs" ");
                     { let bytes = page_bytes(second); uart_print(bytes[0]); }
-                    uart_puts("\ngenerations: ");
+                    uart_puts(bs"\ngenerations: ");
                     uart_print(page_generation(first));
-                    uart_puts(" ");
+                    uart_puts(bs" ");
                     uart_print(page_generation(second));
-                    uart_puts("\n");
+                    uart_puts(bs"\n");
 
                     page_free(first);
                     match page_alloc() {
                         PageAllocResult::OutOfMemory => {
-                            uart_puts("reuse allocation failed\n");
+                            uart_puts(bs"reuse allocation failed\n");
                         }
                         PageAllocResult::Allocated(reused) => {
-                            uart_puts("reused: ");
+                            uart_puts(bs"reused: ");
                             uart_print(page_index(reused));
-                            uart_puts(" generation ");
+                            uart_puts(bs" generation ");
                             uart_print(page_generation(reused));
-                            uart_puts("\n");
+                            uart_puts(bs"\n");
                             page_free(reused);
                         }
                     }
@@ -67,5 +67,5 @@ fn app_main() {
             }
         }
     }
-    uart_puts("done\n");
+    uart_puts(bs"done\n");
 }

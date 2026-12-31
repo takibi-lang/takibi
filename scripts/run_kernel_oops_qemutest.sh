@@ -338,16 +338,18 @@ for _ in $(seq 1 50); do
             # Core 0 releases the start reservation in that window; the
             # classification must use the value the CAS observed (#613),
             # never a later load (#556).
-            claim_release_line=$(python3 - "$REPO_ROOT/kernel/lib/occupancy.tkb" <<'PYLINE'
-import sys
-lines = open(sys.argv[1], encoding="ascii").read().splitlines()
-hits = [i + 1 for i, line in enumerate(lines)
-        if "if (current == WORLD_STOP_CLAIM_START) {" in line]
-assert len(hits) == 1, hits
-print(hits[0])
-PYLINE
-)
-            claim_breaks=(-ex "break kernel/lib/occupancy.tkb:$claim_release_line thread 2")
+            # The failed path is the CAS's one clrex (GitHub issue #2910).
+            # A line breakpoint does not work: the match arms fold into a
+            # select with no line of their own, and GDB 15 moved the stop to
+            # the caller, before the CAS, where the window was never met.
+            claim_failed_at=$(llvm-objdump-20 -d --no-show-raw-insn \
+                    --disassemble-symbols=world_stop_claim_as "$ELF" |
+                awk '$2 == "clrex" { sub(":", "", $1); print $1 }')
+            if [ "$(wc -w <<<"$claim_failed_at")" -ne 1 ]; then
+                echo "FAIL kernel/qemu oops: world_stop_claim_as has not one clrex, the failed CAS's path" >&2
+                exit 1
+            fi
+            claim_breaks=(-ex "break *0x$claim_failed_at thread 2")
         else
             claim_breaks=(-ex "break *world_stop_claim thread 2"
                           -ex "ignore \$bpnum 1"

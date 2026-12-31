@@ -414,7 +414,7 @@ CALLS_PLANTS = [
      b"calls: a thread failed at 3\n"),
     ("stay-on", "a power-off that answers 0 and goes on",
      {"kernel/kernel/syscall.tkb": (
-         '            return syscall_system_stop("system stop: poweroff (all cores parked)\\n");',
+         '            return syscall_system_stop(bs"system stop: poweroff (all cores parked)\\n");',
          "            return SyscallAction::Resume(0);")},
      VIEWER_END + b"100"),
 ]
@@ -497,8 +497,8 @@ LOG_PLANTS = [
          "    kernel_log_tx_activate();\n", "")}),
     ("held-output", "a crash report that leaves the queued output unsent",
      {"kernel/arch/riscv/kernel/exception_evidence.tkb": (
-         '    riscv_evidence_console();\n    ddb_write(bs"riscv stack overflow: hart=");',
-         '    ddb_write(bs"riscv stack overflow: hart=");')}),
+         '    riscv_evidence_console();\n    ddb_puts(bs"riscv stack overflow: hart=");',
+         '    ddb_puts(bs"riscv stack overflow: hart=");')}),
 ]
 PLANTS = [
     # name, what, the text to replace, its replacement, the FAIL line's
