@@ -816,7 +816,7 @@ fn kernel_test_common_probes() {
         // longer exists. What this probe proves is what it says now: two
         // processes, one of each descriptor kind installed, an offset
         // shared across a clone, and every reference given back.
-        kernel_boot_log("fd table: processes=2 kinds=terminal+file+listener+connection, rollback after 1 install leaves child empty and refs restored, clone retry+offset sharing ok, refs clean\n");
+        kernel_boot_log("fd table: processes=2 kinds=terminal+file+listener+connection, 1-install rollback leaves child empty, refs restored, clone retry+offset sharing ok, refs clean\n");
     } else {
         kernel_boot_log("fd table: failed\n");
     }
@@ -922,7 +922,7 @@ fn kernel_test_common_probes() {
                 kernel_boot_log("tcp listen route: failed\n");
             }
             if (pending_tcp_chain_probe(ready)) {
-                kernel_boot_log("tcp retransmit queue: five outstanding segments past the old ceiling of 4, per-segment records intact and in order, one connection's reset leaves another's, the emptied queue keeps its chunk ok\n");
+                kernel_boot_log("tcp retransmit queue: five outstanding segments past the old ceiling of 4, records intact and in order, one reset leaves another's, empty queue keeps chunk ok\n");
             } else {
                 kernel_boot_log("tcp retransmit queue: failed\n");
             }
