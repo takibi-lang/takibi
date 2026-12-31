@@ -1,8 +1,10 @@
-"""The planted controls of the AMD64 boot image's event wait cases (GitHub
-issue #2809, the cases of #2700 in kernel/arch/amd64/boot/event_check.tkb).
+"""The planted controls of the AMD64 boot image: of its event wait cases
+(GitHub issue #2809, the cases of #2700 in
+kernel/arch/amd64/boot/event_check.tkb) and of the read-only text in its
+direct map (#2806).
 
 Each plant is one edit of one source file under kernel/arch/amd64 that one
-case must report. build() makes a tree in which that directory is a copy with
+case, or the runner's table check, must report. build() makes a tree in which that directory is a copy with
 the edit and every other kernel path a link, and runs the image's compile
 command there, so that confinement and the execution model judge the planted
 files by their own paths; the runner boots the result
@@ -54,6 +56,13 @@ PLANTS = (
     Plant("sti-before-the-pair", "pending at sti_hlt", "boot/event_check.tkb",
           "    sti_hlt();\n", "    sti_irq();\n    sti_hlt();\n", hangs=True),
 )
+
+# No event wait case: the runner judges the planted guest's page tables. The
+# range that the direct map may not write is made empty (GitHub issue #2806).
+UNSEALED_TEXT = Plant(
+    "direct-map-unsealed", "", "boot/tables.tkb",
+    "(layout.rodata_end - base + load_physical) as u64);",
+    "(layout.text_start - base + load_physical) as u64);")
 
 
 def planted_text(text: str, plant: Plant) -> str:

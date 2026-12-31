@@ -2278,11 +2278,13 @@ TSC and local APIC timer against the PIT, counts one second of timer ticks,
 writes to a guard page and reports that fault on COM1. The same target boots a
 second guest with a planted stack overflow, which must be reported as a double
 fault, and a third that QEMU gives four CPUs, a command line and more PCI
-devices; the PCI report is compared with QEMU's own `query-pci`. It also
-builds and boots one image for each plant of `scripts/amd64_boot_plants.py`, a
-source edit of the event wait or of its check, which the case it names must
-report. There is no scheduler tick, page allocator, user mode, second CPU or
-PCI driver yet, and no interrupt of a device has been delivered.
+devices; the PCI report is compared with QEMU's own `query-pci`. In the tables
+that it reads back, no writable page may reach a frame of the image's text or
+read-only data. It also builds and boots one image for each plant of
+`scripts/amd64_boot_plants.py`: a source edit of the event wait or of its check,
+which the case it names must report, or a direct map with nothing sealed, whose
+tables must be refused. There is no scheduler tick, page allocator, user mode,
+second CPU or PCI driver yet, and no interrupt of a device has been delivered.
 
 The operations that change the page tables of a user process and the process
 stack window (`arch/amd64/mm/mmu.tkb` and `mm/stack_slot.tkb` over the typed

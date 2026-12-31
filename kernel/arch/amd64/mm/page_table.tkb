@@ -34,7 +34,8 @@
 // - W^X holds for one address at a time: nothing refuses a second mapping
 //   that makes the frames of the text writable. amd64_pt_map_direct makes no
 //   such mapping of the range its caller gives it, and takes that range on
-//   trust.
+//   trust. `make amd64-boot-qemu` refuses a writable page over the text or the
+//   read-only data in the tables that the boot loads.
 // - 64 table pages hold the direct map of QEMU's machine. A machine whose
 //   memory map needs more is refused (OutOfTables).
 // - Trusted: `physical` is where the tables really are in physical memory,

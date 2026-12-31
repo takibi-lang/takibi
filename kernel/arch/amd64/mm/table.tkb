@@ -35,8 +35,9 @@
 //   leaf outside the stack window. The other kernel mappings are the boot
 //   path's (mm/page_table.tkb) and do not change.
 // - A kernel data leaf may name any frame, the image's text among them: nothing
-//   here knows which frames those are (GitHub issue #2806). Nothing checks who
-//   writes a slot's entry either.
+//   here knows which frames those are. The read-only range of GitHub issue
+//   #2806 is the direct map's alone. Nothing checks who writes a slot's entry
+//   either.
 // - Trusted: no top entry of the kernel's tables is added after the first root
 //   is built. That root holds a copy of the kernel's half as it was.
 // - Nothing says that a table stays one while a handle of it or an entry that

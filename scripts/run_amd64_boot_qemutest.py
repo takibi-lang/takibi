@@ -18,8 +18,10 @@ The first guest must print the lines of judge_boot, the last of them
 Then, on the same guest, the page tables and control registers are read back
 through the monitor, and an injected NMI must be reported from its stack. The
 tables must hold the image, the local APIC's page and the direct map of the
-RAM that the guest reported, in which the image's text and read-only data
-cannot be written (#2806); changed copies of the listing must be refused.
+RAM that the guest reported, and no writable page of them may reach a frame of
+the image's text or read-only data (#2806); changed copies of the listing must
+be refused. One more guest runs an image whose direct map is given nothing to
+seal, and that check must refuse its tables.
 
 Of the first guest the runner also judges the clock (judge_clock): 64 ticks
 of the local APIC timer must be one second by the kernel's clock, by the TSC
@@ -780,6 +782,62 @@ def expected_pages(sym: dict[str, int], firmware: Firmware) \
     return pages
 
 
+def tlb_leaf(line: str) -> tuple[int, int, str]:
+    """(address, frame, flags) of one line of `info tlb`."""
+    match = re.match(r"([0-9a-f]{16}): ([0-9a-f]{16}) (\S{9})", line)
+    if not match:
+        raise LaneError(f"unknown `info tlb` line {line!r}")
+    return int(match[1], 16), int(match[2], 16), match[3]
+
+
+def writable_text_pages(listing: str, sym: dict[str, int],
+                        firmware: Firmware) -> list[tuple[int, int]]:
+    """(address, bytes) of every writable page of `info tlb` that reaches a
+    frame of the image's text or read-only data. A large page is 2 MiB: the
+    kernel makes no larger one."""
+    load = firmware.image[0] - sym["amd64_image_base"]
+    low, high = (sym["amd64_text_start"] + load,
+                 sym["amd64_rodata_end"] + load)
+    found = []
+    for line in listing.splitlines():
+        address, frame, flags = tlb_leaf(line)
+        size = LARGE_PAGE if flags[2] == "P" else PAGE
+        if flags[8] == "W" and frame < high and low < frame + size:
+            found.append((address, size))
+    return found
+
+
+def check_text_sealed(listing: str, sym: dict[str, int],
+                      firmware: Firmware) -> None:
+    """No writable page, at whatever address, reaches the text or the
+    read-only data (#2806)."""
+    found = writable_text_pages(listing, sym, firmware)
+    if found:
+        shown = ", ".join(f"{address:#x}" for address, _ in found[:4])
+        raise LaneError(f"{len(found)} writable pages reach the image's text "
+                        f"or read-only data: {shown}")
+
+
+def check_unsealed_tables(listing: str, sym: dict[str, int],
+                          firmware: Firmware) -> None:
+    """The planted image's direct map writes the first frame of the text, and
+    nothing outside the direct map does."""
+    alias = (DIRECT_MAP + firmware.image[0] + sym["amd64_text_start"]
+             - sym["amd64_image_base"])
+    found = writable_text_pages(listing, sym, firmware)
+    if not any(address <= alias < address + size for address, size in found):
+        raise LaneError(f"the unsealed direct map does not write {alias:#x}")
+    if not all(DIRECT_MAP <= address < DIRECT_MAP + DIRECT_MAP_BYTES
+               for address, _ in found):
+        raise LaneError("the unsealed image writes its text outside the "
+                        "direct map too")
+    try:
+        check_text_sealed(listing, sym, firmware)
+    except LaneError:
+        return
+    raise LaneError("the text check passed an unsealed direct map")
+
+
 def check_tables(listing: str, sym: dict[str, int],
                  firmware: Firmware) -> None:
     """`info tlb` outside the device space, which check_device_pages judges:
@@ -787,10 +845,7 @@ def check_tables(listing: str, sym: dict[str, int],
     uncached and each page of the direct map onto its own frame."""
     found = {}
     for line in listing.splitlines():
-        match = re.match(r"([0-9a-f]{16}): ([0-9a-f]{16}) (\S{9})", line)
-        if not match:
-            raise LaneError(f"unknown `info tlb` line {line!r}")
-        address, frame, flags = int(match[1], 16), int(match[2], 16), match[3]
+        address, frame, flags = tlb_leaf(line)
         if DEVICE_SPACE <= address < DEVICE_SPACE + DEVICE_SPACE_BYTES:
             continue
         if flags[7] == "U":
@@ -814,7 +869,8 @@ def check_tables(listing: str, sym: dict[str, int],
 
 def check_table_controls(listing: str, sym: dict[str, int],
                          firmware: Firmware) -> None:
-    """check_tables refuses these changes of a listing it took."""
+    """check_tables and check_text_sealed refuse these changes of a listing
+    that they took."""
     lines = listing.splitlines()
     text = (sym["amd64_text_start"] - sym["amd64_image_base"]
             + firmware.image[0])
@@ -835,6 +891,23 @@ def check_table_controls(listing: str, sym: dict[str, int],
         except LaneError:
             continue
         raise LaneError(f"the table check passed {name}")
+    # check_tables reads no frame of a page of the image: a data page over the
+    # text is for check_text_sealed.
+    data = next(n for n, line in enumerate(lines)
+                if sym["amd64_rodata_end"] <= tlb_leaf(line)[0]
+                < sym["amd64_image_end"] and tlb_leaf(line)[2][8] == "W")
+    address, _, data_flags = tlb_leaf(lines[data])
+    for name, changed in (
+            ("a writable second address of the text",
+             changes["a writable second address of the text"]),
+            ("a data page of the image over a text frame",
+             lines[:data] + [f"{address:016x}: {text:016x} {data_flags}"]
+             + lines[data + 1:])):
+        try:
+            check_text_sealed("\n".join(changed), sym, firmware)
+        except LaneError:
+            continue
+        raise LaneError(f"the text check passed {name}")
 
 
 def register(registers: str, name: str) -> int:
@@ -1023,6 +1096,7 @@ def run_boot(work: Path, image: bytes, sym: dict[str, int],
             pass
         else:
             raise LaneError("another CR3 passed the process root check")
+        check_text_sealed(listing, sym, firmware)
         check_tables(listing, sym, firmware)
         check_table_controls(listing, sym, firmware)
         check_firmware_memory(guest, guest.serial(), listing, sym, 1, None)
@@ -1123,12 +1197,18 @@ def judge_planted_failure(guest: "Guest", plant: amd64_boot_plants.Plant,
         raise LaneError("the boot judge passed a failed case")
 
 
-def run_plant(work: Path, plant: amd64_boot_plants.Plant,
-              assembled: list[Path], compiler: list[str], log: Path) -> None:
+def build_plant(work: Path, plant: amd64_boot_plants.Plant,
+                assembled: list[Path], compiler: list[str]) \
+        -> tuple[Path, Path]:
     try:
-        elf, efi = amd64_boot_plants.build(plant, work, assembled, compiler)
+        return amd64_boot_plants.build(plant, work, assembled, compiler)
     except ValueError as error:
         raise LaneError(str(error)) from error
+
+
+def run_plant(work: Path, plant: amd64_boot_plants.Plant,
+              assembled: list[Path], compiler: list[str], log: Path) -> None:
+    elf, efi = build_plant(work, plant, assembled, compiler)
     sym = symbols(str(elf))
     guest = Guest(work, efi.read_bytes(), log)
     try:
@@ -1138,6 +1218,24 @@ def run_plant(work: Path, plant: amd64_boot_plants.Plant,
         guest.stop()
     print(f"amd64-boot-qemu: plant {plant.name} refused by the case "
           f"{plant.case!r}")
+
+
+def run_unsealed(work: Path, assembled: list[Path], compiler: list[str],
+                 log: Path) -> None:
+    """The control of check_text_sealed: an image that seals nothing boots,
+    and its tables are refused (#2806)."""
+    plant = amd64_boot_plants.UNSEALED_TEXT
+    elf, efi = build_plant(work, plant, assembled, compiler)
+    sym = symbols(str(elf))
+    guest = Guest(work, efi.read_bytes(), log)
+    try:
+        guest.await_reports(1)
+        listing = guest.monitor("info tlb")
+        firmware = parse_firmware(split_reports(guest.serial())[1], 1, None)
+        check_unsealed_tables(listing, sym, firmware)
+    finally:
+        guest.stop()
+    print(f"amd64-boot-qemu: plant {plant.name} refused by the text check")
 
 
 def main(argv: list[str]) -> int:
@@ -1165,6 +1263,9 @@ def main(argv: list[str]) -> int:
                 partial(run_plant, plant=plant, assembled=assembled,
                         compiler=compiler))
                for plant in amd64_boot_plants.PLANTS]
+    guests.append((f"plant-{amd64_boot_plants.UNSEALED_TEXT.name}",
+                   partial(run_unsealed, assembled=assembled,
+                           compiler=compiler)))
     for name, run in guests:
         log = logs / f"qemu-{name}.serial.log"
         with tempfile.TemporaryDirectory(prefix="takibi-amd64-") as work:
@@ -1179,8 +1280,9 @@ def main(argv: list[str]) -> int:
           "QEMU's list with MSI-X set in virtio ones, timer ticks and the "
           "clock against the TSC and the host, deliberate fault, page tables and "
           "control registers, NMI, a planted stack overflow reported as a "
-          "double fault and refused as a boot, and each event wait case "
-          "refusing its planted defect")
+          "double fault and refused as a boot, each event wait case "
+          "refusing its planted defect, and no writable page over the text, "
+          "which an image with an unsealed direct map fails")
     return 0
 
 
