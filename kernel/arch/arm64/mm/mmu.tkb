@@ -209,7 +209,9 @@ inline unsafe fn mmu_user_leaf_install(
 // Unsafe: the caller shows that `l2_physical` is the live branch table of a root,
 // and keeps the leaf table until the number of that root is invalidated.
 unsafe fn mmu_user_leaf_remove(l2_physical: PhysAddr, l2_index: {0..<MMU_TABLE_ENTRY_COUNT as usize}) !{changes_witness_CowMappingLoan} {
-    let l2: usize = phys_to_kernel(l2_physical);
+    // phys_to_kernel's identity, written here: a debug image keeps that call,
+    // and the unlink of a leaf table is the entry write and its barrier alone.
+    let l2: usize = l2_physical as usize;
     // The caller's condition, passed on.
     unsafe { mmu_table_entry_write(l2, l2_index, 0); }
     dsb_ishst();
