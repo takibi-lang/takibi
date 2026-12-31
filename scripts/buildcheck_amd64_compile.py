@@ -124,7 +124,7 @@ STUBS = {
         "fn address_space_live_count() -> usize { return 0; }\n"
         "fn address_space_probe_root_release(word: usize) {}"),
     "kernel_boot_log_resource_exhausted": (
-        (), "fn kernel_boot_log_resource_exhausted(resource: *u8, "
+        (), "fn kernel_boot_log_resource_exhausted(resource: []const u8, "
         "capacity: usize) {}"),
     "cpu_id": (
         ("kernel/lib/execution_model.tkb",),
