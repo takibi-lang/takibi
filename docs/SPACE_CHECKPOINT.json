@@ -2,8 +2,8 @@
   "date": "2026-12-31",
   "event": "incremental",
   "decision": "reuse",
-  "source_sha256": "1331a03ea86168a0d5e981362e0aa31231c58a3e67884d7f6bd0b36be15ffa78",
-  "workload": "No new workload. The one production-scope change after the measured review of pull request #2931 is in the gem-tx fixture (kernel/tests/rpi5/gem_tx/fixture.tkb), linked only into its own test images.",
+  "source_sha256": "39b8d6d3d7443c38c1f332cb5cad8d3d7c2103c4c89ad3e18325a8412bf16509",
+  "workload": "No new workload. The production-scope change after the last review is in the Makefile: the gemtxcheck recipe and two more weekly lanes (GitHub issue #2938). No kernel source or build rule of a linked image changes.",
   "evidence": [
     "docs/SPACE_REVIEW.md"
   ],

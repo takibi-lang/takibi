@@ -4515,3 +4515,9 @@ The gem-tx fixtures and their overlay script now wait for the network
 capability and compare send counts with their values on entry. They are linked
 only into the `kernel-gem-tx-fixture-*` test images, so the #2931 measurement
 above is reused.
+
+## Review of the GEM TX lane selection (GitHub issue #2938, reuse)
+
+The Makefile gains the gemtxcheck recipe and two weekly board lanes. No
+linked image's source or build rule changes, so the measurements above
+stand.
