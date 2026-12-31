@@ -1117,7 +1117,7 @@ fn memory_map(image: borrow [u8; MAP_BYTES..]) {
 }
 
 fn print_hex(value: u64) {
-    uart_puts("0x");
+    uart_puts(bs"0x");
     let mut shift: u64 = 60;
     let mut printed: bool = false;
     for i: usize in 0..<16 {
@@ -1139,12 +1139,12 @@ fn print_hex(value: u64) {
 fn print_reach(space: &Amd64DeviceSpace, offset: usize) {
     let entry: u64 = space.directory[(offset / 0x200000) % 512];
     if ((entry & 1) == 0) {
-        uart_puts("nothing");
+        uart_puts(bs"nothing");
         return;
     }
     if ((entry & 0x80) != 0) {
         print_hex((entry & 0x000FFFFFFFE00000) + ((offset % 0x200000) as u64));
-        uart_puts(" large ");
+        uart_puts(bs" large ");
         print_hex(entry & 0x800000000000019F);
         return;
     }
@@ -1153,16 +1153,16 @@ fn print_reach(space: &Amd64DeviceSpace, offset: usize) {
     let word: usize =
         (table as usize) * 512 + (offset % 0x200000) / 4096;
     if (word >= AMD64_DEVICE_LEAF_WORDS) {
-        uart_puts("outside the leaf tables");
+        uart_puts(bs"outside the leaf tables");
         return;
     }
     let leaf: u64 = space.leaves[word];
     if ((leaf & 1) == 0) {
-        uart_puts("nothing");
+        uart_puts(bs"nothing");
         return;
     }
     print_hex((leaf & 0x000FFFFFFFFFF000) + ((offset % 4096) as u64));
-    uart_puts(" page ");
+    uart_puts(bs" page ");
     print_hex(leaf & 0x800000000000019F);
 }
 
@@ -1170,23 +1170,23 @@ fn asked_case(space: &mut Amd64DeviceSpace, name: []const u8,
               image: borrow [u8; MAP_BYTES..], base: u64, bytes: u64,
               asker: DeviceRangeUse) {
     uart_put_text(name);
-    uart_puts(": ");
+    uart_puts(bs": ");
     let map: []const u8 = image as []const u8;
     match amd64_device_space_map(space, map, STRIDE, base, bytes, asker) {
         Amd64DeviceMapping::Mapped(offset) => {
-            uart_puts("at ");
+            uart_puts(bs"at ");
             print_hex(offset as u64);
-            uart_puts(", first ");
+            uart_puts(bs", first ");
             print_reach(space, offset);
-            uart_puts(", last ");
+            uart_puts(bs", last ");
             print_reach(space, offset + (bytes as usize) - 1);
         }
-        Amd64DeviceMapping::BadRange => { uart_puts("bad range"); }
-        Amd64DeviceMapping::Ram => { uart_puts("ram"); }
-        Amd64DeviceMapping::Reserved => { uart_puts("reserved"); }
-        Amd64DeviceMapping::Full => { uart_puts("full"); }
+        Amd64DeviceMapping::BadRange => { uart_puts(bs"bad range"); }
+        Amd64DeviceMapping::Ram => { uart_puts(bs"ram"); }
+        Amd64DeviceMapping::Reserved => { uart_puts(bs"reserved"); }
+        Amd64DeviceMapping::Full => { uart_puts(bs"full"); }
     }
-    uart_puts("\n");
+    uart_puts(bs"\n");
 }
 
 fn map_case(space: &mut Amd64DeviceSpace, name: []const u8,
@@ -1255,17 +1255,17 @@ fn mapping_cases(space: &mut Amd64DeviceSpace,
     map_case(space, bs"a 2 MiB range over the local APIC", image, 0xFEE00000,
              0x200000);
     // A map that cannot be read names nothing as device registers.
-    uart_puts("a damaged map: ");
+    uart_puts(bs"a damaged map: ");
     let map: []const u8 = image as []const u8;
     match amd64_device_space_map(space, map, 39, 0x81010000, 0x1000,
                                  DeviceRangeUse::Device) {
-        Amd64DeviceMapping::Mapped(offset) => { uart_puts("mapped"); }
-        Amd64DeviceMapping::BadRange => { uart_puts("bad range"); }
-        Amd64DeviceMapping::Ram => { uart_puts("ram"); }
-        Amd64DeviceMapping::Reserved => { uart_puts("reserved"); }
-        Amd64DeviceMapping::Full => { uart_puts("full"); }
+        Amd64DeviceMapping::Mapped(offset) => { uart_puts(bs"mapped"); }
+        Amd64DeviceMapping::BadRange => { uart_puts(bs"bad range"); }
+        Amd64DeviceMapping::Ram => { uart_puts(bs"ram"); }
+        Amd64DeviceMapping::Reserved => { uart_puts(bs"reserved"); }
+        Amd64DeviceMapping::Full => { uart_puts(bs"full"); }
     }
-    uart_puts("\n");
+    uart_puts(bs"\n");
 }
 
 // Ask for `count` ranges of `bytes`, `bytes` apart from `base`, and answer
@@ -1303,30 +1303,30 @@ fn fill_cases(space: &mut Amd64DeviceSpace,
     let large: usize =
         fill(space, map, 0x300000000, 0x2000000, 31) * 16 +
         fill(space, map, 0x400000000, 0x200000, 10);
-    uart_puts("pages ");
+    uart_puts(bs"pages ");
     uart_print(pages);
-    uart_puts(", large ");
+    uart_puts(bs", large ");
     uart_print(large);
-    uart_puts(", leaf tables ");
+    uart_puts(bs", leaf tables ");
     uart_print(space.tables);
-    uart_puts(", entries ");
+    uart_puts(bs", entries ");
     uart_print(space.entries);
-    uart_puts("\n");
+    uart_puts(bs"\n");
 }
 
 fn own_case(space: &mut Amd64DeviceSpace, name: []const u8,
             image: borrow [u8; MAP_BYTES..], base: u64, bytes: u64) {
     uart_put_text(name);
-    uart_puts(": ");
+    uart_puts(bs": ");
     let map: []const u8 = image as []const u8;
     match amd64_device_space_map_own(space, map, STRIDE, base, bytes) {
-        Amd64DeviceMapping::Mapped(offset) => { uart_puts("mapped"); }
-        Amd64DeviceMapping::BadRange => { uart_puts("bad range"); }
-        Amd64DeviceMapping::Ram => { uart_puts("ram"); }
-        Amd64DeviceMapping::Reserved => { uart_puts("reserved"); }
-        Amd64DeviceMapping::Full => { uart_puts("full"); }
+        Amd64DeviceMapping::Mapped(offset) => { uart_puts(bs"mapped"); }
+        Amd64DeviceMapping::BadRange => { uart_puts(bs"bad range"); }
+        Amd64DeviceMapping::Ram => { uart_puts(bs"ram"); }
+        Amd64DeviceMapping::Reserved => { uart_puts(bs"reserved"); }
+        Amd64DeviceMapping::Full => { uart_puts(bs"full"); }
     }
-    uart_puts("\n");
+    uart_puts(bs"\n");
 }
 
 // A FADT of revision 5 is the longest table the cases write.
@@ -1357,9 +1357,9 @@ fn table_read(table: borrow [u8; FIXED_TABLE_BYTES..], length: usize,
     let bytes: []const u8 = table as []const u8;
     match acpi_table_read(bytes, hardware, platform) {
         AcpiTableResult::Read => {}
-        AcpiTableResult::Refused(why) => { uart_puts("table refused\n"); }
-        AcpiTableResult::Ignored => { uart_puts("table ignored\n"); }
-        AcpiTableResult::Duplicate => { uart_puts("table duplicate\n"); }
+        AcpiTableResult::Refused(why) => { uart_puts(bs"table refused\n"); }
+        AcpiTableResult::Ignored => { uart_puts(bs"table ignored\n"); }
+        AcpiTableResult::Duplicate => { uart_puts(bs"table duplicate\n"); }
     }
 }
 
@@ -1573,7 +1573,7 @@ fn dropped_case(space: &mut Amd64DeviceSpace,
         match boot_hardware_add_pci_window(&hardware, 0xE0000000, i as u16,
                                            0, 0) {
             BootPciWindowAddResult::Added => {}
-            BootPciWindowAddResult::Overlaps => { uart_puts("overlap\n"); }
+            BootPciWindowAddResult::Overlaps => { uart_puts(bs"overlap\n"); }
         }
     }
     let mut platform: AcpiPlatform;
@@ -1599,28 +1599,28 @@ fn ecam_case(window: &Amd64EcamWindow, name: []const u8, base: u64,
              device: {0..<32 as usize}, function: {0..<8 as usize},
              register: {0..<1024 as usize}) {
     uart_put_text(name);
-    uart_puts(": ");
+    uart_puts(bs": ");
     match amd64_ecam_offset(window, base, segment, bus, device, function,
                             register) {
-        Amd64EcamOffset::Absent => { uart_puts("absent"); }
+        Amd64EcamOffset::Absent => { uart_puts(bs"absent"); }
         Amd64EcamOffset::At(offset) => { print_hex(offset as u64); }
     }
-    uart_puts("\n");
+    uart_puts(bs"\n");
 }
 
 fn ecam_range_case(name: []const u8, base: u64, first_bus: u8, last_bus: u8) {
     uart_put_text(name);
-    uart_puts(": ");
+    uart_puts(bs": ");
     let mut window: BootPciWindow = { base, 0, first_bus, last_bus };
     match amd64_ecam_range(&window) {
-        Amd64EcamRange::Bad => { uart_puts("bad"); }
+        Amd64EcamRange::Bad => { uart_puts(bs"bad"); }
         Amd64EcamRange::Buses(range) => {
             print_hex(range.start);
-            uart_puts(" bytes ");
+            uart_puts(bs" bytes ");
             print_hex(range.bytes);
         }
     }
-    uart_puts("\n");
+    uart_puts(bs"\n");
 }
 
 fn ecam_cases() {
@@ -1689,7 +1689,7 @@ fn app_main() {
     hardware_fill(&hardware, 0);
     sweep(&hardware, &functions, &device);
     print_faults();
-    uart_puts("-- amd64 device space\n");
+    uart_puts(bs"-- amd64 device space\n");
     device_cases();
     uart_puts(bs"done\n");
 }

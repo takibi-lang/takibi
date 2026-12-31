@@ -1083,7 +1083,7 @@ fn refusals(phase: borrow BootPhase[boot], hardware: &BootHardware,
     fake_set(BLK, 61, 4, 0);
     fake_set(BLK, 62, FAKE_NOTIFY as u32, 0);
     fake_set(BLK, 63, 0x1000, 0);
-    attach_case("notify multiplier past the last place", phase, hardware,
+    attach_case(bs"notify multiplier past the last place", phase, hardware,
                 functions, device, 4, VirtioDevice::Block);
     fake_blk();
     fake_set(BLK, 20, 0x09 | (0x70 << 8) | (16 << 16) | (2 << 24), 0);
@@ -1230,11 +1230,11 @@ fn doorbell_case(name: []const u8, notify: &VirtioPciNotify,
                  notify_off: u16) {
     uart_put_text(name);
     match virtio_pci_doorbell(notify, notify_off) {
-        VirtioPciDoorbell::Outside => { uart_puts(": outside\n"); }
+        VirtioPciDoorbell::Outside => { uart_puts(bs": outside\n"); }
         VirtioPciDoorbell::At(at) => {
-            uart_puts(": at ");
+            uart_puts(bs": at ");
             print_dec(at);
-            uart_puts("\n");
+            uart_puts(bs"\n");
         }
     }
 }
@@ -1252,29 +1252,29 @@ fn doorbells(hardware: &BootHardware, functions: &mut PciFunctions,
     // A device configuration of 4 KiB.
     fake_set(BLK, 35, 0x1000, 0);
     match read_function(hardware, functions, 4, device) {
-        FakeRead::Gone => { uart_puts("FAIL: absent\n"); }
+        FakeRead::Gone => { uart_puts(bs"FAIL: absent\n"); }
         FakeRead::Read => {
             let mut function: PciFunction = pci_device_function(device);
             match virtio_pci_layout(&function, device, 8) {
                 VirtioPciLayoutResult::Incomplete => {
-                    uart_puts("FAIL: incomplete\n");
+                    uart_puts(bs"FAIL: incomplete\n");
                 }
                 VirtioPciLayoutResult::Complete(mut layout) => {
                     match virtio_pci_config_open(&layout) {
                         DeviceWindowResult::Refused => {
-                            uart_puts("FAIL: refused\n");
+                            uart_puts(bs"FAIL: refused\n");
                         }
                         DeviceWindowResult::Opened(_) => {
-                            line("configuration bytes mapped: ",
+                            line(bs"configuration bytes mapped: ",
                                  atomic_word_load(&mapped_bytes));
                         }
                     }
                     match virtio_pci_notify_open(&layout) {
                         VirtioPciNotifyResult::Refused => {
-                            uart_puts("FAIL: refused\n");
+                            uart_puts(bs"FAIL: refused\n");
                         }
                         VirtioPciNotifyResult::Opened(mut notify) => {
-                            line("notify bytes mapped: ",
+                            line(bs"notify bytes mapped: ",
                                  atomic_word_load(&mapped_bytes));
                             doorbell_case(bs"doorbell 0", &notify, 0);
                             doorbell_case(bs"doorbell 15", &notify, 15);
@@ -1284,7 +1284,7 @@ fn doorbells(hardware: &BootHardware, functions: &mut PciFunctions,
                             let sent: usize =
                                 atomic_word_load(&seen_notifies);
                             virtio_pci_ring(&notify, 0x10000, 0);
-                            line("writes past the mapped notify: ",
+                            line(bs"writes past the mapped notify: ",
                                  atomic_word_load(&seen_notifies) - sent);
                         }
                     }
@@ -1355,7 +1355,7 @@ fn driver(phase: borrow BootPhase[boot], hardware: &BootHardware,
     // The function above has the transitional device id. The modern one is a
     // block device too.
     fake_set(BLK, 0, 0x10421AF4, 0);
-    attach_case("block of the modern id", phase, hardware, functions, device,
+    attach_case(bs"block of the modern id", phase, hardware, functions, device,
                 4, VirtioDevice::Block);
     fake_set(BLK, 0, 0x10011AF4, 0);
     yes(bs"present: ", virtio_transport_present(VirtioDevice::Block));
@@ -1719,9 +1719,9 @@ fn input_lines(phase: borrow BootPhase[boot], hardware: &mut BootHardware) {
          atomic_word_load(&knob_meanwhile_input));
     line(bs"destinations moved while unmasked: ",
          atomic_word_load(&seen_moved_unmasked));
-    yes("the I/O APIC was reached: ",
+    yes(bs"the I/O APIC was reached: ",
         atomic_word_load(&seen_ioapic_access) != 0);
-    line("I/O APIC accesses with interrupts unmasked: ",
+    line(bs"I/O APIC accesses with interrupts unmasked: ",
          atomic_word_load(&seen_ioapic_unmasked));
     print_faults();
 }
@@ -1736,12 +1736,12 @@ private fn net_one_received(ready: sink NetRxCanAcquire[net], seed: usize,
                             length: {0..<1515 as usize}, tally: &mut NetTally)
         -> NetRxCanAcquire[net] {
     if (net_receive(seed, length) == false) {
-        uart_puts("FAIL: no receive buffer\n");
+        uart_puts(bs"FAIL: no receive buffer\n");
         return ready;
     }
     match net_rx_acquire(ready) {
         NetRxAcquire::None(r) => {
-            uart_puts("FAIL: no frame\n");
+            uart_puts(bs"FAIL: no frame\n");
             return r;
         }
         NetRxAcquire::Acquired(packet) => {
@@ -1789,34 +1789,34 @@ private fn net_traffic(ready: sink NetRxCanAcquire[net]) !{may_block} {
         let length: {0..<1515 as usize} = 60 + i * 70;
         r = net_one_received(r, i, length, &tally);
     }
-    line("frames received as sent: ", tally.good);
-    line("interrupts the driver took: ",
+    line(bs"frames received as sent: ", tally.good);
+    line(bs"interrupts the driver took: ",
          atomic_word_load(&seen_interrupts));
     tally.good = 0;
     for i: usize in 0..<20 {
         let length: {0..<1515 as usize} = 60 + i * 70;
         r = net_one_sent(r, i, length, &tally);
     }
-    line("frames sent as given: ", tally.good);
+    line(bs"frames sent as given: ", tally.good);
     // Past the eight entries, the indices that both sides count.
     let mut at: VirtioNetShadows = virtio_net_shadows(r);
-    line("receive used: ", at.rx_used_seen as u16 as usize);
-    line("receive offered: ", at.rx_avail_idx as u16 as usize);
-    line("transmit used: ", at.tx_used_seen as u16 as usize);
-    line("transmit offered: ", at.tx_avail_idx as u16 as usize);
-    line("notify offset of the last: ", atomic_word_load(&seen_notify_at));
-    line("transmit timeouts: ", net_tx_timeout_count());
-    line("transmit waits: ", atomic_word_load(&seen_waits));
-    line("log lines: ", atomic_word_load(&timeout_logs));
+    line(bs"receive used: ", at.rx_used_seen as u16 as usize);
+    line(bs"receive offered: ", at.rx_avail_idx as u16 as usize);
+    line(bs"transmit used: ", at.tx_used_seen as u16 as usize);
+    line(bs"transmit offered: ", at.tx_avail_idx as u16 as usize);
+    line(bs"notify offset of the last: ", atomic_word_load(&seen_notify_at));
+    line(bs"transmit timeouts: ", net_tx_timeout_count());
+    line(bs"transmit waits: ", atomic_word_load(&seen_waits));
+    line(bs"log lines: ", atomic_word_load(&timeout_logs));
     let mut mac: [u8; 6];
     zero_fill(&mac);
     net_read_mac(mac[0..<6]);
-    uart_puts("MAC:");
+    uart_puts(bs"MAC:");
     for i: usize in 0..<6 {
-        uart_puts(" ");
+        uart_puts(bs" ");
         print_hex(mac[i] as u32);
     }
-    uart_puts("\n");
+    uart_puts(bs"\n");
     net_shutdown(r);
 }
 
@@ -1829,22 +1829,22 @@ fn net_driver() !{may_block} {
     atomic_word_store(&knob_refuse_vector, 0);
     atomic_word_store(&knob_reset_reads, 0);
     atomic_word_store(&knob_net_runs, 1);
-    yes("found: ", virtio_net_find());
+    yes(bs"found: ", virtio_net_find());
     match net_init() {
-        NetInitResult::Failed => { uart_puts("FAIL: net_init\n"); }
+        NetInitResult::Failed => { uart_puts(bs"FAIL: net_init\n"); }
         NetInitResult::Ready(r) => {
-            uart_puts("features: ");
+            uart_puts(bs"features: ");
             print_hex(atomic_word_load(&drv_features[2]) as u32);
-            uart_puts(" ");
+            uart_puts(bs" ");
             print_hex(atomic_word_load(&drv_features[3]) as u32);
-            uart_puts(" status: ");
+            uart_puts(bs" status: ");
             print_dec(atomic_word_load(&dev_status[NET]));
-            uart_puts("\n");
-            line("receive queue size: ",
+            uart_puts(bs"\n");
+            line(bs"receive queue size: ",
                  atomic_word_load(&dev_queue_size[NET * 2]));
-            line("transmit queue vector: ",
+            line(bs"transmit queue vector: ",
                  atomic_word_load(&dev_queue_vector[NET * 2 + 1]));
-            print_message("the line after net_init", 0);
+            print_message(bs"the line after net_init", 0);
             net_traffic(r);
         }
     }

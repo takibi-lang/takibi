@@ -40,26 +40,26 @@ fn print_hex64(value: u64) {
     let high: u32 = (value >> 32) as u32;
     if (high != 0) {
         uart_print_hex(high as i32);
-        uart_puts("_");
+        uart_puts(bs"_");
     }
     uart_print_hex((value & 0xFFFFFFFF) as i32);
 }
 
 fn print_refusal(why: UefiRefusal) {
     match why {
-        UefiRefusal::Truncated => { uart_puts("truncated"); }
-        UefiRefusal::BadSignature => { uart_puts("bad signature"); }
-        UefiRefusal::BadDescriptorSize => { uart_puts("bad descriptor size"); }
-        UefiRefusal::BadLength => { uart_puts("bad length"); }
-        UefiRefusal::BadRange => { uart_puts("bad range"); }
-        UefiRefusal::Overlap => { uart_puts("overlap"); }
-        UefiRefusal::NoMemory => { uart_puts("no memory"); }
+        UefiRefusal::Truncated => { uart_puts(bs"truncated"); }
+        UefiRefusal::BadSignature => { uart_puts(bs"bad signature"); }
+        UefiRefusal::BadDescriptorSize => { uart_puts(bs"bad descriptor size"); }
+        UefiRefusal::BadLength => { uart_puts(bs"bad length"); }
+        UefiRefusal::BadRange => { uart_puts(bs"bad range"); }
+        UefiRefusal::Overlap => { uart_puts(bs"overlap"); }
+        UefiRefusal::NoMemory => { uart_puts(bs"no memory"); }
     }
 }
 
 fn print_range(range: BootMemoryRange) {
     print_hex64(range.base as u64);
-    uart_puts(" bytes ");
+    uart_puts(bs" bytes ");
     print_hex64(range.size as u64);
 }
 
@@ -67,12 +67,12 @@ fn print_range(range: BootMemoryRange) {
 
 fn system_case(name: []const u8, image: borrow [u8; BYTES..], supplied: usize) {
     uart_put_text(name);
-    uart_puts(": ");
+    uart_puts(bs": ");
     match uefi_system_table_read(first(image, supplied)) {
         UefiConfigTable::Refused(why) => { print_refusal(why); }
         UefiConfigTable::At(range) => { print_range(range); }
     }
-    uart_puts("\n");
+    uart_puts(bs"\n");
 }
 
 fn system_table(image: borrow [u8; BYTES..]) {
@@ -102,12 +102,12 @@ fn system_cases(image: borrow [u8; BYTES..]) {
 
 fn root_case(name: []const u8, image: borrow [u8; BYTES..], supplied: usize) {
     uart_put_text(name);
-    uart_puts(": ");
+    uart_puts(bs": ");
     match uefi_acpi_root(first(image, supplied)) {
-        UefiAcpiRoot::Missing => { uart_puts("missing"); }
+        UefiAcpiRoot::Missing => { uart_puts(bs"missing"); }
         UefiAcpiRoot::Found(address) => { print_hex64(address); }
     }
-    uart_puts("\n");
+    uart_puts(bs"\n");
 }
 
 // 8868e871-e4f1-11d3-bc22-0080c73c8881
@@ -170,14 +170,14 @@ const GOOD_COUNT: usize = 12;
 fn map_case(name: []const u8, image: borrow [u8; BYTES..], length: usize,
             size: usize, memory: &mut BootMemoryMap) {
     uart_put_text(name);
-    uart_puts(": ");
+    uart_puts(bs": ");
     match uefi_memory_map_read(first(image, length), size, memory) {
         UefiMemoryResult::Refused(why) => { print_refusal(why); }
-        UefiMemoryResult::Read => { uart_puts("read"); }
+        UefiMemoryResult::Read => { uart_puts(bs"read"); }
     }
-    uart_puts("; regions ");
+    uart_puts(bs"; regions ");
     uart_print(boot_memory_map_region_count(memory) as u64);
-    uart_puts("\n");
+    uart_puts(bs"\n");
 }
 
 fn print_regions(memory: &BootMemoryMap) {
@@ -185,19 +185,19 @@ fn print_regions(memory: &BootMemoryMap) {
         match boot_memory_map_region_at(memory, i) {
             BootMemoryRangeResult::OutOfRange => {}
             BootMemoryRangeResult::Found(range) => {
-                uart_puts("  ");
+                uart_puts(bs"  ");
                 print_range(range);
-                uart_puts("\n");
+                uart_puts(bs"\n");
             }
         }
     }
-    uart_puts("  found ");
+    uart_puts(bs"  found ");
     uart_print(boot_memory_map_found_count(memory) as u64);
-    uart_puts(" bytes ");
+    uart_puts(bs" bytes ");
     print_hex64(boot_memory_map_found_bytes(memory) as u64);
-    uart_puts(" other descriptors ");
+    uart_puts(bs" other descriptors ");
     uart_print(boot_memory_map_firmware_reservations(memory) as u64);
-    uart_puts("\n");
+    uart_puts(bs"\n");
 }
 
 fn map_cases(image: borrow [u8; BYTES..], memory: &mut BootMemoryMap) {
@@ -235,9 +235,9 @@ fn map_cases(image: borrow [u8; BYTES..], memory: &mut BootMemoryMap) {
         descriptor(image, i, 7, ((i as u64) + 1) * 0x10000, 1, 0xF);
     }
     map_case(bs"33 regions", image, 33 * STRIDE, STRIDE, memory);
-    uart_puts("  found ");
+    uart_puts(bs"  found ");
     uart_print(boot_memory_map_found_count(memory) as u64);
-    uart_puts("\n");
+    uart_puts(bs"\n");
 }
 
 // ---- covering ----
@@ -247,9 +247,9 @@ fn cover_case(name: []const u8, image: borrow [u8; BYTES..], size: usize,
     uart_put_text(name);
     if (uefi_memory_covers(first(image, GOOD_COUNT * STRIDE), size, address,
                            length)) {
-        uart_puts(": readable\n");
+        uart_puts(bs": readable\n");
     } else {
-        uart_puts(": not readable\n");
+        uart_puts(bs": not readable\n");
     }
 }
 
@@ -274,13 +274,13 @@ fn cover_cases(image: borrow [u8; BYTES..]) {
 
 fn options_case(name: []const u8, image: borrow [u8; BYTES..], supplied: usize) {
     uart_put_text(name);
-    uart_puts(": ");
+    uart_puts(bs": ");
     match uefi_load_options(first(image, supplied)) {
         UefiOptions::Refused(why) => { print_refusal(why); }
-        UefiOptions::None => { uart_puts("none"); }
+        UefiOptions::None => { uart_puts(bs"none"); }
         UefiOptions::At(range) => { print_range(range); }
     }
-    uart_puts("\n");
+    uart_puts(bs"\n");
 }
 
 fn options_cases(image: borrow [u8; BYTES..]) {
@@ -311,46 +311,46 @@ fn ucs2(image: borrow [u8; BYTES..], text: []const u8) -> usize {
 fn line_case(name: []const u8, image: borrow [u8; BYTES..], length: usize,
              out: borrow []u8) {
     uart_put_text(name);
-    uart_puts(": ");
+    uart_puts(bs": ");
     match uefi_command_line(first(image, length), out.len) {
-        UefiCommandLine::Missing => { uart_puts("missing"); }
-        UefiCommandLine::NotText => { uart_puts("not text"); }
-        UefiCommandLine::TooLong => { uart_puts("too long"); }
+        UefiCommandLine::Missing => { uart_puts(bs"missing"); }
+        UefiCommandLine::NotText => { uart_puts(bs"not text"); }
+        UefiCommandLine::TooLong => { uart_puts(bs"too long"); }
         UefiCommandLine::Text(written) => {
             let taken: usize =
                 uefi_command_line_read(first(image, length), 0, out);
-            uart_puts("[");
+            uart_puts(bs"[");
             for i: usize in 0..<64 {
                 if (i < written && i < taken && i < out.len) {
                     uart_putc(out[i]);
                 }
             }
-            uart_puts("]");
+            uart_puts(bs"]");
         }
     }
-    uart_puts("\n");
+    uart_puts(bs"\n");
 }
 
 // The line read in pieces of the size of `out`, from each piece's start, and
 // once past its end.
 fn pieces_case(image: borrow [u8; BYTES..], length: usize,
                out: borrow []u8) {
-    uart_puts("command line in pieces: ");
+    uart_puts(bs"command line in pieces: ");
     let mut at: usize = 0;
     for piece: usize in 0..<5 {
         let taken: usize =
             uefi_command_line_read(first(image, length), at, out);
-        uart_puts("[");
+        uart_puts(bs"[");
         for i: usize in 0..<16 {
             if (i < taken && i < out.len) { uart_putc(out[i]); }
         }
-        uart_puts("]");
+        uart_puts(bs"]");
         at = at + taken;
     }
     let past: usize = uefi_command_line_read(first(image, length), BYTES, out);
-    uart_puts(" past the options: ");
+    uart_puts(bs" past the options: ");
     uart_print(past);
-    uart_puts("\n");
+    uart_puts(bs"\n");
 }
 
 fn line_cases(image: borrow [u8; BYTES..]) {
@@ -395,5 +395,5 @@ fn app_main() {
     cover_cases(image);
     options_cases(image);
     line_cases(image);
-    uart_puts("done\n");
+    uart_puts(bs"done\n");
 }

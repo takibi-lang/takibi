@@ -105,7 +105,7 @@ fn check(holds: bool, what: []const u8) {
         unsafe { failures = failures + 1; }
     }
     put(what);
-    uart_puts("\r\n");
+    uart_puts(bs"\r\n");
 }
 
 fn word(i: usize) -> usize { return unsafe { h_word(i) }; }
@@ -545,7 +545,7 @@ fn given_back(built: borrow &mut Built, elsewhere: borrow &mut Elsewhere,
     else { put(bs"?"); }
     put(bs", takibi ");
     if (prediction.restored) { put(bs"restores"); } else { put(bs"ends"); }
-    uart_puts("\r\n");
+    uart_puts(bs"\r\n");
 }
 
 fn damaged_frames() {
