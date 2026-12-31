@@ -1581,6 +1581,65 @@ private fn syscall_procfs_fixed_dirent(current_authority: borrow ProcessCurrent[
     }
 }
 
+const LINUX_DT_LNK: u8 = 10;
+
+// getdents64 on /proc/self/fd, the open directory `fd`: the caller's open
+// descriptors by number, each a link that nothing here follows. The offset is
+// the first number not listed yet, so descriptors may be closed between two
+// calls, as CPython's subprocess does in a child before it execs.
+private noinline fn syscall_procfs_descriptors_list(
+        current_authority: borrow ProcessCurrent[process, ProcessState::Running],
+        range: borrow UserWriteRange[process], capacity: usize, fd: usize, inode: usize)
+        -> SyscallAction {
+    // A child has its parent's open directory, and its own descriptors.
+    if (procfs_inode_pid(inode) != kernel_process_self_pid()) {
+        return SyscallAction::Resume(LINUX_ENOENT);
+    }
+    let process: usize = kernel_syscall_process_key();
+    let mut next: usize = kernel_syscall_file_offset(fd);
+    let mut written: usize = 0;
+    let mut faulted: bool = false;
+    let mut name: [u8; 20];
+    while (written < capacity) {
+        let number: usize = match unified_fd_next_open(process, next) {
+            UnifiedFdScanResult::Done => { break; }
+            UnifiedFdScanResult::Found(found) => { found }
+        };
+        let name_length: usize = procfs_pid_name(number, name as []u8);
+        let length: usize = (19 + name_length + 1 + 7) & ~(0x7 as usize);
+        if (length > capacity - written) {
+            if (written == 0) { return SyscallAction::Resume(LINUX_EINVAL); }
+            break;
+        }
+        let mut record = user_write_u64(current_authority, range, written, inode as u64);
+        record = user_write_join(record,
+            user_write_u64(current_authority, range, written + 8, (number + 1) as u64));
+        record = user_write_join(record,
+            user_write_u16(current_authority, range, written + 16, length));
+        record = user_write_join(record,
+            user_write_byte(current_authority, range, written + 18, LINUX_DT_LNK));
+        for index: usize in 0..<20 {
+            if (index < name_length) {
+                record = user_write_join(record,
+                    user_write_byte(current_authority, range, written + 19 + index, name[index]));
+            }
+        }
+        record = user_write_join(record,
+            user_write_byte(current_authority, range, written + 19 + name_length, 0));
+        match record {
+            UserWriteResult::Fault => { faulted = true; break; }
+            UserWriteResult::Written => {}
+        }
+        written = written + length;
+        next = number + 1;
+    }
+    if (faulted && written == 0) { return SyscallAction::Resume(LINUX_EFAULT); }
+    if (kernel_syscall_file_set_offset(fd, next) == false) {
+        return SyscallAction::Resume(LINUX_EBADF);
+    }
+    return SyscallAction::Resume(written);
+}
+
 fn kernel_syscall_procfs_open(node: ProcfsNode, place: sink FdPlace[number], access: u32)
         -> SyscallAction {
     let fd: usize = unified_fd_place_number(place);
@@ -17909,6 +17968,11 @@ private inline fn syscall_getdents64_current_with(reader: borrow &SyscallExt2Rea
                         return SyscallAction::Resume(size);
                     }
                 }
+            }
+            if (procfs_inode_is_ours(inode_number) &&
+                procfs_inode_kind(inode_number) == ProcfsNodeKind::Descriptors) {
+                return syscall_procfs_descriptors_list(current_authority, range, x2, x0,
+                                                       inode_number);
             }
             if (inode_number == PROCFS_ROOT_INODE) {
                 let fixed_count: usize = procfs_root_fixed_count();

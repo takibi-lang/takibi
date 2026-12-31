@@ -688,6 +688,37 @@ def lowered_limit():
         assert (told.read(), status) == (b"20", 0), status
 
 
+def own_descriptors():
+    """/proc/self/fd lists what is open, by which subprocess closes it, whatever the limit is."""
+    def is_open(number):
+        try:
+            os.fstat(number)
+        except OSError:
+            return False
+        return True
+
+    def listed():
+        # The listing has the descriptor that it is read by, which is closed now.
+        return {int(name) for name in os.listdir("/proc/self/fd") if is_open(int(name))}
+
+    before = listed()
+    limits = resource.getrlimit(resource.RLIMIT_NOFILE)
+    reader = os.open("/etc/passwd", os.O_RDONLY)
+    high = fcntl.fcntl(reader, fcntl.F_DUPFD, 50)
+    os.set_inheritable(high, True)
+    assert listed() == before | {reader, high}, (listed(), before)
+    resource.setrlimit(resource.RLIMIT_NOFILE, (20, limits[1]))
+    try:
+        told = subprocess.run([sys.executable, "-S", "-c", f"import os; os.fstat({high})"],
+                              stderr=subprocess.PIPE, check=False)
+    finally:
+        resource.setrlimit(resource.RLIMIT_NOFILE, limits)
+    assert b"Bad file descriptor" in told.stderr, told
+    for descriptor in (reader, high):
+        os.close(descriptor)
+    assert listed() == before, (listed(), before)
+
+
 def terminal():
     """A program on a pseudo terminal of its own: its window, ^C, and its end."""
     program = """import os, signal, sys, time
@@ -741,7 +772,8 @@ CHECKS = (files, map_file, child, no_child, broken_pipe, all_threads_drop_root,
           nonblocking, long_pipe, free_port, loopback, connection_ends,
           web_server, socket_pair, messages, wait_and_keep, event_loop,
           events, closed_by_another_thread, thread_count, pipe_size,
-          lowered_limit, cpu_timers, awaited_signals, terminal, randomness)
+          lowered_limit, own_descriptors, cpu_timers, awaited_signals,
+          terminal, randomness)
 
 
 def main():

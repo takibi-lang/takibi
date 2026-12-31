@@ -164,6 +164,7 @@ NOT_IN_UAPI = {
     "LINUX_AF_INET": "include/linux/socket.h",
     "LINUX_AF_INET6": "include/linux/socket.h",
     "LINUX_AF_UNIX": "include/linux/socket.h",
+    "LINUX_DT_LNK": "include/linux/fs_types.h",
     "LINUX_EPOLL_MAXEVENTS": "EP_MAX_EVENTS, fs/eventpoll.c",
     "LINUX_ERRNO_FLOOR": "MAX_ERRNO, include/linux/err.h",
     "LINUX_MSG_CMSG_CLOEXEC": "include/linux/socket.h",

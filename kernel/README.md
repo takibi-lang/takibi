@@ -317,6 +317,13 @@ interrupt, context-switch and softirq counters 0. `/proc/loadavg` reports
 process-pool records as the thread count and the last minted pid;
 `/proc/version` is uname's `Linux version 6.1.0-takibi (takibi) #1`.
 
+`/proc/self/fd`, or the caller's own pid there, lists the open descriptors as
+links by number. The links have no names behind them: neither `readlink`, but
+for a pseudo terminal's, nor `open` of `/proc/self/fd/3` is served. Another process's `fd` is `ENOENT`, where
+Linux asks for the right to trace it. CPython's `subprocess` reads this list in
+the child, and closes what is in it before the `execve`; without it, it closes
+every number up to `RLIMIT_NOFILE`, 1021 calls for one program.
+
 `readlinkat` accepts the absolute path `/proc/self/exe` and returns the
 executable path selected by the last successful `execve`. It also reads
 an ext2 fast symlink without following its final component. It returns at
