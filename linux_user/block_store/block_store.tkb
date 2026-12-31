@@ -7,6 +7,7 @@
 // is where a test phrased in terms of the constant agreed with any value.
 use "kernel/drivers/block/block_store.tkb";
 use "linux_user/common_linux/uart.tkb";
+use "linux_user/common/boot_once_stop.tkb";
 
 // The kernel parks and wakes in kernel/kernel/task_mutex_wait.tkb; one thread
 // never waits.

@@ -589,7 +589,7 @@ Read on the AMD64 boot image:
 | `check_trust_ledger.py` | `raw_sites_amd64` and one `raw_sites_file:amd64:` row per mint file |
 | `buildcheck_unread_globals.py` | its globals and struct fields |
 | `buildcheck_global_protection.py` | its globals; the six that the CPU reads are region backings (#2785). `--control-amd64` takes the class from one and requires a refusal |
-| `buildcheck_use_closure.py` | its names that leave a `use` closure; two rows, `uart_putc` from `kernel/arch/amd64/kernel/com1.tkb` and `boot_once_unwritten_stop` from `kernel/arch/amd64/boot/devices.tkb`. `--control-amd64` plants a second name and requires a refusal |
+| `buildcheck_use_closure.py` | its names that leave a `use` closure; one row, `uart_putc` from `kernel/arch/amd64/kernel/com1.tkb`. `--control-amd64` plants a second name and requires a refusal |
 | `buildcheck_ir_coverage.py` | every function lowers to the common IR |
 | `buildcheck_kernel_asm_entries.py` | the functions that `kernel/arch/amd64/` assembly names |
 | `buildcheck_frame_api.py` | the public signatures |

@@ -86,12 +86,6 @@ ref	kernel/kernel/spin_lock_class.tkb	preempt_span_begin	fn	linux_user/virtio_ne
 ref	kernel/kernel/spin_lock_class.tkb	preempt_span_begin	fn	linux_user/virtio_pci/virtio_pci.tkb
 ref	kernel/kernel/spin_lock_class.tkb	preempt_span_end	fn	linux_user/virtio_net_tx/support.tkb
 ref	kernel/kernel/spin_lock_class.tkb	preempt_span_end	fn	linux_user/virtio_pci/virtio_pci.tkb
-ref	kernel/lib/boot_once.tkb	boot_once_unwritten_stop	fn	linux_user/boot_once/boot_once.tkb
-ref	kernel/lib/boot_once.tkb	boot_once_unwritten_stop	fn	linux_user/locked_cell/locked_cell.tkb
-ref	kernel/lib/boot_once.tkb	boot_once_unwritten_stop	fn	linux_user/pl011_rx/platform.tkb
-ref	kernel/lib/boot_once.tkb	boot_once_unwritten_stop	fn	linux_user/virtio_net_tx/support.tkb
-ref	kernel/lib/boot_once.tkb	boot_once_unwritten_stop	fn	linux_user/virtio_pci/virtio_pci.tkb
-ref	kernel/lib/boot_once.tkb	boot_once_unwritten_stop	fn	linux_user/xhci_regs/xhci_regs.tkb
 ref	kernel/lib/mutex.tkb	mutex_irq_restore	fn	linux_user/intrusive_pool/pool_lock_check.tkb
 ref	kernel/lib/mutex.tkb	mutex_irq_restore	fn	linux_user/pl011_rx/pl011_rx.tkb
 ref	kernel/lib/mutex.tkb	mutex_irq_restore	fn	linux_user/virtio_net_tx/support.tkb

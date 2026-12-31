@@ -269,10 +269,15 @@ COVERED.update({
     "kernel/kernel/pool_lock_wait.tkb":
         ("uart_putc", "kernel_boot_log", "cpu_id"),
     "kernel/kernel/process_run_guard.tkb": _LOCKS,
-    "kernel/lib/init_once.tkb": ("task_mutex_wake",),
-    "kernel/lib/locked_cell.tkb": _LOCKS + ("task_mutex_wake",),
+    "kernel/lib/boot_mark.tkb": ("boot_once_unwritten_stop",),
+    "kernel/lib/boot_once.tkb": ("boot_once_unwritten_stop",),
+    "kernel/lib/init_once.tkb":
+        ("task_mutex_wake", "boot_once_unwritten_stop"),
+    "kernel/lib/locked_cell.tkb":
+        _LOCKS + ("task_mutex_wake", "boot_once_unwritten_stop"),
     "kernel/lib/mutex.tkb": _LOCKS,
-    "kernel/lib/task_mutex.tkb": ("task_mutex_wake",),
+    "kernel/lib/task_mutex.tkb":
+        ("task_mutex_wake", "boot_once_unwritten_stop"),
     "kernel/drivers/block/block_cache.tkb": _POOL_WAIT,
     "kernel/drivers/block/block_slot.tkb": _POOL_WAIT,
     "kernel/boot/acpi_walk.tkb":
@@ -282,7 +287,7 @@ COVERED.update({
     "kernel/drivers/virtio_pci_capability.tkb": _PCI_CONFIG + _DEVICE_MMIO,
     "kernel/lib/device_mmio.tkb": _DEVICE_MMIO,
     "kernel/drivers/block/device_lock.tkb":
-        ("task_mutex_wake", "task_mutex_acquire"),
+        ("task_mutex_wake", "task_mutex_acquire", "boot_once_unwritten_stop"),
     "kernel/printk/console_lock.tkb": _LOCKS + ("counter_read", "cpu_id"),
     "kernel/printk/number.tkb": ("uart_putc",),
     "kernel/drivers/dma_address.tkb": _SPAN,
@@ -322,6 +327,16 @@ PENDING = {
     "kernel/net/icmp.tkb": _NET_RX,
     "kernel/net/socket_capability.tkb": _NET_RX,
 }
+# The pending files that reach kernel/lib/boot_once.tkb, which declares its stop
+# without a body: without the stop, that is the first diagnostic.
+PENDING_STUBS = dict.fromkeys("""
+kernel/drivers/net/rp1_gem_desc.tkb
+kernel/drivers/serial/platform_uart_common.tkb
+kernel/drivers/usb/xhci_regs.tkb
+kernel/drivers/usb/xhci_trb.tkb
+kernel/kernel/security_floor.tkb
+kernel/kernel/task_mutex_wait.tkb
+""".split(), ("boot_once_unwritten_stop",))
 
 # Some of these name a device protocol, which only a listed file may declare.
 DEVICE_SEMANTICS = "kernel/DEVICE_SEMANTICS_FILES"
@@ -354,7 +369,8 @@ _GLUE_STUBS = (
         "task_mutex_wake", "cpu_id", "counter_read", "counter_frequency",
         "kernel_boot_log", "kernel_boot_log_resource_exhausted",
         "cow_mapping_loan_page", "occupancy_records",
-        "platform_world_stop_notify", "address_space_probes"))
+        "platform_world_stop_notify", "address_space_probes",
+        "boot_once_unwritten_stop"))
 # kernel/mm/address_space.tkb needs most of the process core, which no AMD64
 # unit holds, so this unit reads a file in its place: the real declarations of
 # GLUE_DECLARED and the permit they take, and a root of no content.
@@ -585,8 +601,8 @@ def verdict(source, status, first, bad, covered=COVERED, pending=PENDING):
 
 
 def judge(takibi, source, cwd="."):
-    return verdict(source,
-                   *compile_one(takibi, source, COVERED.get(source, ()), cwd))
+    stubs = COVERED.get(source, PENDING_STUBS.get(source, ()))
+    return verdict(source, *compile_one(takibi, source, stubs, cwd))
 
 
 def check(takibi):

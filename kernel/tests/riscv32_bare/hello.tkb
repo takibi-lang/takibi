@@ -8,6 +8,7 @@
 // The kernel's boot-phase token: handles are attached only while it is
 // held (scripts/check_io_handle_boot_phase.py).
 use "kernel/lib/boot_once.tkb";
+use "kernel/tests/riscv32_bare/boot_once_stop.tkb";
 // The register block, the handle and the drain (#1844 slice 3).
 use "kernel/drivers/serial/ns16550.tkb";
 
