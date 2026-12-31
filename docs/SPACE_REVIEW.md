@@ -5111,3 +5111,14 @@ booted and riscv32 image sizes were not measured.
 Assessment: adopted. No new record, pool, stack or allocation class in an
 arm64 image. The AMD64 additions are the static table of the process root,
 measured above under #2803, and the table of reserved device ranges.
+
+## 2026-12-31 #51: the unlink of an arm64 leaf table without a call
+
+`mmu_user_leaf_remove` of arm64 writes the identity conversion itself instead
+of calling `phys_to_kernel`, which an optimized image inlines and a debug
+image kept as a call. `llvm-size` of both arm64 `kernel.elf` and
+`kernel-production.elf` gives the text, data and BSS of the section above, so
+its figures against main `76cae8aaf` stand. The images were not compared byte
+for byte, and no workload was run.
+
+Assessment: adopted. No record, pool, stack or allocation class changes.
