@@ -1,0 +1,267 @@
+use "kernel/arch/arm64/kernel/el0_plain.tkb";
+use "kernel/arch/arm64/kernel/el0_write.tkb";
+
+/* Sockets from EL0 (GitHub issues #2051, #2170 and #2380): a static PIE, kept
+ * free of writable globals and compiled with the trap-site rejection, run from
+ * the shared ash transcript. The same program passes on Linux under
+ * scripts/qemu_user.sh.
+ *
+ * It prints one line per group:
+ *   - names: what bind refuses and why, any free port for port 0, and
+ *     getsockname before and after;
+ *   - sharing: one port and one address have one socket, another loopback
+ *     address has its own, and two with SO_REUSEADDR share a port until one
+ *     listens;
+ *   - listen: a socket with no name gets a port, a second listen is a backlog,
+ *     and a closed socket's port is free;
+ *   - IPv6: `::` keeps the port from IPv4 unless IPV6_V6ONLY is set;
+ *   - options: what getsockopt answers.
+ * A check that fails prints its group and its number and exits 1, so the
+ * transcript differs.
+ */
+const CLOSE_SYSCALL: usize = 57;
+const EXIT_SYSCALL: usize = 93;
+const SOCKET_SYSCALL: usize = 198;
+const BIND_SYSCALL: usize = 200;
+const LISTEN_SYSCALL: usize = 201;
+const GETSOCKNAME_SYSCALL: usize = 204;
+const SETSOCKOPT_SYSCALL: usize = 208;
+const GETSOCKOPT_SYSCALL: usize = 209;
+const EINVAL: usize = 0xFFFFFFFFFFFFFFEA;
+const EFAULT: usize = 0xFFFFFFFFFFFFFFF2;
+const EBADF: usize = 0xFFFFFFFFFFFFFFF7;
+const ENOPROTOOPT: usize = 0xFFFFFFFFFFFFFFA4;
+const EAFNOSUPPORT: usize = 0xFFFFFFFFFFFFFF9F;
+const EADDRINUSE: usize = 0xFFFFFFFFFFFFFF9E;
+const EADDRNOTAVAIL: usize = 0xFFFFFFFFFFFFFF9D;
+const ERROR_FLOOR: usize = 0xFFFFFFFFFFFFF000;
+const AF_INET: usize = 2;
+const AF_INET6: usize = 10;
+const SOL_SOCKET: usize = 1;
+const SO_REUSEADDR: usize = 2;
+const SO_TYPE: usize = 3;
+const SO_ERROR: usize = 4;
+const SO_ACCEPTCONN: usize = 30;
+const SO_PROTOCOL: usize = 38;
+const SO_DOMAIN: usize = 39;
+const IPPROTO_IPV6: usize = 41;
+const IPV6_V6ONLY: usize = 26;
+// The four bytes of an address, first one lowest.
+const ANY: usize = 0;
+const LOOPBACK: usize = 0x0100007F;
+const LOOPBACK_2: usize = 0x0200007F;
+// 203.0.113.1, of a net that is for documentation (RFC 5737).
+const ELSEWHERE: usize = 0x017100CB;
+const FIXED_PORT: usize = 28402;
+
+private fn socket_probe_write(bytes: borrow []const u8) {
+    el0_write(1, bytes);
+}
+
+// `ok`, or a line "GROUP: check NN failed" and the end.
+private fn socket_probe_check(group: borrow []const u8, number: usize, ok: bool) {
+    if (ok) { return; }
+    let mut digits: [u8; 2];
+    digits[0] = (48 + (number / 10) % 10) as u8;
+    digits[1] = (48 + number % 10) as u8;
+    socket_probe_write(group);
+    socket_probe_write(bs": check ");
+    socket_probe_write(digits as []const u8);
+    socket_probe_write(bs" failed\n");
+    svc5_plain(EXIT_SYSCALL, 1, 0, 0, 0, 0);
+}
+
+private fn socket_probe_socket(family: usize) -> usize {
+    let fd: usize = svc5_plain(SOCKET_SYSCALL, family, 1, 0, 0, 0);
+    socket_probe_check(bs"socket-probe socket", 1, fd < ERROR_FLOOR);
+    return fd;
+}
+
+private fn socket_probe_close(fd: usize) { svc5_plain(CLOSE_SYSCALL, fd, 0, 0, 0, 0); }
+
+private fn socket_probe_bind(fd: usize, family: usize, ip: usize, port: usize, length: usize)
+        -> usize {
+    let mut name: [u8; 32];
+    for index: usize in 0..<32 { name[index] = 0; }
+    name[0] = (family & 0xff) as u8;
+    name[2] = ((port >> 8) & 0xff) as u8;
+    name[3] = (port & 0xff) as u8;
+    name[4] = (ip & 0xff) as u8;
+    name[5] = ((ip >> 8) & 0xff) as u8;
+    name[6] = ((ip >> 16) & 0xff) as u8;
+    name[7] = ((ip >> 24) & 0xff) as u8;
+    return unsafe { svc5(BIND_SYSCALL, fd, name as *u8 as usize, length, 0, 0) };
+}
+
+// The port of a socket's name if the rest of it is `family` and `ip` and its
+// length is `length`; the port plus 65536 if not.
+private fn socket_probe_port(fd: usize, family: usize, ip: usize, length: usize) -> usize {
+    let mut name: [u8; 32];
+    for index: usize in 0..<32 { name[index] = 0xAA; }
+    let mut capacity: [u32; 1];
+    capacity[0] = 32;
+    if (unsafe { svc5(GETSOCKNAME_SYSCALL, fd, name as *u8 as usize,
+             capacity as *u32 as usize, 0, 0) } != 0) { return 65536; }
+    let port: usize = ((name[2] as usize) << 8) | (name[3] as usize);
+    let found: usize = (name[4] as usize) | ((name[5] as usize) << 8) |
+        ((name[6] as usize) << 16) | ((name[7] as usize) << 24);
+    if ((name[0] as usize) != family || name[1] != 0 || found != ip ||
+        (capacity[0] as usize) != length || name[length & 31] != 0xAA) { return port + 65536; }
+    return port;
+}
+
+private fn socket_probe_set(fd: usize, level: usize, option: usize, on: u32) -> usize {
+    let mut value: [u32; 1];
+    value[0] = on;
+    return unsafe { svc5(SETSOCKOPT_SYSCALL, fd, level, option, value as *u32 as usize, 4) };
+}
+
+private fn socket_probe_get(fd: usize, level: usize, option: usize) -> usize {
+    let mut value: [u32; 1];
+    let mut capacity: [u32; 1];
+    value[0] = 0xAAAAAAAA;
+    capacity[0] = 4;
+    let answer: usize = unsafe { svc5(GETSOCKOPT_SYSCALL, fd, level, option, value as *u32 as usize,
+                             capacity as *u32 as usize) };
+    if (answer != 0) { return answer; }
+    if (capacity[0] != 4) { return EINVAL; }
+    return value[0] as usize;
+}
+
+private fn socket_probe_names() {
+    let group = bs"socket-probe names";
+    let fd: usize = socket_probe_socket(AF_INET);
+    socket_probe_check(group, 1, socket_probe_port(fd, AF_INET, ANY, 16) == 0);
+    socket_probe_check(group, 2, unsafe { svc5(BIND_SYSCALL, fd, 8, 16, 0, 0) } == EFAULT);
+    socket_probe_check(group, 3, socket_probe_bind(fd, AF_INET, LOOPBACK, 0, 15) == EINVAL);
+    socket_probe_check(group, 4, socket_probe_bind(fd, AF_INET, LOOPBACK, 0, 129) == EINVAL);
+    socket_probe_check(group, 5, socket_probe_bind(fd, AF_INET6, LOOPBACK, 0, 16) == EAFNOSUPPORT);
+    socket_probe_check(group, 6, socket_probe_bind(fd, AF_INET, ELSEWHERE, 0, 16) == EADDRNOTAVAIL);
+    socket_probe_check(group, 7, socket_probe_bind(fd, AF_INET, LOOPBACK, 0, 16) == 0);
+    let port: usize = socket_probe_port(fd, AF_INET, LOOPBACK, 16);
+    socket_probe_check(group, 8, port >= 32768 && port < 61000);
+    socket_probe_check(group, 9, socket_probe_bind(fd, AF_INET, LOOPBACK, 0, 16) == EINVAL);
+    let next: usize = socket_probe_socket(AF_INET);
+    socket_probe_check(group, 10, socket_probe_bind(next, AF_INET, ANY, 0, 16) == 0);
+    let other: usize = socket_probe_port(next, AF_INET, ANY, 16);
+    socket_probe_check(group, 11, other >= 32768 && other < 61000 && other != port);
+    socket_probe_close(fd);
+    socket_probe_close(next);
+    socket_probe_check(group, 12, socket_probe_port(fd, AF_INET, ANY, 16) == 65536);
+    socket_probe_write(bs"socket-probe: bind takes port 0 and a loopback address, EADDRNOTAVAIL, EAFNOSUPPORT, EFAULT and EINVAL otherwise; getsockname gives the name\n");
+}
+
+private fn socket_probe_sharing() {
+    let group = bs"socket-probe sharing";
+    let first: usize = socket_probe_socket(AF_INET);
+    let second: usize = socket_probe_socket(AF_INET);
+    let third: usize = socket_probe_socket(AF_INET);
+    socket_probe_check(group, 1, socket_probe_bind(first, AF_INET, LOOPBACK, FIXED_PORT, 16) == 0);
+    socket_probe_check(group, 2,
+        socket_probe_bind(second, AF_INET, LOOPBACK, FIXED_PORT, 16) == EADDRINUSE);
+    socket_probe_check(group, 3,
+        socket_probe_bind(second, AF_INET, ANY, FIXED_PORT, 16) == EADDRINUSE);
+    socket_probe_check(group, 4,
+        socket_probe_bind(second, AF_INET, LOOPBACK_2, FIXED_PORT, 16) == 0);
+    socket_probe_check(group, 5,
+        socket_probe_set(third, SOL_SOCKET, SO_REUSEADDR, 1) == 0 &&
+        socket_probe_bind(third, AF_INET, LOOPBACK, FIXED_PORT, 16) == EADDRINUSE);
+    socket_probe_check(group, 6, socket_probe_set(first, SOL_SOCKET, SO_REUSEADDR, 1) == 0 &&
+        socket_probe_bind(third, AF_INET, LOOPBACK, FIXED_PORT, 16) == 0);
+    socket_probe_check(group, 7, svc5_plain(LISTEN_SYSCALL, first, 1, 0, 0, 0) == 0 &&
+        svc5_plain(LISTEN_SYSCALL, third, 1, 0, 0, 0) == EADDRINUSE);
+    let fourth: usize = socket_probe_socket(AF_INET);
+    socket_probe_check(group, 8, socket_probe_set(fourth, SOL_SOCKET, SO_REUSEADDR, 1) == 0 &&
+        socket_probe_bind(fourth, AF_INET, LOOPBACK, FIXED_PORT, 16) == EADDRINUSE);
+    socket_probe_close(first);
+    socket_probe_check(group, 9, svc5_plain(LISTEN_SYSCALL, third, 1, 0, 0, 0) == 0);
+    socket_probe_close(second);
+    socket_probe_close(third);
+    socket_probe_check(group, 10,
+        socket_probe_bind(fourth, AF_INET, ANY, FIXED_PORT, 16) == 0);
+    socket_probe_close(fourth);
+    socket_probe_write(bs"socket-probe: a port and an address have one socket, EADDRINUSE for the next; SO_REUSEADDR shares it until one listens\n");
+}
+
+private fn socket_probe_listens() {
+    let group = bs"socket-probe listen";
+    let fd: usize = socket_probe_socket(AF_INET);
+    socket_probe_check(group, 1, socket_probe_get(fd, SOL_SOCKET, SO_ACCEPTCONN) == 0);
+    socket_probe_check(group, 2, svc5_plain(LISTEN_SYSCALL, fd, 1, 0, 0, 0) == 0);
+    let port: usize = socket_probe_port(fd, AF_INET, ANY, 16);
+    socket_probe_check(group, 3, port >= 32768 && port < 61000);
+    socket_probe_check(group, 4, svc5_plain(LISTEN_SYSCALL, fd, 5, 0, 0, 0) == 0);
+    socket_probe_check(group, 5, socket_probe_get(fd, SOL_SOCKET, SO_ACCEPTCONN) == 1);
+    socket_probe_check(group, 6, socket_probe_bind(fd, AF_INET, ANY, 0, 16) == EINVAL);
+    socket_probe_close(fd);
+    let next: usize = socket_probe_socket(AF_INET);
+    socket_probe_check(group, 7, socket_probe_bind(next, AF_INET, ANY, port, 16) == 0);
+    socket_probe_close(next);
+    socket_probe_write(bs"socket-probe: listen gives a socket a port, a second one a backlog, and a close gives the port back\n");
+}
+
+private fn socket_probe_ipv6() {
+    let group = bs"socket-probe ipv6";
+    let six: usize = svc5_plain(SOCKET_SYSCALL, AF_INET6, 1, 0, 0, 0);
+    // A Linux without IPv6; the kernel under test has the family.
+    if (six == EAFNOSUPPORT) {
+        socket_probe_write(bs"socket-probe: no IPv6 here\n");
+        return;
+    }
+    let four: usize = socket_probe_socket(AF_INET);
+    socket_probe_check(group, 1, socket_probe_bind(six, AF_INET6, 0, FIXED_PORT, 16) == EINVAL);
+    socket_probe_check(group, 2, socket_probe_bind(six, AF_INET6, 0, FIXED_PORT, 28) == 0);
+    socket_probe_check(group, 3, socket_probe_port(six, AF_INET6, 0, 28) == FIXED_PORT);
+    socket_probe_check(group, 4,
+        socket_probe_bind(four, AF_INET, LOOPBACK, FIXED_PORT, 16) == EADDRINUSE);
+    socket_probe_check(group, 5, socket_probe_set(six, IPPROTO_IPV6, IPV6_V6ONLY, 1) == EINVAL);
+    socket_probe_close(six);
+    let alone: usize = socket_probe_socket(AF_INET6);
+    socket_probe_check(group, 6, socket_probe_set(alone, IPPROTO_IPV6, IPV6_V6ONLY, 1) == 0 &&
+        socket_probe_get(alone, IPPROTO_IPV6, IPV6_V6ONLY) == 1);
+    socket_probe_check(group, 7, socket_probe_bind(alone, AF_INET6, 0, FIXED_PORT, 28) == 0);
+    socket_probe_check(group, 8, socket_probe_bind(four, AF_INET, ANY, FIXED_PORT, 16) == 0);
+    socket_probe_close(alone);
+    socket_probe_close(four);
+    socket_probe_write(bs"socket-probe: an IPv6 socket has IPv4's port too, unless IPV6_V6ONLY is set before bind\n");
+}
+
+private fn socket_probe_options() {
+    let group = bs"socket-probe options";
+    let fd: usize = socket_probe_socket(AF_INET);
+    socket_probe_check(group, 1, socket_probe_get(fd, SOL_SOCKET, SO_TYPE) == 1);
+    socket_probe_check(group, 2, socket_probe_get(fd, SOL_SOCKET, SO_ERROR) == 0);
+    socket_probe_check(group, 3, socket_probe_get(fd, SOL_SOCKET, SO_DOMAIN) == AF_INET);
+    socket_probe_check(group, 4, socket_probe_get(fd, SOL_SOCKET, SO_PROTOCOL) == 6);
+    socket_probe_check(group, 5, socket_probe_get(fd, SOL_SOCKET, SO_REUSEADDR) == 0 &&
+        socket_probe_set(fd, SOL_SOCKET, SO_REUSEADDR, 7) == 0 &&
+        socket_probe_get(fd, SOL_SOCKET, SO_REUSEADDR) == 1);
+    socket_probe_check(group, 6, socket_probe_get(fd, SOL_SOCKET, 999) == ENOPROTOOPT);
+    let mut value: [u32; 1];
+    let mut capacity: [u32; 1];
+    value[0] = 0xAAAAAAAA;
+    capacity[0] = 1;
+    socket_probe_check(group, 7,
+        unsafe { svc5(GETSOCKOPT_SYSCALL, fd, SOL_SOCKET, SO_TYPE, value as *u32 as usize,
+             capacity as *u32 as usize) } == 0 && value[0] == 0xAAAAAA01 && capacity[0] == 1);
+    capacity[0] = 0xFFFFFFFF;
+    socket_probe_check(group, 8,
+        unsafe { svc5(GETSOCKOPT_SYSCALL, fd, SOL_SOCKET, SO_TYPE, value as *u32 as usize,
+             capacity as *u32 as usize) } == EINVAL);
+    socket_probe_check(group, 9,
+        unsafe { svc5(SETSOCKOPT_SYSCALL, fd, SOL_SOCKET, SO_REUSEADDR, value as *u32 as usize, 3) } == EINVAL);
+    socket_probe_check(group, 10,
+        unsafe { svc5(SETSOCKOPT_SYSCALL, fd, SOL_SOCKET, SO_REUSEADDR, 8, 4) } == EFAULT);
+    socket_probe_close(fd);
+    socket_probe_check(group, 11, socket_probe_get(fd, SOL_SOCKET, SO_TYPE) == EBADF);
+    socket_probe_write(bs"socket-probe: getsockopt gives the type, the domain, the protocol, no error and the options set, ENOPROTOOPT for one it does not know\n");
+}
+
+fn socket_probe() {
+    socket_probe_names();
+    socket_probe_sharing();
+    socket_probe_listens();
+    socket_probe_ipv6();
+    socket_probe_options();
+    svc5_plain(EXIT_SYSCALL, 0, 0, 0, 0, 0);
+}

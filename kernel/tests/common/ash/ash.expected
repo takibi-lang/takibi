@@ -91,6 +91,7 @@ signal-boundary
 signal-terminal
 signal-terminal-skip
 sleep
+socket-probe
 spread
 stress-ng
 taskset
@@ -285,6 +286,11 @@ fd-status: open and duplicate share flags, pipe ends and sockets report access, 
 fd-kinds: fstat, lseek and close of the terminal, /dev/zero, /dev/null, /bin and /proc match Linux
 file-times: a new file and directory carry the clock's time, a device and their blocks; the image's keep theirs
 pipe-cloexec: execve closed the O_CLOEXEC pair at 5 and 6 and kept the plain pair at 3 and 4
+socket-probe: bind takes port 0 and a loopback address, EADDRNOTAVAIL, EAFNOSUPPORT, EFAULT and EINVAL otherwise; getsockname gives the name
+socket-probe: a port and an address have one socket, EADDRINUSE for the next; SO_REUSEADDR shares it until one listens
+socket-probe: listen gives a socket a port, a second one a backlog, and a close gives the port back
+socket-probe: an IPv6 socket has IPv4's port too, unless IPV6_V6ONLY is set before bind
+socket-probe: getsockopt gives the type, the domain, the protocol, no error and the options set, ENOPROTOOPT for one it does not know
 3000
 y
 y

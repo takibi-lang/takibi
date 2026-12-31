@@ -89,12 +89,13 @@ GENERIC_ASM = ("auxvec", "errno", "fcntl", "ioctl", "ioctls", "mman", "param",
 HEADERS = (
     "linux/types.h", "linux/auxvec.h", "linux/elf.h", "linux/errno.h",
     "linux/eventpoll.h", "linux/fb.h", "linux/fcntl.h", "linux/fs.h",
-    "linux/futex.h", "linux/limits.h", "linux/magic.h", "linux/membarrier.h",
-    "linux/mman.h", "linux/poll.h", "linux/prctl.h", "linux/random.h",
-    "linux/reboot.h", "linux/resource.h", "linux/sched.h", "linux/signal.h",
-    "linux/stat.h", "linux/sysinfo.h", "linux/time.h", "linux/time_types.h",
-    "linux/uio.h", "linux/utsname.h", "linux/wait.h", "asm/ioctls.h",
-    "asm/statfs.h", "asm/termbits.h",
+    "linux/futex.h", "linux/in.h", "linux/in6.h", "linux/limits.h",
+    "linux/magic.h", "linux/membarrier.h", "linux/mman.h", "linux/poll.h",
+    "linux/prctl.h", "linux/random.h", "linux/reboot.h", "linux/resource.h",
+    "linux/sched.h", "linux/signal.h", "linux/stat.h", "linux/sysinfo.h",
+    "linux/time.h", "linux/time_types.h", "linux/uio.h", "linux/utsname.h",
+    "linux/wait.h", "asm/ioctls.h", "asm/socket.h", "asm/statfs.h",
+    "asm/termbits.h",
 )
 # struct stat is not asked of the host view: its asm/stat.h has another, and
 # linux/stat.h does not take it in.
@@ -156,6 +157,8 @@ EXPRESSION = {
     "UTSNAME_FIELD_SIZE": "__NEW_UTS_LEN + 1",
 }
 NOT_IN_UAPI = {
+    "LINUX_AF_INET": "include/linux/socket.h",
+    "LINUX_AF_INET6": "include/linux/socket.h",
     "LINUX_ERRNO_FLOOR": "MAX_ERRNO, include/linux/err.h",
     "LINUX_MSG_DONTWAIT": "include/linux/socket.h",
     "LINUX_MSG_NOSIGNAL": "include/linux/socket.h",

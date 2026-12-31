@@ -113,3 +113,13 @@ fn random_stream_next(stream: &mut RandomStream,
     chacha20_block(key, stream.block, stream.nonce, output);
     stream.block = stream.block + 1;
 }
+
+// One word of a stream of its own, for a choice that a peer must not guess.
+fn random_word() -> u64 {
+    let mut stream: RandomStream = random_stream_new();
+    let mut block: [u8; CHACHA20_BLOCK_BYTES];
+    random_stream_next(&stream, block as []u8);
+    let mut word: u64 = 0;
+    for index: usize in 0..<8 { word = (word << 8) | (block[index] as u64); }
+    return word;
+}

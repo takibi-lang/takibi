@@ -128,6 +128,8 @@ echo uart-rx-ring-0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcd
 # cat's sendfile to a pipe is refused, so it falls back to read and write:
 # its bytes used to go to the terminal instead, and wc counted none.
 /bin/pipe-probe
+# GitHub issues #2051 and #2170: names, ports and options of sockets.
+/bin/socket-probe
 /bin/taskset -c 0 /bin/busybox seq 1 3000 | /bin/taskset -c 1 /bin/busybox wc -l
 /bin/busybox yes | /bin/busybox head -n 2
 echo "sub: $(/bin/echo inner)"

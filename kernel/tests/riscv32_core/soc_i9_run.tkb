@@ -19,6 +19,7 @@ fn kernel_idle_test_probes(core_id: {0..<KERNEL_MAX_CORES as usize}) {}
 fn soc_i9_start(dtb: FdtBlob) {
     let mut phase = boot_phase_mint();
     kernel_platform_boot_start(phase);
+    kernel_platform_net_link_up(phase);
     // No report of this root reads the sampler.
     irqsoff_standing_stop();
     let mut attached: bool = false;

@@ -434,7 +434,6 @@ ref	kernel/kernel/syscall.tkb	workload_settings_wake_ioctl_served	fn	kernel/kern
 ref	kernel/kernel/syscall.tkb	workload_settings_wake_note_commit	fn	kernel/kernel/workload_evidence.tkb
 ref	kernel/kernel/syscall_subset_evidence.tkb	USER_TEXT_VA	const	kernel/platform/qemu/mmu_layout.tkb
 ref	kernel/kernel/syscall_subset_evidence.tkb	USER_TEXT_VA	const	kernel/platform/rpi5/mmu_layout.tkb
-ref	kernel/kernel/syscall_test_evidence.tkb	UnifiedListenerState	type	kernel/kernel/fd_table.tkb
 ref	kernel/kernel/syscall_test_evidence.tkb	process_run_lock	fn	kernel/kernel/process.tkb
 ref	kernel/kernel/syscall_test_evidence.tkb	process_run_unlock	fn	kernel/kernel/process.tkb
 ref	kernel/kernel/syscall_test_lifecycle.tkb	ListenerReadyLabel	type	kernel/kernel/syscall.tkb

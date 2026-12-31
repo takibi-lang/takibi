@@ -245,9 +245,9 @@ PENDING = {
     "kernel/kernel/spin_lock_class.tkb":
         "'PreemptOff' is not an indexed runtime struct",
     "kernel/kernel/syscall_test_evidence.tkb":
-        "unknown type 'UnifiedListenerState'",
+        "Undefined function: process_run_lock",
     "kernel/kernel/syscall_test_lifecycle.tkb":
-        "unknown type 'UnifiedListenerState'",
+        "unknown type 'ListenerReadyLabel'",
     "kernel/kernel/task_mutex_wait.tkb":
         "Undefined function: kernel_process_ext2_keyed_wake",
     "kernel/net/arp.tkb": _NET_RX,

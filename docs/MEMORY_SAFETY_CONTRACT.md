@@ -167,8 +167,8 @@ the two bulk copy-out entries. `copy_to_user` is reached from
 `linux_stat_write` and the `getcwd` arm of `kernel_syscall_dispatch_action`.
 `copy_to_user_span` is reached from `syscall_pipe_copy`,
 `syscall_read_procfs`, `syscall_ext2_read_chunk`,
-`syscall_readlinkat_with`, `syscall_write_sockaddr_in`,
-`net_rx_retained_copy_span`, `tcp_rx_copy`.
+`syscall_readlinkat_with`, `syscall_write_sockaddr`,
+`net_rx_retained_copy_span`, `tcp_rx_copy`, `syscall_getsockopt`.
 The retained TCP read path reaches the span entry through the network
 driver: `tcp_retained_rx_read` calls the driver's `net_rx_copy_to_user`,
 which checks the payload window and calls `net_rx_retained_copy_span`,
@@ -243,7 +243,7 @@ extent and the completion and cache transition remain trusted premises.
 | Retained fork/COW mappings and shared backing | Existing-page reference paths | Reference and teardown lifetimes |
 | Raw/assembly/device output paths | Named mint files and external contracts | Audit bypasses of the typed entry set; confinement is not initialization proof |
 
-The normal QEMU and RPi5 call graphs agree on 58 direct edges into
+The normal QEMU and RPi5 call graphs agree on 59 direct edges into
 `user_write_byte`, `user_write_byte_in_range`, `user_write_u16`,
 `user_write_u32`, `user_write_u64` and `user_zero_fill`, with no
 function-value references to these entries. The inventory includes
@@ -1006,11 +1006,11 @@ on either side of the result.
 Neither fixture checks partial-store behavior.
 
 `accept`, `accept4` and `getpeername` write the peer address through
-`syscall_write_sockaddr_in` (#1794, #1864). It reads the caller's
+`syscall_write_sockaddr` (#1794, #1864). It reads the caller's
 four-byte capacity, rejects a negative Linux capacity, copies at most
-that many bytes of the 16-byte `AF_INET` address into a checked span,
-then writes the full length 16 to the checked length destination. A
-zero capacity skips address access. A length fault can follow a
+that many bytes of the address (16 for `AF_INET`, 28 for `AF_INET6`) into a
+checked span, then writes the address's full length to the checked length
+destination. A zero capacity skips address access. A length fault can follow a
 successful address copy, and if the destinations overlap the length
 store overwrites part of the address. `accept` skips both pointers for
 a null address; `getpeername` does not. `getpeername` decides `EBADF`,

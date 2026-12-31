@@ -8,6 +8,7 @@ absent: it joins with the change that makes it work.
 """
 
 import ctypes
+import errno
 import fcntl
 import glob
 import mmap
@@ -238,13 +239,26 @@ def long_pipe():
     assert (sizes, b"".join(parts)) == ([len(data)], data)
 
 
+def free_port():
+    with socket.create_server(("127.0.0.1", 0)) as server:
+        host, port = server.getsockname()
+        assert (host, port > 1023) == ("127.0.0.1", True)
+        assert server.getsockopt(socket.SOL_SOCKET, socket.SO_ACCEPTCONN) == 1
+        try:
+            socket.create_server(("127.0.0.1", port))
+        except OSError as error:
+            assert error.errno == errno.EADDRINUSE
+            return
+    raise AssertionError("two servers have one port")
+
+
 def randomness():
     assert len(os.urandom(64)) == 64 and os.urandom(16) != os.urandom(16)
 
 
 CHECKS = (files, map_file, child, no_child, broken_pipe, all_threads_drop_root, threads,
           thread_children, signals, database, file_locks, growing_memory, cpu_clocks,
-          cancelled_thread, nonblocking, long_pipe, randomness)
+          cancelled_thread, nonblocking, long_pipe, free_port, randomness)
 
 
 def main():
