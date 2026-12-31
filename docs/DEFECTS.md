@@ -21,7 +21,7 @@ Each row records where it came from. The periods are not equally complete:
 
 | provenance | rows | dates | meaning |
 | --- | --- | --- | --- |
-| `audit` | 3225 | 2026-10-12 .. 2026-12-30 | a row of a session audit's defect table (complete from 2026-10-11) |
+| `audit` | 3226 | 2026-10-12 .. 2026-12-31 | a row of a session audit's defect table (complete from 2026-10-11) |
 | `issue+commit` | 485 | 2026-08-27 .. 2026-12-27 | reconstructed from a closed issue's Found-by and its closing commit only |
 | `intermittent` | 13 | 2026-09-29 .. 2026-12-09 | a live row of docs/KNOWN_INTERMITTENTS.md (cause not yet known) |
 | `wont-compile` | 11 | 2026-07-04 .. 2026-12-10 | a defect class of docs/wont-compile, enforced by the compiler |
@@ -69,7 +69,7 @@ every total and trend below leaves them out.
 
 | reason | rows |
 | --- | --- |
-| class `worker-slip` (a slip in a worker's own procedure) | 473 |
+| class `worker-slip` (a slip in a worker's own procedure) | 474 |
 | class `not-a-defect` (the row records no defect) | 84 |
 | `duplicate_of` set (a later copy of an earlier row) | 173 |
 
@@ -1308,3 +1308,4 @@ every total and trend below leaves them out.
 | D7180 | 2026-12-30 | kernel | a SYN received by any TCP waiter other than an accept step of its port was dropped, and waiters of one CPU are woken in the order they blocked, so a reader ahead of the acceptor took every retransmission | model check | #2030 |
 | D7181 | 2026-12-30 | test | a host Linux oracle took the end of a 4-level user address space for the end of the user's addresses, and on a host with 5-level paging the program at that address runs | test | #2495 |
 | D7182 | 2026-12-30 | worker-slip | a QEMU view was added without updating the view count that kernel/README.md states; make langcheck refused it before any publication | build check | #2030 |
+| D7183 | 2026-12-31 | worker-slip | a control of the new boot probe edited the TCP router and ran the QEMU lane without building the edited kernel, then read the log of an earlier run; the lane refused the stale kernel, and the second run built it first | build check | #2030 |
