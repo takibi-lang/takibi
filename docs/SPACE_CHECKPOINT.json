@@ -1,12 +1,12 @@
 {
   "date": "2026-12-31",
-  "event": "milestone",
-  "decision": "measured",
-  "source_sha256": "b0e889393d098eca38a2a370a895b82d469a6d20aee93342a5e3b9713e9d23a7",
-  "workload": "Pull request #2931 against origin/main 460dd28f7: linked images with scripts/space_delta.py, and RPi5 pool samples at boot and at the end of the bounded phase of one kernelcheck-rpi5 on 617cd3d93 (the run ended red afterwards on parked trigger #680).",
+  "event": "incremental",
+  "decision": "reuse",
+  "source_sha256": "1331a03ea86168a0d5e981362e0aa31231c58a3e67884d7f6bd0b36be15ffa78",
+  "workload": "No new workload. The one production-scope change after the measured review of pull request #2931 is in the gem-tx fixture (kernel/tests/rpi5/gem_tx/fixture.tkb), linked only into its own test images.",
   "evidence": [
     "docs/SPACE_REVIEW.md"
   ],
-  "assessment": "Production text grows 48,072 bytes on QEMU and 86,928 on RPi5; no boot-time storage of note is added. Pipes, sockets, ptys and epoll take pages on use, with per-object bounds and no new bound on their sum. Memory under a filling workload was not measured.",
+  "assessment": "The #2931 measurement stands: no maintained kernel's source, layout, allocation or code generation changes.",
   "next_trigger": "A block device on the SoC's board (SD card or flash), smaller block caches for the riscv32 images, fewer stack runs there, a second hart, or another change that adds storage, an allocation class or a feature."
 }

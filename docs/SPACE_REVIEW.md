@@ -4508,3 +4508,10 @@ page use, and QEMU pool samples.
 Adopted: Linux's 64 KiB pipe size (#2320) and the storage of the new pty and
 epoll features, both taken only by the programs that use them. The text growth
 is the features; it is not attributed change by change.
+
+## 2026-12-31 pull request #2931: the gem-tx fixtures
+
+The gem-tx fixtures and their overlay script now wait for the network
+capability and compare send counts with their values on entry. They are linked
+only into the `kernel-gem-tx-fixture-*` test images, so the #2931 measurement
+above is reused.
