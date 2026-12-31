@@ -795,11 +795,14 @@ RACE_1481_PARK = (
 RACE_1481_WAIT = (
     "    while (kernel_process_ext2_keyed_wait_prepare(original, key)) {\n"
     "{publish}"
-    "        match tcp_connection_try_take_pinned(pin) {\n"
+    "        match tcp_connection_try_take_published(pin, published) {\n"
     "            TcpConnectionPinnedTry::Missing => {\n"
     "                kernel_process_ext2_keyed_wait_clear(original);\n"
     "                return TcpReservedTake::Missing;\n")
-RACE_1481_PUBLISH = "        atomic_word_store(&region_pin_record(pin).lock_wait_pending, 1);\n"
+RACE_1481_PUBLISH = "        let published = tcp_connection_publish_waiter(pin);\n"
+# A retry takes the publication (#2868), so the reverted kernel names it
+# published and stores nothing.
+RACE_1481_UNPUBLISHED = "        let published = view TcpWaiterPublished;\n"
 
 WINDOWS["1481-selected-busy"] = {
     "spin": None,
@@ -836,7 +839,7 @@ WINDOWS["1481-selected-busy"] = {
     ],
     "check": ("net/tcp.tkb",
               RACE_1481_WAIT.replace("{publish}", RACE_1481_PUBLISH),
-              RACE_1481_WAIT.replace("{publish}", "")),
+              RACE_1481_WAIT.replace("{publish}", RACE_1481_UNPUBLISHED)),
 }
 
 
@@ -946,7 +949,9 @@ fn race_1481_refused_observe() {
 
 """
 
-RACE_1481R_RESTORE = "                ProcessSignalPendingResult::Pending(ending) => { taken_signal_restore(ending); }\n"
+RACE_1481R_RESTORE = "                    let rearmed = selected_fatal_signal_put_back(ending);\n"
+# The first lines of the retry that both arms of a refusal reach.
+RACE_1481R_RETRY = "        rearmed: SelectedSignalRearmed) {\n"
 
 WINDOWS["1481-selected-refused"] = {
     "spin": None,
@@ -965,9 +970,8 @@ WINDOWS["1481-selected-refused"] = {
              "{hold}", "                        race_1481_hold(address, generation);\n"
                        "                        race_1481_note(process_key, fd);\n")),
         ("kernel/syscall.tkb",
-         "            selected_fatal_exit_retry(retained);\n",
-         "            race_1481_refused_observe();\n"
-         "            selected_fatal_exit_retry(retained);\n"),
+         RACE_1481R_RETRY,
+         RACE_1481R_RETRY + "    race_1481_refused_observe();\n"),
         ("init/contention_probes.tkb",
          "        if (world_stop_peer_probe_is_armed(core_id)) {\n",
          "        if (race_1481_is_armed(core_id)) {\n"
@@ -975,10 +979,11 @@ WINDOWS["1481-selected-refused"] = {
          "        }\n"
          "        if (world_stop_peer_probe_is_armed(core_id)) {\n"),
     ],
+    # The retry takes evidence that the signal is pending again (#2868), so
+    # the reverted kernel claims it without putting the signal back.
     "check": ("kernel/syscall.tkb", RACE_1481R_RESTORE,
-              RACE_1481R_RESTORE.replace(
-                  "{ taken_signal_restore(ending); }",
-                  "{ let race_1481_lost: usize = taken_signal_delivered(ending); }")),
+              "                    let race_1481_lost: usize = taken_signal_delivered(ending);\n"
+              "                    let rearmed = view SelectedSignalRearmed;\n"),
 }
 
 

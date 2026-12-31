@@ -10621,14 +10621,28 @@ fn kernel_signal_return_deliver_selected(frame: borrow FrameRef[process, Excepti
         SelectedFdReap::Refused(retained) => {
             kernel_process_close_slot_end(reserved);
             match held {
-                ProcessSignalPendingResult::Pending(ending) => { taken_signal_restore(ending); }
+                ProcessSignalPendingResult::Pending(ending) => {
+                    let rearmed = selected_fatal_signal_put_back(ending);
+                    selected_fatal_exit_retry(retained, rearmed);
+                }
                 ProcessSignalPendingResult::Missing => {
-                    selected_fatal_signal_repost(retained, end);
+                    let rearmed = selected_fatal_signal_repost(retained, end);
+                    selected_fatal_exit_retry(retained, rearmed);
                 }
             }
-            selected_fatal_exit_retry(retained);
         }
     }
+}
+
+// GitHub issue #1481: that the fatal signal a reap held is pending again. A
+// retry of the exit takes it, so an arm that consumes the signal instead has
+// nothing to retry with (#2868).
+private affine view SelectedSignalRearmed;
+
+private fn selected_fatal_signal_put_back(ending: sink TakenSignal[signal])
+        -> SelectedSignalRearmed {
+    taken_signal_restore(ending);
+    return view SelectedSignalRearmed;
 }
 
 private fn selected_fatal_signal_consume(held: sink ProcessSignalPendingResult) {
@@ -10644,12 +10658,15 @@ private fn selected_fatal_signal_consume(held: sink ProcessSignalPendingResult) 
 // signal: post it again with the default action and unblocked, as
 // Linux's force_sigsegv does, so the retry terminates.
 private fn selected_fatal_signal_repost(
-        current: borrow ProcessCurrent[process, ProcessState::Running], end: ProcessEnd) {
+        current: borrow ProcessCurrent[process, ProcessState::Running], end: ProcessEnd)
+        -> SelectedSignalRearmed {
+    // Neither refusal below is reached: `end` names the signal the exit was
+    // asked for.
     let ProcessEnd::Signaled(number) = end else {
-        ProcessEnd::Exited(code) => { return; }
+        ProcessEnd::Exited(code) => { return view SelectedSignalRearmed; }
     };
     let signum: usize = number as usize;
-    if (signum == 0 || signum > 64) { return; }
+    if (signum == 0 || signum > 64) { return view SelectedSignalRearmed; }
     let mut default_action: SignalAction = { 0, 0, 0, 0 };
     kernel_process_current_set_signal_action(current, signum, default_action);
     kernel_process_current_set_signal_mask(
@@ -10659,13 +10676,15 @@ private fn selected_fatal_signal_repost(
         ProcessSignalSendResult::Missing => {}
         ProcessSignalSendResult::Delivered => {}
     }
+    return view SelectedSignalRearmed;
 }
 
 // Back to the adopted frame with the fatal signal pending. DAIF.I is set
 // again for the generated restore, as kernel_irq_return_complete does;
 // the caller resets the activity and the EL0 priority mask.
 private fn selected_fatal_exit_retry(
-        current: sink ProcessCurrent[process, ProcessState::Running]) {
+        current: sink ProcessCurrent[process, ProcessState::Running],
+        rearmed: SelectedSignalRearmed) {
     process_current_end(current);
     irq_cpu_mask();
 }

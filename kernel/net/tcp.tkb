@@ -1705,6 +1705,23 @@ must_use variant TcpConnectionPinnedTry[pool: addr, connection: usize] {
     Ready(TcpConnectionOwner[pool, connection]);
 }
 
+// GitHub issue #1481: the publication that makes the holder's release wake
+// this waiter (tcp_connection_unlock reads it). A parked retry takes it, so a
+// wait loop that does not publish does not compile (#2868).
+private affine view TcpWaiterPublished;
+
+private inline fn tcp_connection_publish_waiter(pin: borrow RegionPin(TcpRecord)[p, k])
+        -> TcpWaiterPublished {
+    atomic_word_store(&region_pin_record(pin).lock_wait_pending, 1);
+    return view TcpWaiterPublished;
+}
+
+private inline fn tcp_connection_try_take_published(
+        pin: sink RegionPin(TcpRecord)[p, k], published: TcpWaiterPublished)
+        -> TcpConnectionPinnedTry[p, k] {
+    return tcp_connection_try_take_pinned(pin);
+}
+
 // Busy retains the original generation but no connection lock.
 private fn tcp_connection_try_take_pinned(pin: sink RegionPin(TcpRecord)[p, k])
         -> TcpConnectionPinnedTry[p, k] {
@@ -1749,8 +1766,8 @@ fn tcp_connection_take_parked(initial: sink RegionPin(TcpRecord)[p, k],
     let mut pin: RegionPin(TcpRecord)[p, k] = initial;
     let mut key: TaskMutexWaitKey = tcp_connection_wait_key(pin);
     while (kernel_process_ext2_keyed_wait_prepare(original, key)) {
-        atomic_word_store(&region_pin_record(pin).lock_wait_pending, 1);
-        match tcp_connection_try_take_pinned(pin) {
+        let published = tcp_connection_publish_waiter(pin);
+        match tcp_connection_try_take_published(pin, published) {
             TcpConnectionPinnedTry::Missing => {
                 kernel_process_ext2_keyed_wait_clear(original);
                 return TcpConnectionTakeResult::Missing;
@@ -1787,8 +1804,8 @@ fn tcp_connection_take_parked_reserved(initial: sink RegionPin(TcpRecord)[p, k],
     let mut pin: RegionPin(TcpRecord)[p, k] = initial;
     let mut key: TaskMutexWaitKey = tcp_connection_wait_key(pin);
     while (kernel_process_ext2_keyed_wait_prepare(original, key)) {
-        atomic_word_store(&region_pin_record(pin).lock_wait_pending, 1);
-        match tcp_connection_try_take_pinned(pin) {
+        let published = tcp_connection_publish_waiter(pin);
+        match tcp_connection_try_take_published(pin, published) {
             TcpConnectionPinnedTry::Missing => {
                 kernel_process_ext2_keyed_wait_clear(original);
                 return TcpReservedTake::Missing;
