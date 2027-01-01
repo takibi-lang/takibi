@@ -1320,6 +1320,7 @@ linuxcheck: linuxbuild compiler-fuzz
 	@python3 scripts/ext2_host.py faults
 	@python3 scripts/ext2_host.py nearfull
 	@python3 scripts/ext2_host.py fullgroup
+	@python3 scripts/ext2_host.py grown
 	@python3 scripts/ext2_host.py holes
 	@python3 scripts/ext2_host.py readcost
 	@python3 scripts/ext2_host.py groups

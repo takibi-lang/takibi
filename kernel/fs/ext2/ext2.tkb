@@ -5737,15 +5737,15 @@ private fn ext2_make_directory_in_with(guard: borrow Ext2MutationGuard[&ext2_mut
     }
 }
 
-// Everything short of writing: the directory must be the one-block
-// directory this owner made and must hold nothing but `.` and `..`.
+// Everything short of writing: the directory must be the one this owner names
+// and must hold nothing but `.` and `..`, in however many blocks it has: a
+// directory keeps the blocks that its entries needed once (GitHub issue #1102).
 private fn ext2_rmdir_check(slot: borrow Ext2Slot[0], mount: borrow &Ext2Mount,
         inode_number: usize, block_number: usize) -> Ext2RmdirStep {
     match ext2_read_inode(slot, mount, inode_number) {
         Ext2InodeResult::Invalid => { return Ext2RmdirStep::Refused; }
         Ext2InodeResult::Inode(directory) => {
-            if ((directory.mode & 0xF000) != 0x4000 ||
-                directory.size != KERNEL_BLOCK_SIZE ||
+            if (ext2_directory_mutable(directory) == false ||
                 directory.direct_block0 != block_number) {
                 return Ext2RmdirStep::Refused;
             }
@@ -5767,7 +5767,7 @@ private fn ext2_linked_directory_spent(
 
 // GitHub issue #1088: the entry, the parent's link, the group's
 // used-directories count, the inode record and its bit, all logged, then the
-// block freed by the commit. A rejected write puts every one back.
+// blocks freed by the commit. A rejected write puts every one back.
 private fn ext2_rmdir_release(guard: borrow Ext2MutationGuard[&ext2_mutation_lock], slot: borrow Ext2Slot[0], mount: borrow &Ext2Mount,
         parent_inode: usize, linked: sink Ext2LinkedDirectory[inode, block],
         directory: Ext2Inode, name: borrow []const u8)

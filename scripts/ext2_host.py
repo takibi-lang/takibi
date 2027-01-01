@@ -50,6 +50,9 @@ Modes:
   groups            a filesystem of four block groups (#536): claims pass from
                     one to the next, and a rejected write in an operation
                     that touches two leaves both right
+  grown             a directory that grew past one block, and past the direct
+                    ones, is removed once it is empty, also when a write is
+                    rejected (#1102)
   holes             writes past end of file leave holes, as on Linux (#1087)
   readcost          a sequential read copies the inode once and each pointer
                     block a bounded number of times (#2521), and a read after
@@ -1121,6 +1124,43 @@ def run_holes():
                 "Linux's bytes and i_blocks (#1087)", cases=len(lines))
 
 
+def run_grown():
+    """GitHub issue #1102: a directory keeps the blocks that its entries needed
+    once, and rmdir gives back every one of them, or none when a write of it
+    is rejected. Four names of 200 bytes fill a block."""
+    checked = 0
+    with tempfile.TemporaryDirectory(prefix="ext2_host_grown.") as work:
+        pristine = os.path.join(work, "pristine.img")
+        make_image(pristine, blocks=1024, inodes=128)
+        for names in (5, 9, 72):        # two, three, and eighteen blocks with a pointer block
+            files = [f"{ROOT}/d/{'n' * 196}{i:04}" for i in range(names)]
+            lines = [f"mkdir {ROOT}/d"] + [f"trunc {name}" for name in files]
+            full = lines + [f"rmdir {ROOT}/d"]
+            empty = lines + [f"unlink {name}" for name in files]
+            problems, results = compare_run(pristine, full, work)
+            if results[-1]["errno"] != "ENOTEMPTY":
+                problems.append(f"a full directory answered {results[-1]['errno']}")
+            again, results = compare_run(pristine, empty + [
+                f"rmdir {ROOT}/d", f"mkdir {ROOT}/d", f"rmdir {ROOT}/d"], work)
+            problems += again
+            before, kept, gone = results[0], results[len(empty) - 1], results[len(empty)]
+            grown = before["free"][0] - kept["free"][0]
+            if grown != (names - 1) // 4 + (1 if names > 48 else 0):
+                problems.append(f"{names} names left {grown} more blocks in the directory")
+            if gone["errno"] != "0" or gone["free"] != (before["free"][0] + 1,
+                                                        before["free"][1] + 1):
+                problems.append(f"rmdir answered {gone['errno']} with {gone['free']} free, "
+                                f"{before['free']} after the mkdir")
+            found, wrong = fail_each_write(pristine, empty + [f"rmdir {ROOT}/d"], work)
+            checked += found
+            problems += wrong
+            if problems:
+                raise HostError(f"grown (#1102), {names} names: " + "; ".join(problems[:4]))
+    report_pass("ext2-host grown", "rmdir gives back every block of an empty directory that "
+                f"grew, and none when one of its {checked} writes is rejected (#1102)",
+                faults=checked)
+
+
 WALL_CLOCK_EPOCH = 1700000000   # kernel/lib/wall_clock.tkb fallback epoch
 TIMES_SPACING = 0.012           # past the tick host Linux stamps files with
 TIMES_OPS = (
@@ -1402,6 +1442,7 @@ def main(argv):
     sub.add_parser("self-test")
     sub.add_parser("nearfull")
     sub.add_parser("fullgroup")
+    sub.add_parser("grown")
     sub.add_parser("holes")
     sub.add_parser("readcost")
     p = sub.add_parser("groups")
@@ -1417,6 +1458,8 @@ def main(argv):
             run_nearfull()
         elif args.mode == "fullgroup":
             run_fullgroup()
+        elif args.mode == "grown":
+            run_grown()
         elif args.mode == "holes":
             run_holes()
         elif args.mode == "readcost":
