@@ -1563,6 +1563,25 @@ KERNEL_UTIL_LINUX_MISC_SHA256 := b04d1b39317348f03872bcafb5f5662d0e3f957b44469be
 KERNEL_UTIL_LINUX_MISC_APK := $(KERNEL_USER_BUILD_DIR)/$(notdir $(KERNEL_UTIL_LINUX_MISC_URL))
 KERNEL_TASKSET            := $(KERNEL_USER_BUILD_DIR)/taskset
 KERNEL_EXT2_FIXTURE_DIR  := $(KERNEL_DIR)/tests/ext2
+# GitHub issue #2676: the x86_64 builds of the BusyBox, BusyBox Extras and musl
+# packages above, for the AMD64 root and for the native host baseline. The
+# file names equal the aarch64 ones, so they are kept in their own directory.
+KERNEL_X86_64_USER_BUILD_DIR := $(KERNEL_USER_BUILD_DIR)/x86_64
+KERNEL_X86_64_BUSYBOX_URL := https://dl-cdn.alpinelinux.org/alpine/v3.24/main/x86_64/busybox-static-1.37.0-r35.apk
+KERNEL_X86_64_BUSYBOX_SHA256 := c20eb385b7b283b15141ffbe78c9bbe8684a6fda9c4a28f0c0a9052e1c46d8da
+KERNEL_X86_64_BUSYBOX_APK := $(KERNEL_X86_64_USER_BUILD_DIR)/$(notdir $(KERNEL_X86_64_BUSYBOX_URL))
+KERNEL_X86_64_BUSYBOX_STATIC := $(KERNEL_X86_64_USER_BUILD_DIR)/busybox-static
+KERNEL_X86_64_BUSYBOX_EXTRAS_URL := https://dl-cdn.alpinelinux.org/alpine/v3.24/main/x86_64/busybox-extras-1.37.0-r35.apk
+KERNEL_X86_64_BUSYBOX_EXTRAS_SHA256 := 3f2c6ed379e58ea4399b8de0551bc316eb0f29c89b3c6012d65b30e2cbd81638
+KERNEL_X86_64_BUSYBOX_EXTRAS_APK := $(KERNEL_X86_64_USER_BUILD_DIR)/$(notdir $(KERNEL_X86_64_BUSYBOX_EXTRAS_URL))
+KERNEL_X86_64_BUSYBOX_EXTRAS := $(KERNEL_X86_64_USER_BUILD_DIR)/busybox-extras
+KERNEL_X86_64_MUSL_URL := https://dl-cdn.alpinelinux.org/alpine/v3.24/main/x86_64/musl-1.2.6-r3.apk
+KERNEL_X86_64_MUSL_SHA256 := e142255d0fa397f14318996bc10378093dcc069dc3dd1b6818c8f28a789c21da
+KERNEL_X86_64_MUSL_APK := $(KERNEL_X86_64_USER_BUILD_DIR)/$(notdir $(KERNEL_X86_64_MUSL_URL))
+KERNEL_X86_64_MUSL_LOADER := $(KERNEL_X86_64_USER_BUILD_DIR)/ld-musl-x86_64.so.1
+KERNEL_X86_64_EXT2_IMAGE := $(KERNEL_X86_64_USER_BUILD_DIR)/ext2.img
+# The names in /bin that are hard links to busybox.static.
+KERNEL_X86_64_BUSYBOX_LINKS := busybox sh cat uname od echo ls ps dmesg mkdir rmdir rm mv cal nproc sleep
 KERNEL_EXT2_IMAGE        := $(KERNEL_USER_BUILD_DIR)/ext2.img
 KERNEL_LZ4_TKB           := kernel/lib/lz4.tkb kernel/lib/lz4_image.tkb
 KERNEL_SHELL_EXT2_IMAGE  := $(KERNEL_USER_BUILD_DIR)/ext2-shell.img
@@ -1801,7 +1820,9 @@ $(KERNEL_USER_BUILD_DIR):
 kernel-fixture-static-apk: $(KERNEL_BUSYBOX_APK)
 
 kernel-fixture-apks: kernel-fixture-static-apk $(KERNEL_BUSYBOX_EXTRAS_APK) \
-	$(KERNEL_MUSL_APK) $(KERNEL_UTIL_LINUX_MISC_APK) cpython-canary-packages
+	$(KERNEL_MUSL_APK) $(KERNEL_UTIL_LINUX_MISC_APK) cpython-canary-packages \
+	$(KERNEL_X86_64_BUSYBOX_APK) $(KERNEL_X86_64_BUSYBOX_EXTRAS_APK) \
+	$(KERNEL_X86_64_MUSL_APK)
 
 $(KERNEL_BUSYBOX_APK): | $(KERNEL_USER_BUILD_DIR)
 	scripts/fetch_pinned.sh $(KERNEL_BUSYBOX_URL) $(KERNEL_BUSYBOX_SHA256) $@
@@ -1849,7 +1870,7 @@ KERNEL_EXT2_EQ_OPS := $(KERNEL_DIR)/tests/ext2_eq/ops.eq
 KERNEL_EXT2_EQ_SH := $(KERNEL_USER_BUILD_DIR)/ext2-eq.sh
 $(KERNEL_EXT2_EQ_SH): $(KERNEL_EXT2_EQ_OPS) scripts/ext2_eq.py | $(KERNEL_USER_BUILD_DIR)
 	python3 scripts/ext2_eq.py gen-sh $< $@
-KERNEL_EXT2_IMAGES := $(KERNEL_EXT2_IMAGE) $(KERNEL_SHELL_EXT2_IMAGE)
+KERNEL_EXT2_IMAGES := $(KERNEL_EXT2_IMAGE) $(KERNEL_SHELL_EXT2_IMAGE) $(KERNEL_X86_64_EXT2_IMAGE)
 # This make's own process id (a $(shell) child's parent), in every temporary a
 # recipe writes beside its target. Two make levels building one stale target
 # must not share a temporary: one recipe's mv or truncate ran under the other's
@@ -2120,6 +2141,69 @@ $(KERNEL_SHELL_EXT2_IMAGE): $(KERNEL_EXT2_IMAGE) \
 	# the image's free blocks, so Linux refused every unprivileged write
 	# (exec ENOSPC). Takibi has no uid model and ignored the reserve.
 	tune2fs -r 0 $@.$(MAKE_PID).tmp >/dev/null
+	python3 scripts/ext2_fixed_times.py $@.$(MAKE_PID).tmp $(KERNEL_EXT2_FAKE_TIME)
+	e2fsck -fn $@.$(MAKE_PID).tmp >/dev/null
+	mv $@.$(MAKE_PID).tmp $@
+
+$(KERNEL_X86_64_USER_BUILD_DIR):
+	mkdir -p $@
+
+$(KERNEL_X86_64_BUSYBOX_APK): | $(KERNEL_X86_64_USER_BUILD_DIR)
+	scripts/fetch_pinned.sh $(KERNEL_X86_64_BUSYBOX_URL) $(KERNEL_X86_64_BUSYBOX_SHA256) $@
+
+$(KERNEL_X86_64_BUSYBOX_STATIC): $(KERNEL_X86_64_BUSYBOX_APK)
+	tar -xOzf $< bin/busybox.static > $@
+	chmod 0755 $@
+
+$(KERNEL_X86_64_BUSYBOX_EXTRAS_APK): | $(KERNEL_X86_64_USER_BUILD_DIR)
+	scripts/fetch_pinned.sh $(KERNEL_X86_64_BUSYBOX_EXTRAS_URL) $(KERNEL_X86_64_BUSYBOX_EXTRAS_SHA256) $@
+
+$(KERNEL_X86_64_BUSYBOX_EXTRAS): $(KERNEL_X86_64_BUSYBOX_EXTRAS_APK)
+	tar -xOzf $< bin/busybox-extras > $@
+	chmod 0755 $@
+
+$(KERNEL_X86_64_MUSL_APK): | $(KERNEL_X86_64_USER_BUILD_DIR)
+	scripts/fetch_pinned.sh $(KERNEL_X86_64_MUSL_URL) $(KERNEL_X86_64_MUSL_SHA256) $@
+
+$(KERNEL_X86_64_MUSL_LOADER): $(KERNEL_X86_64_MUSL_APK)
+	tar -xOzf $< lib/ld-musl-x86_64.so.1 > $@
+	chmod 0755 $@
+
+# GitHub issue #2676: the AMD64 root for an interactive boot (inittab.shell):
+# only the pinned programs and /etc. No kernel reads it yet.
+$(KERNEL_X86_64_EXT2_IMAGE): Makefile \
+	$(KERNEL_X86_64_BUSYBOX_STATIC) $(KERNEL_X86_64_BUSYBOX_EXTRAS) \
+	$(KERNEL_X86_64_MUSL_LOADER) $(KERNEL_EXT2_FIXTURE_DIR)/inittab.shell \
+	$(KERNEL_EXT2_FIXTURE_DIR)/restart.sh $(KERNEL_EXT2_FIXTURE_DIR)/passwd \
+	$(KERNEL_EXT2_FIXTURE_DIR)/group $(KERNEL_EXT2_FIXTURE_DIR)/hello.txt \
+	$(KERNEL_EXT2_FIXTURE_DIR)/index.html \
+	| $(KERNEL_X86_64_USER_BUILD_DIR)
+	rm -f $@.$(MAKE_PID).tmp
+	truncate -s 4194304 $@.$(MAKE_PID).tmp
+	mke2fs -q -t ext2 -b 1024 -I 128 -N 128 -O none -F -U 00000000-0000-0000-0000-000000000177 -E hash_seed=00000000-0000-0000-0000-000000000890 $@.$(MAKE_PID).tmp 4096
+	debugfs -w -R 'mkdir /etc' $@.$(MAKE_PID).tmp >/dev/null 2>&1
+	debugfs -w -R 'mkdir /bin' $@.$(MAKE_PID).tmp >/dev/null 2>&1
+	debugfs -w -R 'mkdir /lib' $@.$(MAKE_PID).tmp >/dev/null 2>&1
+	debugfs -w -R 'mkdir /dev' $@.$(MAKE_PID).tmp >/dev/null 2>&1
+	e2cp $(KERNEL_X86_64_BUSYBOX_STATIC) $@.$(MAKE_PID).tmp:/bin/busybox.static
+	debugfs -w -R 'set_inode_field /bin/busybox.static mode 0100755' $@.$(MAKE_PID).tmp >/dev/null 2>&1
+	e2cp $(KERNEL_X86_64_BUSYBOX_EXTRAS) $@.$(MAKE_PID).tmp:/bin/busybox-extras
+	debugfs -w -R 'set_inode_field /bin/busybox-extras mode 0100755' $@.$(MAKE_PID).tmp >/dev/null 2>&1
+	e2cp $(KERNEL_X86_64_MUSL_LOADER) $@.$(MAKE_PID).tmp:/lib/ld-musl-x86_64.so.1
+	debugfs -w -R 'set_inode_field /lib/ld-musl-x86_64.so.1 mode 0100755' $@.$(MAKE_PID).tmp >/dev/null 2>&1
+	e2cp $(KERNEL_EXT2_FIXTURE_DIR)/inittab.shell $@.$(MAKE_PID).tmp:/etc/inittab
+	e2cp $(KERNEL_EXT2_FIXTURE_DIR)/restart.sh $@.$(MAKE_PID).tmp:/etc/restart.sh
+	debugfs -w -R 'set_inode_field /etc/restart.sh mode 0100755' $@.$(MAKE_PID).tmp >/dev/null 2>&1
+	e2cp $(KERNEL_EXT2_FIXTURE_DIR)/passwd $@.$(MAKE_PID).tmp:/etc/passwd
+	e2cp $(KERNEL_EXT2_FIXTURE_DIR)/group $@.$(MAKE_PID).tmp:/etc/group
+	e2cp $(KERNEL_EXT2_FIXTURE_DIR)/hello.txt $@.$(MAKE_PID).tmp:/hello.txt
+	e2cp $(KERNEL_EXT2_FIXTURE_DIR)/index.html $@.$(MAKE_PID).tmp:/index.html
+	@set -e; for name in $(KERNEL_X86_64_BUSYBOX_LINKS); do \
+	    debugfs -w -R "link /bin/busybox.static /bin/$$name" $@.$(MAKE_PID).tmp >/dev/null 2>&1; \
+	done
+	debugfs -w -R 'set_inode_field /bin/busybox.static links_count '$$(($(words $(KERNEL_X86_64_BUSYBOX_LINKS)) + 1)) $@.$(MAKE_PID).tmp >/dev/null 2>&1
+	debugfs -w -R 'link /bin/busybox-extras /bin/httpd' $@.$(MAKE_PID).tmp >/dev/null 2>&1
+	debugfs -w -R 'set_inode_field /bin/busybox-extras links_count 2' $@.$(MAKE_PID).tmp >/dev/null 2>&1
 	python3 scripts/ext2_fixed_times.py $@.$(MAKE_PID).tmp $(KERNEL_EXT2_FAKE_TIME)
 	e2fsck -fn $@.$(MAKE_PID).tmp >/dev/null
 	mv $@.$(MAKE_PID).tmp $@

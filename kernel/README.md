@@ -625,6 +625,18 @@ kernel's ext2 image. Explicit paths such as `/bin/sleep` name host programs.
 Read `SYSCALLS.md` when comparing results: the maintained kernel implements a
 deliberate subset, so a difference is not automatically a defect.
 
+The x86_64 build of the same package runs natively on an x86_64 host, as the
+baseline for the AMD64 kernel:
+
+```bash
+make kernel/build/user/x86_64/busybox-static
+scripts/busybox_reference.sh --x86-64 /path/to/probe.sh
+```
+
+`make kernel/build/user/x86_64/ext2.img` builds the small AMD64 root: the
+pinned BusyBox, BusyBox Extras and musl loader, the interactive `inittab`
+and `/etc`. No kernel reads it yet.
+
 ### CPython canary
 
 `make cpython-canary-qemu` runs Alpine's unmodified CPython on the production
