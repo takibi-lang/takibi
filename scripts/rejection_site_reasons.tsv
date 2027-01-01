@@ -100,7 +100,7 @@ lib/types.ml	static_poly	global address &	a global address has the addr sort, an
 lib/types.ml	static_poly	static enum case 	a static enum case is refused where an integer sort is required, before arithmetic reads it
 lib/type_layout.ml	size_align_of_type	sizeof(void) is not allowed	void is refused as the type of a value first
 lib/type_layout.ml	size_align_of_type	erased view '	sizeof of an erased view and a struct field that holds one are refused by the checker first
-lib/type_layout.ml	size_align_of_type	unknown variant '	an unknown variant or instance is refused where it is named, before layout
+lib/type_layout.ml	size_align_of_type	unknown variant '	a program's unknown variant is refused where it is named; tests reach this only through the layout queries of initialization flow, which take a failure as no layout (an instance not yet registered)
 lib/type_layout.ml	size_align_of_type	recursive sizeof(	a struct that holds itself by value is refused at its declaration first
 lib/type_layout.ml	size_align_of_type	has no runtime size or alignment	'type' is refused first outside a generic parameter's declared type
 lib/type_layout.ml	expected_llvm_member_count	 (field '	re-raises codegen's own error with the field's name; only a difference between the two layout computations can raise it
