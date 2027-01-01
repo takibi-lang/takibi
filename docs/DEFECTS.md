@@ -21,7 +21,7 @@ Each row records where it came from. The periods are not equally complete:
 
 | provenance | rows | dates | meaning |
 | --- | --- | --- | --- |
-| `audit` | 3326 | 2026-10-12 .. 2027-01-01 | a row of a session audit's defect table (complete from 2026-10-11) |
+| `audit` | 3327 | 2026-10-12 .. 2027-01-01 | a row of a session audit's defect table (complete from 2026-10-11) |
 | `issue+commit` | 485 | 2026-08-27 .. 2026-12-27 | reconstructed from a closed issue's Found-by and its closing commit only |
 | `intermittent` | 13 | 2026-09-29 .. 2026-12-09 | a live row of docs/KNOWN_INTERMITTENTS.md (cause not yet known) |
 | `wont-compile` | 11 | 2026-07-04 .. 2026-12-10 | a defect class of docs/wont-compile, enforced by the compiler |
@@ -79,7 +79,7 @@ every total and trend below leaves them out.
 
 | class | counted rows |
 | --- | --- |
-| compiler | 679 |
+| compiler | 680 |
 | kernel | 849 |
 | linux_user | 27 |
 | model | 56 |
@@ -101,14 +101,14 @@ every total and trend below leaves them out.
 | test | 921 |
 | qemu | 77 |
 | hardware | 69 |
-| review | 1865 |
+| review | 1866 |
 | design | 11 |
 
 ### Prevention rung
 
 | rung | counted rows |
 | --- | --- |
-| type system | 578 |
+| type system | 579 |
 | compiler lint | 34 |
 | model check | 74 |
 | build check | 892 |
@@ -127,7 +127,7 @@ every total and trend below leaves them out.
 | 2026-10 | 147 | 323 | 7 | 23 | 254 | 226 | 48 | 5 | 5 | 0 | 0 | 1038 |
 | 2026-11 | 89 | 165 | 10 | 20 | 127 | 138 | 26 | 0 | 20 | 0 | 0 | 595 |
 | 2026-12 | 419 | 296 | 9 | 13 | 194 | 326 | 39 | 6 | 11 | 0 | 0 | 1313 |
-| 2027-01 | 7 | 4 | 0 | 0 | 0 | 3 | 0 | 0 | 0 | 0 | 0 | 14 |
+| 2027-01 | 8 | 4 | 0 | 0 | 0 | 3 | 0 | 0 | 0 | 0 | 0 | 15 |
 
 ### Found by
 
@@ -139,7 +139,7 @@ every total and trend below leaves them out.
 | 2026-10 | 31 | 11 | 7 | 367 | 31 | 26 | 560 | 5 | 1038 |
 | 2026-11 | 31 | 3 | 2 | 225 | 2 | 0 | 332 | 0 | 595 |
 | 2026-12 | 16 | 24 | 2 | 305 | 32 | 31 | 902 | 1 | 1313 |
-| 2027-01 | 0 | 1 | 0 | 3 | 0 | 2 | 8 | 0 | 14 |
+| 2027-01 | 0 | 1 | 0 | 3 | 0 | 2 | 9 | 0 | 15 |
 
 ### Prevention rung
 
@@ -151,7 +151,7 @@ every total and trend below leaves them out.
 | 2026-10 | 157 | 7 | 33 | 355 | 280 | 206 | 1038 |
 | 2026-11 | 91 | 2 | 18 | 173 | 84 | 227 | 595 |
 | 2026-12 | 309 | 22 | 17 | 340 | 419 | 206 | 1313 |
-| 2027-01 | 3 | 1 | 0 | 2 | 8 | 0 | 14 |
+| 2027-01 | 4 | 1 | 0 | 2 | 8 | 0 | 15 |
 
 ## Root cause (rows written from 2026-12-11)
 
@@ -1412,3 +1412,4 @@ every total and trend below leaves them out.
 | D7424 | 2027-01-01 | compiler | liveness did not count a store into a field of a local as a use, so a write through a witness after its guard was given up was accepted | test | #2596 |
 | D7425 | 2027-01-01 | compiler | a witness that a function lent no guard returned beside a guard was not tied to it, so it could be used after the guard was given up | type system | #2831 |
 | D7426 | 2027-01-01 | compiler | a function lent a guard that returned another guard beside a witness got no tie between the two, so under nested locks the witness could be used after its own lock was given up | type system | #2831 |
+| D7427 | 2027-01-01 | compiler | a pointer to a struct with padding could be cast to a byte pointer and read, which gives bytes that nobody wrote, and no check asked about the padding | type system | #2564 |
