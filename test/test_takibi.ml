@@ -58659,6 +58659,32 @@ fn f(x: borrow Ext[c, o, n], i: usize @ k) where k < n {
     }
 }
 |tkb});
+  ("init_separation: would erase inferred separation",
+   Inferred,
+   "would erase inferred separation",
+   {tkb|struct Links { next: [usize; 3]; head: usize; }
+private let mut counter: usize = 0;
+fn touch() { unsafe { counter = counter + 1; } }
+fn keep(p: borrow uninit &mut Links) !{interrupt} requires init_links(p.next, p.head) ensures init_links(p.next, p.head) { touch(); }
+|tkb});
+  ("types: function-pointer effect contracts are invariant behind writable pointers",
+   Inferred,
+   "function-pointer effect contracts are invariant behind writable pointers",
+   {tkb|fn f(a: *fn()) { let b: *fn(fn()) = a; }
+|tkb});
+  ("types: multiple(8) does not prove multiple(64)",
+   Inferred,
+   "multiple(8) does not prove multiple(64)",
+   {tkb|fn only(n: multiple(64) usize) {}
+fn f() { let g: fn(multiple(8) usize) = only; }
+|tkb});
+  ("types: existential static sort mismatch",
+   Inferred,
+   "existential static sort mismatch",
+   {tkb|linear struct A[p: addr] { private x: usize; }
+linear struct B[n: usize] { private x: usize; }
+fn f(c: Place(exists p: addr. A[p])) -> Place(exists n: usize. B[n]) { return c; }
+|tkb});
 ]
 
 let rejection_tests_by_pass =
@@ -58719,8 +58745,62 @@ let requires_part_tests =
       ignore (infer (head ^ "fn f() -> usize { let mut t: [Links; 2]; zero_fill(&t); return accept(&t[0]); }")));
   ]
 
+(* The refusals of the kernel's caller rules (GitHub issue #2988). [rules]
+   gets the path of the one compiled source file, which is also the caller
+   file that a row names. *)
+let caller_rule_refusal_tests =
+  let refused name ?(mints = []) body rules fragment =
+    Alcotest.test_case name `Quick (fun () ->
+      Compilation_state.reset ();
+      ensure_inference_target ();
+      let source = Filename.temp_file "callers_2988" ".tkb" in
+      let path = Filename.temp_file "callers_2988" ".tsv" in
+      Out_channel.with_open_text source (fun out -> output_string out body);
+      Out_channel.with_open_text path (fun out -> output_string out (rules source));
+      let result =
+        Fun.protect ~finally:(fun () -> Sys.remove source; Sys.remove path)
+          (fun () ->
+             let lexbuf = Lexing.from_string body in
+             Lexing.set_filename lexbuf source;
+             let prog = Declared_type_resolver.run
+                 (Monomorphize.run (Dma_fixed_record.run
+                    (Publish_record.run (Parser.program Lexer.read lexbuf)))) in
+             let graph = Call_graph.collect prog (Ir_check.infer_program prog) in
+             Kernel_caller_policy.check
+               ~required_rx_mints:(Call_graph.StringSet.of_list mints) path graph) in
+      match result with
+      | Ok _ -> Alcotest.failf "accepted; expected %S" fragment
+      | Error messages ->
+          if not (List.exists (fun m -> contains_substring m fragment) messages)
+          then Alcotest.failf "%s does not contain %S"
+              (String.concat " | " messages) fragment)
+  in
+  let one = "fn mint() -> usize { return 1; }\nfn f() -> usize { return mint(); }\n" in
+  let row source = Printf.sprintf "r\tmint\t%s:f\t#1\twhy\n" source in
+  [ refused "a rules file with no rule" one (fun _ -> "# none\n") "no rules";
+    refused "a check named twice" one (fun s -> row s ^ row s) "duplicate check r";
+    refused "a caller file that does not exist" one
+      (fun _ -> "r\tmint\t/nonexistent.tkb:f\t#1\twhy\n") "does not exist";
+    refused "a caller without a function" one
+      (fun s -> Printf.sprintf "r\tmint\t%s\t#1\twhy\n" s) "is not file:function";
+    refused "a row with too few fields" one (fun _ -> "r\tmint\n")
+      "expected five nonempty tab-separated fields";
+    refused "a program with no function" "const C: usize = 1;\n" row
+      "compiled call graph has no rows";
+    refused "a receive mint in a global initializer" ~mints:[ "mint" ]
+      (one ^ "private let g = mint;\n") row
+      "global initializer cannot reference certified DMA RX mint";
+    refused "a receive mint with no reviewed caller" ~mints:[ "mint" ] one
+      (fun s -> Printf.sprintf "r\tmint\t%s:f,%s:g\t#1\twhy\n" s s)
+      "needs exactly one reviewed caller";
+    refused "a receive mint used as a value" ~mints:[ "mint" ]
+      (one ^ "fn h() -> usize { let p = mint; return p(); }\n") row
+      "cannot be a function value";
+  ]
+
 let named_groups_unisolated = [
   "requires-part", requires_part_tests;
+  "caller-rule-refusals", caller_rule_refusal_tests;
   "test-files", test_file_tests;
   "rejections", rejection_tests;
   "rejections-by-pass", rejection_tests_by_pass;

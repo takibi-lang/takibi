@@ -91,3 +91,16 @@ lib/monomorphize.ml	run_unchecked	is reserved for the built-in region	the generi
 lib/monomorphize.ml	run_unchecked	generic function '	the request is built at the call from the template's own type and value parameters, so the arguments match them in number and kind
 lib/generic_variant.ml	instance_defs	BUG: two instances of generic variant '	an internal check of the layout names, which the mangling keeps distinct
 lib/generic_variant.ml	instance_defs	variant '	a wrong number of type arguments is refused where the type is written (validate_static_type), with the same message
+lib/types.ml	*	text=- 	no static coefficient can be the least native integer: a sum or a product that reaches it is refused as too large first
+lib/types.ml	unify_inner	unproven integer is not a multiple of 	every value has its integer type before it meets a multiple() type (a literal is checked against the multiple first); the fail-closed arm for a type not yet known
+lib/types.ml	unify_inner	infinite type: 	the base of a singleton is a concrete type, so the fresh variable never occurs in it; the fail-closed occurs check
+lib/types.ml	unify_inner	static argument count mismatch for 	a wrong number of static arguments is refused where the type is written (validate_static_type)
+lib/types.ml	unify_inner	type argument count mismatch for variant 	a wrong number of type arguments is refused where the type is written (validate_static_type)
+lib/types.ml	static_poly	global address &	a global address has the addr sort, and static arithmetic requires an integer sort first
+lib/types.ml	static_poly	static enum case 	a static enum case is refused where an integer sort is required, before arithmetic reads it
+lib/type_layout.ml	size_align_of_type	sizeof(void) is not allowed	void is refused as the type of a value first
+lib/type_layout.ml	size_align_of_type	erased view '	sizeof of an erased view and a struct field that holds one are refused by the checker first
+lib/type_layout.ml	size_align_of_type	unknown variant '	an unknown variant or instance is refused where it is named, before layout
+lib/type_layout.ml	size_align_of_type	recursive sizeof(	a struct that holds itself by value is refused at its declaration first
+lib/type_layout.ml	size_align_of_type	has no runtime size or alignment	'type' is refused first outside a generic parameter's declared type
+lib/type_layout.ml	expected_llvm_member_count	 (field '	re-raises codegen's own error with the field's name; only a difference between the two layout computations can raise it
