@@ -5218,3 +5218,15 @@ measured.
 
 Assessment: adopted. No new record, pool, stack or allocation class in an
 arm64 image.
+
+## AMD64 CR4.OSXSAVE cleared at boot (2027-01-01)
+
+Reused evidence for the arm64 and riscv32 images, against the record of the
+AMD64 join (`f9e2a109a`, #2710). The one production source that changes is
+`kernel/arch/amd64/kernel/cpu_control.tkb`, which of the linked kernels only
+the AMD64 boot object lists among its dependencies (each `main.o.facts/deps.d`
+under the QEMU, RPi5 and AMD64 builds). That object was built with the old and
+the new file and read with llvm-size: text grows from 82,609 to 82,625 bytes,
+data stays 0 and BSS stays 399,052. No storage is declared, no page is
+reserved and no allocation changes. No workload was run. The FXSAVE area of
+the same issue adds storage per task and needs its own measurement.
