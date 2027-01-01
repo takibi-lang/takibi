@@ -125,7 +125,10 @@ every access to the place goes through it or through something derived from it.
 The only exception is a field of a cell type: any holder of `&T` may use
 atomic operations on it, and a value read from it is not a fact about its next
 value. The other fields of the same struct stay frozen. So an operation on a
-cell takes `&AtomicWord`, not `&mut AtomicWord`.
+cell takes `&AtomicWord`, not `&mut AtomicWord`. A field declared
+`guarded_by` is no part of what a `&T` freezes: it is reached only through the
+guard of its lock, or an authority that it names, which may write it (#2135). What a pointer or slice inside
+it refers to is not part of the field.
 
 **B3. A borrow lasts from its creation to its last use.** Uses of anything
 derived from it count. A use in a later turn of a loop counts. The end of the
@@ -161,7 +164,11 @@ slice loaded from a global has unknown origin, so using it together with
 another borrow is rejected unless both are read-only.
 
 **B8. A shared borrow never becomes a writable one.** A `&T` becomes a `*T`
-only by a cast in `unsafe`, and writing through that pointer violates B2.
+only by a cast in `unsafe`, and writing through that pointer violates B2. A
+`guarded_by` field is the exception of B2: under the guard, or under an
+authority that the field names, `guarded_ref` writes
+it and lends it as `&mut`, whatever reference reached the struct. The writable
+use comes from the guard, not from the `&T`.
 
 **B9. Borrowing the inside of an authority uses the authority.** `region_at`,
 `guarded_ref` and the pool record functions follow B1 to B6 like any other
@@ -255,7 +262,12 @@ consuming it needs no mark when types check that they match.
 is declared with what protects it. A pipe or a socket is split into one part
 that its lock's owner uses and one part that a pin may use. For the first,
 `guarded_by(lock)` names a lock in the same record, and `guarded_ref` asks for
-its guard (#2135).
+its guard (#2135). The parts of a process record that the run lock protects are
+`guarded_by(scheduled_process_run_lock)`: they are read and written under a
+guard of that lock, or copied with `stopped_read`. The parts that only the
+running process or the owner of a record uses, the identity and its own backing,
+are `guarded_by(ProcessCurrent[self, phase], ScheduledProcessOwner[self])`:
+reached through one of the two, of the record that the reference names.
 
 ## 6. Per-CPU data
 
@@ -422,8 +434,10 @@ arguments or by authorities it can take.
 the guard is released. Taking the lock again does not bring it back.
 
 An owner or witness that a function returns while it is lent a guard is such a
-fact. It is not one if its type is declared `outlives_guard`: then something else
-than the lock keeps it true.
+fact. So is one that a function receives as a parameter beside a guard: the
+function may not use it after it consumes or moves that guard. Neither is a
+fact if its type is declared `outlives_guard`: then something else than the lock
+keeps it true.
 
 **F4.** Testing a mutable global, a cell or a volatile place gives no fact
 about it. Copy it to a local first. Facts about the copy stay true.
@@ -521,7 +535,7 @@ and "goal" is the rule.
 | `view V[...]`; literal of a linear, affine or `cpu_authority` type | the writer shows that no other exists | nothing | now yes, goal yes if it gives access to memory (section 5, S2); else no |
 | consume an authority (`sink`, release, transition) | the authority; no live borrow from it | every fact and borrow derived from it | no |
 | `guarded_ref(g, p)` | `g` holds the lock of `p` | as the borrow it makes; F3 | no |
-| `stopped_read`, `stopped_store` | `MachineStopped` | facts about the target of a store | no |
+| `stopped_read`, `stopped_store` | `MachineStopped`. For a `guarded_by` field no guard is asked, and the value may be of an update that the stopping CPU had begun | facts about the target of a store | no |
 | `preempt_off (c) { }` | none; gives a CPU authority for the block | at the end, borrows from `c` | no |
 | `store[c].f` on per-CPU data | `CpuHere`; section 6 | facts about the field on a write | no |
 | `place_take`, `place_put`, `field_take`, `field_put` | exclusive on the place (its guard) | facts about the place; `take` leaves it empty | no |
@@ -681,7 +695,7 @@ still let some programs through; they are in the issue tracker, not here.
 | D2 to D5 and D7 hand-over | enforced for `dma_fixed` records and device protocols. Whether a completion is real is trusted. Writes: a table or ring in a `device access write` state has no plain write, and the compiler emits the order; that the element is not in use by the device is trusted. Reads: a snapshot without a declared order does not compile, and the compiler emits the order; that the declared field is the one written last, and that `unordered` is true, is trusted | trusted |
 | D6 page-table entries | trusted code | trusted |
 | F1, F2 facts and writes | enforced for ranges, nonzero divisors, slice minimum lengths, `i < s.len` facts, lock identities of an indexed place and scratch selectors: a name whose address the function takes, or a mutable global, keeps none of them. A `borrow mut` call has neither an `&` nor an assignment, so it also ends the lock identities that read the owner it is lent. The rule is per function and by name, not by the borrow | #2136 |
-| F3 facts under a guard | a range, nonzero or variant fact about a guarded place is not kept at all; one about a copy is about the copy. References, slices and what was proved about their bounds, `Place::Empty`, a result tied to the guard by its signature (`-> V[l] @ l`), scratch data of an ended slot and the answer of `region_probe_held` end with the guard. So does an owner or witness that a function makes under a lent guard, unless its type is declared `outlives_guard`. Trusted: that declaration; that a function which is lent a guard does not give the lock up inside; and the order in which a function uses a guard and a witness that it takes together | `lib/ir_borrow.ml` |
+| F3 facts under a guard | a range, nonzero or variant fact about a guarded place is not kept at all; one about a copy is about the copy. References, slices and what was proved about their bounds, `Place::Empty`, a result tied to the guard by its signature (`-> V[l] @ l`), scratch data of an ended slot and the answer of `region_probe_held` end with the guard. So does an owner or witness that a function makes under a lent guard, unless its type is declared `outlives_guard`, and a function that ends a guard it receives may not use such an owner or witness parameter afterwards. A witness that a function returns beside a guard ends with that guard once the caller takes the two apart; other forms of that result are refused (#2831). Trusted: that declaration, and that a function which is lent a guard does not give the lock up inside | `lib/ir_borrow.ml` |
 | F4 globals and cells | enforced: neither gives a fact | - |
 | uninitialized reads of locals | enforced, also through `&T` and a cast to `*T` | - |
 | `unsafe` for a reference or a slice made through a raw pointer | enforced | - |

@@ -17,10 +17,10 @@
 // as a bare `usize`, so a FrameRef crosses the assembly boundary unchanged.
 //
 // What is trusted, and named: frame_ref_from_entry believes the address it is
-// given is the ExceptionFrame the CPU saved (an assembly entry hands it over
-// in x0, or a record's saved frame). Every access after that is bounded
-// by ExceptionFrame's own layout, which the static_asserts below tie to the
-// contiguity the loops assume.
+// given is the ExceptionFrame the CPU saved (an entry's x0 or a record's saved
+// frame). Accesses after that are bounded by ExceptionFrame's layout, tied by
+// the static_asserts below. `outlives_guard` (#2596): no lock keeps a FrameRef
+// true; only the holder of the process's scheduling resumes that frame.
 //
 // Current limitations (2026-09-30):
 // - A FrameRef is indexed by the process whose generation its mint was given,
@@ -46,7 +46,7 @@
 // Spelling is provisional (DECISIONS.md 2026-10-29; #1006 may rename it).
 enum ExceptionLevel { El0; El1; }
 
-affine struct FrameRef[process: usize, level: ExceptionLevel] { private sp: usize; }
+affine struct FrameRef[process: usize, level: ExceptionLevel] outlives_guard { private sp: usize; }
 
 // A frame whose level was read from its SPSR.
 variant LeveledFrame[process: usize] {

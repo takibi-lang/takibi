@@ -23,9 +23,9 @@ MINTS = {'root_held_boot': 'returnviewRootHeld[0];',
          'root_held_owned': 'returnviewRootHeld[source];'}
 ADAPTERS = {
     'address_space_prepare_activation':
-        'address_space_prepare_held(held,scheduled_process_address_space_root_owned(owner))',
+        'address_space_prepare_held(held,scheduled_process_address_space_root_owned(owner,reserved))',
     'address_space_commit_activation':
-        'address_space_commit_held(held,scheduled_process_address_space_root_owned(owner),prepared)',
+        'address_space_commit_held(held,scheduled_process_address_space_root_owned(owner,reserved),prepared)',
     'address_space_prepare_current_activation':
         'address_space_prepare_held(held,kernel_process_current_root(current))',
     'address_space_commit_current_activation':
@@ -37,7 +37,7 @@ ADAPTERS = {
     'address_space_activate_boot_root':
         'address_space_activate_held(held,address_space_boot_root())',
     'address_space_activate_owned_root':
-        'address_space_activate_held(held,scheduled_process_address_space_root_owned(owner))',
+        'address_space_activate_held(held,scheduled_process_address_space_root_owned(owner,reserved))',
 }
 # Exact compiled caller premises of this bounded entry policy.
 ROOT_CALLERS = {'address_space_activate_held': frozenset({'kernel/mm/address_space.tkb:address_space_activate_boot_root',
@@ -79,6 +79,7 @@ ROOT_CALLERS = {'address_space_activate_held': frozenset({'kernel/mm/address_spa
                                                     'kernel/mm/address_space.tkb:address_space_probe_root_acquire',
                                                     'kernel/mm/user_memory.tkb:user_memory_root_isolation_probe'}),
  'scheduled_process_running_state': frozenset({'kernel/kernel/process.tkb:scheduled_process_finish_clone',
+                                               'kernel/kernel/process.tkb:scheduled_process_reserved_running',
                                                'kernel/kernel/process.tkb:scheduled_process_running_take'})}
 
 MINT = re.compile(r'\bview\s+RootHeld\s*\[')
@@ -170,7 +171,7 @@ def problems_in(path, source):
             factory = ('root_held_boot' if 'boot' in name
                        else 'root_held_current' if 'current' in name else 'root_held_owned')
             argument = ('' if factory == 'root_held_boot' else
-                        'current' if factory == 'root_held_current' else 'owner')
+                        'current' if factory == 'root_held_current' else 'reserved')
             returns = 'return' if 'activate_' not in name else ''
             expected = ('{letheld=' + factory + '(' + argument + ');' +
                         returns + ADAPTERS[name] + ';}')

@@ -52,7 +52,8 @@ def main():
         original + '\nfn escaped() -> RootHeld[0] { return root_held_boot(); }\n',
         original + '\nfn changed() { held.target = address_space_root_of_key(7); }\n',
     ]
-    expected = 'return address_space_prepare_held(held, scheduled_process_address_space_root_owned(owner));'
+    expected = ('return address_space_prepare_held(held,\n'
+                '        scheduled_process_address_space_root_owned(owner, reserved));')
     mutations.extend([
         replace_once(original, expected,
                      'address_space_prepare_held(held, address_space_boot_root()); ' + expected),

@@ -207,7 +207,7 @@ WINDOWS = {
              + "    }\n"),
         ],
         "check": ("kernel/process.tkb",
-                  "    let record: &mut ProcessRecord = scheduled_process_record_owned(owner);\n"
+                  "    let record: &ProcessRecord = scheduled_process_record_owned(owner);\n"
                   "    if (process_schedule_stack_owner(guard, &record.schedule) != PROCESS_STACK_UNOWNED) {\n"
                   "        return ScheduledProcessStartCheck::Standing(state);\n"
                   "    }\n"
@@ -262,8 +262,11 @@ WINDOWS = {
              "                                             ProcessWaitReason::ChildExit);\n"
              "            // The reverted kernel marks a wait4 continuation on a\n"
              "            // process that is still Running.\n"
+             "            let race_603_guard = process_run_lock();\n"
              "            process_state_reverted_mark(\n"
-             "                &scheduled_process_record_current(current_authority).state);\n"),
+             "                &scheduled_process_state_record_live_locked(\n"
+             "                    race_603_guard, kernel_process_current_required()).state);\n"
+             "            process_run_unlock(race_603_guard);\n"),
         ],
     },
     # GitHub issue #635: no window and no spin -- a control only. A terminal

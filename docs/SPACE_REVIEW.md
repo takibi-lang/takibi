@@ -4556,3 +4556,69 @@ byte-identical to the base's, and `kernel.elf` text, data, BSS and
 measurement, and riscv32 image sizes were not measured.
 
 Assessment: adopted. No storage or allocation behavior changes.
+
+## 2026-12-28 #2135 slice 1: the process parts under the run lock (linked images)
+
+Against df1579157 (the m2-2135-form head), `scripts/space_delta.py`. The run
+lock parts of a process record are `guarded_by` it, and their readers for the
+debugger copy with `stopped_read`. A guard is erased, and no record changes.
+Production text grows from 757,516 to 757,644 bytes (QEMU) and from 4,227,180
+to 4,227,332 (RPi5); test text from 1,008,140 to 1,008,268 and from 4,478,596
+to 4,478,756. The diagnostic record now zeroes the command line before the
+caller copies it, and fork copies the line, the name and the session element by
+element under the lock, where it copied two slices. Data, BSS and
+`usable_ram_start` do not change, no data, BSS or read-only data symbol changes
+size, and the kernel memory map check passes. The deepest paths stay at 7104
+bytes (QEMU main.o), 7008 (RPi5) and 8768 (RPi5 debug). The QEMU compile
+allocates 1,053,564,467 words of a 1,100 million budget. riscv32 images not
+measured. No pool, allocation class or lifetime changes. It was not run on a
+board, and the time of a fork was not measured. Adopted.
+
+## 2026-12-28 #2135: the borrow list marks slices inside values (linked images)
+
+Against bd55ec76c (slice 1), `scripts/space_delta.py`. The borrow check of the
+compiler refuses more programs; it takes no part in code generation. Test and
+production images of QEMU and RPi5 have the same text, data and BSS sizes,
+`usable_ram_start` is unchanged, and both production images are identical byte
+for byte. Not run on a board.
+
+## 2026-12-31 #2135 slices 1, 2 and 2b rebased on main 460dd28f7 (linked images)
+
+`scripts/space_delta.py origin/main`, both arm64 kernels. Production text grows
+184 bytes on QEMU and 216 on RPi5; test text 200 and 216 bytes. Data, BSS,
+`usable_ram_start` and every data and read-only data symbol are unchanged, and
+no pool, slot, header, allocation class or retained page is added. A fork now
+copies the command line element by element under the run lock; its time was not
+measured. riscv32 and AMD64 image sizes were not measured. Adopted.
+
+## 2026-12-31 #2135 slice 3: the reservation, rebased on slices 1 to 2b (linked images)
+
+`scripts/space_delta.py` against the rebased slice 2b head, both arm64
+kernels. Production text grows 112 bytes on QEMU and 144 on RPi5; test text
+falls 220 and 180 bytes. Data, BSS, `usable_ram_start` and every data and
+read-only data symbol are unchanged; the reservation has no size and nothing
+that allocates is added. riscv32 and AMD64 image sizes were not measured.
+Adopted.
+
+## 2027-01-01 #2135: slices 1 to 3 on main with the #2958 and #2939 changes (linked images)
+
+Measured with `scripts/space_delta.py` against `d77df69de`. `kernel.elf` text
+grows by 84 bytes on QEMU and 132 on RPi5, and production text by 320 and 384
+bytes. Data, BSS and `usable_ram_start` do not change, and no data or read-only
+symbol changes size. The production image bytes differ from the base's. The
+time accounting of #2939 now reads and writes its guarded fields in place. No
+workload was run, no image was booted for measurement, riscv32 image sizes and
+the time of a fork were not measured.
+
+Assessment: adopted. No storage or allocation behavior changes.
+
+## 2027-01-01 #2596, #2831, #2564: borrow rules over the #2135 slices on d77df69de (linked images)
+
+Measured with `scripts/space_delta.py` against `0343b68db`, the #2135 slices.
+`kernel.elf` and production text grow by 32 bytes on QEMU and on RPi5. Data,
+BSS and `usable_ram_start` do not change, and no data or read-only symbol
+changes size. The production image bytes differ from the base's. No workload
+was run, no image was booted for measurement, and riscv32 image sizes were not
+measured.
+
+Assessment: adopted. No storage or allocation behavior changes.

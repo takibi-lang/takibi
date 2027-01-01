@@ -177,21 +177,40 @@ and eval_size ~(resolve_ty : type_expr -> type_expr)
 (* A function's local types for call resolution: its own bindings over the
    program's global ones. Copying the global table for every function made
    this pass quadratic on the kernel (#921); a local binding or removal
-   shadows the global entry, as it did in the copy. *)
+   shadows the global entry, as it did in the copy. A binding ends with its
+   statement list (#2128): [own] stacks entries, and [bound] records them so
+   that [local_scope] can take them off again. *)
 type local_types = {
   own : (string, type_expr option) Hashtbl.t;
+  mutable bound : string list;
   globals : (string, type_expr) Hashtbl.t;
 }
 
-let local_types_of globals = { own = Hashtbl.create 16; globals }
+let local_types_of globals = { own = Hashtbl.create 16; bound = []; globals }
 
 let local_find lt name =
   match Hashtbl.find_opt lt.own name with
   | Some bound -> bound
   | None -> Hashtbl.find_opt lt.globals name
 
-let local_bind lt name t = Hashtbl.replace lt.own name (Some t)
-let local_unbind lt name = Hashtbl.replace lt.own name None
+let local_enter lt name entry =
+  Hashtbl.add lt.own name entry;
+  lt.bound <- name :: lt.bound
+
+let local_bind lt name t = local_enter lt name (Some t)
+let local_unbind lt name = local_enter lt name None
+
+let local_scope lt walk =
+  let outer = lt.bound in
+  let result = walk () in
+  let rec leave = function
+    | name :: rest as bound when bound != outer ->
+        Hashtbl.remove lt.own name;
+        leave rest
+    | bound -> lt.bound <- bound
+  in
+  leave lt.bound;
+  result
 
 let no_subst (_ : string) : type_expr option = None
 let no_vsubst (_ : string) : int option = None
@@ -1315,7 +1334,14 @@ and run_unchecked ~explain_inference (prog : toplevel list) : toplevel list =
       let ty t = transform ~subst ~vsubst ~resolve_inst:collect_resolve t in
       let ex e = walk_expr_calls ~subst ~vsubst local_types e in
       let st s = walk_stmt_calls ~subst ~vsubst local_types s in
-      let sts ss = List.map st ss in
+      let sts ss = local_scope local_types (fun () -> List.map st ss) in
+      (* A loop counter or a tuple name hides an outer binding of its name. *)
+      let binding name ty_opt ss =
+        local_scope local_types (fun () ->
+          (match ty_opt with
+           | Some t -> local_bind local_types name t
+           | None -> local_unbind local_types name);
+          List.map st ss) in
       let desc = match s.desc with
         | Return None -> Return None
         | Return (Some e) -> Return (Some (ex e))
@@ -1334,9 +1360,12 @@ and run_unchecked ~explain_inference (prog : toplevel list) : toplevel list =
         | While (c, b) -> While (ex c, sts b)
         | For (name, ty_opt, lo, hi, b) ->
             let ty_opt = Option.map ty ty_opt in
-            For (name, ty_opt, ex lo, ex hi, sts b)
-        | ForEach (name, e, b) -> ForEach (name, ex e, sts b)
-        | LetTuple (names, e) -> LetTuple (names, ex e)
+            For (name, ty_opt, ex lo, ex hi, binding name ty_opt b)
+        | ForEach (name, e, b) -> ForEach (name, ex e, binding name None b)
+        | LetTuple (names, e) ->
+            let e = ex e in
+            List.iter (local_unbind local_types) names;
+            LetTuple (names, e)
         | Break -> Break
         | Continue -> Continue
         | StaticAssert (c, m) -> StaticAssert (ex c, m)
@@ -1360,7 +1389,9 @@ and run_unchecked ~explain_inference (prog : toplevel list) : toplevel list =
       in
       { s with desc }
     and walk_arm_calls ~subst ~vsubst local_types (a : match_arm) : match_arm =
-      let sts ss = List.map (walk_stmt_calls ~subst ~vsubst local_types) ss in
+      let sts ss =
+        local_scope local_types (fun () ->
+          List.map (walk_stmt_calls ~subst ~vsubst local_types) ss) in
       match a with
       | ArmVariant (v, c, b, ss) -> ArmVariant (v, c, b, sts ss)
       | ArmWild ss -> ArmWild (sts ss)

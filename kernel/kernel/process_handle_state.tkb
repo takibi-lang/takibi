@@ -4,7 +4,9 @@
 // for /proc, a fault or a descriptor. So each function below takes the
 // lock's guard, or the proof that no CPU runs, and finds the record itself:
 // a caller passes a slot or an owner, never a view beside the guard. No part
-// leaves this file, only copies.
+// leaves this file, only copies. The words are `guarded_by` the run lock, so
+// this file too reaches them only with the guard, or with MachineStopped to copy
+// them.
 //
 // Current limitations, which nothing here enforces: a function that has the
 // guard can name any slot. All records are under that one lock, so this is
@@ -20,7 +22,8 @@ const PROCESS_HANDLES: usize = 2;
 
 // Each one: the pool address (0: none) and generation (#672).
 struct ProcessHandleCell {
-    private words: [ProcessPoolHandleWords; PROCESS_HANDLES];
+    private words: [ProcessPoolHandleWords; PROCESS_HANDLES]
+        guarded_by(scheduled_process_run_lock);
 }
 
 // Whether the words landed is the answer: a publisher whose process is gone
@@ -38,7 +41,8 @@ fn process_handle_read(guard: borrow ProcessRunGuard[&scheduled_process_run_lock
     match scheduled_process_record_locked(guard, slot) {
         ProcessRecordLookup::Absent => {}
         ProcessRecordLookup::Found(found) => {
-            words = scheduled_process_record_found(found, guard).handles.words[which];
+            words = guarded_ref(guard,
+                scheduled_process_record_found(found, guard).handles.words)[which];
         }
     }
     return words;
@@ -48,8 +52,8 @@ fn process_handle_read(guard: borrow ProcessRunGuard[&scheduled_process_run_lock
 fn process_handle_read_live(guard: borrow ProcessRunGuard[&scheduled_process_run_lock],
                             handle: ProcessHandle, which: {0..<PROCESS_HANDLES as usize})
         -> ProcessPoolHandleWords {
-    let mut words: ProcessPoolHandleWords =
-        scheduled_process_record_live_locked(guard, handle).handles.words[which];
+    let mut words: ProcessPoolHandleWords = guarded_ref(guard,
+        scheduled_process_record_live_locked(guard, handle).handles.words)[which];
     return words;
 }
 
@@ -59,7 +63,8 @@ fn process_handle_store(guard: borrow ProcessRunGuard[&scheduled_process_run_loc
     match scheduled_process_record_locked(guard, slot) {
         ProcessRecordLookup::Absent => { return ProcessHandleStore::Absent; }
         ProcessRecordLookup::Found(found) => {
-            scheduled_process_record_found(found, guard).handles.words[which] = words;
+            guarded_ref(guard,
+                scheduled_process_record_found(found, guard).handles.words)[which] = words;
             return ProcessHandleStore::Stored;
         }
     }
@@ -75,9 +80,9 @@ fn process_handle_take(guard: borrow ProcessRunGuard[&scheduled_process_run_lock
     match scheduled_process_record_locked(guard, slot) {
         ProcessRecordLookup::Absent => {}
         ProcessRecordLookup::Found(found) => {
-            let record: &mut ProcessRecord = scheduled_process_record_found(found, guard);
-            words = record.handles.words[which];
-            record.handles.words[which] = none;
+            let record: &ProcessRecord = scheduled_process_record_found(found, guard);
+            words = guarded_ref(guard, record.handles.words)[which];
+            guarded_ref(guard, record.handles.words)[which] = none;
         }
     }
     return words;
@@ -87,6 +92,6 @@ fn process_handle_take(guard: borrow ProcessRunGuard[&scheduled_process_run_lock
 fn process_handle_stopped(stopped: borrow MachineStopped[&kernel_world_stop],
                           cell: borrow &ProcessHandleCell,
                           which: {0..<PROCESS_HANDLES as usize}) -> ProcessPoolHandleWords {
-    let mut words: ProcessPoolHandleWords = cell.words[which];
+    let mut words: ProcessPoolHandleWords = stopped_read(stopped, cell.words[which]);
     return words;
 }
