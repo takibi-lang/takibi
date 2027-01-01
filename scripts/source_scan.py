@@ -140,6 +140,31 @@ def code_skeleton(text: str) -> str:
                           text)
 
 
+# GitHub issue #2737: assembly has a third comment form, `#`, and one lexer
+# has to see all three, or a `/*` inside a `#` comment would open a block
+# comment that blanks real instructions. `#` starts a comment when a blank or
+# the end of the line follows it (an AArch64 immediate is written `#1`), and
+# at the start of a line unless it spells a preprocessor directive.
+_ASM_TOKEN = re.compile(
+    r'"(?:\\.|[^"\\\n])*"'          # string literal
+    r"|'(?:\\.|[^'\\\n])'"            # character literal
+    r"|//[^\n]*"                       # line comment
+    r"|/\*.*?(?:\*/|\Z)"                # block comment
+    r"|^[ \t]*#(?!(?:define|include|if|ifdef|ifndef|elif|else|endif|undef)\b)[^\n]*"
+    r"|#(?=[ \t]|$)[^\n]*", re.S | re.M)
+
+
+def asm_code_only(text: str) -> str:
+    """Assembly text with every comment blanked to spaces, newlines kept;
+    string and character literals are kept as written."""
+    def blank(match):
+        token = match.group(0)
+        if token[0] in "\"'":
+            return token
+        return re.sub(r"[^\n]", " ", token)
+    return _ASM_TOKEN.sub(blank, text)
+
+
 def py_code_only(text: str) -> str:
     """Python source with every `#` comment blanked to spaces, offsets kept
     (GitHub issue #818). Python's own tokenizer decides what a comment is,

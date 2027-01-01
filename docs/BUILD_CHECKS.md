@@ -121,6 +121,8 @@ suffix is description; dispatch reads only the prefix.
 | `check_ddb_wait_reason_names_controls.py` | Controls for the DDB wait-vocabulary check |
 | `check_arch_system_instructions.py` | No AArch64 instruction builtin or EL register name outside kernel/arch and kernel/platform (#1551) |
 | `check_arch_system_instructions_controls.py` | Planted refusals and legal placements for check_arch_system_instructions.py |
+| `check_asm_irq_mask.py` | Kernel assembly changes the interrupt mask only in the listed entry files (#2737) |
+| `check_asm_irq_mask_controls.py` | Planted mask changes, legal texts and stale list entries for check_asm_irq_mask.py |
 | `check_arch_neutral_uses.py` | No `.tkb` outside kernel/arch (and kernel/tests/<arch>_bare) `use`s a specific kernel/arch/<arch> path; neutral code names arch files through `kernel/arch/@` (#1561); nor does a Makefile `LINUX_USER_EXTRA_SRCS` list: a host test of an arch file sets that arch's `ARCH_DIR_FLAGS` and `use`s it through `@` (#1971) |
 | `check_arch_neutral_uses_controls.py` | Planted refusals and legal placements for check_arch_neutral_uses.py |
 | `check_fdt_platform_only.py` | No `.tkb` under kernel/ outside kernel/boot, kernel/platform, kernel/arch and kernel/tests `use`s kernel/boot or names a declaration of kernel/boot/fdt.tkb, and no string literal there names the Device Tree; neutral code takes boot facts as kernel/lib/boot_facts.tkb (#2692) and prints the source name its platform passes (#2732) |
