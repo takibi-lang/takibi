@@ -118,6 +118,7 @@ uncached: 8000000005432077 invalid frame 0000000005432000
 large: 80000000054320e7 invalid frame 0000000005432000
 global: 8000000005432167 invalid frame 0000000005432000
 protection key: 8800000005432067 invalid frame 0000000005432000
+attributes made again
 direct map: ffff888005432000 frame 0000000005432000
 device: no memory type
 signal return: the program's restorer

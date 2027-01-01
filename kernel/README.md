@@ -276,7 +276,7 @@ A process can map the whole pages that hold the picture and no other:
 has checked against the window, and `address_space_map_device` maps nothing
 else and refuses a frame the page allocator manages. Such a leaf holds no
 mapping reference. Its memory type is the architecture's business
-(`user_device_pte_flags`): an Sv32 leaf has none, the physical address decides,
+(`user_device_leaf`): an Sv32 leaf has none, the physical address decides,
 and the takibi-hardware SoC has no cache in front of the framebuffer window;
 arm64 has no encoding for it yet and refuses.
 

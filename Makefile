@@ -503,7 +503,8 @@ KERNEL_GC_LIST = --print-gc-sections > $@.gc-sections
 # few functions of kernel/arch/amd64/mm/table.tkb, mm/user_root.tkb and
 # kernel/syscall.tkb to publish the kernel's top table and run under a process
 # root (GitHub issue #2803); test/amd64_entry_image and
-# linux_user/amd64_tables drive the rest, until kernel/mm is linked.
+# linux_user/amd64_tables drive the rest, until kernel/mm is linked. The same
+# holds for mm/user_pte.tkb, which table.tkb names for its leaf type (#2828).
 KERNEL_UNUSED_EXEMPT := \
 	kernel/mm/device_window.tkb \
 	kernel/lib/private_syscall.tkb \
@@ -532,6 +533,7 @@ KERNEL_UNUSED_EXEMPT := \
 	kernel/arch/amd64/mm/phys_map.tkb \
 	kernel/arch/amd64/mm/table.tkb \
 	kernel/arch/amd64/mm/user_root.tkb \
+	kernel/arch/amd64/mm/user_pte.tkb \
 	kernel/arch/amd64/kernel/syscall.tkb \
 	kernel/tests/rpi5/gem_tx/fixture.tkb \
 	kernel/tests/rpi5/gem_tx/irq_fixture.tkb \

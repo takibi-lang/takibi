@@ -17387,7 +17387,7 @@ fn kernel_syscall_cow_read_probe() -> SyscallCowReadReport {
             zero_fill(bytes[0..<4096]);
             let physical: usize = page_physical_address(page) as usize;
             match address_space_map_page_ordinary(root, probe_index, page,
-                                         user_protection_pte_flags(UserProtection::RwXn)) {
+                                         user_pte_attributes(UserProtection::RwXn)) {
                 AddressSpacePteWriteResult::Invalid => {
                     return SyscallCowReadReport::Failed;
                 }
@@ -17419,16 +17419,14 @@ fn kernel_syscall_cow_read_probe() -> SyscallCowReadReport {
                 PageMappingRetainResult::NotMapped => {}
                 PageMappingRetainResult::RefCeilingReached => {}
                 PageMappingRetainResult::Retained(retained) => {
-                    let cow_pte: usize = address_space_pte_cow_value(
-                        shared_physical | user_protection_pte_flags(UserProtection::RwXn));
                     let write_result = address_space_map_retained(sibling_root, probe_index,
-                            shared_physical, cow_pte, retained);
+                            shared_physical, user_pte_cow_attributes(), retained);
                     match write_result {
                         AddressSpacePteWriteResult::Invalid => {}
                         AddressSpacePteWriteResult::OutOfMemory => {}
                         AddressSpacePteWriteResult::Written => {
                             let write_result = address_space_reprotect_leaf(root, probe_index,
-                                                          cow_pte);
+                                                          user_pte_cow_attributes());
                             match write_result {
                                 AddressSpacePteWriteResult::Invalid => {}
                                 AddressSpacePteWriteResult::OutOfMemory => {}
@@ -17478,6 +17476,8 @@ fn kernel_syscall_cow_read_probe() -> SyscallCowReadReport {
         // read(fd, address, 8)
         let (first_action, first_value) = kernel_syscall_dispatch_probe(63, fd, address, 8, 0, 0);
         let after_first: usize = address_space_pte_read(root, probe_index);
+        let mut cow_leaf: UserLeaf =
+            user_pte_leaf(shared_physical as PhysAddr, user_pte_cow_attributes());
         if (first_action == 1 && first_value == 8) {
             if (kernel_syscall_file_offset(fd) == 8 &&
                 address_space_pte_is_cow(after_first) == false &&
@@ -17487,8 +17487,7 @@ fn kernel_syscall_cow_read_probe() -> SyscallCowReadReport {
             }
         } else if (first_action == 1 && first_value == LINUX_EFAULT &&
                    kernel_syscall_file_offset(fd) == 0 &&
-                   after_first == address_space_pte_cow_value(
-                       shared_physical | user_protection_pte_flags(UserProtection::RwXn)) &&
+                   after_first == user_leaf_word(&cow_leaf) &&
                    page_mapping_refcount_physical(shared_physical as PhysAddr) == 2) {
             let (retry_action, retry_value) = kernel_syscall_dispatch_probe(63, fd, address, 8, 0, 0);
             if (retry_action == 1 && retry_value == 8 &&

@@ -30,12 +30,31 @@ private const SV32_USER_COW_BIT: usize = 0x100;
 private const SV32_USER_SHARED_BIT: usize = 0x200;
 private const SV32_USER_DEVICE_BITS: usize = 0x300;
 
-inline fn user_protection_pte_flags(protection: UserProtection) -> usize {
-    match protection {
-        UserProtection::Rx => { return SV32_USER_RX_FLAGS; }
-        UserProtection::R => { return SV32_USER_R_FLAGS; }
-        UserProtection::RwXn => { return SV32_USER_RW_FLAGS; }
-    }
+// GitHub issue #2828: what a table write takes. The attributes of a leaf come
+// only from a protection, PROT_NONE, the COW or shared form, or an entry that
+// is there; a leaf only from a frame and those attributes. Both have private
+// fields, private to module arch here (arch.tkb), so no file outside it makes
+// one from a number. A read stays a usize.
+// Trusted: the files of module arch; which frame a leaf names (kernel/mm's);
+// and that the word mmu_pte_update takes was read from a UserLeaf, which
+// address_space.tkb alone can permit.
+struct UserPteAttributes { private bits: usize; }
+struct UserLeaf { private word: usize; }
+
+// GitHub issue #1563: the leaf for a device frame, or none, where the arch
+// has no encoding with the right memory type.
+must_use variant UserDeviceLeaf { NoMemoryType; Leaf(UserLeaf); }
+
+// GitHub issue #1563: where a signal handler returns to. Restorer: to code of
+// the program, whose address sigaction gives (sa_restorer). Page: to a page of
+// the kernel's, whose leaf this is and which every process has at the last page
+// of its window (kernel/mm/process_image.tkb).
+must_use variant UserSigreturnLeaf { Restorer; Page(UserLeaf); }
+
+inline fn user_leaf_word(leaf: borrow &UserLeaf) -> usize { return (*leaf).word; }
+
+inline fn user_pte_attribute_bits(attributes: UserPteAttributes) -> usize {
+    return attributes.bits;
 }
 
 inline fn user_pte_protection(pte: usize) -> UserPteProtection {
@@ -47,41 +66,69 @@ inline fn user_pte_protection(pte: usize) -> UserPteProtection {
     return UserPteProtection::Invalid;
 }
 
-// The attributes of a page that is mapped and that nothing may touch
-// (PROT_NONE): the hardware takes the descriptor for an empty one, and it is
-// not 0, so the frame stays the mapping's.
-inline fn user_pte_none_flags() -> usize {
-    return SV32_USER_R_FLAGS & ~(1 as usize);
-}
-
 inline fn user_pte_is_cow(pte: usize) -> bool {
     return (pte & SV32_USER_DEVICE_BITS) == SV32_USER_COW_BIT;
-}
-
-// The read-only COW view of a writable leaf: same frame, R plus COW.
-inline fn user_pte_make_cow(pte: usize) -> usize {
-    return (pte & SV32_PTE_PPN_MASK) | SV32_USER_R_FLAGS | SV32_USER_COW_BIT;
 }
 
 inline fn user_pte_is_shared(pte: usize) -> bool {
     return (pte & SV32_USER_SHARED_BIT) != 0;
 }
 
-inline fn user_pte_make_shared(pte: usize) -> usize {
-    return pte | SV32_USER_SHARED_BIT;
+// vm_get_page_prot(): the attributes for a user protection.
+inline fn user_pte_attributes(protection: UserProtection) -> UserPteAttributes {
+    let mut attributes: UserPteAttributes = { SV32_USER_R_FLAGS };
+    match protection {
+        UserProtection::Rx => { attributes.bits = SV32_USER_RX_FLAGS; }
+        UserProtection::R => {}
+        UserProtection::RwXn => { attributes.bits = SV32_USER_RW_FLAGS; }
+    }
+    return attributes;
 }
 
-// GitHub issue #1563: the attributes of a user leaf for a device frame, never
+// The attributes of a page that is mapped and that nothing may touch
+// (PROT_NONE): the hardware takes the entry for an empty one, and it is not
+// 0, so the frame stays the mapping's.
+inline fn user_pte_none_attributes() -> UserPteAttributes {
+    let mut attributes: UserPteAttributes = { SV32_USER_R_FLAGS & ~(1 as usize) };
+    return attributes;
+}
+
+// The read-only COW view of a writable leaf: R plus COW.
+inline fn user_pte_cow_attributes() -> UserPteAttributes {
+    let mut attributes: UserPteAttributes = { SV32_USER_R_FLAGS | SV32_USER_COW_BIT };
+    return attributes;
+}
+
+inline fn user_pte_shared_attributes(attributes: UserPteAttributes) -> UserPteAttributes {
+    let mut shared: UserPteAttributes = { attributes.bits | SV32_USER_SHARED_BIT };
+    return shared;
+}
+
+// The attributes of an entry that is there, made again from what it decodes
+// to: one of the protections, or PROT_NONE for anything else, with the
+// software bits. So no number gives attributes that a protection does not.
+inline fn user_pte_attributes_of(pte: usize) -> UserPteAttributes {
+    let mut attributes: UserPteAttributes = user_pte_none_attributes();
+    match user_pte_protection(pte) {
+        UserPteProtection::Rx => { attributes = user_pte_attributes(UserProtection::Rx); }
+        UserPteProtection::R => { attributes = user_pte_attributes(UserProtection::R); }
+        UserPteProtection::RwXn => { attributes = user_pte_attributes(UserProtection::RwXn); }
+        UserPteProtection::Invalid => {}
+    }
+    attributes.bits = attributes.bits | (pte & SV32_USER_DEVICE_BITS);
+    return attributes;
+}
+
+// GitHub issue #1563: the user leaf for a device frame, never
 // executable. An Sv32 leaf has no memory type: the physical address decides
 // how an access is made. On the takibi-hardware SoC the cache lies in front of
 // the SDRAM alone (its ip/soc/src/cache.ml), so an access to the framebuffer
 // window goes to the device; under QEMU the frames are ordinary memory, which
 // every reader sees alike.
-inline fn user_device_pte_flags(writable: bool) -> UserDevicePteFlags {
-    if (writable) {
-        return UserDevicePteFlags::Flags(SV32_USER_RW_FLAGS | SV32_USER_DEVICE_BITS);
-    }
-    return UserDevicePteFlags::Flags(SV32_USER_R_FLAGS | SV32_USER_DEVICE_BITS);
+inline fn user_device_leaf(physical: PhysAddr, writable: bool) -> UserDeviceLeaf {
+    let mut attributes: UserPteAttributes = { SV32_USER_R_FLAGS | SV32_USER_DEVICE_BITS };
+    if (writable) { attributes.bits = SV32_USER_RW_FLAGS | SV32_USER_DEVICE_BITS; }
+    return UserDeviceLeaf::Leaf(user_pte_leaf(physical, attributes));
 }
 
 inline fn user_pte_is_device(pte: usize) -> bool {
@@ -92,8 +139,9 @@ inline fn user_pte_is_device(pte: usize) -> bool {
 // returns to a page of the kernel's text (user_sigreturn.tkb), whose leaf
 // this is: read-execute in U, with the device mark, since it is not the
 // allocator's.
-inline fn user_kernel_text_leaf(page: usize) -> usize {
-    return user_pte_compose(kernel_to_phys(page), SV32_USER_RX_FLAGS | SV32_USER_DEVICE_BITS);
+inline fn user_kernel_text_leaf(page: usize) -> UserLeaf {
+    let mut attributes: UserPteAttributes = { SV32_USER_RX_FLAGS | SV32_USER_DEVICE_BITS };
+    return user_pte_leaf(kernel_to_phys(page), attributes);
 }
 
 // GitHub issue #1841 slice 5: the frame a user leaf names, and the leaf for
@@ -107,6 +155,8 @@ inline fn user_pte_physical(pte: usize) -> PhysAddr {
     return ((pte & SV32_PTE_PPN_LOW_MASK) << 2) as PhysAddr;
 }
 
-inline fn user_pte_compose(physical: PhysAddr, flags: usize) -> usize {
-    return ((physical as usize) >> 2) | (flags & SV32_PTE_FLAGS_MASK);
+inline fn user_pte_leaf(physical: PhysAddr, attributes: UserPteAttributes) -> UserLeaf {
+    let mut leaf: UserLeaf = {
+        ((physical as usize) >> 2) | (attributes.bits & SV32_PTE_FLAGS_MASK) };
+    return leaf;
 }
