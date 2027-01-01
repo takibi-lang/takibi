@@ -2,11 +2,11 @@
   "date": "2027-01-01",
   "event": "incremental",
   "decision": "measured",
-  "source_sha256": "a9c120ce32d564c214642d46e41e36a20cc8cdfff76a1f387fb5456771b7db09",
-  "workload": "The blocking terminal write (#51) on 09d4cd77c: scripts/space_delta.py over both arm64 kernel.elf and kernel-production.elf. No workload was run, no image was booted for measurement and riscv32 image sizes were not measured.",
+  "source_sha256": "e7111901b0c90a12d9135e0399f772118a6df7d4ace4e7234517979ab64b5ce1",
+  "workload": "The boot wait no longer looks at the GEM RX ring (#2964) on aa4d8b08e: scripts/space_delta.py over both arm64 kernel.elf and kernel-production.elf. No workload was run, no image was booted for measurement and riscv32 image sizes were not measured.",
   "evidence": [
     "docs/SPACE_REVIEW.md"
   ],
-  "assessment": "Adopted. QEMU production text grows 1,324 bytes; RPi5 production text shrinks 16,048 bytes with the smaller provisioning container, and its BSS total grows 20,480 bytes by placement; one word per process record is new.",
+  "assessment": "Adopted. The changed wait is test-root code: both production images are byte-identical, and test-root text, data, BSS totals and usable RAM starts are unchanged. No storage or allocation behaviour changes.",
   "next_trigger": "A block device on the SoC's board (SD card or flash), smaller block caches for the riscv32 images, fewer stack runs there, a second hart, or another change that adds storage, an allocation class or a feature."
 }
