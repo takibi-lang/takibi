@@ -21,7 +21,7 @@ Each row records where it came from. The periods are not equally complete:
 
 | provenance | rows | dates | meaning |
 | --- | --- | --- | --- |
-| `audit` | 3487 | 2026-10-12 .. 2027-01-01 | a row of a session audit's defect table (complete from 2026-10-11) |
+| `audit` | 3492 | 2026-10-12 .. 2027-01-01 | a row of a session audit's defect table (complete from 2026-10-11) |
 | `issue+commit` | 485 | 2026-08-27 .. 2026-12-27 | reconstructed from a closed issue's Found-by and its closing commit only |
 | `intermittent` | 13 | 2026-09-29 .. 2026-12-09 | a live row of docs/KNOWN_INTERMITTENTS.md (cause not yet known) |
 | `wont-compile` | 11 | 2026-07-04 .. 2026-12-10 | a defect class of docs/wont-compile, enforced by the compiler |
@@ -69,9 +69,9 @@ every total and trend below leaves them out.
 
 | reason | rows |
 | --- | --- |
-| class `worker-slip` (a slip in a worker's own procedure) | 583 |
+| class `worker-slip` (a slip in a worker's own procedure) | 586 |
 | class `not-a-defect` (the row records no defect) | 87 |
-| `duplicate_of` set (a later copy of an earlier row) | 180 |
+| `duplicate_of` set (a later copy of an earlier row) | 181 |
 
 ## Totals
 
@@ -80,7 +80,7 @@ every total and trend below leaves them out.
 | class | counted rows |
 | --- | --- |
 | compiler | 690 |
-| kernel | 870 |
+| kernel | 871 |
 | linux_user | 28 |
 | model | 56 |
 | test | 611 |
@@ -101,14 +101,14 @@ every total and trend below leaves them out.
 | test | 940 |
 | qemu | 79 |
 | hardware | 69 |
-| review | 1910 |
+| review | 1911 |
 | design | 11 |
 
 ### Prevention rung
 
 | rung | counted rows |
 | --- | --- |
-| type system | 586 |
+| type system | 587 |
 | compiler lint | 34 |
 | model check | 74 |
 | build check | 901 |
@@ -127,7 +127,7 @@ every total and trend below leaves them out.
 | 2026-10 | 147 | 323 | 7 | 23 | 254 | 226 | 48 | 5 | 5 | 0 | 0 | 1038 |
 | 2026-11 | 89 | 165 | 10 | 20 | 127 | 138 | 26 | 0 | 20 | 0 | 0 | 595 |
 | 2026-12 | 419 | 296 | 9 | 13 | 194 | 326 | 39 | 6 | 11 | 0 | 0 | 1313 |
-| 2027-01 | 18 | 25 | 1 | 0 | 16 | 14 | 12 | 0 | 0 | 0 | 0 | 86 |
+| 2027-01 | 18 | 26 | 1 | 0 | 16 | 14 | 12 | 0 | 0 | 0 | 0 | 87 |
 
 ### Found by
 
@@ -139,7 +139,7 @@ every total and trend below leaves them out.
 | 2026-10 | 31 | 11 | 7 | 367 | 31 | 26 | 560 | 5 | 1038 |
 | 2026-11 | 31 | 3 | 2 | 225 | 2 | 0 | 332 | 0 | 595 |
 | 2026-12 | 16 | 24 | 2 | 305 | 32 | 31 | 902 | 1 | 1313 |
-| 2027-01 | 2 | 5 | 0 | 22 | 2 | 2 | 53 | 0 | 86 |
+| 2027-01 | 2 | 5 | 0 | 22 | 2 | 2 | 54 | 0 | 87 |
 
 ### Prevention rung
 
@@ -151,7 +151,7 @@ every total and trend below leaves them out.
 | 2026-10 | 157 | 7 | 33 | 355 | 280 | 206 | 1038 |
 | 2026-11 | 91 | 2 | 18 | 173 | 84 | 227 | 595 |
 | 2026-12 | 309 | 22 | 17 | 340 | 419 | 206 | 1313 |
-| 2027-01 | 11 | 1 | 0 | 11 | 39 | 24 | 86 |
+| 2027-01 | 12 | 1 | 0 | 11 | 39 | 24 | 87 |
 
 ## Root cause (rows written from 2026-12-11)
 
@@ -1573,3 +1573,8 @@ every total and trend below leaves them out.
 | D7587 | 2027-01-01 | docs | the pull request moved the mapping bound and its probe and left two descriptions behind: the resource table said that one more address space makes a refused retain succeed, and the lock order note of the page allocator named an outward call that had moved away | none | #2261 |
 | D7588 | 2027-01-01 | kernel | descriptor lookups read the entry in a hold of the table and looked at the open file after it, so a dup3 that ended the old file in between made a number that was open all the time look closed: EBADF (pull request #2983) | test | #2621 |
 | D7589 | 2027-01-01 | test | the dup3 probe put the same file in the place in every round, so after the first round no file ended and a lookup beside it could not fail (pull request #2983) | test | #2621 |
+| D7590 | 2027-01-01 | kernel | socket() and accept wrote the port, the address and the address reuse option of a new socket with no lock, while a look for a free port on another CPU reads those fields of every shared object under the reference count lock | type system | #2135 |
+| D7591 | 2027-01-01 | worker-slip | a check that runs make was run by name while the coordinator had every make on hold for a land | none | #2935 |
+| D7592 | 2027-01-01 | worker-slip | the new file profile_mode.tkb declared a mutable global with no execution model assertion or exemption, so the first kernel build of the branch failed | none | #2934 |
+| D7593 | 2027-01-01 | worker-slip | the new neutral file profile_mode.tkb compiles for AMD64 and was not added to the list of covered files, so the AMD64 compile check of langcheck failed | none | #2934 |
+| D7594 | 2027-01-01 | test | the qemu vCPU schedstat control took three samples in one slowcheck on a loaded host, fewer than the four it needs, and failed | none | #2730 |
