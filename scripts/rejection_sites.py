@@ -16,11 +16,14 @@ different exception instead, so a failing test shows only that the test reads
 this report, not that the rule is needed (column `off` is `none`).
 
 usage: rejection_sites.py WORKDIR [--jobs N] [--also-reached FILE]...
+       rejection_sites.py WORKDIR --keep-compiler
 
 WORKDIR must not exist. It receives sites.tsv, reach.tsv, result.tsv and
 summary.txt. --also-reached names a file of site ids (what a run of another
 lane in the copy wrote to $TAKIBI_SITE_LOG); --resume keeps the built copy of
 WORKDIR and repeats the measurement with the tests as the checkout has them.
+--keep-compiler only makes the instrumented compiler in WORKDIR, measures
+nothing, and prints how to probe one program against it (GitHub issue #2992).
 """
 
 from __future__ import annotations
@@ -196,6 +199,22 @@ def recorded_reason(site: dict[str, str], rows) -> str:
     return ""
 
 
+def probe_help(work: pathlib.Path) -> str:
+    """How to run one program against the instrumented compiler of WORKDIR."""
+    compiler = work / "_build/default/bin/main.exe"
+    run_one = f"{compiler} FILE.tkb -o {work}/probe.o"
+    return "\n".join([
+        "Probe one program (the compiler is the checkout as it was copied):",
+        "  the sites it reaches, one id a line:",
+        f"    rm -f {work}/probe.sites",
+        f"    TAKIBI_SITE_LOG={work}/probe.sites {run_one}",
+        "  with site ID switched off:",
+        f"    TAKIBI_SITE_DISABLE=ID {run_one}",
+        f"  the place of each id: {work}/sites.tsv",
+        "  Add the flags that the program needs, such as"
+        " --internal-allow-unused."])
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     parser.add_argument("work", type=pathlib.Path)
@@ -203,6 +222,7 @@ def main() -> int:
     parser.add_argument("--also-reached", type=pathlib.Path, action="append",
                         default=[])
     parser.add_argument("--resume", action="store_true")
+    parser.add_argument("--keep-compiler", action="store_true")
     args = parser.parse_args()
     work = args.work.resolve()
     if REPO == work or REPO in work.parents:
@@ -230,6 +250,9 @@ def main() -> int:
         instrument(work)
         build(work)
     lap("build")
+    if args.keep_compiler:
+        print(probe_help(work))
+        return 0
 
     sites = read_sites(work / "sites.tsv")
     test_dir = work / "_build/default/test"
@@ -320,6 +343,7 @@ def main() -> int:
               f"({args.jobs} jobs)" for name, (wall, used) in timings.items()]
     (work / "summary.txt").write_text("\n".join(lines) + "\n")
     print("\n".join(lines))
+    print(probe_help(work))
     return 0
 
 
