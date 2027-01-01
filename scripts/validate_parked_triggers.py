@@ -70,6 +70,15 @@ cost both wrappers share, and #638 stage 4 raised both from 81 to 121 ns
 unnoticed. Fail when P / N / F exceeds PAIR_CEILING_NS. Measured 2026-10-31:
 81 ns. The ceiling is RPi5 only because this script reads only that lane.
 
+Cost ceiling of the current-process publication (#2939): every switch
+publishes what this CPU runs, under the run lock. `RECORDED execution
+publication cost: pairs=N plain=P published=Q ... freq=F` times N holds of the
+run lock without (P) and with (Q) the two publications. Fail when
+(Q - P) / N / F exceeds PUBLICATION_CEILING_NS. Measured on RPi5: 93 ns
+before a change looked the current record up five more times in it (251 ns,
+more pool lock contention), which nothing judged. The line does not depend on
+what the suite runs.
+
 Controls: scripts/check_parked_triggers_controls.py.
 """
 
@@ -88,6 +97,10 @@ BASELINE_680 = 34249
 
 COUNTER_CEILING_NS = 1.0
 PAIR_CEILING_NS = 100.0
+PUBLICATION_CEILING_NS = 150.0
+PUBLICATION_LINE = re.compile(
+    r"RECORDED execution publication cost: pairs=(\d+) plain=(\d+) "
+    r"published=(\d+) samples=\d+ live_pid=0 trace=0 freq=(\d+)\s*$")
 COST_LINE = re.compile(
     r"RECORDED pool lock wait cost: pairs=(\d+) plain=(\d+) counted=(\d+) "
     r"freq=(\d+)\s*$")
@@ -169,9 +182,31 @@ def counter_cost(lines):
     return []
 
 
+def publication_cost(lines):
+    """Failures of the #2939 publication cost ceiling."""
+    try:
+        pairs, plain, published, freq = (int(x) for x in one_match(
+            lines, PUBLICATION_LINE, "RECORDED execution publication cost:"))
+    except Unreadable as error:
+        return [f"FAIL execution-publication-cost (#2939): cannot read its "
+                f"measurement ({error})"]
+    if pairs == 0 or freq == 0 or published <= plain:
+        return ["FAIL execution-publication-cost (#2939): pairs or freq is 0, "
+                "or published is not over plain"]
+    extra_ns = (published - plain) * 1e9 / freq / pairs
+    if extra_ns > PUBLICATION_CEILING_NS:
+        return [f"FAIL execution-publication-cost (#2939): publishing what a "
+                f"CPU runs costs {extra_ns:.1f} ns per pair, over "
+                f"{PUBLICATION_CEILING_NS} ns (plain={plain} "
+                f"published={published} pairs={pairs} freq={freq}). Every "
+                f"switch pays this under the run lock; find what "
+                f"execution_current_publish gained (kernel/kernel/process.tkb)."]
+    return []
+
+
 def evaluate(lines, triggers=TRIGGERS):
     """(failures, judged) for one log's lines."""
-    failures = counter_cost(lines)
+    failures = counter_cost(lines) + publication_cost(lines)
     for issue, about, measure, unit, threshold in triggers:
         try:
             value, detail = measure(lines)

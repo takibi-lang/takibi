@@ -5922,12 +5922,52 @@ private fn execution_current_publish(guard: borrow ProcessRunGuard[&scheduled_pr
     // compares, published where current changes.
     let mut tag: usize = 0;
     if (execution_state[cpu].current_live) {
-        shown = scheduled_process_pid_of_handle(execution_state[cpu].current_handle) + 1;
+        // One lookup gives the pid and starts the clock: every switch comes
+        // here, and each lookup takes the pool lock (GitHub issue #2939).
+        match execution_current_record(guard, execution_state[cpu].current_handle) {
+            ProcessRecordLookup::Absent => {
+                shown = scheduled_process_pid_of_handle(execution_state[cpu].current_handle) + 1;
+            }
+            ProcessRecordLookup::Found(found) => {
+                let record = scheduled_process_record_found(found, guard);
+                shown = process_fixed_pid(&record.fixed) + 1;
+                // GitHub issue #2603: the time of the current process starts
+                // here. One that is published again goes on, and a thread
+                // that ends has handed its time over.
+                if (process_run_ending(guard, &record.run) == false) {
+                    process_time_clock_start(guard, &record.time);
+                }
+            }
+        }
         tag = process_task_mutex_tag_of(execution_state[cpu].current_handle);
     }
     atomic_word_store_relaxed(&execution_observation.current[index], shown);
-    execution_current_clock(guard, cpu, true);
     task_mutex_cpu_owner_publish(index, tag);
+}
+
+// The record of a handle that this CPU runs, under one hold of the pool lock,
+// which checks the generation. A handle that no longer names its process is
+// Absent and is counted as a recycled read.
+private fn execution_current_record(
+        guard: borrow ProcessRunGuard[lock],
+        handle: ProcessHandle) -> ProcessRecordLookup[lock] {
+    if (atomic_word_load(&scheduled_process_pool_ready) == 0) {
+        return ProcessRecordLookup::Absent;
+    }
+    let mut named: ProcessHandle = handle;
+    let pool_guard = process_pool_lock();
+    match region_probe_held(pool_guard, named.pool_index) {
+        RegionHeldProbe(ProcessRecord)::Stale => {
+            process_pool_unlock(pool_guard);
+            let matches: bool = scheduled_process_handle_matches(named);
+            return ProcessRecordLookup::Absent;
+        }
+        RegionHeldProbe(ProcessRecord)::Held(slot_view) => {
+            let source = scheduled_process_locked_view_new(slot_view, guard);
+            process_pool_unlock(pool_guard);
+            return ProcessRecordLookup::Found(source);
+        }
+    }
 }
 
 // A process's TaskMutex owner tag: its record's slot address. Pool slots
@@ -5956,34 +5996,36 @@ private fn execution_stack_publish(guard: borrow ProcessRunGuard[&scheduled_proc
     atomic_word_store_relaxed(&execution_observation.stack[index], shown);
 }
 
-// GitHub issue #2603: the time of the current process ends here, or starts.
-private fn execution_current_clock(guard: borrow ProcessRunGuard[&scheduled_process_run_lock],
-        cpu: CpuHere, starts: bool) {
-    if (execution_state[cpu].current_live == false ||
-        scheduled_process_handle_matches(execution_state[cpu].current_handle) == false) { return; }
-    let mut current: ProcessHandle = execution_state[cpu].current_handle;
-    // A thread that ends has handed its time over.
-    let ending: bool = scheduled_process_run_live_locked(guard, current).ending;
-    let time: &mut ProcessTimePart = scheduled_process_time_live_locked(guard, current);
-    if (starts) {
-        // A current that is published again goes on.
-        if (ending == false && time.cpu_run_since == 0) { time.cpu_run_since = counter_read(); }
-    } else {
-        time.cpu_run_time = process_time_run_time(time);
-        time.cpu_run_since = 0;
+// GitHub issue #2603: the time of the current process ends here. Only a change
+// of the handle, or of live to not live, ends it; what stays current goes on,
+// and execution_current_publish starts what has no start.
+private fn execution_current_clock_stop(guard: borrow ProcessRunGuard[&scheduled_process_run_lock],
+        cpu: CpuHere) {
+    if (execution_state[cpu].current_live == false) { return; }
+    match execution_current_record(guard, execution_state[cpu].current_handle) {
+        ProcessRecordLookup::Absent => {}
+        ProcessRecordLookup::Found(found) => {
+            let record = scheduled_process_record_found(found, guard);
+            process_time_clock_stop(guard, &record.time);
+        }
     }
 }
 
 private fn execution_current_set_handle(guard: borrow ProcessRunGuard[&scheduled_process_run_lock],
         cpu: CpuHere, handle: ProcessHandle) !{changes_witness_ProcessCurrent, changes_witness_CowMappingLoan} {
-    execution_current_clock(guard, cpu, false);
+    let mut before: ProcessHandle = execution_state[cpu].current_handle;
+    let mut after: ProcessHandle = handle;
+    if (before.generation != after.generation ||
+        region_held_address(before.pool_index) != region_held_address(after.pool_index)) {
+        execution_current_clock_stop(guard, cpu);
+    }
     execution_state[cpu].current_handle = handle;
     execution_current_publish(guard, cpu);
 }
 
 private fn execution_current_set_live(guard: borrow ProcessRunGuard[&scheduled_process_run_lock],
         cpu: CpuHere, live: bool) !{changes_witness_ProcessCurrent, changes_witness_CowMappingLoan} {
-    execution_current_clock(guard, cpu, false);
+    if (live == false) { execution_current_clock_stop(guard, cpu); }
     execution_state[cpu].current_live = live;
     execution_current_publish(guard, cpu);
 }

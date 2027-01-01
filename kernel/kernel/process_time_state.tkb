@@ -121,6 +121,20 @@ fn process_time_run_time(part: borrow &ProcessTimePart) -> u64 {
     return part.cpu_run_time + (now - part.cpu_run_since);
 }
 
+// The run of a thread on a CPU begins; one that has begun goes on.
+fn process_time_clock_start(
+        guard: borrow ProcessRunGuard[&scheduled_process_run_lock],
+        cell: borrow &mut ProcessTimeCell) {
+    if (cell.part.cpu_run_since == 0) { cell.part.cpu_run_since = counter_read(); }
+}
+
+fn process_time_clock_stop(
+        guard: borrow ProcessRunGuard[&scheduled_process_run_lock],
+        cell: borrow &mut ProcessTimeCell) {
+    cell.part.cpu_run_time = process_time_run_time(&cell.part);
+    cell.part.cpu_run_since = 0;
+}
+
 // The part as a zeroed record has it, for a record that is removed in this
 // hold.
 fn process_time_reset(

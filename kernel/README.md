@@ -1558,6 +1558,9 @@ how many acquires found the lock already held, outside the deliberate
 contention probes (`kernel/kernel/pool_lock_wait.tkb`, #953).
 On RPi5, `scripts/validate_parked_triggers.py` fails the lane when either
 line passes a parked issue's reopen threshold (#812, #680).
+It also fails it when `RECORDED execution publication cost:` shows that
+publishing what a CPU runs, which every switch does, costs more than 150 ns
+per pair (#2939).
 `RECORDED irqsoff:` and `RECORDED irqsoff class:` give, per core, the
 longest span IRQs stayed masked by an outermost `mutex_irq_save` from boot
 to the report, and the longest per closing call chain, measured by the

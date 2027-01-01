@@ -28,7 +28,13 @@ def cost_line(plain, counted):
             f"counted={counted} freq=54000000")
 
 
+def publication_line(published):
+    return (f"RECORDED execution publication cost: pairs=4096 plain=17912 "
+            f"published={published} samples=3 live_pid=0 trace=0 freq=54000000")
+
+
 COST = cost_line(5417, 5440)
+PUBLICATION = publication_line(38437)
 QUIET = [page_line(534), pool_line(2000), COST]
 LIMIT_TICKS = int(3 * 15.2e-6 * 54000000)  # 2462 ticks at 54 MHz
 POOL_LIMIT = 3 * v.BASELINE_680  # 102747 acquires
@@ -59,12 +65,20 @@ CASES = (
     ("#1288 pair over", [page_line(534), pool_line(2000),
                          cost_line(22119, 22119)], 1288),
     ("#953 cost missing", [page_line(534), pool_line(2000)], 953),
+    # 150 ns at 54 MHz over 4096 pairs is 33177.6 ticks.
+    ("#2939 publication just under", QUIET + [publication_line(17912 + 33177)],
+     None),
+    ("#2939 publication over", QUIET + [publication_line(17912 + 33178)], 2939),
 )
 
 
 def main():
     failures = []
     for name, lines, issue in CASES:
+        # Every planted log carries a passing publication line unless the
+        # case is about it.
+        if issue != 2939 and not any("publication cost" in l for l in lines):
+            lines = lines + [PUBLICATION]
         found, judged = v.evaluate(lines)
         text = "\n".join(found)
         if judged != len(v.TRIGGERS):
@@ -75,11 +89,15 @@ def main():
             continue
         if f"#{issue}" not in text:
             failures.append(f"{name}: expected a failure naming #{issue}, got {text!r}")
-        elif not any(w in text for w in ("measurement", "reopen", "per uncontended lock pair")):
+        elif not any(w in text for w in ("measurement", "reopen", "per uncontended lock pair",
+                                          "publishing what a CPU runs")):
             failures.append(f"{name}: failure says neither why nor what to do for #{issue}")
         others = [f for f in found if f"#{issue}" not in f]
         if others:
             failures.append(f"{name}: unrelated failures {others}")
+    found, _ = v.evaluate(QUIET)
+    if "#2939" not in "\n".join(found):
+        failures.append("#2939 missing: a log without the line passed")
     if failures:
         for failure in failures:
             print(f"FAIL parked-triggers-controls: {failure}", file=sys.stderr)

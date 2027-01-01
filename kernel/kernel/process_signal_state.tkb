@@ -163,6 +163,12 @@ inline fn process_run_seen(guard: borrow ProcessRunGuard[&scheduled_process_run_
     return process_run_seen_of(scheduled_process_run_live_locked(guard, handle));
 }
 
+// Whether the thread ends, of a record that the caller has already.
+inline fn process_run_ending(guard: borrow ProcessRunGuard[&scheduled_process_run_lock],
+                             cell: borrow &ProcessRunCell) -> bool {
+    return cell.part.ending;
+}
+
 // The mask for the debugger: no CPU runs, so none is in a hold of the run
 // lock.
 fn process_signal_mask_stopped(stopped: borrow MachineStopped[&kernel_world_stop],
