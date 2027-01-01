@@ -107,6 +107,7 @@ const AARCH64_NR_EPOLL_PWAIT2: usize = 441;
 const AARCH64_NR_CLOCK_GETRES: usize = 114;
 const AARCH64_NR_SOCKETPAIR: usize = 199;
 const AARCH64_NR_CONNECT: usize = 203;
+const AARCH64_NR_SENDFILE: usize = 71;
 const AARCH64_NR_PSELECT6: usize = 72;
 const AARCH64_NR_PPOLL: usize = 73;
 const AARCH64_NR_NANOSLEEP: usize = 101;
@@ -5145,25 +5146,39 @@ private fn syscall_pipe2_close(process: usize, fd: usize) {
 
 // GitHub issue #544: a userspace write to the UART terminal, in chunks. Each
 // chunk is one bounded copy from user memory into the syscall scratch buffer,
-// then as much of it as the transmit queue will take. A write that queues
-// some bytes returns that count -- a short write, which POSIX allows and
-// musl and BusyBox both finish by writing again. One that can queue nothing,
-// because the queue is above its low-water mark, answers WouldBlock and the
-// caller puts the writer to sleep instead of spinning in the kernel.
+// then as much of it as the transmit queue will take. A blocking write
+// returns short only for a fault or a signal, as Linux's n_tty_write does:
+// when the queue is above its low-water mark it keeps the count
+// (kernel_process_current_terminal_written_add), answers WouldBlock, and the
+// caller puts the writer to sleep. The woken call runs again and goes on from
+// that count. A signal that interrupts the sleep answers the count
+// (syscall_signal_resume_interrupted). With O_NONBLOCK the queued count is the
+// answer, and WouldBlock (EAGAIN) only when it is zero.
 must_use variant TerminalWriteResult { Errno(usize); Written(usize); WouldBlock; }
 
-fn syscall_terminal_write(slot: borrow SyscallSlot[0], current_authority: borrow ProcessCurrent[current_process, ProcessState::Running], address: usize, length: usize)
+// A chunk that found no room: the answer of a nonblocking write, or the count
+// kept for the call that runs again.
+private fn syscall_terminal_write_full(written: usize, nonblocking: bool)
+        -> TerminalWriteResult {
+    if (nonblocking) {
+        if (written != 0) { return TerminalWriteResult::Written(written); }
+        return TerminalWriteResult::WouldBlock;
+    }
+    kernel_process_current_terminal_written_add(written);
+    return TerminalWriteResult::WouldBlock;
+}
+
+fn syscall_terminal_write(slot: borrow SyscallSlot[0], current_authority: borrow ProcessCurrent[current_process, ProcessState::Running], address: usize, length: usize,
+                          nonblocking: bool)
         -> TerminalWriteResult {
     if (length == 0) { return TerminalWriteResult::Written(0); }
     // GitHub issue #975: each chunk is read only after copy_from_user
     // initialized it, so the scratch staging buffer is not zero-filled.
-    let mut written: usize = 0;
+    let mut written: usize = kernel_process_current_terminal_written_take();
+    if (written > length) { written = 0; }
     while (written < length) {
         let room: usize = uart_user_write_room();
-        if (room == 0) {
-            if (written == 0) { return TerminalWriteResult::WouldBlock; }
-            return TerminalWriteResult::Written(written);
-        }
+        if (room == 0) { return syscall_terminal_write_full(written, nonblocking); }
         let mut chunk: usize = length - written;
         if (chunk > room) { chunk = room; }
         if (chunk > KERNEL_BLOCK_SIZE) { chunk = KERNEL_BLOCK_SIZE; }
@@ -5191,16 +5206,17 @@ fn syscall_terminal_write(slot: borrow SyscallSlot[0], current_authority: borrow
                 }
             }
         }
-        // Attribute publication and the whole bounded chunk admission are
-        // serialized with TCSETSW's drain query, including peer producers.
-        let guard = process_run_lock();
-        let convert: bool = terminal_converts_output(guard);
-        let queued: usize = uart_terminal_write_chunk(staging, convert);
-        process_run_unlock(guard);
-        if (queued == 0) {
-            if (written == 0) { return TerminalWriteResult::WouldBlock; }
-            return TerminalWriteResult::Written(written);
+        let give: usize = syscall_test_evidence_terminal_write_limit(staging, written);
+        let mut queued: usize = 0;
+        if (give != 0 && give <= chunk && give <= staging.len) {
+            // Attribute publication and the whole bounded chunk admission are
+            // serialized with TCSETSW's drain query, including peer producers.
+            let guard = process_run_lock();
+            let convert: bool = terminal_converts_output(guard);
+            queued = uart_terminal_write_chunk(staging[0..<give], convert);
+            process_run_unlock(guard);
         }
+        if (queued == 0) { return syscall_terminal_write_full(written, nonblocking); }
         // Conversion can fill the staging buffer before the input chunk
         // ends. Keep admitting input until the actual queue has no room.
         written = written + queued;
@@ -5323,7 +5339,8 @@ fn syscall_write_segment_with(slot: borrow SyscallSlot[0],
         match facts.kind {
             UnifiedFdKind::Empty => { return SyscallIoResult::Errno(LINUX_EBADF); }
             UnifiedFdKind::Terminal => {
-                return syscall_write_terminal(slot, current_authority, address, length);
+                return syscall_write_terminal(slot, current_authority, address, length,
+                                              facts.status_flags);
             }
             UnifiedFdKind::OpenFile => {}
             // A directory opens read-only (do_open's may_open refuses
@@ -5423,10 +5440,27 @@ private fn syscall_write_procfs(slot: borrow SyscallSlot[0],
     return length;
 }
 
+// The calls that write a terminal and can sleep part way.
+private fn syscall_writes_terminal(number: usize) -> bool {
+    return number == AARCH64_NR_WRITE || number == AARCH64_NR_WRITEV ||
+           number == AARCH64_NR_SENDFILE;
+}
+
+// Another thread may have put a different file on the number while a terminal
+// write slept: the call then answers what it had queued. Zero otherwise.
+private fn syscall_terminal_queued_elsewhere(number: usize, output: usize) -> usize {
+    if (syscall_writes_terminal(number) == false ||
+        kernel_syscall_terminal_is_open(output)) {
+        return 0;
+    }
+    return kernel_process_current_terminal_written_take();
+}
+
 private fn syscall_write_terminal(slot: borrow SyscallSlot[0],
         current_authority: borrow ProcessCurrent[current_process, ProcessState::Running],
-        address: usize, length: usize) -> SyscallIoResult {
-    match syscall_terminal_write(slot, current_authority, address, length) {
+        address: usize, length: usize, status_flags: u32) -> SyscallIoResult {
+    match syscall_terminal_write(slot, current_authority, address, length,
+                                 (status_flags & FD_STATUS_NONBLOCK) != 0) {
         TerminalWriteResult::Errno(errno) => {
             return SyscallIoResult::Errno(errno);
         }
@@ -11690,6 +11724,15 @@ private fn syscall_signal_resume_interrupted(
     let mut call: SyscallCall;
     syscall_call_from_frame(here, &call);
     let number: usize = call.number;
+    // A terminal write that had queued bytes answers their count and is not
+    // run again, as Linux's n_tty_write.
+    if (syscall_writes_terminal(number)) {
+        let done: usize = kernel_process_current_terminal_written_take();
+        if (done != 0) {
+            return syscall_signal_resume(current_authority, here,
+                SignalEntry::SyscallReturn(done));
+        }
+    }
     if ((interruption.flags & LINUX_SA_RESTART) != 0 &&
         syscall_never_restarts(number) == false &&
         (number != AARCH64_NR_FUTEX || interruption.deadline == 0)) {
@@ -14682,7 +14725,9 @@ private fn syscall_with_position(reader: borrow &mut SyscallExt2Reader,
                         let mut read_answer: SyscallPositionAnswer = SyscallPositionAnswer::Value(read_error);
                         if (read_error == 0) {
                             if (mode == SyscallPositionIo::Sendfile) {
-                                read_answer = syscall_sendfile_position(position, &mount, inode, whence);
+                                // For sendfile, `offset` is the output descriptor.
+                                read_answer = syscall_sendfile_position(position, &mount, inode, whence,
+                                    syscall_io_wait_refused(SyscallIoWait::Descriptor(offset)));
                             } else if (mode == SyscallPositionIo::ReadVector) {
                                 if (whence < IOV_MAX) {
                                     read_error = syscall_readv_position(position, resumed,
@@ -16143,6 +16188,13 @@ fn kernel_syscall_dispatch_action(is_syscall: bool, call: borrow &SyscallCall, f
         unified_call_file_end(kernel_syscall_process_key(), file);
         return syscall_finish_current(frame, SyscallAction::Resume(LINUX_EINTR),
                                       current_authority);
+    }
+    // A terminal write that slept runs again here.
+    let queued_before: usize = syscall_terminal_queued_elsewhere(number, x0);
+    if (queued_before != 0) {
+        unified_call_file_end(kernel_syscall_process_key(), file);
+        return syscall_finish_ext2_reader(ext2_reader, frame,
+            SyscallAction::Resume(queued_before), current_authority);
     }
     // FIOCLEX, FIONCLEX and FIONBIO (syscall_holds_file). A framebuffer descriptor
     // hands them to its own ioctl, as before #2612. GitHub issue #2368:
@@ -18294,47 +18346,46 @@ private inline fn syscall_sendfile_current_with(reader: borrow &SyscallExt2Reade
         SyscallFilesystemReady::Unconfigured => { return SyscallAction::Resume(LINUX_EBADF); }
         SyscallFilesystemReady::Configured(found) => { found }
     };
-    let mut copied: usize = 0;
+    let mut copied: usize = kernel_process_current_terminal_written_take();
     while (copied < requested) {
         let offset = kernel_syscall_file_offset(input_fd);
         match syscall_sendfile_chunk(slot, &mount, kernel_syscall_file_inode(input_fd),
-                offset, requested - copied) {
+                offset, requested - copied, copied) {
             SyscallSendfileChunk::Invalid => {
                 if (copied != 0) { return SyscallAction::Resume(copied); }
                 return SyscallAction::Resume(LINUX_EINVAL);
             }
             SyscallSendfileChunk::End => { return SyscallAction::Resume(copied); }
             SyscallSendfileChunk::Wait => {
-                if (copied != 0) { return SyscallAction::Resume(copied); }
+                if (syscall_io_wait_refused(SyscallIoWait::Descriptor(output_fd))) {
+                    if (copied != 0) { return SyscallAction::Resume(copied); }
+                    return SyscallAction::Resume(LINUX_EAGAIN);
+                }
+                kernel_process_current_terminal_written_add(copied);
                 return syscall_terminal_write_wait(current_authority);
             }
             SyscallSendfileChunk::Queued(sent) => {
-                if (kernel_syscall_file_set_offset(input_fd, offset + sent.count) == false) {
+                if (kernel_syscall_file_set_offset(input_fd, offset + sent) == false) {
                     if (copied != 0) { return SyscallAction::Resume(copied); }
                     return SyscallAction::Resume(LINUX_EBADF);
                 }
-                copied = copied + sent.count;
-                if (sent.short) { return SyscallAction::Resume(copied); }
+                copied = copied + sent;
             }
         }
     }
     return SyscallAction::Resume(copied);
 }
 
-struct SyscallSendfileCount {
-    count: usize;
-    short: bool;
-}
-
 must_use variant SyscallSendfileChunk {
     Invalid;
     End;
     Wait;
-    Queued(SyscallSendfileCount);
+    Queued(usize);
 }
 
 private fn syscall_sendfile_chunk(slot: borrow SyscallSlot[0],
-        mount: borrow &Ext2Mount, inode: usize, offset: usize, remaining: usize)
+        mount: borrow &Ext2Mount, inode: usize, offset: usize, remaining: usize,
+        sent_before: usize)
         -> SyscallSendfileChunk {
     let limit: usize = min(remaining, KERNEL_BLOCK_SIZE);
     let buffer = syscall_scratch[slot.index].file_buffer as []u8;
@@ -18346,39 +18397,46 @@ private fn syscall_sendfile_chunk(slot: borrow SyscallSlot[0],
             if (chunk == 0) { return SyscallSendfileChunk::End; }
             if (chunk > staging.len) { return SyscallSendfileChunk::Invalid; }
             // Publish only the initialized bytes accepted by the terminal.
-            let queued: usize = uart_user_write(staging[0..<chunk]);
+            let give: usize =
+                syscall_test_evidence_terminal_write_limit(staging[0..<chunk], sent_before);
+            let mut queued: usize = 0;
+            if (give != 0 && give <= chunk && give <= staging.len) { queued = uart_user_write(staging[0..<give]); }
             if (queued == 0) { return SyscallSendfileChunk::Wait; }
-            let mut sent: SyscallSendfileCount = { queued, queued < chunk };
-            return SyscallSendfileChunk::Queued(sent);
+            return SyscallSendfileChunk::Queued(queued);
         }
     }
 }
 
 private fn syscall_sendfile_position(
         position: borrow Ext2PositionGuard[records, key],
-        mount: borrow &Ext2Mount, inode: usize, requested: usize)
+        mount: borrow &Ext2Mount, inode: usize, requested: usize,
+        nonblocking: bool)
         -> SyscallPositionAnswer {
     let slot = syscall_slot_acquire();
-    let mut copied: usize = 0;
-    let mut answer: SyscallPositionAnswer = SyscallPositionAnswer::Value(0);
+    let mut copied: usize = kernel_process_current_terminal_written_take();
+    let mut answer: SyscallPositionAnswer = SyscallPositionAnswer::Value(copied);
     let mut sending: bool = true;
     while (sending && copied < requested) {
         let offset = ext2_position_get(position);
-        match syscall_sendfile_chunk(slot, mount, inode, offset, requested - copied) {
+        match syscall_sendfile_chunk(slot, mount, inode, offset, requested - copied, copied) {
             SyscallSendfileChunk::Invalid => {
                 if (copied == 0) { answer = SyscallPositionAnswer::Value(LINUX_EINVAL); }
                 sending = false;
             }
             SyscallSendfileChunk::End => { sending = false; }
             SyscallSendfileChunk::Wait => {
-                if (copied == 0) { answer = SyscallPositionAnswer::TerminalWait; }
+                if (nonblocking == false) {
+                    kernel_process_current_terminal_written_add(copied);
+                    answer = SyscallPositionAnswer::TerminalWait;
+                } else if (copied == 0) {
+                    answer = SyscallPositionAnswer::Value(LINUX_EAGAIN);
+                }
                 sending = false;
             }
             SyscallSendfileChunk::Queued(sent) => {
-                ext2_position_set(position, offset + sent.count);
-                copied = copied + sent.count;
+                ext2_position_set(position, offset + sent);
+                copied = copied + sent;
                 answer = SyscallPositionAnswer::Value(copied);
-                if (sent.short) { sending = false; }
             }
         }
     }
@@ -19070,7 +19128,13 @@ private inline fn syscall_writev_current(
         match user_range_check_read(current_authority, iov_address, array_bytes) {
             UserReadRangeResult::Fault => { return SyscallAction::Resume(LINUX_EFAULT); }
             UserReadRangeResult::Ok(array_range) => {
-                let mut total: usize = 0;
+                // A terminal writev that slept runs again: what it queued
+                // before is skipped, and counted already.
+                let mut skip: usize = 0;
+                if (kernel_syscall_terminal_is_open(fd)) {
+                    skip = kernel_process_current_terminal_written_take();
+                }
+                let mut total: usize = skip;
                 for index: usize in 0..<iovcnt {
                     let (base_ok, iov_base) = user_read_word(
                         array_range,
@@ -19083,8 +19147,15 @@ private inline fn syscall_writev_current(
                         return SyscallAction::Resume(total);
                     }
                     if (iov_len == 0) { continue; }
+                    if (skip >= iov_len) {
+                        skip = skip - iov_len;
+                        continue;
+                    }
+                    let segment_address: usize = iov_base + skip;
+                    let segment_length: usize = iov_len - skip;
+                    skip = 0;
                     match syscall_write_segment(current_authority,
-                        fd, iov_base, iov_len) {
+                        fd, segment_address, segment_length) {
                         SyscallIoResult::Errno(e) => {
                             if (total == 0) { return SyscallAction::Resume(e); }
                             return SyscallAction::Resume(total);
@@ -19098,7 +19169,14 @@ private inline fn syscall_writev_current(
                             return syscall_io_action(current_authority, SyscallIoWait::Descriptor(fd), SyscallIoResult::InterruptWait);
                         }
                         SyscallIoResult::TerminalWait => {
-                            if (total != 0) { return SyscallAction::Resume(total); }
+                            // With O_NONBLOCK, a written prefix is the
+                            // answer; otherwise the writev sleeps for the rest.
+                            if (total != 0) {
+                                if (syscall_io_wait_refused(SyscallIoWait::Descriptor(fd))) {
+                                    return SyscallAction::Resume(total);
+                                }
+                                kernel_process_current_terminal_written_add(total);
+                            }
                             return syscall_io_action(current_authority, SyscallIoWait::Descriptor(fd), SyscallIoResult::TerminalWait);
                         }
                         SyscallIoResult::PipeWait => {

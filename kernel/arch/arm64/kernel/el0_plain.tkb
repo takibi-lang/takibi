@@ -49,6 +49,8 @@ inline fn svc5_plain(number: usize, a: usize, b: usize, c: usize, d: usize,
     if (number == 25) { plain = b <= 4 || b == 1030; }
     // clone as fork: the child gets a copy of the memory, and no new stack.
     if (number == 220) { plain = a == 0x11 && b == 0 && c == 0 && d == 0; }
+    // sendfile without an offset word.
+    if (number == 71) { plain = c == 0; }
     // wait4 without a status word and without a usage record.
     if (number == 260) { plain = b == 0 && d == 0; }
     // accept and accept4 without an address.

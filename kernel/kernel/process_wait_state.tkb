@@ -81,6 +81,10 @@ struct ProcessWaitPart {
     // is reached through process.tkb's accessors by slot; that file still
     // owns every decision made with it.
     uart_block_delivery: UartBlockDelivery;
+    // Bytes that an unfinished blocking terminal write has queued already.
+    // Not zero only while its frame is rewound at that call (syscall.tkb,
+    // syscall_terminal_write).
+    terminal_written: usize;
     clone_file_state: CloneFileState;
     // Syscall policy belonging to this process, kept on each record so it
     // survives core migration.
@@ -161,6 +165,22 @@ inline fn process_wait_futex_dequeue(
     let queued: bool = cell.part.futex.queued;
     cell.part.futex.queued = false;
     return queued;
+}
+
+// The thread's own field, which the call that sleeps and the call that runs
+// again hand on to each other.
+inline fn process_wait_terminal_written_take(
+        guard: borrow ProcessRunGuard[&scheduled_process_run_lock],
+        cell: borrow &mut ProcessWaitCell) -> usize {
+    let done: usize = cell.part.terminal_written;
+    cell.part.terminal_written = 0;
+    return done;
+}
+
+inline fn process_wait_terminal_written_add(
+        guard: borrow ProcessRunGuard[&scheduled_process_run_lock],
+        cell: borrow &mut ProcessWaitCell, count: usize) {
+    cell.part.terminal_written = cell.part.terminal_written + count;
 }
 
 // What a caught signal that ends a wait takes back of it.

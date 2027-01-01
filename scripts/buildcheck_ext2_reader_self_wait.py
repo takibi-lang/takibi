@@ -87,7 +87,10 @@ def close_release_edge(rows: dict[str, dict]) -> tuple[str, str] | None:
 # statement order. Keep the reviewed release-to-call edges tied to the bodies
 # and keep inspecting every other edge.
 POSITION_RELEASE_BODIES = {
-    (POSITION, POSITION_WRITE): "8f6a060b6c7adaec4083c7bcb7b0cb55",
+    # #51 (D7260): the sendfile arm also asks whether the output descriptor
+    # has O_NONBLOCK, a lookup under the descriptor table's hold; reviewed, it
+    # reaches no ext2 drain, and the release-to-write order is as before.
+    (POSITION, POSITION_WRITE): "2df5397c8705e41fcc58dca76b234ae2",
     # #1626: the inactive retirement leaves its reader before one checked try.
     (INACTIVE_RETIREMENT, "kernel_ext2_reclaim_without_task"): "abf62468f5a668203aba893c6f91764b",
 }

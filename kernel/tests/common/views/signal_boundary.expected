@@ -35,3 +35,10 @@ boundary: kill from CPU 0 ran a handler on spinning CPU 1, registers intact
 boundary: SIGTERM from CPU 0 ended spinning CPU 1
 boundary: unwritable handler frame ended spinning CPU 1 by SIGSEGV
 boundary: wait4(pid) blocked past a sibling's exit, reaped the named child
+boundary: tty-o write: all of it was queued across a full queue
+boundary: tty writev boundary: tty-o writev: both segments, across a full queue
+boundary: tty-o sendfile: the whole file, across a full queue
+boundary: tty-o nonblock: the queued count, then the rest
+boundary: tty-o sendfile: the whole file, across a full queue
+boundary: tty-s 
+boundary: tty write cut by a signal answered its queued count

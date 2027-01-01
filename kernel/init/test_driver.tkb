@@ -1258,6 +1258,8 @@ irq_uart_rx_unmask();
 // init.tkb: the production boot (kernel/init/production.tkb) with the
 // FP/SIMD fixture, the contention probes and this driver in it.
 fn kernel_test_main() {
+    // signal_boundary_probe.tkb's terminal writes (syscall_test_evidence.tkb).
+    syscall_test_evidence_arm_terminal_stall();
     // GitHub issue #1013: the boot phase, ended just before CPU_ON below.
     let mut phase = boot_phase_mint();
     kernel_platform_boot_start(phase);

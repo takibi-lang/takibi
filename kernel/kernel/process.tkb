@@ -2322,6 +2322,31 @@ fn scheduled_process_set_uart_block_delivery(
     wait.uart_block_delivery = delivery;
 }
 
+// What the current thread's unfinished terminal write has queued, taken or
+// added to (syscall.tkb, syscall_terminal_write).
+fn kernel_process_current_terminal_written_take() -> usize {
+    let ProcessCurrentRead::Running(current_task) = kernel_process_current_read() else {
+        ProcessCurrentRead::Idle => { return 0; }
+    };
+    let guard = process_run_lock();
+    let record: &mut ProcessRecord =
+        scheduled_process_record_live_locked(guard, current_task);
+    let done: usize = process_wait_terminal_written_take(guard, &record.wait);
+    process_run_unlock(guard);
+    return done;
+}
+
+fn kernel_process_current_terminal_written_add(count: usize) {
+    let ProcessCurrentRead::Running(current_task) = kernel_process_current_read() else {
+        ProcessCurrentRead::Idle => { return; }
+    };
+    let guard = process_run_lock();
+    let record: &mut ProcessRecord =
+        scheduled_process_record_live_locked(guard, current_task);
+    process_wait_terminal_written_add(guard, &record.wait, count);
+    process_run_unlock(guard);
+}
+
 // GitHub issue #693 step 5: under the run guard its callers take.
 fn scheduled_process_clone_file_state(
         guard: borrow ProcessRunGuard[&scheduled_process_run_lock],

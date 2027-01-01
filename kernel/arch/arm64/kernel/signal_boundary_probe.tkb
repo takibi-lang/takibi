@@ -6,6 +6,8 @@ use "kernel/arch/arm64/kernel/el0_affinity.tkb";
 use "kernel/arch/arm64/kernel/el0_setaffinity.tkb";
 use "kernel/arch/arm64/kernel/el0_wait4.tkb";
 use "kernel/arch/arm64/kernel/el0_nanosleep_words.tkb";
+use "kernel/arch/arm64/kernel/el0_openat.tkb";
+use "kernel/arch/arm64/kernel/el0_unlinkat.tkb";
 
 /* EL0 signal-frame and anonymous-memory boundary fixture. Each destructive
  * signal case runs in a child; the parent checks the exact wait4 status.
@@ -133,6 +135,7 @@ fn signal_boundary_probe() {
     boundary_spin();
     boundary_spin_end();
     boundary_wait_named();
+    boundary_tty_write();
     svc5_plain(93, 0, 0, 0, 0, 0);
 }
 
@@ -316,6 +319,87 @@ private fn boundary_interrupts() {
         return;
     }
     boundary_line(bs"boundary: ppoll with descriptors and a sigmask: the mask is applied for the call\n");
+}
+
+// A blocking terminal write returns the whole count, or the count queued when a
+// signal interrupts it, as Linux's n_tty_write; with O_NONBLOCK the queued
+// count is the answer. QEMU's UART never fills the transmit queue, so the test
+// kernel cuts a write that starts with "boundary: tty-" short
+// (syscall_test_evidence.tkb): the first chunk is 16 bytes and the next is
+// refused, once ("-o") or until a signal ("-s").
+
+private fn boundary_tty_write() {
+    let whole: []const u8 =
+        bs"boundary: tty-o write: all of it was queued across a full queue\n";
+    if (el0_write(1, whole) != whole.len) {
+        boundary_fail(bs"\nboundary: FAIL tty write short\n");
+    }
+
+    // One buffer for the bytes that a call reads by address, and the iovecs.
+    let mut bytes: [u8; 80];
+    let both: []const u8 =
+        bs"boundary: tty writev boundary: tty-o writev: both segments, across a full queue\n";
+    for index: usize in 0..<80 { bytes[index] = both[index]; }
+    let bytes_at: usize = bytes as *u8 as usize;
+    let mut words: [usize; 4];
+    words[0] = bytes_at;
+    words[1] = 21;
+    words[2] = bytes_at + 21;
+    words[3] = 59;
+    if (unsafe { svc5(66, 1, words as *usize as usize, 2, 0, 0) } != 80) {
+        boundary_fail(bs"\nboundary: FAIL tty writev short\n");
+    }
+
+    let text: []const u8 =
+        bs"boundary: tty-o sendfile: the whole file, across a full queue\n";
+    let name: []const u8 = bs"/boundary-tty\0";
+    // openat(O_CREAT|O_RDWR|O_TRUNC), write, lseek(0), sendfile.
+    let file: usize = el0_openat(0xFFFFFFFFFFFFFF9C, name, 0x242, 0x180);
+    if (file >= 0xFFFFFFFFFFFFF000 || el0_write(file, text) != text.len ||
+        svc5_plain(62, file, 0, 0, 0, 0) != 0 ||
+        svc5_plain(71, 1, file, 0, text.len, 0) != text.len) {
+        boundary_fail(bs"\nboundary: FAIL tty sendfile short\n");
+    }
+
+    // fcntl(F_GETFL, F_SETFL | O_NONBLOCK) on the terminal, and back.
+    let flags: usize = svc5_plain(25, 1, 3, 0, 0, 0);
+    let again: []const u8 =
+        bs"boundary: tty-o nonblock: the queued count, then the rest\n";
+    svc5_plain(25, 1, 4, flags | 0x800, 0, 0);
+    let first_count: usize = el0_write(1, again);
+    svc5_plain(25, 1, 4, flags, 0, 0);
+    if (first_count != 16 ||
+        el0_write(1, again[16..<again.len]) != again.len - 16) {
+        boundary_fail(bs"\nboundary: FAIL tty nonblocking write\n");
+    }
+    // The file still holds the sendfile text, so it is sent again from the
+    // start, and then removed (unlinkat).
+    let rewound: usize = svc5_plain(62, file, 0, 0, 0, 0);
+    svc5_plain(25, 1, 4, flags | 0x800, 0, 0);
+    let first_sent: usize = svc5_plain(71, 1, file, 0, text.len, 0);
+    svc5_plain(25, 1, 4, flags, 0, 0);
+    if (rewound != 0 || first_sent != 16 ||
+        svc5_plain(71, 1, file, 0, text.len, 0) != text.len - 16 ||
+        svc5_plain(57, file, 0, 0, 0, 0) != 0 ||
+        el0_unlinkat(0xFFFFFFFFFFFFFF9C, name, 0) != 0) {
+        boundary_fail(bs"\nboundary: FAIL tty nonblocking sendfile\n");
+    }
+
+    // SIGUSR2's handler from boundary_interrupts restarts, so only the queued
+    // count keeps the call from running again, and the reap below from
+    // answering EINTR.
+    let cut: []const u8 =
+        bs"boundary: tty-s write: these bytes are not queued before the signal\n";
+    for index: usize in 0..<68 { bytes[index] = cut[index]; }
+    let mut ran: [usize; 1];
+    let me: usize = svc5_plain(172, 0, 0, 0, 0, 0);
+    let sender: usize = interrupt_sender(me, 12, 100, 0);
+    let queued: usize = interrupt_svc_output(64, 1, bytes_at, cut.len, 0,
+        ran as []usize);
+    if (queued != 16 || ran[0] != 1 || interrupt_reap(sender) == false) {
+        boundary_fail(bs"\nboundary: FAIL tty write not cut by the signal\n");
+    }
+    boundary_line(bs"\nboundary: tty write cut by a signal answered its queued count\n");
 }
 
 // Run on `cpu` alone: sched_setaffinity, then getcpu to see it took.
