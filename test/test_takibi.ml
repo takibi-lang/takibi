@@ -57044,6 +57044,8 @@ type rejection_pass =
   | Inferred            (* type inference and the checks on the common IR *)
   | For_target of string
   | With_regions        (* with the region built-ins *)
+  | To_code             (* through code generation *)
+  | External_entry of string (* through code generation, with this external entry *)
   | In_policy_file      (* the program is an execution-model policy file *)
   | As_device_file      (* a device protocol's file, through code generation *)
   | As_device_user      (* a program that uses the device protocol of these tests *)
@@ -58977,6 +58979,23 @@ fn main() -> i32 {
     return 0;
 }
 |tkb});
+  ("llvm_gen: passes a small variant or an array-holding value",
+   External_entry "pick",
+   "passes a small variant or an array-holding value",
+   {tkb|struct S { a: [u8; 4]; }
+fn pick(s: S) -> u8 { return s.a[0]; }
+fn main() {
+    let p = pick;
+    let mut s: S = { { 1, 2, 3, 4 } };
+    let r = p(s);
+}
+|tkb});
+  ("llvm_gen: static index -1 is out of bounds for length 2",
+   To_code,
+   "static index -1 is out of bounds for length 2",
+   {tkb|let g: [u32; 2] = { 1, 2 };
+fn f() { static_assert(g[-1] == 0, "zero"); }
+|tkb});
 ]
 
 let rejection_tests_by_pass =
@@ -58989,6 +59008,17 @@ let rejection_tests_by_pass =
           Fun.protect ~finally:Target_info.reset
             (expect_type_error fragment src)
       | With_regions -> expect_region_error fragment src ()
+      | To_code ->
+          (try expect_pipeline_error fragment src ()
+           with Llvm_gen.Error m ->
+             Alcotest.(check bool) m true (contains_substring m fragment))
+      | External_entry name ->
+          Llvm_gen.set_external_entries [name];
+          Fun.protect ~finally:(fun () -> Llvm_gen.set_external_entries [])
+            (fun () ->
+              try expect_pipeline_error fragment src ()
+              with Llvm_gen.Error m ->
+                Alcotest.(check bool) m true (contains_substring m fragment))
       | In_policy_file ->
           let path = Filename.temp_file "takibi-2988" ".policy" in
           Out_channel.with_open_bin path (fun out -> output_string out src);
