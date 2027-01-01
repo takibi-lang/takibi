@@ -1363,3 +1363,8 @@ condition below applies, and reports the land afterwards.
   after that guard is consumed or moved. `FrameRef` is declared
   `outlives_guard`, a trusted claim. Rejected: a mark on the parameter, `w:
   InUse[s] @ l` (B), where a forgotten mark is silent. [active] #2596 #2140
+- 2027-01-01 #2831 a witness beside its guard (maintainer, option A): the
+  witness is tied to the guard returned with it, when the function was lent
+  none. Rejected: refusing every such result (B), which rejects correct code,
+  and listing it as a premise (C), which leaves a value usable after the
+  unlock. [active] #2831 #2140

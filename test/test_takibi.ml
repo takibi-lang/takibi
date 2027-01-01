@@ -16657,7 +16657,56 @@ fn p2140(g: sink G2140[&lock2140], w: borrow Own2140[s]) {
     let h = take2140();
     guarded_ref(h, state2140.n) = n;
     give2140(h);
-}|}) ])) @ [
+}|}) ])
+    (* A guard that comes beside a witness, from a function lent none
+       (#2831). *)
+  @ (
+    let beside ?(value = "W2140") ?(witness_first = false) () =
+      let witness = value ^ "[s]" and guard = "G2140[&lock2140]" in
+      let a, b, made = if witness_first then (witness, guard, "(w, take2140())")
+        else (guard, witness, "(take2140(), w)") in
+      Printf.sprintf {|fn check2140(slot: usize @ s) -> (%s, %s) {
+    let mut w: %s = { slot };
+    return %s;
+}|} a b witness made in
+    let sunk = {|fn check2140(g: sink G2140[&lock2140], slot: usize @ s) -> (G2140[&lock2140], W2140[s]) {
+    let mut w: W2140[s] = { slot };
+    return (g, w);
+}|} in
+    let run ?(make = beside ()) body =
+      program ~decl:own ~make ~use:"" ("give2140(g); " ^ body ^ " g = take2140();") in
+    let late = "cannot be used after 'h' is consumed" in
+    let refused = "beside a guard" in
+    let ok name source = Alcotest.test_case ("(#2831) accepted: " ^ name) `Quick
+        (fun () -> ignore (infer_regions source))
+    and bad ~fragment name source =
+      Alcotest.test_case ("(#2831) refused: " ^ name) `Quick
+        (expect_region_error fragment source) in
+    [ ok "a witness used under the guard that came with it"
+        (run "let (h, w) = check2140(slot); drop2140(w); give2140(h);");
+      bad ~fragment:late "a witness used after its guard"
+        (run "let (h, w) = check2140(slot); give2140(h); drop2140(w);");
+      bad ~fragment:late "the same with the witness first"
+        (run ~make:(beside ~witness_first:true ())
+           "let (w, h) = check2140(slot); give2140(h); drop2140(w);");
+      bad ~fragment:late "a guard that was sunk and given back"
+        (program ~decl:own ~make:sunk ~use:""
+           "let (h, w) = check2140(g, slot); give2140(h); drop2140(w); g = take2140();");
+      ok "a value whose type outlives the guard"
+        (run ~make:(beside ~value:"Kept2140" ())
+           "let (h, k) = check2140(slot); give2140(h); drop_kept2140(k);");
+      bad ~fragment:refused "a pair that is not taken apart"
+        (program ~decl:own ~use:""
+           ~make:(beside () ^ {|
+fn pass2140(slot: usize @ s) -> (G2140[&lock2140], W2140[s]) { return check2140(slot); }|})
+           "give2140(g); let (h, w) = pass2140(slot); drop2140(w); give2140(h); g = take2140();");
+      bad ~fragment:refused "a guard and a witness in a variant case"
+        (run ~make:{|fn check2140(slot: usize @ s) -> Maybe2140((G2140[&lock2140], W2140[s])) {
+    let mut w: W2140[s] = { slot };
+    return Maybe2140::Some((take2140(), w));
+}|}
+           "match check2140(slot) { Maybe2140::Some(pair) => { let (h, w) = pair; \
+            drop2140(w); give2140(h); } Maybe2140::None => {} }") ])) @ [
 
   (* A reference with an identity is cast as one without (#2140 follow-up). *)
   Alcotest.test_case "cast of &mut T @ id to *T needs no unsafe" `Quick (fun () ->

@@ -476,6 +476,35 @@ let fact_in p t = match Hashtbl.find_opt p.facts t with
       let known = if lent t == t then visit [] t else None in
       Hashtbl.replace p.facts t known; known
 
+(* Whether a value of the type carries a guard beside an owner or a witness
+   that says nothing about outliving one, in a tuple, a struct or a variant
+   case (GitHub issue #2831). A guard is not looked into. *)
+let guard_beside_fact p t =
+  let rec visit seen t = match Ir_lower.shape t with
+    | TypeTuple ts -> pair seen ts
+    | TypeArray (t, _) -> visit seen t
+    | TypeVariant (name, _, args) | TypeGenericInst (name, args) ->
+        not (List.mem name seen) && not (Hashtbl.mem p.guards name)
+        && let payloads = match Hashtbl.find_opt p.variants name with
+             | Some (types, payloads) when List.compare_lengths types args = 0 ->
+                 List.map (Generic_variant.substitute (List.combine types args)) payloads
+             | Some (_, payloads) -> payloads
+             | None -> args in
+           List.exists (visit (name :: seen)) payloads
+    | TypeNamed name | TypeIndexed (name, _) ->
+        not (List.mem name seen) && not (Hashtbl.mem p.guards name)
+        && (match Hashtbl.find_opt p.structs name with
+            | Some fields -> pair (name :: seen) fields
+            | None -> false)
+    | _ [@catch_all "nothing else holds two values side by side"] -> false
+  and pair seen ts =
+    List.exists (has_guard p) ts
+    && List.exists (fun t -> not (has_guard p t) && fact_in p t <> None) ts
+    || List.exists (visit seen) ts in
+  lent t == t && visit [] t
+
+let untied_beside_guard = "a guard beside a value that cannot be tied to it"
+
 let is_pointer t = match Ir_lower.shape t with
   | TypePtr _ | TypeAlignedPtr _ | TypeRef _ | TypeRefMut _ | TypeSlice _ -> true
   | _ -> false
@@ -888,7 +917,69 @@ let analyse p (f : func) ~ended ~report =
     Hashtbl.replace param_facts id ();
     Hashtbl.replace number_locals l.local_id ();
     Hashtbl.replace tied_locals l.local_id ()) ties;
-  let more = ref (Hashtbl.length numbers > 0 || ties <> []) in
+  (* A function that is lent no guard can return one beside a witness, which
+     then ends with it (GitHub issue #2831). The guard is no argument: it is a
+     part of the result, so the tie is made when the caller has taken the two
+     apart into locals, at the later of the two stores. What cannot be followed
+     in this way is refused. *)
+  let beside = Hashtbl.create 4 in    (* the later store -> witness local, guard local, type *)
+  let untied = Hashtbl.create 4 in    (* the calls that are refused, and the type *)
+  let bundles = List.concat_map (fun b -> List.filter_map (fun (i : instr) ->
+    match i.ty with
+    | Some t when fact_of i <> None && guards_lent i = [] && guard_beside_fact p t ->
+        Some (b, i, t)
+    | _ -> None) b.instrs) f.blocks in
+  if bundles <> [] then begin
+    let users = Hashtbl.create 64 in
+    List.iter (fun b ->
+      List.iter (fun (i : instr) -> List.iter (function
+        | Value v -> Hashtbl.add users v (Some (b.label, i))
+        | Const _ -> ()) (op_operands i.op)) b.instrs;
+      List.iter (function
+        | Value v -> Hashtbl.add users v None
+        | Const _ -> ()) (term_operands b.term)) f.blocks;
+    let position = Hashtbl.create 64 in
+    List.iter (fun b -> List.iteri (fun n (i : instr) ->
+      Hashtbl.replace position i.id n) b.instrs) f.blocks;
+    (* The local that a part of the result is stored in, and where. *)
+    let home b (part : instr) = match Hashtbl.find_all users part.id with
+      | [] -> `Unused
+      | [Some (label, ({ op = Store ({ root = Local l; path = []; _ }, _, _); _ } as store))]
+        when label = b.label -> `Home (l, store)
+      | _ [@catch_all "any other use loses the part"] -> `Lost in
+    List.iter (fun (b, (call : instr), t) ->
+      let refuse name = Hashtbl.replace untied call.id name in
+      let name = Option.value (fact_in p t) ~default:"value" in
+      match Ir_lower.shape t with
+      | TypeTuple ts when not (List.exists (guard_beside_fact p) ts) ->
+          let guards = ref [] and facts_at = ref [] and lost = ref false in
+          List.iter (function
+            | Some (_, ({ op = Component (_, n); _ } as part)) ->
+                let t = List.nth ts n in
+                let guard = has_guard p t in
+                let fact = if guard then None else fact_in p t in
+                if guard || fact <> None then
+                  (match home b part with
+                   | `Home (l, store) ->
+                       if guard then guards := (l, store) :: !guards
+                       else facts_at := (l, store, Option.get fact) :: !facts_at
+                   | `Unused -> if guard then lost := true
+                   | `Lost -> lost := true)
+            | _ [@catch_all "the result is used as a whole"] -> lost := true)
+            (Hashtbl.find_all users call.id);
+          if !lost || !facts_at <> [] && !guards = [] then refuse name
+          else List.iter (fun (witness, store, fact) ->
+            let at (i : instr) = Hashtbl.find position i.id in
+            List.iter (fun (guard, guard_store) ->
+              let later : instr =
+                if at guard_store > at store then guard_store else store in
+              Hashtbl.add beside later.id (witness, guard, fact)) !guards;
+            Hashtbl.replace number_locals witness ();
+            Hashtbl.replace tied_locals witness ()) !facts_at
+      | _ [@catch_all "only a tuple is taken apart part by part"] -> refuse name)
+      bundles
+  end;
+  let more = ref (Hashtbl.length numbers > 0 || Hashtbl.length number_locals > 0) in
   while !more do
     more := false;
     let add table id = if not (Hashtbl.mem table id) then begin
@@ -2147,6 +2238,13 @@ let analyse p (f : func) ~ended ~report =
             arguments
       | _ -> () in
     calls ();
+    (match Hashtbl.find_opt untied i.id with
+     | Some name when !settled ->
+         Option.iter (fun add -> add
+           { through = "-"; func = f.key; loc = i.loc; made = i.loc; rule = "F3";
+             form = untied_beside_guard; certain = true; access = Keep; against = false;
+             one_call = false; ended = None; moved = ""; later = None; text = name }) report
+     | Some _ | None -> ());
     (* The scope of an authority ends, or another value takes its place. *)
     if List.mem i.id ended then (match i.op with
       | Storage_dead id | Cpu_end id | Store ({ root = Local id; _ }, _, _) ->
@@ -2289,6 +2387,29 @@ let analyse p (f : func) ~ended ~report =
           { base = Of_local id; steps = []; exact = true; under = Plainly } }); state
     | _ -> state in
 
+  (* The tie of a witness to the guard that came beside it (#2831): a loan of
+     the guard's local, held by the witness's local. *)
+  let tie_beside state (i : instr) = match Hashtbl.find_all beside i.id with
+    | [] -> state
+    | ((_, _, name) :: _) as ties ->
+        let bare = List.fold_left (fun all (_, guard, _) -> Refs.add
+            { loan = None; target =
+              { base = Of_local guard; steps = []; exact = true; under = Plainly } } all)
+            Refs.empty ties in
+        let given = Refs.map (fun r -> { r with target = extend r.target
+            (Inside { pool = false; key = Any }) }) bare in
+        if not (Hashtbl.mem loans i.id) then
+          Hashtbl.replace loans i.id { id = i.id; exclusive = false;
+            targets = Refs.union given bare; at = i.loc; range = false; authority = true;
+            view = true; raw = true; number = true; others = []; spelled = None; owners = [] };
+        Hashtbl.replace facts i.id name;
+        Hashtbl.replace by_type i.id ();
+        let held = Refs.map (fun r -> { r with loan = Some i.id }) given in
+        List.fold_left (fun state (witness, _, _) ->
+          { state with contents = Int_map.update witness (fun old ->
+              Some (Refs.union held (Option.value old ~default:Refs.empty)))
+              state.contents }) state ties in
+
   (* ---- The walk ---- *)
   let blocks = Hashtbl.create 16 in
   List.iter (fun b -> Hashtbl.replace blocks b.label b) f.blocks;
@@ -2356,7 +2477,7 @@ let analyse p (f : func) ~ended ~report =
                 && not (Ints.mem l.id (live_loans !state after.(m + 1)))
             | _ -> find (m + 1) in
         find n in
-      state := outdated (step ~in_loop !state after.(n + 1) next_call i) i;
+      state := tie_beside (outdated (step ~in_loop !state after.(n + 1) next_call i) i) i;
       match Hashtbl.find loans i.id with
       | l -> note_mentions ~in_loop l | exception Not_found -> ()) instrs;
     !state in
@@ -2601,6 +2722,7 @@ let findings ~changes (program : Ir.program) =
    rows are listed until #2135 decides them. *)
 let refused x =
   x.later <> None || x.access = Give && x.one_call || x.form = outlived_guard
+  || x.form = untied_beside_guard
   || x.ended <> None || x.form = transfers_other
   (* The end of an authority is reported with the use after it, or by the move. *)
   || x.form = outlives_place && (x.access <> End || x.rule = "F5")
@@ -2653,7 +2775,12 @@ let error_text x =
                   String.sub x.text (i + 3) (String.length x.text - i - 3)) in
   let made = Ir_lower.seen_from x.loc x.made in
   let borrow = if x.against then "exclusive borrow" else "shared borrow" in
-  if x.form = outlived_guard then Printf.sprintf
+  if x.form = untied_beside_guard then Printf.sprintf
+      "this result holds a '%s' beside a guard, and the function was lent no \
+       guard, so the value cannot be tied to the guard here. Take them apart \
+       into names, `let (guard, value) = ...`, from a tuple, or give the type \
+       `outlives_guard` if it stays good without the lock" x.text
+  else if x.form = outlived_guard then Printf.sprintf
       "cannot end authority '%s' while derived guard '%s' is live: the guard \
        was made from it at %s and has to be consumed first" first second made
   else if x.form = transfers_other then Printf.sprintf
