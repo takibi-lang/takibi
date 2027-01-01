@@ -5282,3 +5282,16 @@ for 70). No workload was run, no image was booted for measurement, and riscv32
 image sizes were not measured.
 
 Assessment: adopted. No storage or allocation behavior changes.
+
+## 2027-01-01 #2135 S2: the address space backing and socket name fields under their locks (linked images)
+
+Measured with `scripts/space_delta.py` against 7ed106a33. The text of the QEMU
+`kernel.elf` and `kernel-production.elf` grows by 56 bytes and that of the RPi5
+images by 40 bytes. Data, BSS and `usable_ram_start` do not change, and no data
+or read-only symbol changes size. The production image bytes differ. The growth
+is expected from the one new lock hold in each of `unified_socket_create` and
+`unified_socket_accepted`; the functions were not compared one by one. No
+workload was run, no image was booted for measurement, the added hold was not
+timed and riscv32 image sizes were not measured.
+
+Assessment: adopted. No storage or allocation behavior changes.
