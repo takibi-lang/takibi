@@ -2144,7 +2144,7 @@ $(KERNEL_RPI5_CACHE_GEOMETRY_O): $(KERNEL_CACHE_GEOMETRY_S) | $(KERNEL_BUILD_DIR
 KERNEL_RAW_DEREF_DEPS := Makefile scripts/measure_trusted_base.py scripts/raw_deref_budget.tsv
 
 define KERNEL_EL0_COMPILE
-	$(NICE_HEAVY) $(TAKIBI) $(ARCH_DIR_FLAGS) $< --target $(RPI5_TARGET) --cpu $(RPI5_CPU) --no-frame-pointers --no-function-sections $(foreach entry,$(1),--external-entry $(entry)) --require-ir --facts $@.facts -o $@
+	$(NICE_HEAVY) $(TAKIBI) $(ARCH_DIR_FLAGS) $< --target $(RPI5_TARGET) --cpu $(RPI5_CPU) --no-frame-pointers $(if $(2),,--no-function-sections) $(foreach entry,$(1),--external-entry $(entry)) --require-ir --facts $@.facts -o $@
 	$(record_inputs)
 	python3 scripts/measure_trusted_base.py --check-raw-deref el0 $@.facts/rawderef.tsv $@.facts/deps.d
 endef
@@ -2553,7 +2553,7 @@ $(KERNEL_BUILD_DIR)/exec_enomem_cpu%.elf: $(KERNEL_EXEC_ENOMEM_O)
 	python3 scripts/buildcheck_user_payload_no_rw_globals.py $@
 
 $(KERNEL_SIGNAL_BOUNDARY_O): $(KERNEL_SIGNAL_BOUNDARY_TKB) $(TAKIBI) $(KERNEL_RAW_DEREF_DEPS) | $(KERNEL_BUILD_DIR)
-	$(call KERNEL_EL0_COMPILE,signal_boundary_probe signal_terminal_probe signal_terminal_skip)
+	$(call KERNEL_EL0_COMPILE,signal_boundary_probe signal_terminal_probe signal_terminal_skip,sections)
 
 -include $(KERNEL_SIGNAL_BOUNDARY_O).facts/deps.d
 
@@ -2561,19 +2561,21 @@ $(KERNEL_SIGNAL_BOUNDARY_ASM_O): $(KERNEL_DIR)/arch/arm64/kernel/signal_boundary
 	$(LLVM_MC) -triple=$(RPI5_TARGET) -filetype=obj $< -o $@
 	$(record_inputs)
 
-# No symbols, as the user payload: the fixture image holds all three.
+# No symbols, as the user payload: the fixture image holds all three. One
+# section per function, so that each keeps only what its entry reaches: the
+# image has a free-block floor (scripts/check_ext2_image_free_blocks.py).
 $(KERNEL_SIGNAL_BOUNDARY_ELF): $(KERNEL_SIGNAL_BOUNDARY_O) $(KERNEL_SIGNAL_BOUNDARY_ASM_O)
-	$(LLD) -pie --no-dynamic-linker --strip-all -e signal_boundary_probe $^ -o $@
+	$(LLD) -pie --no-dynamic-linker --strip-all --gc-sections -e signal_boundary_probe $^ -o $@
 	$(record_inputs)
 	python3 scripts/buildcheck_user_payload_no_rw_globals.py $@
 
 $(KERNEL_SIGNAL_TERMINAL_ELF): $(KERNEL_SIGNAL_BOUNDARY_O) $(KERNEL_SIGNAL_BOUNDARY_ASM_O)
-	$(LLD) -pie --no-dynamic-linker --strip-all -e signal_terminal_probe $^ -o $@
+	$(LLD) -pie --no-dynamic-linker --strip-all --gc-sections -e signal_terminal_probe $^ -o $@
 	$(record_inputs)
 	python3 scripts/buildcheck_user_payload_no_rw_globals.py $@
 
 $(KERNEL_SIGNAL_TERMINAL_SKIP_ELF): $(KERNEL_SIGNAL_BOUNDARY_O) $(KERNEL_SIGNAL_BOUNDARY_ASM_O)
-	$(LLD) -pie --no-dynamic-linker --strip-all -e signal_terminal_skip $^ -o $@
+	$(LLD) -pie --no-dynamic-linker --strip-all --gc-sections -e signal_terminal_skip $^ -o $@
 	$(record_inputs)
 	python3 scripts/buildcheck_user_payload_no_rw_globals.py $@
 
