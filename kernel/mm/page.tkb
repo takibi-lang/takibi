@@ -375,9 +375,9 @@ struct BootPagePool align(16) {
 // mask is the shape that hangs; Mutex's acquire records "already
 // masked" and its release restores what it found.
 //
-// The lock order is therefore POOL then PAGE, and it is one-way:
-// page.tkb's only outward call is from a test probe
-// (page_mapping_ref_ceiling_probe), so nothing takes page-then-pool.
+// The lock order is therefore POOL then PAGE, and it is one-way: nothing
+// takes page-then-pool. The mapping bound is an atomic word that is read
+// under the page lock, which takes no other lock (GitHub issue #2261).
 //
 // LockedCell keeps its value first. BootPagePool is `align(16)`, and moving a
 // lock word in front of it would shift its arrays to 8-mod-16: LLVM may emit a
