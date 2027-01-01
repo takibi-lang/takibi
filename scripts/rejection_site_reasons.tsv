@@ -104,3 +104,10 @@ lib/type_layout.ml	size_align_of_type	unknown variant '	an unknown variant or in
 lib/type_layout.ml	size_align_of_type	recursive sizeof(	a struct that holds itself by value is refused at its declaration first
 lib/type_layout.ml	size_align_of_type	has no runtime size or alignment	'type' is refused first outside a generic parameter's declared type
 lib/type_layout.ml	expected_llvm_member_count	 (field '	re-raises codegen's own error with the field's name; only a difference between the two layout computations can raise it
+lib/line_owner.ml	over_signature	an unsolved compile-time value	after inference every static argument of a call is solved or a rigid name (a rigid one that the signature lacks is the tested case)
+lib/line_owner.ml	over_signature	an enum state	a region's identity and offset have the sorts addr and usize, never an enum sort
+lib/line_owner.ml	substitute	raise (Unknown n)	a requirement is written over the callee's signature names, and a call binds each of them
+lib/line_owner.ml	eval	a region identity used as an offset	an offset has sort usize, so no address or name that is still open is evaluated here
+lib/line_owner.ml	reach	refuse loc r.proto why	re-states eval's failure: only an overflow of the offset's arithmetic, which each region split keeps inside the backing's size, could reach it
+lib/line_owner.ml	reach	a non-global identity	a closed region identity has sort addr, so it is the address of a global
+lib/line_owner.ml	solve	refuse loc proto why	the first requirement is recorded in the generated _init, whose region identity and offset are its own parameters

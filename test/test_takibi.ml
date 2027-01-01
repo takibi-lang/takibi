@@ -57046,6 +57046,7 @@ type rejection_pass =
   | With_regions        (* with the region built-ins *)
   | In_policy_file      (* the program is an execution-model policy file *)
   | As_device_file      (* a device protocol's file, through code generation *)
+  | As_device_user      (* a program that uses the device protocol of these tests *)
   | In_protocol of string (* this text of the device protocol is replaced *)
   | After_file of string (* a second file; this one is declared first *)
 let rejection_cases_by_pass = [
@@ -58954,6 +58955,28 @@ fn arrival(s: borrow Rx_Posted[b, o, 64, r]) -> Rx_arrival_Raw {
 fn take(s: borrow Rx_Posted[b, o, 64, r]) {}
 fn peek(s: borrow Rx_Posted[b, o, 64, r]) -> Rx_peek_Raw { return Rx_peek_Raw::Got; }
 |tkb});
+  ("line_owner: has an offset that grows without bound through recursion",
+   As_device_user,
+   "has an offset that grows without bound through recursion",
+   {tkb|private region let mut buf: [u8; 128] align(64);
+fn go(m: region(u8)[b, n]) {
+    match region_split(m, 64) {
+        RegionSplit(u8)::TooShort(w) => { region_release(w); }
+        RegionSplit(u8)::Split(parts) => {
+            let (head, rest) = parts;
+            region_release(Rx_release(Rx_init(head)));
+            go(rest);
+        }
+    }
+}
+fn main() -> i32 {
+    let RegionOf(u8)::Taken(whole) = region_of(buf) else {
+        RegionOf(u8)::Gone => { return 1; }
+    };
+    go(whole);
+    return 0;
+}
+|tkb});
 ]
 
 let rejection_tests_by_pass =
@@ -58984,6 +59007,15 @@ let rejection_tests_by_pass =
            | exception Llvm_gen.Error m -> check m
            | exception Types.MultiTypeError errors ->
                check (String.concat " | " (List.map snd errors)))
+      | As_device_user ->
+          let proto =
+            device_protocol
+            |> replace_once ~sub:"private let mut doorbell: usize = 0;\n" ~by:""
+            |> replace_once ~sub:"doorbell = unsafe" ~by:"let address = unsafe" in
+          (match compile_device ~proto ~use:src () with
+           | _ -> Alcotest.failf "expected an error containing %S" fragment
+           | exception (Types.TypeError (_, m) | Llvm_gen.Error m) ->
+               Alcotest.(check bool) m true (contains_substring m fragment))
       | In_protocol sub ->
           expect_device_error ~in_proto:true ~sub ~by:src fragment ()
       | After_file first ->
