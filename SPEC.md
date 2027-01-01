@@ -4866,11 +4866,13 @@ tables and pins have it; `RegionHeldView` does not.
   number beside a witness is a copy and free.
 - A function that takes a tied value, by value or by `borrow`, and returns a
   linear or affine value whose type has no `outlives_guard` passes the tie on.
-- A function that is lent no guard may return a guard beside a witness, after
-  it took the lock or was given the guard (GitHub issue #2831). The witness is
-  tied to that guard where the caller takes a tuple apart into names,
-  `let (g, w) = check(slot);`. A guard beside a witness in a struct or a variant
-  case, or a tuple that is used as a whole, is refused at the call.
+- A function may return a guard beside a witness, after it took the lock or was
+  given the guard (GitHub issue #2831). The witness is tied to that guard where
+  the caller takes a tuple apart into names, `let (g, w) = check(slot);`, and it
+  ends when that name gives the guard up, also when it moves the guard to another
+  name. A function that is lent another guard, as under nested locks, ties the
+  witness to both. A guard beside a witness in a struct or a variant case, or a
+  tuple that is used as a whole, is refused at the call.
 - A call may take the witness together with the guard that it is tied to:
   `finish(g, w)`. The called function is checked by the rule for parameters
   below. Whether a function that is lent a guard gives the lock up and takes it

@@ -16677,6 +16677,20 @@ fn p2140(g: sink G2140[&lock2140], w: borrow Own2140[s]) {
       program ~decl:own ~make ~use:"" ("give2140(g); " ^ body ^ " g = take2140();") in
     let late = "cannot be used after 'h' is consumed" in
     let refused = "beside a guard" in
+    (* Nested locks: the function is lent one guard and returns another. *)
+    let nested = {|struct LockO { private word: AtomicWord; }
+private let mut locko: LockO;
+struct StateO { private n: usize guarded_by(locko); }
+private let mut stateo: StateO;
+linear struct GO[l: addr] { private cpu: usize; }
+fn takeo() -> GO[&locko] { let mut g: GO[&locko] = unsafe { { 0 } }; return g; }
+fn giveo(g: sink GO[&locko]) { guarded_ref(g, stateo.n) = 0; }
+fn check2140(g: borrow G2140[l], slot: usize @ s) -> (GO[&locko], W2140[s]) {
+    let mut w: W2140[s] = { slot };
+    return (takeo(), w);
+}|} in
+    let under ?(more = "") body =
+      program ~decl:own ~make:(nested ^ more) ~use:"" body in
     let ok name source = Alcotest.test_case ("(#2831) accepted: " ^ name) `Quick
         (fun () -> ignore (infer_regions source))
     and bad ~fragment name source =
@@ -16692,6 +16706,21 @@ fn p2140(g: sink G2140[&lock2140], w: borrow Own2140[s]) {
       bad ~fragment:late "a guard that was sunk and given back"
         (program ~decl:own ~make:sunk ~use:""
            "let (h, w) = check2140(g, slot); give2140(h); drop2140(w); g = take2140();");
+      ok "a witness used under both guards of nested locks"
+        (under "let (h, w) = check2140(g, slot); drop2140(w); giveo(h);");
+      bad ~fragment:late "a witness used after the inner guard of nested locks"
+        (under "let (h, w) = check2140(g, slot); giveo(h); drop2140(w);");
+      bad ~fragment:"cannot be used after 'g' is consumed"
+        "a witness used after the outer guard of nested locks"
+        (under ("let (h, w) = check2140(g, slot); " ^ again
+                ^ " drop2140(w); giveo(h);"));
+      bad ~fragment:refused "a pair that is returned on by a function lent a guard"
+        (under ~more:{|
+fn pass2140(g: borrow G2140[l], slot: usize @ s) -> (GO[&locko], W2140[s]) {
+    return check2140(g, slot);
+}|} "let (h, w) = pass2140(g, slot); drop2140(w); giveo(h);");
+      bad ~fragment:late "a witness used after its guard was moved to another name"
+        (run "let (h, w) = check2140(slot); let h2 = h; drop2140(w); give2140(h2);");
       ok "a value whose type outlives the guard"
         (run ~make:(beside ~value:"Kept2140" ())
            "let (h, k) = check2140(slot); give2140(h); drop_kept2140(k);");

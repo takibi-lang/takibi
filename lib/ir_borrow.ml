@@ -917,16 +917,17 @@ let analyse p (f : func) ~ended ~report =
     Hashtbl.replace param_facts id ();
     Hashtbl.replace number_locals l.local_id ();
     Hashtbl.replace tied_locals l.local_id ()) ties;
-  (* A function that is lent no guard can return one beside a witness, which
-     then ends with it (GitHub issue #2831). The guard is no argument: it is a
-     part of the result, so the tie is made when the caller has taken the two
-     apart into locals, at the later of the two stores. What cannot be followed
-     in this way is refused. *)
+  (* A function can return a guard beside a witness, which then ends with it
+     (GitHub issue #2831). The guard is no argument: it is a part of the result,
+     so the tie is made when the caller has taken the two apart into locals, at
+     the later of the two stores. What cannot be followed in this way is
+     refused. A guard that the function is lent says nothing about the one it
+     returns, as under nested locks, so such a witness has both ties. *)
   let beside = Hashtbl.create 4 in    (* the later store -> witness local, guard local, type *)
   let untied = Hashtbl.create 4 in    (* the calls that are refused, and the type *)
   let bundles = List.concat_map (fun b -> List.filter_map (fun (i : instr) ->
     match i.ty with
-    | Some t when fact_of i <> None && guards_lent i = [] && guard_beside_fact p t ->
+    | Some t when fact_of i <> None && guard_beside_fact p t ->
         Some (b, i, t)
     | _ -> None) b.instrs) f.blocks in
   if bundles <> [] then begin
