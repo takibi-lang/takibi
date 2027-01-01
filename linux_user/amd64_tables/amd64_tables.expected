@@ -60,9 +60,9 @@ gate 18 offset ffffffff80008110 selector 08 ist 4 attributes 8e
 gate 255 offset ffffffff80008fe0 selector 08 ist 0 attributes 8e
 gates to their stub 256, on a stack of their own 4
 idt pointer limit 4095 base ffffffff80200000
-all: nx true smep true smap true cr4 00000000003000a0
-none: nx false smep false smap false cr4 00000000000000a0
-old leaves: nx false smep false smap false cr4 00000000000000a0
+all: nx true smep true smap true cr4 00000000003002a0
+none: nx false smep false smap false cr4 00000000000002a0
+old leaves: nx false smep false smap false cr4 00000000000002a0
 cr4 before the tables 0000000000000020
 cr0 0000000080010031 efer 0000000000000d00
 leaf stated, bit 8 set: invariant, clock TSC

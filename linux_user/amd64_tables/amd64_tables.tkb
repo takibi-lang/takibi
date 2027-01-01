@@ -483,8 +483,9 @@ fn features_case(name: []const u8, basic: usize, leaf7: usize, extended: usize,
     uart_puts(bs" smap ");
     uart_print(features.smap);
     uart_puts(bs" cr4 ");
-    // PAE off, PGE and FSGSBASE on, as a firmware might leave them.
-    print_hex64(amd64_cr4_for_kernel(0x10080, &features) as u64);
+    // PAE and OSFXSR off, PGE, FSGSBASE and OSXSAVE on, as a firmware might
+    // leave them.
+    print_hex64(amd64_cr4_for_kernel(0x50080, &features) as u64);
     newline();
 }
 
