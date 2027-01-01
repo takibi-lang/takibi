@@ -739,9 +739,11 @@ def own_descriptors():
 
 def terminal():
     """A program on a pseudo terminal of its own: its window, ^C, and its end."""
+    # The ^C can come while the program is still in print, which a handler must
+    # not enter again: it writes by itself.
     program = """import os, signal, sys, time
 def told(number, frame):
-    print("signal", number, flush=True)
+    os.write(1, b"signal %d\\n" % number)
     sys.exit(3)
 signal.signal(signal.SIGINT, told)
 print(os.ttyname(0), *os.get_terminal_size(), input(), flush=True)
