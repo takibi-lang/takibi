@@ -75,8 +75,7 @@ publishes what this CPU runs, under the run lock. `RECORDED execution
 publication cost: pairs=N plain=P published=Q ... freq=F` times N holds of the
 run lock without (P) and with (Q) the two publications. Fail when
 (Q - P) / N / F exceeds PUBLICATION_CEILING_NS. Measured on RPi5: 93 ns
-before a change looked the current record up five more times in it (251 ns,
-more pool lock contention), which nothing judged. The line does not depend on
+before a change looked the current record up five more times in it (251 ns), which nothing judged. The line does not depend on
 what the suite runs.
 
 Controls: scripts/check_parked_triggers_controls.py.
