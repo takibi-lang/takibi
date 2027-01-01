@@ -18,3 +18,57 @@ lib/type_inf.ml	record_raw_reference_mint	!active_audit_function	not a report: t
 lib/type_inf.ml	infer_expr_unrecorded	text= range of 	another refusal with the same message follows, so a test of the message cannot tell whether this one is there
 lib/type_inf.ml	validate_owned_by	text=bad g idx.loc	another refusal with the same message follows, so a test of the message cannot tell whether this one is there (one column later)
 lib/type_inf.ml	validate_owned_by	text=bad g loc	another refusal with the same message follows, so a test of the message cannot tell whether this one is there
+lib/projected_lock.ml	check	lock argument is missing	type inference refuses a call with another number of arguments first, and the parameter's position is taken from the same signature
+lib/projected_lock.ml	check	owner field move needs a named pin	name resolution gives every `let` exactly one binder
+lib/type_inf.ml	infer_expr_unrecorded	cannot store an erased view into a struct field	the struct declaration check refuses a field of a view type, and the stored value is checked against the field type
+lib/type_inf.ml	infer_expr_unrecorded	cannot store an affine/linear variant into a struct field	the struct declaration check allows only a plain variant or a stored owner container as a field, and the latter is refused above
+lib/type_inf.ml	infer_expr_unrecorded	cannot store a tuple into a struct field	the struct declaration check refuses a field of a tuple type, and the stored value is checked against the field type
+lib/type_inf.ml	infer_expr_unrecorded	cannot store an indexed owner into a struct field	a struct field can be declared with an indexed owner only as a stored linear field, and a linear value is refused by the check just above
+lib/type_inf.ml	infer_expr_unrecorded	a tuple literal needs at least 2 components	the grammar has no tuple literal of fewer than two components
+lib/type_inf.ml	infer_expr_unrecorded	target must hold a linear variant	a place is registered only for a private field of a linear variant (register_stable_owner), checked just above
+lib/type_inf.ml	infer_expr_unrecorded	mutex argument must be a field address	the argument is `&x.f`, which inferred with no expected type is a raw pointer
+lib/type_inf.ml	infer_expr_unrecorded	 target must be a struct field	the mutex and the target are fields of one syntactic container (checked just above), so the target base has the struct type of the mutex base
+lib/type_inf.ml	infer_expr_unrecorded	unknown struct type '	the lock or place of the field was just found registered for this struct, so it is a declared struct
+lib/type_inf.ml	infer_expr_unrecorded	no field '	the lock or place of the field was just found registered, so it is a field of the struct
+lib/type_inf.ml	infer_expr_unrecorded	fixed DMA allocation has no known byte extent	the declaration pass has already refused the same record: it checks the extent of every fixed DMA allocation
+lib/type_inf.ml	infer_expr_unrecorded	fixed DMA allocation '	the declaration pass has already refused the same record: it checks the cache-line alignment of every fixed DMA allocation
+lib/type_inf.ml	infer_expr_unrecorded	fixed DMA ownership operations are unavailable on this target	the declaration pass has already refused the record: a fixed DMA allocation needs a cache-maintenance contract
+lib/type_inf.ml	infer_expr_unrecorded	dma_device_span offset and length must be nonnegative	both are usize: a usize constant folds without a negative value and a refined usize range has a nonnegative lower bound
+lib/type_inf.ml	infer_expr_unrecorded	text=fixed DMA record '	every dma_fixed struct gets its declaring file registered by Dma_fixed_record.run, which every pipeline runs
+lib/type_inf.ml	infer_program_once	cannot be used where addr is required	this arm needs an enum named addr, and the declaration pass reserves that name
+lib/type_inf.ml	infer_program_once	unknown erased view '	no view type reaches the checker without a declaration (the declared-type resolver builds one only from a declared name), and expression typing refuses an unknown view literal in the same words
+lib/type_inf.ml	infer_program_once	unknown variant '	the declared-type resolver builds a variant type only from the name of a declared variant
+lib/type_inf.ml	infer_program_once	exists is opened by matching a variant payload; it is not a direct parameter type	validate_static_type, run first, refuses an exists anywhere but the payload of a variant case
+lib/type_inf.ml	infer_program_once	exists is only valid as a variant payload type	validate_static_type, run first, refuses an exists anywhere but the payload of a variant case
+lib/type_inf.ml	infer_program_once	not an arithmetic term	the grammar's static argument after '@' (static_arg) has no arithmetic form
+lib/type_inf.ml	infer_program_once	no affine path proof reaches this refined field store	fail-closed backstop for a store with a pending obligation that the init-flow walk did not visit; no program known to reach it
+lib/type_inf.ml	infer_program_once	raise (TypeError (call.Ast.loc, goal.Init_flow.diagnostic))	fail-closed backstop for a call with a pending obligation that the init-flow walk did not visit; no program known to reach it
+lib/type_inf.ml	infer_program_once	provenance loan requires a standalone assignment	an assignment has no value, so none can sit inside another expression, and a statement is checked by the statement rule
+lib/type_inf.ml	require_integer	expected an integer type, got '	require_integer has no caller: indexes and bounds go through require_usize_index or require_isize_offset
+lib/type_inf.ml	check_owned_site	text=fail ()	validate_owned_by refuses a constant offset outside the stride first, in the same words
+lib/type_inf.ml	infer_expr_unrecorded	unknown erased view '	validate_expr_types refuses the same view literal first, in the same words
+lib/type_inf.ml	check_scalar_cast_target	it is not a number or an address	casts to a tuple, view, SrcLoc, void, exists, slice or reference type are refused or typed by their own arms before this one
+lib/type_inf.ml	infer_expr_unrecorded	unknown type '	the operand type check, run first, refuses an unknown name (#2461), an incomplete opaque struct and an erased view
+lib/type_inf.ml	infer_expr_unrecorded	text=cannot view 	of the three refusals with this text, the one for an unknown size is a backstop: every field type the header-overlay check accepts has a computable size; no program found
+lib/type_inf.ml	infer_stmt_unscoped	a 'miss' arm is only legal	the check at the head of the match refuses a 'miss' arm without `match n as Enum` first
+lib/type_inf.ml	infer_stmt_unscoped	unknown variant type '	the discriminant has a variant type, so the variant is declared
+lib/type_inf.ml	infer_stmt_unscoped	text=variant '	a variant type with another number of static arguments is refused where it is written (validate_static_type)
+lib/type_inf.ml	infer_stmt_unscoped	shadows a global constant of the same name	local name resolution (check_const_shadowing) refuses a binding with a constant's name first
+lib/type_inf.ml	infer_stmt_unscoped	text=stable owner container storage must be a private mutable global, not a local value	an immutable struct local is refused first, and a mutable one by the annotation check above
+lib/type_inf.ml	check_expr_unrecorded	unknown struct type '	a literal's expected type is a declared struct: an opaque struct is refused as incomplete first
+lib/type_inf.ml	check_expr_unrecorded	construct an owner prefix invariant in a checked local initializer	a literal of such a type is typed only in a local initializer: a linear value in an array, a field or an assignment is refused first
+lib/type_inf.ml	infer_func	stable owner container parameter '	the parameter type check refuses a stable owner container passed by value first
+lib/type_inf.ml	infer_program_once	`const` declarations are restricted to primitive integer types	the parser refuses a const of another type in the same words
+lib/type_inf.ml	infer_program_once	text=global '	for an erased view: the initializer is checked against the declared type, which the declaration check has shown to name no view, so unification refuses first
+lib/type_inf.ml	with_variant_type_args	variant '	a wrong number of type arguments is refused where the type is written (validate_static_type)
+lib/type_inf.ml	field_type_for_instance	static argument count mismatch for 	a wrong number of static arguments is refused where the type is written (validate_static_type)
+lib/type_inf.ml	infer_expr_unrecorded	text=not_separate place	a struct field holds no pointer or reference to a record, so the base of a field step is a record here
+lib/type_inf.ml	infer_expr_unrecorded	 expects the protocol's region	only the generated protocol functions reach this (user source is refused as an undefined function just above), and the generator passes the protocol's region
+lib/type_inf.ml	infer_expr_unrecorded	 has the wrong number of arguments	only the generated protocol functions reach this (user source is refused as an undefined function just above), and the generator passes the declared arguments
+lib/type_inf.ml	infer_expr_unrecorded	 expects a region	only the generated protocol functions reach this (user source is refused as an undefined function just below), and the generator always passes the region
+lib/type_inf.ml	infer_program_once	static enum case '	'addr' cannot name an enum, so a case's enum never equals the address sort it would have to equal here
+lib/type_inf.ml	infer_program_once	text= '	a struct that declares a field twice is refused (Declaration_rules), so a frame struct cannot name a register twice
+lib/type_inf.ml	infer_program_once	internal: undefined 	the declaration pass above refused an undefined target, so the signature check finds every target
+lib/type_inf.ml	infer_expr_unrecorded	: '	a name in the set of borrowed stop authorities is that parameter (a local of the same name removes it), so its type is the authority
+lib/type_inf.ml	infer_program_once	authority-derived guard returns require a directly tracked authority binding	the walk of the same call refuses an untracked authority argument first (authority-derived returns require directly tracked authority bindings)
+lib/type_inf.ml	infer_program_once	assignment to a linear/affine indexed-owner field is only supported	a tracked field is a stored linear owner, and type inference refuses to store a linear value into a struct field first
