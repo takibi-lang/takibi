@@ -210,6 +210,7 @@ kernel/kernel/futex_wait.tkb
 kernel/kernel/process_test_evidence.tkb
 kernel/kernel/process_wait.tkb
 kernel/kernel/profile.tkb
+kernel/kernel/profile_mode.tkb
 kernel/kernel/reverted_control.tkb
 kernel/kernel/stack_symbols.tkb
 kernel/kernel/task_mutex_spin_evidence.tkb

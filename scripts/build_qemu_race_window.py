@@ -658,34 +658,42 @@ RACE_1339_MEET = (
 WINDOWS["1339-load-store"] = {
     "spin": None,
     "words": RACE_1339_MEET,
-    "check": [
+    # The claim does not take the sample count, so the start leaves it in the
+    # window's word before it asks.
+    "prepare": [
         ("kernel/profile_session.tkb",
+         "    let claim: ProfileStartClaim = match profile_mode_claim_start() {\n",
+         "    atomic_word_store(&race_1339_samples, samples);\n"
+         "    let claim: ProfileStartClaim = match profile_mode_claim_start() {\n"),
+    ],
+    "check": [
+        ("kernel/profile_mode.tkb",
          "    if (atomic_word_compare_exchange(&profile_session_mode, PROFILE_MODE_IDLE,\n"
          "                                     PROFILE_MODE_STARTING) == false &&\n"
          "        atomic_word_compare_exchange(&profile_session_mode, PROFILE_MODE_STOPPED,\n"
          "                                     PROFILE_MODE_STARTING) == false) {\n"
-         "        return ProfileStartResult::Busy;\n"
+         "        return ProfileStartClaimResult::Busy;\n"
          "    }\n",
          "    let race_window_mode: usize = atomic_word_load(&profile_session_mode);\n"
          "    if (race_window_mode != PROFILE_MODE_IDLE &&\n"
          "        race_window_mode != PROFILE_MODE_STOPPED) {\n"
-         "        return ProfileStartResult::Busy;\n"
+         "        return ProfileStartClaimResult::Busy;\n"
          "    }\n"
-         "    atomic_word_store(&race_1339_samples, samples);\n"
-         f"    if (samples == {TWO_WRITER_START.split()[2]}) {{ race_1339_meet(&race_1339_started); }}\n"
+         f"    if (atomic_word_load(&race_1339_samples) == {TWO_WRITER_START.split()[2]}) {{\n"
+         "        race_1339_meet(&race_1339_started);\n"
+         "    }\n"
          "    atomic_word_store(&profile_session_mode, PROFILE_MODE_STARTING);\n"),
-        ("kernel/profile_session.tkb",
-         "    if (atomic_word_compare_exchange(&profile_session_mode, PROFILE_MODE_SAMPLING,\n"
-         "                                     PROFILE_MODE_STOPPED) == false) {\n"
-         "        return false;\n"
-         "    }\n",
+        ("kernel/profile_mode.tkb",
+         "    return atomic_word_compare_exchange(&profile_session_mode, PROFILE_MODE_SAMPLING,\n"
+         "                                        PROFILE_MODE_STOPPED);\n",
          "    if (atomic_word_load(&profile_session_mode) != PROFILE_MODE_SAMPLING) {\n"
          "        return false;\n"
          "    }\n"
          f"    if (atomic_word_load(&race_1339_samples) == {TWO_STOPPER_START.split()[2]}) {{\n"
          "        race_1339_meet(&race_1339_stopped);\n"
          "    }\n"
-         "    atomic_word_store(&profile_session_mode, PROFILE_MODE_STOPPED);\n"),
+         "    atomic_word_store(&profile_session_mode, PROFILE_MODE_STOPPED);\n"
+         "    return true;\n"),
     ],
 }
 
