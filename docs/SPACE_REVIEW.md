@@ -5261,3 +5261,11 @@ accounting changes; the changed probe frees each eventfd that it makes.
 
 Reused evidence, no new measurement. The root Makefile gains one prerequisite
 of the CPython canary image; no kernel source changes.
+
+## 2027-01-01 #2135 S2: the ext2 file position fields under their pool's lock (linked images)
+
+Measured with `scripts/space_delta.py` against `6b57dd2cd`. The clause is a
+compiler check only. Both arm64 production images are byte-identical to the
+base's, and the text, data and BSS of `kernel.elf` are unchanged.
+
+Assessment: adopted. No storage or allocation behavior changes.
