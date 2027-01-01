@@ -5243,3 +5243,10 @@ global: four more one-byte fields in a layout that lives on the attach's stack,
 and none of that is measured until a kernel holds the transport.
 
 Assessment: reuse. No new record, pool, stack or allocation class.
+
+## The mapping bound of fork, pull request #2970 (2027-01-01)
+
+Reused evidence, no new measurement. The bound of a page's mapping count is
+now one static word that only grows (`address_space_most`) instead of a count
+read from the backing pool for each page. No allocation, pool record or page
+accounting changes.
