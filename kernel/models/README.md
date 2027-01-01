@@ -2708,7 +2708,7 @@ deferred batch left forever fails the check. The model omits I/O failure
 | `OtherGive` | `kernel_ext2_mutation_give` | The lock is given back | Waking its waiters -- irrelevant to `Reclaimed`: the idle pass does not wait | `690e637d392f` |
 | `ReaderEnter` | `ext2_read_admit` | A reader counts itself only while no mutation holds the lock | Refusal and retry -- irrelevant to `Reclaimed`: a refused reader holds nothing | `16c428aa23a8` |
 | `ReaderLeave` | `ext2_read_leave` | The count drops | The last-reader wake -- irrelevant to `Reclaimed`: no-task takers never sleep | `bf9407c13528` |
-| `Finish` | `syscall_finish_inode_retirement_without_current`, `kernel_ext2_reclaim_without_task`, `syscall_reclaim_try_take`, `ext2_inode_cleanup_defer` | One checked try; drain when it wins, else defer the batch to the retry queue's tail | The list splice -- irrelevant to `Reclaimed`: the queue keeps every entry in order | `94c7f0fbef0d` |
+| `Finish` | `syscall_finish_inode_retirement_without_current`, `kernel_ext2_reclaim_without_task`, `syscall_reclaim_try_take`, `ext2_inode_cleanup_defer` | One checked try; drain when it wins, else defer the batch to the retry queue's tail | The list splice -- irrelevant to `Reclaimed`: the queue keeps every entry in order | `08af8e4b281d` |
 | `IdlePass` | `kernel_ext2_reclaim_idle_pass`, `ext2_inode_retry_pending`, `ext2_inode_reclaim_retry_batch` | While the queue is non-empty, one checked try per pass, and a batch drained when it wins | The batch size bound -- irrelevant to `Reclaimed`: a full batch leaves the queue non-empty, so the next pass takes the rest | `b24c50c1e405` |
 
 ## TerminalSettingsWake.tla -- a settings change racing a UART reader's block (#667)

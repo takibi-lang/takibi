@@ -272,6 +272,8 @@ reached through one of the two, of the record that the reference names.
 The offset, the count of operations and the detached mark of an ext2 open file
 description are `guarded_by` the lock of their pool, so each read and write of
 them asks for that pool's guard.
+So are the reference counts, the chain links and the reclaim and cleanup marks
+of an ext2 inode record.
 
 ## 6. Per-CPU data
 
