@@ -1,12 +1,12 @@
 {
   "date": "2027-01-01",
   "event": "incremental",
-  "decision": "reuse",
-  "source_sha256": "fc6bfaab349273a72e1e5382bf953a125aa027bd60618df6735527bdf7d16bad",
-  "workload": "Pull request #2968 (#2383): the root Makefile names kernel/tests/cpython/app.py as a prerequisite of the CPython canary image; no kernel, compiler or CLI source changes.",
+  "decision": "measured",
+  "source_sha256": "4eb4761c818b2b2fba51e532ef3dc63c79baf2445577003b4f2497187d5c8852",
+  "workload": "Re-recorded by scripts/checkpoint_rebase.py after a rebase onto d0271e54: this branch's review, rebound to the merged sources (upstream's record was 2027-01-01 incremental/reuse). Re-recorded by scripts/checkpoint_rebase.py after a rebase onto 95d1622c: this branch's review, rebound to the merged sources (upstream's record was 2027-01-01 incremental/reuse). wait4's known-child question moved into syscall_wait4_known_child (#2936): scripts/space_delta.py over both arm64 kernel.elf and kernel-production.elf against 62aabda6e. No workload was run, no image was booted for measurement and riscv32 image sizes were not measured.",
   "evidence": [
     "docs/SPACE_REVIEW.md"
   ],
-  "assessment": "Reuse. No kernel image has other code or storage. The canary image, which no aggregate builds beyond its gate, holds one more script.",
+  "assessment": "Adopted. Text grows by 56 bytes on QEMU and on RPi5; data, BSS and usable_ram_start do not change.",
   "next_trigger": "A block device on the SoC's board (SD card or flash), smaller block caches for the riscv32 images, fewer stack runs there, a second hart, or another change that adds storage, an allocation class or a feature."
 }
