@@ -107,9 +107,15 @@ struct AddressSpaceBacking {
     private leaf_table_head_generation: usize;
     // GitHub issue #2372: the handle of the image record (process_image.tkb
     // owns its pool), 0 for none. Both words are read and written in one hold
-    // of the pool's lock, because /proc reads them from another CPU.
-    private image_address: usize;
-    private image_generation: usize;
+    // of the pool's lock, because /proc reads them from another CPU, and
+    // `guarded_by` asks for that hold (GitHub issue #2135). The other words
+    // have no clause: `tables` is read with no lock while an install writes
+    // the number under the ASID lock, and the list of leaf tables is written
+    // by whoever has the root alone or holds its maps, which no type of one
+    // index says. A pin therefore still gives a writable view of the record
+    // (rule S2 of docs/MEMORY_MODEL.md).
+    private image_address: usize guarded_by(address_space_backing_pool);
+    private image_generation: usize guarded_by(address_space_backing_pool);
     private maps: TaskMutex;
 }
 
@@ -554,7 +560,7 @@ private fn address_space_backing_read_existing(root: AddressSpaceRoot)
 
 // Shared value copy while either the pin or the stopped inspection is
 // borrowed. No payload pointer or live authority escapes this function.
-private fn address_space_backing_copy(backing: borrow &mut AddressSpaceBacking)
+private fn address_space_backing_copy(backing: borrow &AddressSpaceBacking)
         -> AddressSpaceTables {
     let mut value: AddressSpaceTables = backing.tables;
     return value;
@@ -580,7 +586,7 @@ private fn address_space_backing_read_checked(root: AddressSpaceRoot)
             return AddressSpaceBackingReady::Missing;
         }
         RegionPinned(AddressSpaceBacking)::Pinned(pin) => {
-            let backing: &mut AddressSpaceBacking = region_pin_record(pin);
+            let backing: &AddressSpaceBacking = region_pin_record(pin);
             value = address_space_backing_copy(backing);
             address_space_backing_unpin(pin);
             return address_space_backing_exists(slot, root, value);
@@ -659,12 +665,12 @@ private fn address_space_image_words_exchange(root: AddressSpaceRoot, take: bool
             return words;
         }
     };
-    let backing: &mut AddressSpaceBacking = region_pin_record(pin);
-    words.address = backing.image_address;
-    words.generation = backing.image_generation;
+    let backing: &AddressSpaceBacking = region_pin_record(pin);
+    words.address = guarded_ref(guard, backing.image_address);
+    words.generation = guarded_ref(guard, backing.image_generation);
     if (take) {
-        backing.image_address = 0;
-        backing.image_generation = 0;
+        guarded_ref(guard, backing.image_address) = 0;
+        guarded_ref(guard, backing.image_generation) = 0;
     }
     address_space_backing_pool_unlock(guard);
     address_space_backing_unpin(pin);
@@ -684,9 +690,9 @@ fn address_space_set_image_words(root: AddressSpaceRoot, words: ProcessPoolHandl
             return false;
         }
     };
-    let backing: &mut AddressSpaceBacking = region_pin_record(pin);
-    backing.image_address = words.address;
-    backing.image_generation = words.generation;
+    let backing: &AddressSpaceBacking = region_pin_record(pin);
+    guarded_ref(guard, backing.image_address) = words.address;
+    guarded_ref(guard, backing.image_generation) = words.generation;
     address_space_backing_pool_unlock(guard);
     address_space_backing_unpin(pin);
     return true;
@@ -709,9 +715,9 @@ fn address_space_image_words_stopped(stopped: borrow MachineStopped[&kernel_worl
         RegionInspectionProbe(AddressSpaceBacking)::Busy => { return AddressSpaceImageStopped::Busy; }
         RegionInspectionProbe(AddressSpaceBacking)::Stale => { return AddressSpaceImageStopped::Stale; }
         RegionInspectionProbe(AddressSpaceBacking)::Inspected(inspected) => {
-            let backing = region_inspection_record(inspected);
-            words.address = backing.image_address;
-            words.generation = backing.image_generation;
+            let backing: &AddressSpaceBacking = region_inspection_record(inspected);
+            words.address = stopped_read(stopped, backing.image_address);
+            words.generation = stopped_read(stopped, backing.image_generation);
             region_inspection_drop(inspected);
             return AddressSpaceImageStopped::Words(words);
         }
@@ -825,7 +831,7 @@ fn address_space_l1_physical(root: AddressSpaceRoot) -> PhysAddr {
             return PhysAddr::None;
         }
         RegionPinned(AddressSpaceBacking)::Pinned(pin) => {
-            let backing: &mut AddressSpaceBacking = region_pin_record(pin);
+            let backing: &AddressSpaceBacking = region_pin_record(pin);
             let mut physical: PhysAddr = PhysAddr::None;
             if (backing.tables.live) { physical = backing.tables.l1_physical; }
             address_space_backing_unpin(pin);
@@ -1572,7 +1578,7 @@ private fn address_space_leaf_table_head(root: AddressSpaceRoot) -> ProcessPoolH
             return empty;
         }
     };
-    let backing = region_pin_record(pin);
+    let backing: &AddressSpaceBacking = region_pin_record(pin);
     let mut words: ProcessPoolHandleWords = {
         backing.leaf_table_head_address, backing.leaf_table_head_generation };
     address_space_backing_unpin(pin);
@@ -1590,7 +1596,7 @@ private fn address_space_leaf_table_set_head(root: AddressSpaceRoot, words: Proc
         address_space_backing_pin(&address_space_backing_pool, root) else {
         RegionPinned(AddressSpaceBacking)::Stale => { kernel_invariant_stop(); return; }
     };
-    let backing = region_pin_record(pin);
+    let backing: &mut AddressSpaceBacking = region_pin_record(pin);
     backing.leaf_table_head_address = words.address;
     backing.leaf_table_head_generation = words.generation;
     address_space_backing_unpin(pin);

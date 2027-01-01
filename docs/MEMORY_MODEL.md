@@ -279,6 +279,8 @@ description are `guarded_by` the lock of their pool, so each read and write of
 them asks for that pool's guard.
 So are the reference counts, the chain links and the reclaim and cleanup marks
 of an ext2 inode record.
+And so is the handle of the image record in an address space's backing; its
+translation tables and its list of leaf tables carry no clause.
 
 ## 6. Per-CPU data
 
