@@ -387,7 +387,10 @@ The Alpine packages of the root filesystem are pinned in the Makefile as
 `scripts/cpython_canary_packages.mk`. Alpine removes a superseded revision, so
 `scripts/fetch_pinned.sh` tries `TAKIBI_PINNED_CACHE`, then a release of this
 repository, then the URL, and accepts only the pinned sha256. The release's
-`manifest.json` is committed unchanged as `scripts/<release>.json`. A release
+`manifest.json` is committed unchanged as `scripts/<release>.json`. Alpine
+names a package alike for each architecture and a release has no directories,
+so the release and `manifest.json` hold an x86_64 package as `x86_64-<file>`;
+an aarch64 one keeps its name. A release
 is never changed, so a new pin needs a new one:
 
 1. Change `X_URL` and `X_SHA256`. The build now takes that package from its

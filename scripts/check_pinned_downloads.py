@@ -160,6 +160,8 @@ def release_problems(texts: list[str], manifest: dict) -> list[str]:
 
 GOOD, BAD = b"pinned bytes", b"other  bytes"
 CACHE, RELEASE, ORIGIN = "cache", "release", "origin"
+# An x86_64 URL, and the x86_64- asset of the release that it asks for.
+RELEASE64, ORIGIN64 = "release-x86_64", "origin-x86_64"
 NO_CACHE = "no cache directory"
 # name, the cached file, whether the manifest has a row, what the release and
 # the origin serve (None: 404), and what must follow: the target, the places
@@ -185,6 +187,9 @@ FETCH_CASES = (
      (None, [RELEASE, ORIGIN], BAD, [CACHE, RELEASE, ORIGIN])),
     ("no row, origin serves", None, False, GOOD, GOOD, (GOOD, [ORIGIN], GOOD, [])),
     ("no row, origin 404", NO_CACHE, False, GOOD, None, (None, [ORIGIN], None, [ORIGIN])),
+    ("x86_64, release serves", None, True, GOOD, None, (GOOD, [RELEASE64], GOOD, [])),
+    ("x86_64, origin serves", None, True, None, GOOD,
+     (GOOD, [RELEASE64, ORIGIN64], GOOD, [RELEASE])),
 )
 # Half of the bytes arrive before a failure, as when a connection breaks.
 CURL = """#!/bin/sh
@@ -193,6 +198,8 @@ while [ "$1" != -o ]; do shift; done
 case $url in
 https://github.com/takibi-lang/takibi/releases/download/fixtures-1/x.apk) place=release;;
 https://example.invalid/x.apk) place=origin;;
+https://github.com/takibi-lang/takibi/releases/download/fixtures-1/x86_64-x.apk) place=release-x86_64;;
+https://example.invalid/x86_64/x.apk) place=origin-x86_64;;
 *) place=$url;;
 esac
 echo "$place" >> asked
@@ -209,6 +216,8 @@ def fetch_problems(script: str) -> list[str]:
     script = RELEASE_RE.sub("release=fixtures-1", script)
     for name, cached, row, release, origin, expected in FETCH_CASES:
         CASES.note()
+        wide = name.startswith("x86_64")
+        url = f"https://example.invalid/{'x86_64/' if wide else ''}x.apk"
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             for directory in ("scripts", "bin", "out"):
@@ -219,7 +228,8 @@ def fetch_problems(script: str) -> list[str]:
             curl = root / "bin/curl"
             curl.write_text(CURL)
             curl.chmod(0o755)
-            for place, data in ((RELEASE, release), (ORIGIN, origin)):
+            for place, data in ((RELEASE64 if wide else RELEASE, release),
+                                (ORIGIN64 if wide else ORIGIN, origin)):
                 if data is not None:
                     (root / place).write_bytes(data)
             env = {k: v for k, v in os.environ.items() if k != "TAKIBI_PINNED_CACHE"}
@@ -230,11 +240,11 @@ def fetch_problems(script: str) -> list[str]:
             if isinstance(cached, bytes):
                 kept.parent.mkdir()
                 kept.write_bytes(cached)
-            run = subprocess.run(["bash", FETCH, "https://example.invalid/x.apk", pin,
+            run = subprocess.run(["bash", FETCH, url, pin,
                                   "out/x.apk"], cwd=root, env=env,
                                  capture_output=True, text=True, timeout=10)
             named = {CACHE: "the cache kept", RELEASE: "the release fixtures-1",
-                     ORIGIN: "https://example.invalid/x.apk"}
+                     ORIGIN: url}
 
             def places(kind: str) -> list[str]:
                 lines = [line for line in run.stderr.splitlines() if line.startswith(kind)]
@@ -313,6 +323,11 @@ def main() -> int:
         if not any(part in item for item in release_problems(texts, changed)):
             print(f"FAIL pinned-downloads: a pin with {case} was not refused", file=sys.stderr)
             return 1
+    if not any(item.startswith("x86_64, release serves") for item in fetch_problems(
+            replace_once(fetcher, "file=x86_64-$file", "file=$file"))):
+        print(f"FAIL pinned-downloads: a {FETCH} that asks the release for an x86_64 package "
+              "under the aarch64 name was not refused", file=sys.stderr)
+        return 1
     planted_yml = ("    steps:\n      - run: |\n"
                    "          wget -qO /tmp/llvm.sh https://apt.llvm.org/llvm.sh\n")
     if len(sh_problems(planted_yml)) != 1:
