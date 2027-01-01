@@ -55938,7 +55938,25 @@ module Plain_globals = struct
   ]
 end
 
+(* GitHub issue #2866: a file of tests that no dune stanza names never runs, and
+   nothing says so; two did not for three weeks. *)
+let test_file_tests = [
+  Alcotest.test_case "every test file here is built and run by a dune stanza" `Quick
+    (fun () ->
+      let dir = Filename.dirname Sys.executable_name in
+      let dune = In_channel.with_open_bin (Filename.concat dir "dune")
+          In_channel.input_all in
+      let files = Sys.readdir dir |> Array.to_list
+        |> List.filter (fun f -> Filename.check_suffix f ".ml") in
+      Alcotest.(check (list string)) "test files without a stanza" []
+        (List.filter (fun f ->
+          not (contains_substring dune
+            (Printf.sprintf "(modules %s)" (Filename.remove_extension f)))) files
+         |> List.sort compare));
+]
+
 let named_groups_unisolated = [
+  "test-files", test_file_tests;
   "interface-decl", interface_decl_tests;
   "partial-fill", partial_fill_tests;
   "padding-loss", padding_loss_tests;
