@@ -18,7 +18,8 @@ let rec is_cell structs t = match Ir_lower.shape t with
       (match Hashtbl.find_opt structs name with
        | Some (_ :: _ as fields) ->
            let kept (field, _) = match Guarded_registry.lock_of name field with
-             | Some (Own_field _) -> true | Some (Global _) | None -> false in
+             | Some (Own_field _) -> true
+             | Some (Global _ | Authorities _) | None -> false in
            List.for_all (fun (field, t) -> kept (field, t) || is_cell structs t) fields
        | _ -> false)
   | TypeArray (t, _) -> is_cell structs t

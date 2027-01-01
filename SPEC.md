@@ -1058,9 +1058,15 @@ Rules:
   struct `packed`. A `borrow uninit` parameter is a tracked place, so its
   padding is known. `zero_fill`, the destination of `slice_copy` and a
   `borrow uninit` argument only write the bytes, so they accept such a view.
-  A raw pointer cast is no byte view: reading through `p as *u8`, for `p: *S`,
-  or through a pointer cast to another struct type, is not checked for
-  padding. For a tracked place, `&p as *u8` is.
+  A pointer, reference or slice that leads to a struct with padding, directly
+  or through arrays (`*S`, `&S`, `[]S`, `*[S; N]`, `*[[S; N]; M]`), cannot be
+  cast to a pointer to another element, also inside `unsafe` and also after the
+  struct was cleared (GitHub issue #2564). A cast that keeps the element, such
+  as `as *S` from `[]S` or from `*[S; N]`, is allowed. What stays unchecked is
+  a pointer made from an integer, which includes the address of a struct taken
+  as a `usize` and cast back: the cast needs `unsafe` unless the integer is a
+  literal, every read through the pointer needs `unsafe`, and that `unsafe`
+  asserts that the bytes read were written.
 - An array or slice leaf that is `uninit` also carries the set of its
   elements known `init` (GitHub issue #954). A slice leaf is a pointer/length
   descriptor, so only a `borrow uninit` slice parameter, whose descriptor the
@@ -2757,7 +2763,9 @@ let displaced = place_put(guard, record_of(owner).pin, pin);
 
 - `guarded_by(L)` is accepted on a private field of a plain or generic
   struct. `L` is a global, or a field of the same struct (below, for plain
-  data only). A Place field so guarded must hold linear content;
+  data only). A plain field has the same rules under both (GitHub issue
+  #2135). A plain field may name types of authorities instead of a lock
+  ("A field that authorities protect", below). A Place field so guarded must hold linear content;
   a plain field is reached through `guarded_ref` (below). The two-operand forms
   `place_take(guard, r.f)` / `place_put(guard, r.f, v)` require the
   guard's one `addr` index to be `&L`; a guarded field is not accepted in
@@ -2802,9 +2810,18 @@ let n: usize = guarded_ref(guard, ext2_mutation_state.fence_count);
   field below it, works on the field itself, with no copy. It lives for
   that one expression. It cannot be addressed (`&guarded_ref(...)`, also
   through an index or field below it), except in the one `return` that "Which
-  lock a guard holds" below describes, and read as a value it must be a
-  scalar or an enum, so no reference to the field and no aggregate copy
-  outlives the guard.
+  lock a guard holds" below describes.
+- `&S` is enough to write a guarded field (GitHub issue #2135): every
+  access of the field needs the guard, so the reference that reaches the
+  struct gives nothing by itself. The other fields still need `&mut`.
+- Read as a value, the place is copied, so it must be a type that can be
+  copied: a scalar, an enum, or a struct, variant or tuple with no linear,
+  affine or `no_copy` part,
+  `let mut h: Header = guarded_ref(g, table.head);`. An array, a slice, a
+  reference and a pointer are not copied out, so no reference to the field
+  outlives the guard; a pointer that is a part of a copied struct points to
+  what it pointed to, which `guarded_by` never claimed. The struct that has
+  the guarded field is still never copied as a whole.
 - A guarded array field (or an array below it) may become a slice, `as
   []T` or `[lo..<hi]`, in one position only (2026-11-08, #1159 (2)): a
   call argument whose parameter is `borrow` or `borrow mut`, or an operand
@@ -2825,6 +2842,8 @@ let n: usize = guarded_ref(guard, ext2_mutation_state.fence_count);
   into fresh storage. A plain `&mut` is not evidence of freshness or exclusive
   ownership, so it does not exempt `zero_fill`. Initialization through an
   explicit unsafe raw-byte API remains a trusted boundary.
+- `stopped_read(stopped, r.f...)` copies a guarded field, or a path below
+  it, with no guard (see "Stopped-world reads").
 - The guard is erased in code generation. Trusted: the guard's mint, as
   for every guarded_by place.
 
@@ -2857,11 +2876,6 @@ differences:
   the function never writes). An index on the way must be such a name too,
   and no pointer may be loaded from memory on the way. Bind a changing
   reference to an immutable `let` first, and take the lock through that name.
-- `&Pipe` is enough to write a guarded field, because the guard gives
-  exclusive use of it. The other fields still need `&mut`.
-- A guarded field that is a struct may be read as a value,
-  `let mut h: Header = guarded_ref(g, p.head);`. The type must be one that can
-  be copied. The struct that has the lock is still never copied as a whole.
 - Every instance of a generic struct has the declarations of its template.
 - The lock may not be a guarded field itself, a pointer, or a name that is
   also a global. A Place field beside its lock declares nothing; it names the
@@ -2899,17 +2913,77 @@ struct that is another parameter. `guards` is an ordinary name everywhere else.
 - Trusted: that the function that makes the guard has taken that lock of that
   struct. So the guard's type is `private`.
 
+### A field that authorities protect (GitHub issue #2135)
+
+`guarded_by(...)` may name types of authorities instead of a lock. Each is a
+linear view or a linear struct with indices, one of which is written `self`.
+No lock protects the field; a value of one of these types does:
+
+```takibi
+struct IdentityCell {
+    private part: IdentityPart
+        guarded_by(ProcessCurrent[self, phase], ProcessReserved[self, held]);
+}
+
+fn identity_of_current(running: borrow ProcessCurrent[process, phase])
+        -> &mut IdentityPart @ process {
+    let record: &ProcessRecord = scheduled_process_record_current(running);
+    return &guarded_ref(running, record.identity.part);
+}
+```
+
+- The other written names (`phase`) only bind, so none is a constant. The
+  clause stands on a plain field, not on a Place.
+- The field is reached only as `guarded_ref(a, r.path.f)`, where `a` is a bare
+  value of one of the named types and its index at `self` is the index of the
+  reference `r`. The other rules of a guarded field are those of a field under
+  a lock: written through `&S`, copied when its type can be copied, returned as
+  `&guarded_ref(a, r.path.f)` tied to the authority, copied by `stopped_read`.
+- The index of `r`: `r` is an immutable `let` that got its value from a call of
+  a function that is declared in the file of the struct of `r`, returns
+  `&T @ i` or `&mut T @ i`, and borrows an authority with the index `i`. The
+  reference then has that authority's index. A parameter, a `let mut`, a second
+  name of `r` and a call of a function in another file give none. Only struct
+  fields may stand between `r` and `f`: no array element and no pointer.
+- Every type that such a clause names is an authority: making one from nothing
+  needs `unsafe`.
+- A global whose fields are so guarded is not protected by that
+  (GitHub issue #2138): no reference to it has an authority's index.
+- Trusted: each authority's mint; the `@ i` of the functions of the struct's
+  file that find a record; and that no two authorities with one index, of the
+  same or of different named types, stand for two writers at once. The borrow
+  check keeps one writable view of the field live per authority value, not per
+  index: from two values with one index it accepts two.
+
 **The address of a guarded field** may leave a function in one form,
 `return &guarded_ref(g, r.f);`, where `g` is a `borrow` or `borrow mut`
-parameter and the result is `&T @ i` or `&mut T @ i` with an index `i` of `g`.
-The rules under "Guard-derived pointers" then end the result with the guard.
-`r` may be a parameter `&S @ i`, because a guard with the index `i` does not
-outlive that struct; `borrow &S` is lent for the call only and is refused. Any
-other address of a guarded field is refused as before.
+parameter and the result is `&T @ i` or `&mut T @ i` with an index `i` of `g`,
+`&L` for a global lock. The rules under "Guard-derived pointers" then end the
+result with the guard. `r` may be a parameter `&S @ i`, because a guard with
+the index `i` does not outlive that struct; `borrow &S` is lent for the call
+only and is refused, and so is a parameter `r` whose reference has no such
+index. Any other address of a guarded field is refused as before.
 
 The result is an exclusive borrow of `r.f` in the caller. While it is used, a
 second result for the same field, an access to the field by name, and a new
 borrow of the struct are compile errors ([BORROW_LIST.md](docs/BORROW_LIST.md)).
+Two references may be of one record, so "the same field" is the field of any
+`S` (GitHub issue #2135): under the same guard, a second result, an access of
+`q.f` through any other `q: &S`, and a call that accesses it are refused while
+the first result is used. Another field, and the same field after the last use
+of the result, are accepted:
+
+```takibi
+let a: &mut Part = part_of(g, first);    // returns &guarded_ref(g, r.part)
+guarded_ref(g, second.part).count = 1;   // error: `second` may be `first`
+guarded_ref(g, second.other).count = 1;  // accepted: another field
+a.count = 2;                             // the last use of `a`
+guarded_ref(g, second.part).count = 1;   // accepted
+```
+
+A guarded value of a record that a function of the guard finds is reached the
+same way, with the record passed on as `&S`. A `&S` that borrows the guard and
+is still used conflicts with a write through it, as any shared borrow does.
 What a pointer or slice inside a guarded field refers to is not protected by
 the guard: an access through it follows the rules of an access with no guard.
 
@@ -3052,9 +3126,15 @@ be writing it.
 - The second argument is `g[i]` or a field and index path below it, with
   `g` a `per_cpu` global; `i` is any index the ordinary array rule accepts.
   Only that root index is exempt from the authority rule above.
-- The result is a copy, and its type is a scalar or an enum (not a
-  reference): `stopped_read(...)` is not a place, so the read cannot be
-  assigned through or borrowed.
+- The second argument may also be a path through a field declared
+  `guarded_by` (GitHub issue #2135), `stopped_read(stopped, r.f...)`. No
+  guard is asked: with the other CPUs stopped, nothing changes the value. The
+  CPU that stopped them may hold the lock itself and have changed a part, so
+  the reader takes the value as it is, with no promise of the lock's invariant.
+- The result is a copy: `stopped_read(...)` is not a place, so the read cannot
+  be assigned through or borrowed. From a `per_cpu` element its type is a
+  scalar or an enum (not a reference); from a guarded field it is any type
+  that `guarded_ref` copies.
 
 `stopped_store(stopped, g[i].f..., value)` writes one inline scalar or enum
 leaf and returns `void`. It requires the actual bare parameter of type
@@ -4786,18 +4866,48 @@ tables and pins have it; `RegionHeldView` does not.
 
 - A guard is the result of a `lock_guard_*` function, a type declared with
   `guards(S.lock)`, or a type that some access of guarded storage is made with.
-  A guard is not itself such a result.
+  A guard is not itself such a result. A struct, tuple or variant that holds a
+  guard is lent as the guard is.
 - An owner taken out of a tuple, struct or variant is judged by its own type. A
   number beside a witness is a copy and free.
-- A function that takes a tied value and returns a linear or affine value whose
-  type has no `outlives_guard` passes the tie on.
+- A function that takes a tied value, by value or by `borrow`, and returns a
+  linear or affine value whose type has no `outlives_guard` passes the tie on.
+- A function may return a guard beside a witness, after it took the lock or was
+  given the guard (GitHub issue #2831). The witness is tied to that guard where
+  the caller takes a tuple apart into names, `let (g, w) = check(slot);`, and it
+  ends when that name gives the guard up, also when it moves the guard to another
+  name. A function that is lent another guard, as under nested locks, ties the
+  witness to both. A guard beside a witness in a struct or a variant case, or a
+  tuple that is used as a whole, is refused at the call.
 - A call may take the witness together with the guard that it is tied to:
-  `finish(g, w)`. In what order the function uses the two is not checked, nor
-  whether a function that is lent a guard gives the lock up and takes it again.
+  `finish(g, w)`. The called function is checked by the rule for parameters
+  below. Whether a function that is lent a guard gives the lock up and takes it
+  again is not checked.
 - A variant result may be tied by hand, `-> Maybe(InUse[s]) @ l`, with the
   `@ name` of a guard-derived pointer. That tie holds also for a type that is
   declared `outlives_guard`. An `extern fn` cannot have it, and a function with
   it is no function value.
+
+The same holds for a parameter (GitHub issue #2596). A function that receives a
+guard by value, `sink` or `borrow mut` can end it. Such a function may not use,
+after it consumes or moves the guard, another parameter whose type is or
+contains a linear or affine value without `outlives_guard`, nor a value that it
+made from one:
+
+```
+fn finish(g: sink PoolGuard[l], w: InUse[s], slot: usize @ s) {
+    pool_give(g);
+    let g = pool_take();
+    use_slot(g, w, slot);  // error: 'w' came in beside the guard that ended
+}
+```
+
+Nothing is written on the parameter or at the caller. With two guard
+parameters the end of either one counts. A move of the guard counts also when
+the lock stays held, as in a transition that gives the guard back in its
+result. Use the parameter before that move, or declare its type
+`outlives_guard`. Not checked: a parameter that is a `&T` or `&mut T`, and one
+value that holds both a guard and a witness.
 
 ### Guard-derived pointers
 

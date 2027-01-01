@@ -44,11 +44,11 @@ def main() -> int:
         replace_once(
             source,
             "private fn scheduled_process_start_on(\n"
-            "        guard: borrow ProcessRunGuard[lock],\n"
+            "        guard: borrow ProcessRunGuard[&scheduled_process_run_lock],\n"
             "        owner: borrow ScheduledProcessOwner[process],\n"
             "        state: sink ScheduledProcessLockedState[process, ProcessState::Startable],",
             "private fn scheduled_process_start_on(\n"
-            "        guard: borrow ProcessRunGuard[lock],\n"
+            "        guard: borrow ProcessRunGuard[&scheduled_process_run_lock],\n"
             "        owner: borrow ScheduledProcessOwner[process],\n"
             "        state: sink ScheduledProcessLockedState[process, ProcessState::Ready],"),
         "scheduled_process_start_on must take a ProcessState::Startable")
@@ -56,10 +56,8 @@ def main() -> int:
         "reap teardown takes an Exited token again",
         replace_once(
             source,
-            "        reaping: sink ScheduledProcessState[process, ProcessState::Reapable])\n"
-            "        -> ProcessRunGuard[&scheduled_process_run_lock]\n",
-            "        reaping: sink ScheduledProcessLockedState[process, ProcessState::Exited])\n"
-            "        -> ProcessRunGuard[&scheduled_process_run_lock]\n"),
+            "        reaping: sink ScheduledProcessState[process, ProcessState::Reapable],\n",
+            "        reaping: sink ScheduledProcessLockedState[process, ProcessState::Exited],\n"),
         "scheduled_process_reap_teardown must take a ProcessState::Reapable")
     failures += case(
         "a function that is not a mint builds a Startable token",

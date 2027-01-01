@@ -958,13 +958,23 @@ io_fields:
           "an io struct field is written `name: type at OFFSET;`"));
       (f, t, narrow_int64 $symbolstartpos "io struct field offset" off) :: rest }
 
+(* A lock, or the types of the authorities that protect the field. *)
+guard_clause:
+  | lock = IDENT { Guarded_registry.Lock_name lock }
+  | authorities = separated_nonempty_list(COMMA, guard_authority)
+    { Guarded_registry.Authority_types authorities }
+
+guard_authority:
+  | kind = IDENT LBRACKET args = separated_nonempty_list(COMMA, IDENT) RBRACKET
+    { { Guarded_registry.kind; args; named_at = $symbolstartpos } }
+
 struct_fields:
   | /* empty */ { [] }
   | IDENT COLON type_expr SEMI struct_fields { ($1, $3, false) :: $5 }
   | PRIVATE IDENT COLON type_expr SEMI struct_fields { ($2, $4, true) :: $6 }
-  | PRIVATE f = IDENT COLON t = type_expr GUARDED_BY LPAREN lock = IDENT RPAREN SEMI
-    rest = struct_fields
-    { Guarded_registry.note f lock; (f, t, true) :: rest }
+  | PRIVATE f = IDENT COLON t = type_expr GUARDED_BY LPAREN
+    clause = guard_clause RPAREN SEMI rest = struct_fields
+    { Guarded_registry.note f clause; (f, t, true) :: rest }
   | PRIVATE field = IDENT COLON ty = type_expr modifier = IDENT
     LPAREN free = INT COMMA held = INT RPAREN SEMI rest = struct_fields
     { let loc = $symbolstartpos in

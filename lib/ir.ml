@@ -96,6 +96,9 @@ and authority =
 and lock =
   | Global_lock of string
   | Lock_place of place     (* the mutex a place_* operation names *)
+  | Holder
+      (* No lock: the holder is an authority that the field's guarded_by
+         names (GitHub issue #2135). *)
 and place = {
   root : root;
   path : projection list;  (* outermost first *)
@@ -389,7 +392,7 @@ type program = {
 
 let authority_places = function
   | Guard { holder; lock = Lock_place p } -> [holder; p]
-  | Guard { holder; lock = Global_lock _ }
+  | Guard { holder; lock = (Global_lock _ | Holder) }
   | Cpu { holder; _ } | Stopped { holder } | Slot_token { holder } -> [holder]
 
 (* What a guard gives is exclusive while the guard is held, whatever reference
@@ -791,6 +794,7 @@ let op_text (f : func) : op -> string =
         Printf.sprintf "guard %s of @%s" (place holder) l
     | Guard { holder; lock = Lock_place l } ->
         Printf.sprintf "guard %s of %s" (place holder) (place l)
+    | Guard { holder; lock = Holder } -> "authority " ^ place holder
     | Cpu { holder; masked } ->
         Printf.sprintf "cpu %s, interrupts %s" (place holder) (match masked with
           | None -> "not known"

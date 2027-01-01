@@ -5019,6 +5019,229 @@ let own_cell_base = own_lock_base ^ "
     guarded_ref(g, c.value) = v; give2135(&c.lock, g); }
   "
 
+(* GitHub issue #2135, slice 1: fields under one global lock, in records of a
+   pool; the guard is indexed by the lock. *)
+let global_lock_base = "
+  struct no_copy AtomicWord { private value: usize; }
+  struct Rec2135 { a: usize; b: usize; }
+  private let mut m2135: AtomicWord;
+  struct Far2135 {
+    private rec: Rec2135 guarded_by(m2135);
+    private n: usize guarded_by(m2135);
+    private buf: [u8; 8] guarded_by(m2135);
+    private rows: [Rec2135; 2] guarded_by(m2135);
+  }
+  struct Row2135 { bytes: [u8; 4]; }
+  struct Head2135 { private row: Row2135 guarded_by(m2135); }
+  struct Mix2135 { private n: usize guarded_by(m2135); plain: usize; }
+  private let mut far2135: [Far2135; 2];
+  linear struct Gd2135[l: addr] { private cpu: usize; }
+  linear struct MachineStopped[stop: addr] { private owner: usize; }
+  fn take2135() -> Gd2135[&m2135] {
+    let mut g: Gd2135[&m2135] = unsafe { { 0 } }; return g; }
+  fn give2135(g: sink Gd2135[&m2135]) {}
+  fn rec_of2135(g: borrow Gd2135[&m2135], i: {0..<2 as usize}) -> &mut Rec2135 @ &m2135 {
+    return &guarded_ref(g, far2135[i].rec); }
+  fn find2135(g: borrow Gd2135[&m2135], i: {0..<2 as usize}) -> &Far2135 @ &m2135 {
+    return &far2135[i]; }
+  "
+
+let global_lock_tests =
+  let ok name code = Alcotest.test_case name `Quick
+    (expect_codegen_ok (global_lock_base ^ code)) in
+  let bad name message code = Alcotest.test_case name `Quick
+    (expect_type_error message (global_lock_base ^ code)) in
+  let copied = "is read as a value only when the value can be copied" in
+  let one_place = "what a guard protects in a field is one place" in
+  let sliced = "a guarded_ref array becomes a slice only as a borrow argument" in
+  [
+    ok "writes through &"
+      "fn f(r: &Far2135) { let g = take2135();
+         guarded_ref(g, r.rec).a = 1; guarded_ref(g, r.n) = 2;
+         guarded_ref(g, r.buf)[0] = 3;
+         slice_copy(guarded_ref(g, r.buf)[0..<4], \"abcd\" as []const u8);
+         give2135(g); }";
+    bad "a field that is not guarded needs &mut" "through a shared reference"
+      "fn f(r: &Mix2135) { r.plain = 1; }";
+    ok "a struct field is copied out"
+      "fn f() -> usize { let g = take2135();
+         let mut v: Rec2135 = guarded_ref(g, far2135[0].rec);
+         let mut w: Rec2135 = guarded_ref(g, far2135[0].rows)[1];
+         give2135(g); return v.a + w.b; }";
+    bad "a whole array is not copied out" copied
+      "fn f() -> usize { let g = take2135();
+         let mut v: [Rec2135; 2] = guarded_ref(g, far2135[0].rows);
+         give2135(g); return v[0].a; }";
+    bad "the struct with the fields is not copied" "aggregate access contains guarded_by storage"
+      "fn f() { let g = take2135(); let mut v: Far2135 = far2135[0]; give2135(g); }";
+    ok "the returned address of a field of a pool record"
+      "fn f() -> usize { let g = take2135(); let r: &mut Rec2135 = rec_of2135(g, 1);
+         r.a = 1; let n: usize = r.a; give2135(g); return n; }";
+    bad "the returned address of a parameter that may end first" "it is tied to authority 'r'"
+      "fn f(g: borrow Gd2135[&m2135], r: &Far2135) -> &mut Rec2135 @ &m2135 {
+         return &guarded_ref(g, r.rec); }";
+    bad "the returned address after the guard" "is derived from linear value 'g'"
+      "fn f() { let g = take2135(); let r: &mut Rec2135 = rec_of2135(g, 1);
+         give2135(g); r.a = 1; }";
+    bad "two results for two records" one_place
+      "fn f() { let g = take2135(); let a: &mut Rec2135 = rec_of2135(g, 0);
+         let b: &mut Rec2135 = rec_of2135(g, 1); a.a = 1; b.a = 2; give2135(g); }";
+    bad "the field of another record while a result is used" one_place
+      "fn f(s: &Far2135) { let g = take2135();
+         let a: &mut Rec2135 = rec_of2135(g, 0); guarded_ref(g, s.rec).a = 1; a.a = 2;
+         give2135(g); }";
+    bad "a callee writes the field while a result is used" one_place
+      "fn set(g: borrow Gd2135[&m2135], s: &Far2135) { guarded_ref(g, s.rec).a = 1; }
+       fn f() { let g = take2135(); let a: &mut Rec2135 = rec_of2135(g, 0);
+         set(g, find2135(g, 1)); a.a = 2; give2135(g); }";
+    ok "another field while a result is used"
+      "fn set(g: borrow Gd2135[&m2135], s: &Far2135) { guarded_ref(g, s.n) = 1; }
+       fn f(s: &Far2135) { let g = take2135(); let a: &mut Rec2135 = rec_of2135(g, 0);
+         guarded_ref(g, s.n) = 2; set(g, s); a.a = 2; give2135(g); }";
+    ok "the field again after the last use of a result"
+      "fn f(s: &Far2135) { let g = take2135(); let a: &mut Rec2135 = rec_of2135(g, 0);
+         a.a = 2; guarded_ref(g, s.rec).a = 1; give2135(g); }";
+    ok "an array in a struct field as a borrowed argument"
+      "fn peek(s: borrow []u8) -> u8 { return s[0]; }
+       fn f(h: &Head2135) -> u8 { let g = take2135();
+         let n: u8 = peek(guarded_ref(g, h.row).bytes as []u8); give2135(g); return n; }";
+    bad "a slice of an array in a struct field bound to a local" sliced
+      "fn f(h: &Head2135) { let g = take2135();
+         let s: []u8 = guarded_ref(g, h.row).bytes as []u8; give2135(g); s[0] = 1; }";
+    bad "a slice of an array in a struct field given away" sliced
+      "struct Keep { s: []u8; }
+       fn keep(s: []u8, k: &mut Keep) { k.s = s; }
+       fn f(h: &Head2135, k: &mut Keep) { let g = take2135();
+         keep(guarded_ref(g, h.row).bytes as []u8, k); give2135(g); }";
+    bad "a slice of an array in a struct field returned" sliced
+      "fn f(g: borrow Gd2135[&m2135], h: &Head2135) -> []u8 {
+         return guarded_ref(g, h.row).bytes as []u8; }";
+    ok "stopped_read reads a guarded field"
+      "fn f(s: borrow MachineStopped[k], r: &Far2135) -> usize {
+         let mut v: Rec2135 = stopped_read(s, r.rec);
+         let b: u8 = stopped_read(s, r.buf[1]); let w: usize = b as usize;
+         return v.a + stopped_read(s, r.rec.b) + stopped_read(s, r.n) + w; }";
+    bad "stopped_read does not copy a whole array" copied
+      "fn f(s: borrow MachineStopped[k], r: &Far2135) -> u8 {
+         let mut b: [u8; 8] = stopped_read(s, r.buf); return b[0]; }";
+    bad "a guarded field with no guard and no stopped machine" "reach it only as guarded_ref"
+      "fn f(r: &Far2135) -> usize { return r.n; }";
+  ]
+
+(* GitHub issue #2135, slice 2: a field that authorities protect, and no lock.
+   The authority's `self` index is the index of the reference that reaches the
+   struct. *)
+let authority_base = "
+  struct Part2135 { a: usize; b: usize; }
+  struct Cell2135 {
+    private part: Part2135 guarded_by(Cur2135[self, phase], Own2135[self]);
+  }
+  struct Flat2135 { private n: usize guarded_by(Own2135[self]); }
+  struct Wrap2135 { cell: Cell2135; }
+  struct Rec2135 { cell: Cell2135; wrap: Wrap2135; cells: [Cell2135; 2];
+                   flat: Flat2135; plain: usize; }
+  private let mut recs2135: [Rec2135; 2];
+  private linear view Cur2135[p: usize, phase: usize];
+  linear struct Own2135[p: usize] { private generation: usize @ p; }
+  linear struct Other2135[p: usize] { private generation: usize @ p; }
+  fn cur2135(generation: usize @ p) -> Cur2135[p, 0] {
+    return unsafe { view Cur2135[p, 0] }; }
+  fn end2135(c: sink Cur2135[p, phase]) {}
+  fn own2135(generation: usize @ p) -> Own2135[p] {
+    let mut o: Own2135[p] = unsafe { { generation } }; return o; }
+  fn drop2135(o: sink Own2135[p]) {}
+  fn record2135(c: borrow Cur2135[p, phase]) -> &Rec2135 @ p {
+    return unsafe { &recs2135[0] }; }
+  fn owned2135(o: borrow Own2135[p]) -> &Rec2135 @ p {
+    return unsafe { &recs2135[1] }; }
+  "
+
+let authority_tests =
+  let ok name code = Alcotest.test_case name `Quick
+    (expect_codegen_ok (authority_base ^ code)) in
+  let bad name message code = Alcotest.test_case name `Quick
+    (expect_type_error message (authority_base ^ code)) in
+  let path = "starts from a reference that an immutable `let` got" in
+  let wrong = "is not the index of the reference" in
+  [
+    ok "read and write through & under either authority"
+      "fn f(c: borrow Cur2135[p, phase], o: borrow Own2135[q]) -> usize {
+         let r: &Rec2135 = record2135(c); let s = owned2135(o);
+         guarded_ref(c, r.cell.part).a = 1; guarded_ref(o, s.flat.n) = 2;
+         guarded_ref(c, r.wrap.cell.part).b = 3;
+         return guarded_ref(o, s.cell.part).a + guarded_ref(c, r.cell.part).a; }";
+    ok "the accessor lends the field, tied to the authority"
+      "fn part(c: borrow Cur2135[p, phase]) -> &mut Part2135 @ p {
+         let r: &Rec2135 = record2135(c); return &guarded_ref(c, r.cell.part); }
+       fn f(c: borrow Cur2135[p, phase]) { let x = part(c); x.a = 1; x.b = 2; }";
+    bad "no authority" "with an authority of one of these types"
+      "fn f(c: borrow Cur2135[p, phase]) -> usize {
+         let r = record2135(c); return r.cell.part.a; }";
+    bad "a type that the field does not name" "a 'Other2135' does not protect it"
+      "fn f(c: borrow Cur2135[p, phase], x: borrow Other2135[p]) {
+         let r = record2135(c); guarded_ref(x, r.cell.part).a = 1; }";
+    bad "a type that only another field names" "a 'Cur2135' does not protect it"
+      "fn f(c: borrow Cur2135[p, phase]) {
+         let r = record2135(c); guarded_ref(c, r.flat.n) = 1; }";
+    bad "the authority of another record" wrong
+      "fn f(c: borrow Cur2135[p, phase], o: borrow Own2135[q]) {
+         let r = record2135(c); guarded_ref(o, r.cell.part).a = 1; }";
+    bad "a reference parameter has no index" path
+      "fn f(c: borrow Cur2135[p, phase], r: &Rec2135) {
+         guarded_ref(c, r.cell.part).a = 1; }";
+    bad "a reference of a function of another index" wrong
+      "fn f(c: borrow Cur2135[p, phase], d: borrow Cur2135[q, k]) {
+         let r = record2135(d); guarded_ref(c, r.cell.part).a = 1; }";
+    bad "a path through an array element" path
+      "fn f(c: borrow Cur2135[p, phase]) {
+         let r = record2135(c); guarded_ref(c, r.cells[0].part).a = 1; }";
+    bad "a mutable binding" path
+      "fn f(c: borrow Cur2135[p, phase]) {
+         let mut r: &Rec2135 = record2135(c); guarded_ref(c, r.cell.part).a = 1; }";
+    bad "a second name for the reference" path
+      "fn f(c: borrow Cur2135[p, phase]) { let r = record2135(c); let s = r;
+         guarded_ref(c, s.cell.part).a = 1; }";
+    bad "the lent field after its authority" "is derived from"
+      "fn part(c: borrow Cur2135[p, phase]) -> &mut Part2135 @ p {
+         let r: &Rec2135 = record2135(c); return &guarded_ref(c, r.cell.part); }
+       fn f(generation: usize @ p) { let c = cur2135(generation);
+         let x = part(c); end2135(c); x.a = 1; }";
+    bad "two lent fields from one authority" "a borrow lasts until its last use"
+      "fn part(c: borrow Cur2135[p, phase]) -> &mut Part2135 @ p {
+         let r: &Rec2135 = record2135(c); return &guarded_ref(c, r.cell.part); }
+       fn f(c: borrow Cur2135[p, phase]) { let x = part(c); let y = part(c);
+         x.a = 1; y.a = 2; }";
+    bad "a callee writes the field while it is lent" "a borrow lasts until its last use"
+      "fn part(c: borrow Cur2135[p, phase]) -> &mut Part2135 @ p {
+         let r: &Rec2135 = record2135(c); return &guarded_ref(c, r.cell.part); }
+       fn set(c: borrow Cur2135[p, phase]) {
+         let r = record2135(c); guarded_ref(c, r.cell.part).a = 1; }
+       fn f(c: borrow Cur2135[p, phase]) { let x = part(c); set(c); x.a = 2; }";
+    bad "a field that is not guarded needs &mut" "through a shared reference"
+      "fn f(c: borrow Cur2135[p, phase]) {
+         let r = record2135(c); r.plain = 1; }";
+    bad "the self index is named once" "names `self` exactly once"
+      "struct Bad { private n: usize guarded_by(Own2135[p]); }";
+    bad "the number of indices" "has 2 indices, not 1"
+      "struct Bad { private n: usize guarded_by(Cur2135[self]); }";
+    bad "a type that is no authority" "is not a linear view or struct"
+      "struct Bad { private n: usize guarded_by(Part2135[self]); }";
+    bad "a type named twice" "is named twice"
+      "struct Bad { private n: usize guarded_by(Own2135[self], Own2135[self]); }";
+    ok "stopped_read copies the field with no authority"
+      "linear struct MachineStopped[stop: addr] { private owner: usize; }
+       fn f(s: borrow MachineStopped[k], r: &Rec2135) -> usize {
+         return stopped_read(s, r.cell.part.a); }";
+    bad "an authority that the field names is made with unsafe" "needs `unsafe`"
+      "fn forge(generation: usize @ p) -> Own2135[p] {
+         let mut o: Own2135[p] = { generation }; return o; }";
+    bad "the authority after it ended" "was already consumed"
+      "fn f(generation: usize @ p) { let c = cur2135(generation);
+         let r = record2135(c); end2135(c); guarded_ref(c, r.cell.part).a = 1; }";
+    bad "a Place field is moved under a lock" "an authority type protects a plain field"
+      "struct Bad { private n: Place(Own2135[self]) guarded_by(Own2135[self]); }";
+  ]
+
 (* A field beside its lock: the same rule for the field of another struct. *)
 let own_lock_one_place_tests =
   let base = "
@@ -7653,6 +7876,82 @@ fn f(r: &S, m: &mut S, p: *S) -> u8 !{} {
     return s;
 }
 |}));
+  Alcotest.test_case "#2564: *P as *u8 under unsafe refused" `Quick
+    (expect_type_error "'P' has padding" {|struct P { a: u8; b: u64; }
+fn f(p: *P) -> u8 { let b: *u8 = unsafe { p as *u8 }; return unsafe { b[1] }; }
+|});
+  Alcotest.test_case "#2564: &P as *u8 refused by the reference rule" `Quick
+    (expect_type_error "cannot cast reference" {|struct P { a: u8; b: u64; }
+fn f(p: &P) -> u8 { let b: *u8 = unsafe { p as *u8 }; return unsafe { b[1] }; }
+|});
+  Alcotest.test_case "#2564: a cleared local as *u8 refused" `Quick
+    (expect_type_error "'P' has padding" {|struct P { a: u8; b: u64; }
+fn f() -> u8 { let mut s: P; zero_fill(&s as []u8); let b: *u8 = unsafe { &s as *u8 }; return unsafe { b[1] }; }
+|});
+  Alcotest.test_case "#2564: *P as a pointer to another struct refused" `Quick
+    (expect_type_error "'P' has padding" {|struct P { a: u8; b: u64; }
+struct Q { a: u64; b: u64; }
+fn f(p: *P) -> u64 { let q: *Q = unsafe { p as *Q }; return unsafe { q.a }; }
+|});
+  Alcotest.test_case "#2564: a struct holding a padded struct refused" `Quick
+    (expect_type_error "'O' has padding" {|struct P { a: u8; b: u64; }
+struct O { p: P; }
+fn f(p: *O) -> u8 { let b: *u8 = unsafe { p as *u8 }; return unsafe { b[1] }; }
+|});
+  Alcotest.test_case "#2564: *P as *P accepted" `Quick
+    (expect_ok {|struct P { a: u8; b: u64; }
+fn f(p: *P) -> u64 { let q: *P = p as *P; return unsafe { q.b }; }
+|});
+  Alcotest.test_case "#2564: a packed struct as *u8 accepted" `Quick
+    (expect_ok {|struct packed T { a: u8; b: u64; }
+fn f(p: *T) -> u8 { let b: *u8 = unsafe { p as *u8 }; return unsafe { b[1] }; }
+|});
+  Alcotest.test_case "#2564: a struct without padding as *u8 accepted" `Quick
+    (expect_ok {|struct N { a: u64; b: u64; }
+fn f(p: *N) -> u8 { let b: *u8 = unsafe { p as *u8 }; return unsafe { b[1] }; }
+|});
+  Alcotest.test_case "#2564: []P as *u8 refused" `Quick
+    (expect_type_error "'P' has padding" {|struct P { a: u8; b: u64; }
+fn f(s: []P) -> u8 { let b: *u8 = s as *u8; return unsafe { b[1] }; }
+|});
+  Alcotest.test_case "#2564: []P as a pointer to another struct refused" `Quick
+    (expect_type_error "'P' has padding" {|struct P { a: u8; b: u64; }
+struct Q { a: u64; b: u64; }
+fn f(s: []P) -> u64 { let q: *Q = unsafe { s as *Q }; return unsafe { q.a }; }
+|});
+  Alcotest.test_case "#2564: *[P; 4] as *u8 refused" `Quick
+    (expect_type_error "'P' has padding" {|struct P { a: u8; b: u64; }
+fn f(p: *[P; 4]) -> u8 { let b: *u8 = p as *u8; return unsafe { b[1] }; }
+|});
+  Alcotest.test_case "#2564: a pointer to nested arrays of P as *u8 refused" `Quick
+    (expect_type_error "'P' has padding" {|struct P { a: u8; b: u64; }
+fn f(p: *[[P; 2]; 2]) -> u8 { let b: *u8 = p as *u8; return unsafe { b[1] }; }
+|});
+  Alcotest.test_case "#2564: the address of a cleared array as *u8 refused" `Quick
+    (expect_type_error "'P' has padding" {|struct P { a: u8; b: u64; }
+fn f() -> u8 { let mut r: [P; 2]; zero_fill(&r); let b: *u8 = &r as *u8; return unsafe { b[1] }; }
+|});
+  Alcotest.test_case "#2564: *[P; 4] as an array of another struct refused" `Quick
+    (expect_type_error "'P' has padding" {|struct P { a: u8; b: u64; }
+struct Q { a: u64; b: u64; }
+fn f(p: *[P; 4]) -> usize { let q: *[Q; 2] = p as *[Q; 2]; return q as usize; }
+|});
+  Alcotest.test_case "#2564: []P and *[P; 4] as *P accepted" `Quick
+    (expect_ok {|struct P { a: u8; b: u64; }
+fn f(s: []P, p: *[P; 4]) -> u64 { let q: *P = s as *P; let r: *P = p as *P; return unsafe { q.b + r.b }; }
+|});
+  Alcotest.test_case "#2564: slices and arrays without padding as *u8 accepted" `Quick
+    (expect_ok {|struct N { a: u64; b: u64; }
+struct packed T { a: u8; b: u64; }
+fn f(s: []N, t: []T, p: *[N; 4]) -> u8 {
+    let a: *u8 = s as *u8; let b: *u8 = t as *u8; let c: *u8 = p as *u8;
+    return unsafe { a[1] + b[1] + c[1] };
+}
+|});
+  Alcotest.test_case "#2564: the way through usize accepted" `Quick
+    (expect_ok {|struct P { a: u8; b: u64; }
+fn f(p: *P) -> u8 { let b: *u8 = unsafe { (p as usize) as *u8 }; return unsafe { b[1] }; }
+|});
   Alcotest.test_case "byte view: plain targets stay free" `Quick
     (fun () -> ignore (infer {|enum Kind: u8 { Z = 0; A = 1; }
 struct packed P { a: u8; b: u16; }
@@ -16267,6 +16566,10 @@ fn drop_kept2140(k: sink Kept2140[s]) {}|}
     if (slot == 3) { let mut k: Kept2140[s] = { slot }; return Maybe2140::Some(k); }
     return Maybe2140::None;
 }|} tie
+  and held = {|variant Held2140 { Yes(G2140[&lock2140]); No; }
+fn check2140(h: borrow Held2140, slot: usize @ s) -> W2140[s] { return view W2140[s]; }
+fn drop_held2140(h: Held2140) { match h { Held2140::Yes(g) => { give2140(g); } Held2140::No => {} } }
+fn peek2140(w: borrow W2140[s]) {}|}
   and in_match between = Printf.sprintf {|
     match check2140(g, slot) {
         Maybe2140::Some(w) => { %s use2140(g, w, slot); }
@@ -16327,6 +16630,15 @@ fn finish2140(g: sink G2140[&lock2140], w: sink W2140[s]) { give2140(g); }|}) ~u
     bad "in a tuple, the owner whose type does not"
       (program ~decl:own ~make:pair ~use:""
          ("let (k, w) = check2140(g, slot); " ^ again ^ " drop_kept2140(k); drop2140(w);"));
+    ok "a witness from a variant that holds the guard, under that hold"
+      (program ~make:held ~use:""
+         "let h = Held2140::Yes(g); let w = check2140(h, slot); peek2140(w); \
+          drop_held2140(h); g = take2140();");
+    bad ~fragment:"cannot be used after 'h' is consumed"
+      "a witness from a variant that holds the guard, after the variant gave it up"
+      (program ~make:held ~use:""
+         "let h = Held2140::Yes(g); let w = check2140(h, slot); \
+          drop_held2140(h); peek2140(w); g = take2140();");
     ok "a number beside a witness"
       (program ~decl:own ~use:"" ~make:{|fn check2140(g: borrow G2140[l], slot: usize @ s) -> (usize, W2140[s]) {
     let mut w: W2140[s] = { slot };
@@ -16344,7 +16656,162 @@ fn finish2140(g: sink G2140[&lock2140], w: sink W2140[s]) { give2140(g); }|}) ~u
       "another word on a view" (program ~decl:"affine view W2140[slot: usize] outlives;" "");
     bad ~fragment:"expected 'guards(Struct.lock)', 'outlives_guard' or '{' here, found 'outlives'"
       "another word on a struct"
-      (program ~decl:"linear struct W2140[slot: usize] outlives { private n: usize; }" "") ]) @ [
+      (program ~decl:"linear struct W2140[slot: usize] outlives { private n: usize; }" "") ]
+  (* A parameter beside a guard that the function can end (#2596). *)
+  @ (let helpers = {|
+fn use2140(g: borrow G2140[&lock2140], w: borrow W2140[s], slot: usize @ s) {
+    guarded_ref(g, state2140.n) = slot;
+}
+fn peek2140(w: borrow W2140[s]) {}
+affine view D2140[slot: usize];
+fn derive2140(w: borrow W2140[s]) -> D2140[s] { return view D2140[s]; }
+fn seen2140(d: borrow D2140[s]) {}
+linear struct Own2140[slot: usize] { private at: usize @ slot; private n: usize; }
+|} in
+  let param ?decl source = program ?decl ~use:(helpers ^ source) "" in
+  [ ok "a parameter used before its guard is given up" (param {|
+fn p2140(g: sink G2140[&lock2140], w: W2140[s], slot: usize @ s) {
+    use2140(g, w, slot);
+    give2140(g);
+}|});
+    bad "a parameter used under a new hold" (param {|
+fn p2140(g: sink G2140[&lock2140], w: W2140[s], slot: usize @ s) {
+    give2140(g);
+    let h = take2140();
+    use2140(h, w, slot);
+    give2140(h);
+}|});
+    bad ~fragment:"came in as a parameter beside the guard"
+      "the message says that the value is a parameter" (param {|
+fn p2140(g: sink G2140[&lock2140], w: W2140[s]) { give2140(g); peek2140(w); }|});
+    ok "a parameter whose type outlives the guard" (param ~decl:marked {|
+fn p2140(g: sink G2140[&lock2140], w: W2140[s]) { give2140(g); peek2140(w); }|});
+    ok "a parameter and its guard go into one call" (param {|
+fn q2140(g: sink G2140[&lock2140], w: sink W2140[s]) { give2140(g); }
+fn p2140(g: sink G2140[&lock2140], w: W2140[s]) { q2140(g, w); }|});
+    ok "a parameter beside a guard that is only lent" (param {|
+fn p2140(g: borrow G2140[&lock2140], w: W2140[s]) { peek2140(w); peek2140(w); }|});
+    bad ~fragment:"cannot be used after 'b' is consumed"
+      "a parameter after the end of the second of two guards" (param {|
+fn p2140(a: sink G2140[&lock2140], b: sink G2140[&lock2140], w: W2140[s]) {
+    give2140(b);
+    peek2140(w);
+    give2140(a);
+}|});
+    bad "a parameter that was moved to another name" (param {|
+fn p2140(g: sink G2140[&lock2140], w: W2140[s]) {
+    let m = w;
+    give2140(g);
+    peek2140(m);
+}|});
+    bad "a payload of a parameter" (param {|
+fn p2140(g: sink G2140[&lock2140], m: Maybe2140(W2140[s])) {
+    give2140(g);
+    match m {
+        Maybe2140::Some(w) => { peek2140(w); }
+        Maybe2140::None => {}
+    }
+}|});
+    bad "what a function made from a parameter that was lent to it" (param {|
+fn p2140(g: sink G2140[&lock2140], w: W2140[s]) {
+    let d = derive2140(w);
+    give2140(g);
+    seen2140(d);
+}|});
+    bad "what a function made from a witness that was lent to it"
+      (program ~make:bare ~use:helpers
+         ("let w = check2140(g, slot); let d = derive2140(w); " ^ again ^ " seen2140(d);"));
+    bad "a write into a part of a parameter" (param {|
+fn p2140(g: sink G2140[&lock2140], w: borrow mut Own2140[s]) {
+    give2140(g);
+    w.n = 1;
+}|});
+    ok "a number that was read from a parameter" (param {|
+fn p2140(g: sink G2140[&lock2140], w: borrow Own2140[s]) {
+    let n = w.n;
+    give2140(g);
+    let h = take2140();
+    guarded_ref(h, state2140.n) = n;
+    give2140(h);
+}|}) ])
+    (* A guard that comes beside a witness, from a function lent none
+       (#2831). *)
+  @ (
+    let beside ?(value = "W2140") ?(witness_first = false) () =
+      let witness = value ^ "[s]" and guard = "G2140[&lock2140]" in
+      let a, b, made = if witness_first then (witness, guard, "(w, take2140())")
+        else (guard, witness, "(take2140(), w)") in
+      Printf.sprintf {|fn check2140(slot: usize @ s) -> (%s, %s) {
+    let mut w: %s = { slot };
+    return %s;
+}|} a b witness made in
+    let sunk = {|fn check2140(g: sink G2140[&lock2140], slot: usize @ s) -> (G2140[&lock2140], W2140[s]) {
+    let mut w: W2140[s] = { slot };
+    return (g, w);
+}|} in
+    let run ?(make = beside ()) body =
+      program ~decl:own ~make ~use:"" ("give2140(g); " ^ body ^ " g = take2140();") in
+    let late = "cannot be used after 'h' is consumed" in
+    let refused = "beside a guard" in
+    (* Nested locks: the function is lent one guard and returns another. *)
+    let nested = {|struct LockO { private word: AtomicWord; }
+private let mut locko: LockO;
+struct StateO { private n: usize guarded_by(locko); }
+private let mut stateo: StateO;
+linear struct GO[l: addr] { private cpu: usize; }
+fn takeo() -> GO[&locko] { let mut g: GO[&locko] = unsafe { { 0 } }; return g; }
+fn giveo(g: sink GO[&locko]) { guarded_ref(g, stateo.n) = 0; }
+fn check2140(g: borrow G2140[l], slot: usize @ s) -> (GO[&locko], W2140[s]) {
+    let mut w: W2140[s] = { slot };
+    return (takeo(), w);
+}|} in
+    let under ?(more = "") body =
+      program ~decl:own ~make:(nested ^ more) ~use:"" body in
+    let ok name source = Alcotest.test_case ("(#2831) accepted: " ^ name) `Quick
+        (fun () -> ignore (infer_regions source))
+    and bad ~fragment name source =
+      Alcotest.test_case ("(#2831) refused: " ^ name) `Quick
+        (expect_region_error fragment source) in
+    [ ok "a witness used under the guard that came with it"
+        (run "let (h, w) = check2140(slot); drop2140(w); give2140(h);");
+      bad ~fragment:late "a witness used after its guard"
+        (run "let (h, w) = check2140(slot); give2140(h); drop2140(w);");
+      bad ~fragment:late "the same with the witness first"
+        (run ~make:(beside ~witness_first:true ())
+           "let (w, h) = check2140(slot); give2140(h); drop2140(w);");
+      bad ~fragment:late "a guard that was sunk and given back"
+        (program ~decl:own ~make:sunk ~use:""
+           "let (h, w) = check2140(g, slot); give2140(h); drop2140(w); g = take2140();");
+      ok "a witness used under both guards of nested locks"
+        (under "let (h, w) = check2140(g, slot); drop2140(w); giveo(h);");
+      bad ~fragment:late "a witness used after the inner guard of nested locks"
+        (under "let (h, w) = check2140(g, slot); giveo(h); drop2140(w);");
+      bad ~fragment:"cannot be used after 'g' is consumed"
+        "a witness used after the outer guard of nested locks"
+        (under ("let (h, w) = check2140(g, slot); " ^ again
+                ^ " drop2140(w); giveo(h);"));
+      bad ~fragment:refused "a pair that is returned on by a function lent a guard"
+        (under ~more:{|
+fn pass2140(g: borrow G2140[l], slot: usize @ s) -> (GO[&locko], W2140[s]) {
+    return check2140(g, slot);
+}|} "let (h, w) = pass2140(g, slot); drop2140(w); giveo(h);");
+      bad ~fragment:late "a witness used after its guard was moved to another name"
+        (run "let (h, w) = check2140(slot); let h2 = h; drop2140(w); give2140(h2);");
+      ok "a value whose type outlives the guard"
+        (run ~make:(beside ~value:"Kept2140" ())
+           "let (h, k) = check2140(slot); give2140(h); drop_kept2140(k);");
+      bad ~fragment:refused "a pair that is not taken apart"
+        (program ~decl:own ~use:""
+           ~make:(beside () ^ {|
+fn pass2140(slot: usize @ s) -> (G2140[&lock2140], W2140[s]) { return check2140(slot); }|})
+           "give2140(g); let (h, w) = pass2140(slot); drop2140(w); give2140(h); g = take2140();");
+      bad ~fragment:refused "a guard and a witness in a variant case"
+        (run ~make:{|fn check2140(slot: usize @ s) -> Maybe2140((G2140[&lock2140], W2140[s])) {
+    let mut w: W2140[s] = { slot };
+    return Maybe2140::Some((take2140(), w));
+}|}
+           "match check2140(slot) { Maybe2140::Some(pair) => { let (h, w) = pair; \
+            drop2140(w); give2140(h); } Maybe2140::None => {} }") ])) @ [
 
   (* A reference with an identity is cast as one without (#2140 follow-up). *)
   Alcotest.test_case "cast of &mut T @ id to *T needs no unsafe" `Quick (fun () ->
@@ -17404,14 +17871,8 @@ linear struct Owner746b[page: usize] {
       fn bad1159(g: borrow G1159[&m1159]) -> *usize {
         return &guarded_ref(g, st1159.rows)[0].block;
       }"));
-  Alcotest.test_case "guarded_ref copies out a scalar, not an aggregate" `Quick
-    (expect_type_error "is read as a scalar or enum only"
-       (guarded_ref_base ^ "
-      fn bad1159(g: borrow G1159[&m1159]) {
-        let r: Row1159 = guarded_ref(g, st1159.rows)[0];
-      }"));
   Alcotest.test_case "guarded_ref's array field is not a call argument" `Quick
-    (expect_type_error "is read as a scalar or enum only"
+    (expect_type_error "is read as a value only when the value can be copied"
        (guarded_ref_base ^ "
       fn sink1159(b: [u8; 4]) {}
       fn bad1159(g: borrow G1159[&m1159]) {
@@ -17429,13 +17890,13 @@ linear struct Owner746b[page: usize] {
                         guarded_ref(g, st1159.rows)[1].bytes as []const u8);
       }"));
   Alcotest.test_case "guarded slice: bound to a local, rejected" `Quick
-    (expect_type_error "is read as a scalar or enum only"
+    (expect_type_error "a guarded_ref array becomes a slice only as a borrow argument"
        (guarded_ref_base ^ "
       fn bad1159(g: borrow G1159[&m1159]) {
         let s: []u8 = guarded_ref(g, st1159.rows)[0].bytes as []u8;
       }"));
   Alcotest.test_case "guarded slice: into a parameter that is not borrowed, rejected" `Quick
-    (expect_type_error "is read as a scalar or enum only"
+    (expect_type_error "a guarded_ref array becomes a slice only as a borrow argument"
        (guarded_ref_base ^ "
       fn keep1159(s: []u8) {}
       fn bad1159(g: borrow G1159[&m1159]) {
@@ -17548,13 +18009,6 @@ linear struct Owner746b[page: usize] {
     (expect_type_error "aggregate access contains guarded_by storage"
        (own_lock_base ^ "fn bad2135() { let g = take2135(&p2135.lock);
           let mut c = p2135; give2135(&p2135.lock, g); }"));
-  Alcotest.test_case "a global lock: a guarded struct is still not copied" `Quick
-    (expect_type_error "is read as a scalar or enum only"
-       (own_lock_base ^ "let mut m2135: Lock2135;
-        struct Far2135 { private rec: Rec2135 guarded_by(m2135); }
-        let mut far2135: Far2135;
-        fn bad2135() { let g = take2135(&m2135);
-          let mut v: Rec2135 = guarded_ref(g, far2135.rec); give2135(&m2135, g); }"));
   Alcotest.test_case "own lock: an instance of a generic struct" `Quick
     (expect_codegen_ok (own_cell_base ^ "
         fn ok2135() -> usize { let mut r: Rec2135 = { 4, 5 }; store2135(&c2135, r);
@@ -35036,6 +35490,53 @@ fn check() {
           pairg207_combine(&p1, &p2);
         }");
 
+  (* GitHub issue #2128: a local's type ends with its statement list.  Each
+     case has a same-named binding that is out of scope, or hidden, where the
+     generic call takes its type argument. *)
+  Alcotest.test_case
+    "a block's local ends with the block (#2128)" `Quick
+    (fun () ->
+       ignore (infer
+         {|fn gid2128(T: type, x: T) -> T { return x; }
+fn f() -> u64 { let x: u64 = 1; let mut n: u64 = 0;
+  { let x: u8 = 3; n = x as u64; }
+  return gid2128(x) + n; }|}));
+
+  Alcotest.test_case
+    "a branch's local ends with the branch (#2128)" `Quick
+    (fun () ->
+       ignore (infer
+         {|fn gid2128(T: type, x: T) -> T { return x; }
+fn f(x: u64, c: bool) -> u64 {
+  if (c) { let x: u8 = 3; return x as u64; }
+  return gid2128(x); }|}));
+
+  Alcotest.test_case
+    "a loop body's local ends with the body (#2128)" `Quick
+    (fun () ->
+       ignore (infer
+         {|fn gid2128(T: type, x: T) -> T { return x; }
+fn f() -> u64 { let x: u64 = 1;
+  for i: usize in 0..<2 { let x: u8 = 3; }
+  return gid2128(x); }|}));
+
+  Alcotest.test_case
+    "a loop counter has its own type, not an outer one (#2128)" `Quick
+    (fun () ->
+       ignore (infer
+         {|fn gid2128(T: type, x: T) -> T { return x; }
+fn f() -> u8 { let i: u64 = 0; let mut y: u8 = 0;
+  for i: u8 in 0..<2 { y = gid2128(i); }
+  return y; }|}));
+
+  Alcotest.test_case
+    "a tuple name does not take an outer binding's type (#2128)" `Quick
+    (expect_type_error "cannot infer type parameter 'T'"
+       {|fn gid2128(T: type, x: T) -> T { return x; }
+fn pair2128() -> (u8, u8) { return (1, 2); }
+fn f() -> u8 { let a: u64 = 0;
+  { let (a, b) = pair2128(); return gid2128(a); } }|});
+
   (* -- Const generics follow-up to GitHub issue #207: `generic struct
      Name(T: type, N: usize)`, a plain integer VALUE parameter monomorphized
      exactly like a type parameter is. Motivated by
@@ -47744,11 +48245,6 @@ let guards_clause_tests =
       "fn f(g: borrow GA2509[i], c: borrow &Two2509 @ i) -> &mut Rec2509 @ i { return &guarded_ref(g, c.x); }";
     bad "the struct behind a raw pointer" "through the raw pointer type"
       "fn f(g: borrow GA2509[i], c: *Two2509 @ i) -> &mut Rec2509 @ i { return &guarded_ref(g, c.x); }";
-    bad "a global lock does not make `&` to the struct writable" "cannot write"
-      "let mut far2509: Lock2509;
-       struct Far2509 { private x: Rec2509 guarded_by(far2509); }
-       linear struct GF2509[l: addr] { private f: usize; }
-       fn f(g: borrow GF2509[&far2509], c: &Far2509) -> &mut Rec2509 @ &far2509 { return &guarded_ref(g, c.x); }";
     bad "two results in one call" "one call may not use a place in conflicting ways"
       "fn f(c: &Two2509 @ i) { let g = ta2509(c); both2509(part2509(g, c), part2509(g, c)); ga2509(c, g); }";
     bad "a second result while the first is used" "is borrowed exclusively here while"
@@ -55255,7 +55751,9 @@ let named_groups_unisolated = [
   "unlocked-cell-guard", unlocked_cell_guard_tests;
   "locked-cell-record", locked_cell_record_tests;
   "guards-clause", guards_clause_tests;
+  "global-lock", global_lock_tests;
   "own-lock-one-place", own_lock_one_place_tests;
+  "guarded-by-authority", authority_tests;
   "stored-slice-copy", stored_slice_copy_tests;
   "loop-identity", loop_identity_tests;
   "settled-late", settled_late_tests;
