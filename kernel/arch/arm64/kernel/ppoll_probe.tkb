@@ -373,6 +373,34 @@ private fn ppoll_probe_events() {
     ppoll_probe_say(bs"ppoll-probe: output that started again ended a 30 s ppoll for room\n");
 }
 
+// GitHub issue #2049: one negative descriptor and no timeout. poll ignores the
+// entry and sleeps until a signal. A kernel that answered 0 at once has ended
+// the child before the parent looks, so the parent's WNOHANG reaps it.
+private fn ppoll_probe_negative() {
+    let child: usize = svc5_plain(CLONE_SYSCALL, CLONE_FORK_SIGCHLD, 0, 0, 0, 0);
+    if (child == 0) {
+        let mut area: PpollProbeArea =
+            { { 0xFFFFFFFF | ((POLLIN as usize) << 32), 0, 0, 0, 0, 0 } };
+        svc5_area(PPOLL_SYSCALL, &area, PPOLL_PROBE_WORD, 1, 0, 0);
+        svc5_plain(EXIT_SYSCALL, 3, 0, 0, 0, 0);
+    }
+    if (child >= PPOLL_PROBE_ERROR_FLOOR) {
+        ppoll_probe_fail(bs"ppoll-probe: negative fork failed\n");
+    }
+    // struct timespec {0 s, 200000000 ns}, little-endian.
+    let mut nap: [u8; 16];
+    for index: usize in 0..<16 { nap[index] = 0; }
+    nap[9] = 0xC2; nap[10] = 0xEB; nap[11] = 0x0B;
+    el0_nanosleep(nap as []u8);
+    let mut status: [u8; 4];
+    for index: usize in 0..<4 { status[index] = 0; }
+    if (el0_wait4(child, status as []u8, WNOHANG) != 0) {
+        ppoll_probe_fail(bs"ppoll-probe: a ppoll of one negative descriptor did not wait\n");
+    }
+    svc5_plain(KILL_SYSCALL, child, SIGTERM, 0, 0, 0);
+    el0_wait4(child, status as []u8, 0);
+}
+
 fn ppoll_probe() {
     let child: usize = svc5_plain(CLONE_SYSCALL, CLONE_FORK_SIGCHLD, 0, 0, 0, 0);
     if (child == 0) { ppoll_probe_child(); }
@@ -406,6 +434,7 @@ fn ppoll_probe() {
         ppoll_probe_devices();
         ppoll_probe_timed();
         ppoll_probe_events();
+        ppoll_probe_negative();
         ppoll_probe_pause();
     }
     ppoll_probe_say(bs"ppoll-probe: the child's ppoll or read failed\n");
