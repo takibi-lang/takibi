@@ -4546,3 +4546,13 @@ do not change. No workload was run, no image was booted for the size
 comparison, and riscv32 image sizes were not measured.
 
 Assessment: adopted. A switch takes 3 process pool lock holds where it took 22.
+
+## 2027-01-01 #2958: borrow summaries of a recursive cycle
+
+Measured with `scripts/space_delta.py` against `aa4d8b08e`. The change is in the
+compiler's borrow check only. Both arm64 `kernel-production.elf` images are
+byte-identical to the base's, and `kernel.elf` text, data, BSS and
+`usable_ram_start` do not change. No workload was run, no image was booted for
+measurement, and riscv32 image sizes were not measured.
+
+Assessment: adopted. No storage or allocation behavior changes.
