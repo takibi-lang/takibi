@@ -1,5 +1,6 @@
 use "kernel/arch/@/arch.tkb";
 use "kernel/mm/user_protection.tkb";
+use "kernel/arch/@/mm/phys_map.tkb";
 module arch;  // #1008: the arch privacy module, listed by kernel/arch/riscv/arch.tkb
 
 // GitHub issue #1841 slice 3: Sv32 encodings of the user page protections,
@@ -92,7 +93,7 @@ inline fn user_pte_is_device(pte: usize) -> bool {
 // this is: read-execute in U, with the device mark, since it is not the
 // allocator's.
 inline fn user_kernel_text_leaf(page: usize) -> usize {
-    return user_pte_compose(page, SV32_USER_RX_FLAGS | SV32_USER_DEVICE_BITS);
+    return user_pte_compose(kernel_to_phys(page), SV32_USER_RX_FLAGS | SV32_USER_DEVICE_BITS);
 }
 
 // GitHub issue #1841 slice 5: the frame a user leaf names, and the leaf for
@@ -102,10 +103,10 @@ inline fn user_kernel_text_leaf(page: usize) -> usize {
 private const SV32_PTE_PPN_LOW_MASK: usize = 0x3FFFFC00;
 private const SV32_PTE_FLAGS_MASK: usize = 0x3FF;
 
-inline fn user_pte_physical(pte: usize) -> usize {
-    return (pte & SV32_PTE_PPN_LOW_MASK) << 2;
+inline fn user_pte_physical(pte: usize) -> PhysAddr {
+    return ((pte & SV32_PTE_PPN_LOW_MASK) << 2) as PhysAddr;
 }
 
-inline fn user_pte_compose(physical: usize, flags: usize) -> usize {
-    return (physical >> 2) | (flags & SV32_PTE_FLAGS_MASK);
+inline fn user_pte_compose(physical: PhysAddr, flags: usize) -> usize {
+    return ((physical as usize) >> 2) | (flags & SV32_PTE_FLAGS_MASK);
 }

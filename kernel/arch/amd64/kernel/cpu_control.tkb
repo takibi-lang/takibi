@@ -8,12 +8,16 @@
 // Write protection makes ring 0 obey a read-only page. NX makes the execute
 // disable bit of a page table entry work. SMEP keeps ring 0 from executing a
 // user page, and SMAP from reading or writing one outside a stac window.
+// FSGSBASE stays off: the generated exception entry takes a GS base in the
+// kernel half to be the kernel's (SPEC.md), and with it a program could write
+// one (GitHub issue #2761).
 //
-// Current limitations (2026-12-27). Keep this list current as call sites
+// Current limitations (2026-12-28). Keep this list current as call sites
 // change.
-// - No running CPU has had these values written. linux_user/amd64_tables and
-//   the boot path of GitHub issue #2671, which was never run, are the
-//   callers.
+// - Written to QEMU's CPU only. linux_user/amd64_tables and the boot path
+//   (`make amd64-boot-qemu`) are the callers.
+// - Nothing clears RFLAGS.AC: a firmware that left it set would leave SMAP's
+//   window open.
 // - Bits that are not named here keep what the firmware left.
 
 private const AMD64_CR0_NE: usize = 0x20;
@@ -22,6 +26,7 @@ private const AMD64_CR0_NW: usize = 0x20000000;
 private const AMD64_CR0_CD: usize = 0x40000000;
 private const AMD64_CR4_PAE: usize = 0x20;
 private const AMD64_CR4_PGE: usize = 0x80;
+private const AMD64_CR4_FSGSBASE: usize = 0x10000;
 private const AMD64_CR4_SMEP: usize = 0x100000;
 private const AMD64_CR4_SMAP: usize = 0x200000;
 private const AMD64_EFER_NXE: usize = 0x800;
@@ -60,7 +65,8 @@ fn amd64_cr4_before_tables(cr4: usize) -> usize {
 
 // Written after, when no page that ring 3 may reach is mapped any more.
 fn amd64_cr4_for_kernel(cr4: usize, features: &Amd64CpuFeatures) -> usize {
-    let mut value: usize = cr4 | AMD64_CR4_PAE | AMD64_CR4_PGE;
+    let mut value: usize = (cr4 | AMD64_CR4_PAE | AMD64_CR4_PGE) &
+        ~(AMD64_CR4_FSGSBASE);
     if (features.smep) { value = value | AMD64_CR4_SMEP; }
     if (features.smap) { value = value | AMD64_CR4_SMAP; }
     return value;

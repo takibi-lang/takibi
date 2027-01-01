@@ -5,7 +5,8 @@ Each case builds a temporary root holding a small Device Tree reader, one
 clean neutral file and one planted file, and runs the check on that root. A
 neutral file that `use`s kernel/boot, or names one of the reader's
 declarations, must be refused, and so must a string literal that names the
-Device Tree; the same text on the platform side or in a comment must pass, as
+Device Tree, an arm64 exception level or PSCI; the same text on the platform
+or architecture side or in a comment must pass, as
 must a declaration's name in a string. A root without the reader must be
 refused, since the check would otherwise refuse nothing.
 """
@@ -44,6 +45,16 @@ REFUSED = [
      'fn f() { let c: u8 = \'"\'; g(bs"no /chosen seed"); }\n', "/chosen"),
     ("kernel/net/literal.tkb",
      'fn f() { kernel_boot_log("the Device Tree\\n"); }\n', "Device Tree"),
+    ("kernel/kernel/level.tkb",
+     'fn f() { kernel_boot_log("preempted at EL1\\n"); }\n', "at EL1"),
+    ("kernel/printk/level.tkb",
+     'fn f() { kernel_boot_log("done\\nel0 fault: pid="); }\n', "el0 fault"),
+    ("kernel/init/register.tkb",
+     'fn f() { kernel_boot_log(" ctr_el0="); }\n', "ctr_el0"),
+    ("kernel/init/firmware.tkb",
+     'fn f() { g(bs"a core PSCI started"); }\n', "PSCI"),
+    ("kernel/init/return.tkb",
+     'fn f() { kernel_boot_log("resumed by eret\\n"); }\n', "eret"),
 ]
 
 ACCEPTED = [
@@ -61,6 +72,12 @@ ACCEPTED = [
      'fn f() { kernel_boot_log("psci: missing from boot DTB\\n"); }\n'),
     ("kernel/mm/remark.tkb",
      '// "the boot DTB" and /chosen\nfn f() { g("adtbx"); }\n'),
+    ("kernel/arch/arm64/kernel/level.tkb",
+     'fn f() { kernel_boot_log("psci+el1\\n"); }\n'),
+    ("kernel/platform/level.tkb",
+     'fn f() { kernel_boot_log("EL0 eret PSCI\\n"); }\n'),
+    ("kernel/mm/level_remark.tkb",
+     '// "EL0" by eret, PSCI\nfn f() { g("level0 model1 interet psciloop"); }\n'),
 ]
 
 
@@ -115,8 +132,8 @@ def main() -> int:
             print(f"  {failure}")
         return 1
     report_pass("fdt-platform-only controls",
-                f"{len(REFUSED)} planted Device Tree uses and wordings and a "
-                "missing reader "
+                f"{len(REFUSED)} planted Device Tree uses and Device Tree or "
+                "arm64 wordings and a missing reader "
                 f"refused, {len(ACCEPTED)} legal placements accepted",
                 cases=CASES.ran)
     return 0

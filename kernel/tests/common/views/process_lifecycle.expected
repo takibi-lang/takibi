@@ -2,12 +2,12 @@ process table: 24 concurrent processes past the old ceiling of 16, stacks=16384 
 pid mint: wraps past 32768 to 300 and skips a pid still in use
 fd table: processes=2 kinds=terminal+file+listener+connection, 1-install rollback leaves child empty, refs restored, clone retry+offset sharing ok, refs clean
 scheduler: rr immediate=2 deferred=1 staged
-scheduler: el1 frame resumed by a real eret: pc, stack, level, registers as saved
+scheduler: kernel frame resumed by a real exception return: pc, stack, level, registers as saved
 process fanout: 3 siblings, wait4 by pid collects the middle one, each status its own
 crash trace: ring wrap oldest-to-newest ok
-scheduler: el1 preempt: 2 real switches, resumed through the el0 irq return and taken on another cpu
-scheduler: el1 preempt real: an ext2 read syscall preempted at EL1 and resumed, every answer intact
-scheduler: el1 preempt real: an ext2 read syscall preempted on one CPU and resumed on another, every answer intact
+scheduler: kernel preempt: 2 real switches, resumed through the user irq return and taken on another cpu
+scheduler: kernel preempt real: an ext2 read syscall preempted in the kernel and resumed, every answer intact
+scheduler: kernel preempt real: an ext2 read syscall preempted on one CPU and resumed on another, every answer intact
 same-core ext2: holder entered position guard
 same-core ext2: waiter published Blocked on the holder's core
 same-core ext2: holder resumed under position guard

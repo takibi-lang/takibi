@@ -1,0 +1,267 @@
+// Where a virtio-pci function says its registers are (virtio 1.x, 4.1.4;
+// GitHub issue #2673), and the only way to reach them.
+//
+// Everything here is read from the device, so it is untrusted: a capability's
+// BAR number, offset, length and multiplier, and a queue's notify offset. The
+// types carry the checks. Only this file makes a VirtioPciStructure, and only
+// for a range that lies inside a memory BAR of the function, is aligned and is
+// long enough. A VirtioPciLayout comes only out of the Complete result, with
+// all four structures. A caller turns it into device windows
+// (device_mmio.tkb), which bound every access, and never sees an address.
+//
+// Current limitations (2026-12-30). Keep this list current as call sites
+// change.
+// - No kernel target compiles this file yet (GitHub issue #2671).
+//   virtio_pci_transport.tkb is the caller.
+// - The PCI configuration access capability (type 5) and the shared memory and
+//   vendor ones are skipped.
+// - Two structures may overlap each other, or the MSI-X table: a function that
+//   says so reaches only its own BARs (pci_msi.tkb states what a lying BAR
+//   can reach).
+
+use "kernel/drivers/pci/pci.tkb";
+use "kernel/lib/device_mmio.tkb";
+
+// The common configuration structure (4.1.4.3). Declared for its offsets:
+// the accesses go through a device window, since the structure lies where the
+// function says.
+io struct VirtioPciCommonRegs {
+    device_feature_select: u32 at 0x00;
+    device_feature: u32 at 0x04;
+    driver_feature_select: u32 at 0x08;
+    driver_feature: u32 at 0x0c;
+    config_msix_vector: u16 at 0x10;
+    num_queues: u16 at 0x12;
+    device_status: u8 at 0x14;
+    config_generation: u8 at 0x15;
+    queue_select: u16 at 0x16;
+    queue_size: u16 at 0x18;
+    queue_msix_vector: u16 at 0x1a;
+    queue_enable: u16 at 0x1c;
+    queue_notify_off: u16 at 0x1e;
+    queue_desc_low: u32 at 0x20;
+    queue_desc_high: u32 at 0x24;
+    queue_driver_low: u32 at 0x28;
+    queue_driver_high: u32 at 0x2c;
+    queue_device_low: u32 at 0x30;
+    queue_device_high: u32 at 0x34;
+}
+
+// A vendor capability of virtio (4.1.4), in bytes: cap_len and cfg_type are
+// the upper bytes of its first register, bar is the low byte of the second,
+// then offset, length and, for notify, the multiplier.
+private const PCI_CAPABILITY_VENDOR: u8 = 0x09;
+private const VIRTIO_PCI_CAP_BYTES: u32 = 16;
+private const VIRTIO_PCI_NOTIFY_CAP_BYTES: u32 = 20;
+private const VIRTIO_PCI_CAP_COMMON: u32 = 1;
+private const VIRTIO_PCI_CAP_NOTIFY: u32 = 2;
+private const VIRTIO_PCI_CAP_ISR: u32 = 3;
+private const VIRTIO_PCI_CAP_DEVICE: u32 = 4;
+
+// The most of the device's own configuration that is mapped: the block
+// capacity. The net MAC is shorter.
+private const VIRTIO_PCI_CONFIG_MAPPED: u64 = 8;
+// The most of the notify structure that is mapped. A device may state a larger
+// one; a queue whose notify address lies past this has no doorbell.
+private const VIRTIO_PCI_NOTIFY_MAPPED: u64 = 0x10000;
+
+// One structure: a range of physical addresses inside a BAR. No bytes: none
+// was taken, and no window opens on it.
+struct VirtioPciStructure {
+    private base: u64;
+    private bytes: u64;
+}
+
+// The four structures that a modern function offers.
+struct VirtioPciLayout {
+    private common: VirtioPciStructure;
+    private notify: VirtioPciStructure;
+    private isr: VirtioPciStructure;
+    private config: VirtioPciStructure;
+    private notify_multiplier: u32;
+}
+
+must_use variant VirtioPciLayoutResult {
+    // A structure is missing: no capability for it, or none that can be used.
+    Incomplete;
+    Complete(VirtioPciLayout);
+}
+
+// The notify structure, mapped.
+struct VirtioPciNotify {
+    private window: DeviceWindow;
+    private bytes: u64;
+    private multiplier: u32;
+}
+
+must_use variant VirtioPciNotifyResult {
+    Refused;
+    Opened(VirtioPciNotify);
+}
+
+// Where a queue's doorbell is in the notify structure.
+must_use variant VirtioPciDoorbell {
+    // The queue's notify address does not lie in what is mapped, or is odd.
+    Outside;
+    At(usize);
+}
+
+// Whether a structure of this type, at `offset` for `length` bytes in a BAR
+// that decodes `range`, can be used.
+private fn virtio_pci_structure_fits(kind: u32, range: &PciRange, offset: u64,
+                                     length: u64, config_bytes: u64) -> bool {
+    if (offset > range.bytes || length > range.bytes - offset) {
+        return false;
+    }
+    if (range.base > ~(0 as u64) - range.bytes) { return false; }
+    let at: u64 = range.base + offset;
+    if (kind == VIRTIO_PCI_CAP_COMMON) {
+        return (at & 3) == 0 &&
+            length >= (sizeof(VirtioPciCommonRegs) as u64);
+    }
+    if (kind == VIRTIO_PCI_CAP_NOTIFY) {
+        return (at & 1) == 0 && length >= 2;
+    }
+    if (kind == VIRTIO_PCI_CAP_ISR) { return length >= 1; }
+    return (at & 3) == 0 && length >= config_bytes && length >= 1;
+}
+
+// Whether the layout has a structure of this type. One that was taken has a
+// byte at least.
+private fn virtio_pci_taken(layout: &VirtioPciLayout, kind: u32) -> bool {
+    if (kind == VIRTIO_PCI_CAP_COMMON) { return layout.common.bytes != 0; }
+    if (kind == VIRTIO_PCI_CAP_NOTIFY) { return layout.notify.bytes != 0; }
+    if (kind == VIRTIO_PCI_CAP_ISR) { return layout.isr.bytes != 0; }
+    return layout.config.bytes != 0;
+}
+
+// Takes the capability at `register` when it is the first usable one of its
+// type (4.1.4: a driver skips what it cannot use).
+private fn virtio_pci_capability(function: &PciFunction, device: &PciDevice,
+                                 register: {0..<64 as usize},
+                                 config_bytes: u64,
+                                 layout: &mut VirtioPciLayout) {
+    // Sixteen bytes must lie in the 256 where capabilities are.
+    if (register > 60) { return; }
+    let head: u32 = pci_config_read(function, register);
+    let bytes: u32 = (head >> 16) & 0xFF;
+    let kind: u32 = head >> 24;
+    if (bytes < VIRTIO_PCI_CAP_BYTES || kind < VIRTIO_PCI_CAP_COMMON ||
+        kind > VIRTIO_PCI_CAP_DEVICE) {
+        return;
+    }
+    if (virtio_pci_taken(layout, kind)) { return; }
+    let bar: u32 = pci_config_read(function, register + 1) & 0xFF;
+    if (bar >= 6) { return; }
+    let offset: u64 = pci_config_read(function, register + 2) as u64;
+    let length: u64 = pci_config_read(function, register + 3) as u64;
+    let mut multiplier: u32 = 0;
+    if (kind == VIRTIO_PCI_CAP_NOTIFY) {
+        if (bytes < VIRTIO_PCI_NOTIFY_CAP_BYTES || register > 59) { return; }
+        multiplier = pci_config_read(function, register + 4);
+    }
+    let bar_at: {0..<6 as usize} = bar as {0..<6 as usize};
+    match pci_device_bar(device, bar_at) {
+        PciBar::Memory(mut range) => {
+            if (virtio_pci_structure_fits(kind, &range, offset, length,
+                                          config_bytes)) {
+                let mut taken: VirtioPciStructure = {
+                    range.base + offset, length };
+                if (kind == VIRTIO_PCI_CAP_COMMON) {
+                    layout.common = taken;
+                } else if (kind == VIRTIO_PCI_CAP_NOTIFY) {
+                    layout.notify = taken;
+                    layout.notify_multiplier = multiplier;
+                } else if (kind == VIRTIO_PCI_CAP_ISR) {
+                    layout.isr = taken;
+                } else {
+                    layout.config = taken;
+                }
+            }
+        }
+        PciBar::Absent => {}
+        PciBar::UpperHalf => {}
+        PciBar::Io(_) => {}
+        PciBar::Unassigned(_) => {}
+        PciBar::Broken => {}
+    }
+}
+
+// The function's structures, with a device configuration of `config_bytes`
+// bytes at least. The capability list is bounded (pci.tkb).
+fn virtio_pci_layout(function: &PciFunction, device: &PciDevice,
+                     config_bytes: u64) -> VirtioPciLayoutResult {
+    let mut layout: VirtioPciLayout;
+    zero_fill(&layout);
+    for i: usize in 0..<PCI_CAPABILITIES_MAX {
+        match pci_device_capability_at(device, i) {
+            PciCapabilityResult::Missing => {}
+            PciCapabilityResult::Found(capability) => {
+                if (capability.id == PCI_CAPABILITY_VENDOR) {
+                    virtio_pci_capability(function, device,
+                                          capability.register, config_bytes,
+                                          &layout);
+                }
+            }
+        }
+    }
+    if (virtio_pci_taken(&layout, VIRTIO_PCI_CAP_COMMON) == false ||
+        virtio_pci_taken(&layout, VIRTIO_PCI_CAP_NOTIFY) == false ||
+        virtio_pci_taken(&layout, VIRTIO_PCI_CAP_ISR) == false ||
+        virtio_pci_taken(&layout, VIRTIO_PCI_CAP_DEVICE) == false) {
+        return VirtioPciLayoutResult::Incomplete;
+    }
+    return VirtioPciLayoutResult::Complete(layout);
+}
+
+// The common configuration structure, exactly.
+fn virtio_pci_common_open(layout: &VirtioPciLayout) -> DeviceWindowResult {
+    return device_window_open(layout.common.base,
+                              sizeof(VirtioPciCommonRegs) as u64);
+}
+
+// The ISR byte.
+fn virtio_pci_isr_open(layout: &VirtioPciLayout) -> DeviceWindowResult {
+    return device_window_open(layout.isr.base, 1);
+}
+
+// The device's own configuration.
+fn virtio_pci_config_open(layout: &VirtioPciLayout) -> DeviceWindowResult {
+    let mut bytes: u64 = layout.config.bytes;
+    if (bytes > VIRTIO_PCI_CONFIG_MAPPED) { bytes = VIRTIO_PCI_CONFIG_MAPPED; }
+    return device_window_open(layout.config.base, bytes);
+}
+
+fn virtio_pci_notify_open(layout: &VirtioPciLayout) -> VirtioPciNotifyResult {
+    let mut bytes: u64 = layout.notify.bytes;
+    if (bytes > VIRTIO_PCI_NOTIFY_MAPPED) { bytes = VIRTIO_PCI_NOTIFY_MAPPED; }
+    match device_window_open(layout.notify.base, bytes) {
+        DeviceWindowResult::Refused => {
+            return VirtioPciNotifyResult::Refused;
+        }
+        DeviceWindowResult::Opened(window) => {
+            let mut notify: VirtioPciNotify = {
+                window, bytes, layout.notify_multiplier };
+            return VirtioPciNotifyResult::Opened(notify);
+        }
+    }
+}
+
+// The doorbell of the queue whose queue_notify_off is `notify_off`: the two
+// bytes of a queue number must lie in the structure.
+fn virtio_pci_doorbell(notify: &VirtioPciNotify, notify_off: u16)
+        -> VirtioPciDoorbell {
+    let at: u64 = (notify_off as u64) * (notify.multiplier as u64);
+    if ((at & 1) != 0 || at >= notify.bytes || notify.bytes - at < 2) {
+        return VirtioPciDoorbell::Outside;
+    }
+    return VirtioPciDoorbell::At(at as usize);
+}
+
+// Writes `queue` to the doorbell at `at`. The window refuses one outside it.
+fn virtio_pci_ring(notify: &VirtioPciNotify, at: usize, queue: u16) {
+    match device_window_write16(&notify.window, at, queue) {
+        DeviceStore::Outside => {}
+        DeviceStore::Stored => {}
+    }
+}

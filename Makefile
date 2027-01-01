@@ -447,17 +447,16 @@ LINUX_UNUSED_CHECK       := --external-entry main
 #   linux_user/lz4 drives the encoder (#1218);
 # - lib/wait_queue.tkb: the #1957 wait-queue primitive, with no kernel
 #   caller until a wake source adopts it; linux_user/wait_queue drives it;
-# - boot/acpi.tkb and lib/boot_hardware.tkb: the #2672 ACPI reader and the
-#   facts it fills, with no kernel caller until the x86 boot (#2671);
-#   linux_user/acpi drives them;
 # - drivers/pci/, lib/device_mmio.tkb and arch/amd64/: the #2701 PCI, MSI and
-#   I/O APIC code, with no kernel caller until the x86 boot (#2671);
-#   linux_user/pci and linux_user/ioapic drive them;
+#   I/O APIC code. The AMD64 boot image calls part of the PCI files and none of
+#   the I/O APIC or interrupt line ones; linux_user/pci and linux_user/ioapic
+#   drive the whole;
 # - arch/amd64/kernel/irq_line.tkb: the #2763 line operations, driven by
 #   linux_user/virtio_pci;
 # - drivers/virtio_pci_transport.tkb: the #2673 virtio-pci transport, with no
-#   kernel caller until the x86 boot (#2671); linux_user/virtio_pci drives it
-#   with the block driver;
+#   kernel caller until the x86 boot (#2671); linux_user/virtio_pci drives it,
+#   and drivers/virtio_pci_capability.tkb under it, with the block and network
+#   drivers;
 # - lib/freelist.tkb: generic API the slotmap generics call, driven whole by
 #   linux_user;
 # - lib/task_mutex.tkb: linux_user/spinlock drives init and is_held, which
@@ -498,7 +497,13 @@ KERNEL_GC_LIST = --print-gc-sections > $@.gc-sections
 # kernel/lib/private_syscall.tkb (#1726) holds constants only, which the
 # unused check does not read. kernel/mm/device_window.tkb (#1563): no arm64
 # platform has a device window; kernel/drivers/video/fbdev.tkb, on riscv32,
-# makes the one there is.
+# makes the one there is. kernel/arch/amd64/mm/phys_map.tkb (GitHub issue
+# #2803) has the two conversions every architecture has, and the AMD64 boot
+# image makes the direct map and reads nothing through it. The boot image takes a
+# few functions of kernel/arch/amd64/mm/table.tkb, mm/user_root.tkb and
+# kernel/syscall.tkb to publish the kernel's top table and run under a process
+# root (GitHub issue #2803); test/amd64_entry_image and
+# linux_user/amd64_tables drive the rest, until kernel/mm is linked.
 KERNEL_UNUSED_EXEMPT := \
 	kernel/mm/device_window.tkb \
 	kernel/lib/private_syscall.tkb \
@@ -513,8 +518,6 @@ KERNEL_UNUSED_EXEMPT := \
 	kernel/arch/arm64/kernel/el0_read.tkb \
 	kernel/lib/lz4.tkb \
 	kernel/lib/wait_queue.tkb \
-	kernel/boot/acpi.tkb \
-	kernel/lib/boot_hardware.tkb \
 	kernel/lib/device_mmio.tkb \
 	kernel/drivers/pci/pci.tkb \
 	kernel/drivers/pci/pci_message.tkb \
@@ -522,9 +525,14 @@ KERNEL_UNUSED_EXEMPT := \
 	kernel/drivers/virtio_pci_transport.tkb \
 	kernel/arch/amd64/kernel/virtio_bus.tkb \
 	kernel/arch/amd64/kernel/ioapic.tkb \
+	kernel/arch/amd64/kernel/ioapic_registers.tkb \
 	kernel/arch/amd64/kernel/irq_line.tkb \
 	kernel/arch/amd64/kernel/irq_line_id.tkb \
 	kernel/arch/amd64/kernel/msi_message.tkb \
+	kernel/arch/amd64/mm/phys_map.tkb \
+	kernel/arch/amd64/mm/table.tkb \
+	kernel/arch/amd64/mm/user_root.tkb \
+	kernel/arch/amd64/kernel/syscall.tkb \
 	kernel/tests/rpi5/gem_tx/fixture.tkb \
 	kernel/tests/rpi5/gem_tx/irq_fixture.tkb \
 	kernel/tests/qemu/invariant_stop/fixture.tkb \
@@ -537,6 +545,7 @@ KERNEL_UNUSED_EXEMPT := \
 	kernel/lib/task_mutex.tkb \
 	kernel/platform/rpi5/usb_xhci.tkb
 KERNEL_UNUSED_NO_FUNCTIONS := \
+	kernel/arch/arm64/kernel/atomic_u64.tkb \
 	kernel/lib/linux_stat.tkb \
 	kernel/arch/arm64/kernel/block_store_size.tkb \
 	kernel/arch/arm64/kernel/virtio_bus.tkb \
@@ -546,12 +555,15 @@ KERNEL_UNUSED_NO_FUNCTIONS := \
 	kernel/arch/arm64/arch.tkb \
 	kernel/tests/ext2/httpd_elf_shapes.tkb \
 	kernel/lib/diagnostic_event_ids.tkb \
+	kernel/lib/irq_line_interface.tkb \
 	kernel/arch/arm64/kernel/exception_frame.tkb \
 	kernel/arch/arm64/kernel/vector_table.tkb \
 	kernel/arch/arm64/kernel/debug_uart.tkb \
 	kernel/arch/arm64/kernel/console.tkb \
 	kernel/mm/user_fault_kind.tkb \
+	kernel/lib/phys_addr.tkb \
 	kernel/mm/user_protection.tkb \
+	kernel/platform/pc/mmu_layout.tkb \
 	kernel/drivers/video/framebuffer_answer.tkb \
 	kernel/arch/arm64/kernel/framebuffer.tkb
 KERNEL_UNUSED_CHECKED := \
@@ -573,7 +585,7 @@ KERNEL_UNUSED_CHECKED := \
 	kernel/lib/user_abi_layout.tkb \
 	kernel/lib/syscall_call.tkb \
 	kernel/arch/arm64/kernel/user_stat.tkb \
-	kernel/arch/arm64/kernel/atomic_u64.tkb \
+	kernel/lib/atomic_u64_word.tkb \
 	kernel/arch/arm64/kernel/arch_frame.tkb \
 	kernel/arch/arm64/kernel/frame_record.tkb \
 	kernel/arch/arm64/kernel/barrier.tkb \
@@ -596,6 +608,7 @@ KERNEL_UNUSED_CHECKED := \
 	kernel/arch/arm64/mm/user_sigreturn.tkb \
 	kernel/arch/arm64/mm/user_fault.tkb \
 	kernel/arch/arm64/mm/stack_slot.tkb \
+	kernel/arch/arm64/mm/phys_map.tkb \
 	kernel/arch/arm64/mm/mmu.tkb \
 	kernel/drivers/virtio_ring.tkb \
 	kernel/drivers/virtio_used.tkb \
@@ -850,7 +863,7 @@ LINUX_USER_EXAMPLES      := linux_hello start checked_usize elf64_validate elf32
                              affine_escape_via_index align_ptr_proof linear_obligation tuple_pair region_proto region_inspection pool_space_replay \
                              field_lease match_int_lit record_loans io_span \
                              callstack ringbuf crc8 djb2 siphash chacha20 checked_u64 riscv_user_pte riscv_fdt slice range_words slice_from_field index_base_order logical_eval foreach for for_max loop fizzbuzz fibonacci \
-                             bubblesort lz4 inet_checksum ip_parse tcp_parse wire_endian ref_type byte_slice atomic spinlock locked_cell diagnostic_ring boot_once set_once claim_cell guarded_ref publish fdt number usb_config usb_init_report xhci_event_match xhci_regs uart_rx_ring pl011_rx block_cache block_store gem_tx_wait virtio_net_tx virtio_net_reply generic_variant runtime_bounds pin_placement place_array protocol_ring protocol_tx protocol_txrx protocol_snapshot protocol_live region_held region_table_retire header_overlay cache_geometry wait_status signal_probe_gate plain_variant variant_abi struct_array_arg aggregate_align struct_array_result preempt_region src_loc borrow_match_ref wait_queue tick_wheel slide_deck amd64_exception_frame acpi pci ioapic virtio_pci amd64_tables
+                             bubblesort lz4 inet_checksum ip_parse tcp_parse wire_endian ref_type byte_slice atomic spinlock locked_cell diagnostic_ring boot_once set_once claim_cell guarded_ref publish fdt number usb_config usb_init_report xhci_event_match xhci_regs uart_rx_ring pl011_rx block_cache block_store gem_tx_wait virtio_net_tx virtio_net_reply generic_variant runtime_bounds pin_placement place_array protocol_ring protocol_tx protocol_txrx protocol_snapshot protocol_live region_held region_table_retire header_overlay cache_geometry wait_status signal_probe_gate plain_variant variant_abi struct_array_arg aggregate_align struct_array_result preempt_region src_loc borrow_match_ref wait_queue tick_wheel slide_deck amd64_exception_frame acpi pci ioapic virtio_pci amd64_tables uefi amd64_signal_frame
 # GitHub issue #1035: linux_user/ext2_host is a driver program, not a
 # stdout-against-.expected test: scripts/ext2_host.py runs it (image on fd 3,
 # operations on stdin). It is built with the others, outside the loop below.
@@ -986,12 +999,22 @@ $(LINUX_USER_DIR)/amd64_tables/amd64_tables_exe.o: ARCH_DIR_FLAGS := --arch-dir 
 # GitHub issue #2701: the AMD64 I/O APIC driver, run against fake
 # controllers; a host test of an arch file, built with that arch dir.
 $(LINUX_USER_DIR)/ioapic/ioapic_exe.o: ARCH_DIR_FLAGS := --arch-dir kernel/arch/amd64
+# GitHub issue #2787: the driver's lock, with the stand-ins that
+# linux_user/locked_cell takes for it.
+$(LINUX_USER_DIR)/ioapic/ioapic_exe.o: LINUX_USER_EXTRA_SRCS := kernel/lib/spinlock.tkb kernel/lib/mutex.tkb kernel/lib/task_mutex.tkb $(LINUX_USER_DIR)/intrusive_pool/pool_lock_check.tkb
+# GitHub issue #2701: the PCI test also runs where the AMD64 kernel maps
+# device registers and configuration space.
+$(LINUX_USER_DIR)/pci/pci_exe.o: ARCH_DIR_FLAGS := --arch-dir kernel/arch/amd64
 # GitHub issue #2673: device_mmio.tkb asks for narrow accesses too, which
 # these two programs never make.
 $(LINUX_USER_DIR)/pci/pci_exe.o $(LINUX_USER_DIR)/ioapic/ioapic_exe.o: LINUX_USER_EXTRA_FLAGS := $(foreach f,read8 read16 write8 write16,--external-entry platform_device_$(f))
-# GitHub issue #2673: the block driver over the virtio-pci transport.
+# GitHub issue #2673: the block and network drivers over the virtio-pci
+# transport.
 $(LINUX_USER_DIR)/virtio_pci/virtio_pci_exe.o: ARCH_DIR_FLAGS := --arch-dir kernel/arch/amd64
-$(LINUX_USER_DIR)/virtio_pci/virtio_pci_exe.o: LINUX_USER_EXTRA_FLAGS := --regions --device-semantics-file kernel/drivers/virtio_used.tkb --device-semantics-file kernel/drivers/virtio_queue.tkb --external-entry mutex_irq_save --external-entry mutex_irq_restore
+# The network driver is the copy of the MMIO fixtures, with its one allowed
+# caller of a retained receive.
+$(LINUX_USER_DIR)/virtio_pci/virtio_pci_exe.o: _build/virtio-net-native/driver.tkb
+$(LINUX_USER_DIR)/virtio_pci/virtio_pci_exe.o: LINUX_USER_EXTRA_FLAGS := --regions --device-semantics-file kernel/drivers/virtio_used.tkb --device-semantics-file kernel/drivers/virtio_queue.tkb --device-semantics-file kernel/drivers/net/virtio_net_tx_dma.tkb --dma-rx-allowed-callers $(LINUX_USER_DIR)/virtio_net_tx/rx_allowed_callers.tsv --external-entry mutex_irq_save --external-entry mutex_irq_restore
 
 # GitHub issues #1671, #1959: the riscv DTB readers (timebase, harts, PLIC S
 # context). A host test of an arch file builds with that arch dir and `use`s
@@ -1092,6 +1115,14 @@ $(LINUX_USER_BUILD_DIR)/amd64_exception_frame_harness.o: $(LINUX_USER_DIR)/amd64
 	$(LLVM_MC) --triple=$(LINUX_AMD64_TARGET) --filetype=obj $< -o $@
 	$(record_inputs)
 $(LINUX_USER_DIR)/amd64_exception_frame/amd64_exception_frame.exe: $(LINUX_USER_BUILD_DIR)/amd64_exception_frame_harness.o
+
+# GitHub issue #2711: the AMD64 signal frame against the host's own kernel;
+# harness.S takes a signal and calls rt_sigreturn with known registers.
+$(LINUX_USER_DIR)/amd64_signal_frame/amd64_signal_frame_exe.o: ARCH_DIR_FLAGS := --arch-dir kernel/arch/amd64
+$(LINUX_USER_BUILD_DIR)/amd64_signal_frame_harness.o: $(LINUX_USER_DIR)/amd64_signal_frame/harness.S | $(LINUX_USER_BUILD_DIR)
+	$(LLVM_MC) --triple=$(LINUX_AMD64_TARGET) --filetype=obj $< -o $@
+	$(record_inputs)
+$(LINUX_USER_DIR)/amd64_signal_frame/amd64_signal_frame.exe: $(LINUX_USER_BUILD_DIR)/amd64_signal_frame_harness.o
 
 # GitHub issue #445: the kernel's own spinlock, compiled and run natively.
 # The same source the kernel links, not a copy -- see the freelist/slotmap
@@ -3155,14 +3186,15 @@ $(RISCV32_FACTS_STAMP): $(TAKIBI) $(wildcard scripts/run_riscv32_*_qemutest.py) 
 
 ## What the compiler does not judge about the kernels' globals, from their
 ## globals.tsv facts (GitHub issues #1012, #2138, docs/GLOBAL_PROTECTION.md):
-## which one may exist only inside `unsafe`, and that one's boundary. The unread
-## globals are judged on the AMD64 boot image too; docs/BUILD_CHECKS.md, "The
-## AMD64 boot image", says why the other script is not.
-GLOBAL_PROTECTION_TABLES = $(KERNEL_QEMU_MAIN_O).facts/globals.tsv $(KERNEL_RPI5_MAIN_O).facts/globals.tsv $(RISCV32_GLOBAL_TABLES)
+## which one may exist only inside `unsafe`, and that one's boundary. The AMD64
+## boot image is one of the tables (#2785); the control takes a class from one
+## of its globals.
+GLOBAL_PROTECTION_TABLES = $(KERNEL_QEMU_MAIN_O).facts/globals.tsv $(KERNEL_RPI5_MAIN_O).facts/globals.tsv $(KERNEL_AMD64_BOOT_O).facts/globals.tsv $(RISCV32_GLOBAL_TABLES)
 GLOBAL_PROTECTION_STAMP  = $(KERNEL_DIR)/build/global_protection.ok
 $(GLOBAL_PROTECTION_STAMP): $(KERNEL_QEMU_MAIN_O) $(KERNEL_RPI5_MAIN_O) $(KERNEL_AMD64_BOOT_O) $(RISCV32_FACTS_STAMP) $(wildcard kernel/arch/riscv/*/*.S kernel/tests/riscv32_core/*.S) $(KERNEL_QEMU_ELF) $(KERNEL_RPI5_ELF) scripts/check_asid_boot_config.py scripts/struct_layout_gdb.py scripts/buildcheck_global_protection.py scripts/buildcheck_unread_globals.py scripts/debugger_set_globals.tsv scripts/check_exception_cpu_snapshots.py scripts/allowed_callers.tsv scripts/kernel_caller_facts.py
+	python3 scripts/buildcheck_global_protection.py --control-amd64 $(GLOBAL_PROTECTION_TABLES)
 	python3 scripts/buildcheck_global_protection.py $(GLOBAL_PROTECTION_TABLES)
-	python3 scripts/buildcheck_unread_globals.py $(GLOBAL_PROTECTION_TABLES) $(KERNEL_AMD64_BOOT_O).facts/globals.tsv
+	python3 scripts/buildcheck_unread_globals.py $(GLOBAL_PROTECTION_TABLES)
 	@touch $@
 
 .PHONY: _model-map-restamp model-map-restamp
@@ -3173,8 +3205,8 @@ model-map-restamp: build
 	@$(KERNEL_BUILD_LOCK_RUN) $(MAKE) _model-map-restamp
 
 ## GitHub issue #1860 (decision B, stage 1): every name a kernel file uses
-## from outside its transitive `use` closure, from both kernels'
-## useclosure.tsv facts, against the shrink-only
+## from outside its transitive `use` closure, from both kernels' and the AMD64
+## boot image's useclosure.tsv facts (#2785), against the shrink-only
 ## scripts/use_closure_inventory.tsv.
 ## Stage 2 adds the EL0 test payloads (their own `use` closures).
 USE_CLOSURE_OBJS = $(KERNEL_QEMU_MAIN_O) $(KERNEL_RPI5_MAIN_O) \
@@ -3203,9 +3235,11 @@ USE_CLOSURE_OBJS = $(KERNEL_QEMU_MAIN_O) $(KERNEL_RPI5_MAIN_O) \
 	$(KERNEL_TERMINAL_O) \
 	$(KERNEL_SESSION_O)
 USE_CLOSURE_STAMP = $(KERNEL_DIR)/build/use_closure.ok
-$(USE_CLOSURE_STAMP): $(USE_CLOSURE_OBJS) scripts/buildcheck_use_closure.py scripts/use_closure_inventory.tsv
+USE_CLOSURE_TABLES = $(addsuffix .facts/useclosure.tsv,$(USE_CLOSURE_OBJS) $(KERNEL_AMD64_BOOT_O))
+$(USE_CLOSURE_STAMP): $(USE_CLOSURE_OBJS) $(KERNEL_AMD64_BOOT_O) scripts/buildcheck_use_closure.py scripts/use_closure_inventory.tsv
 	python3 scripts/buildcheck_use_closure.py --control
-	python3 scripts/buildcheck_use_closure.py $(addsuffix .facts/useclosure.tsv,$(USE_CLOSURE_OBJS))
+	python3 scripts/buildcheck_use_closure.py --control-amd64 $(USE_CLOSURE_TABLES)
+	python3 scripts/buildcheck_use_closure.py $(USE_CLOSURE_TABLES)
 	@touch $@
 
 ## GitHub issue #2133: every function of both kernels, of their production
@@ -4290,11 +4324,15 @@ endif
 ## considering it done.
 # -- the AMD64 boot image (GitHub issue #2671) --
 # A PE32+ file that UEFI firmware and GRUB can load, from kernel/arch/amd64.
-# Built and judged by every kernelbuild; no lane runs it, since no x86
-# emulator is installed. scripts/check_kernel_compile_flags.py requires
-# confinement and the execution model of this compile.
+# Built and judged by every kernelbuild; amd64-boot-qemu boots it and is in no
+# aggregate. scripts/check_kernel_compile_flags.py requires confinement and the
+# execution model of this compile.
 AMD64_BOOT_DIR := $(KERNEL_DIR)/arch/amd64/boot
 KERNEL_AMD64_BOOT_ENTRY_O := $(KERNEL_AMD64_BUILD_DIR)/efi_entry.o
+KERNEL_AMD64_BOOT_TLB_O := $(KERNEL_AMD64_BUILD_DIR)/tlb.o
+# The assembly objects that the image links beside its entry. amd64-boot-qemu
+# links its planted images with the same ones.
+KERNEL_AMD64_BOOT_LEAF_OBJS := $(KERNEL_AMD64_BOOT_TLB_O)
 KERNEL_AMD64_BOOT_ELF := $(KERNEL_AMD64_BUILD_DIR)/kernel.elf
 KERNEL_AMD64_BOOT_EFI := $(KERNEL_AMD64_BUILD_DIR)/takibi.efi
 # The files that only this image compiles, checked for unused functions here;
@@ -4302,22 +4340,44 @@ KERNEL_AMD64_BOOT_EFI := $(KERNEL_AMD64_BUILD_DIR)/takibi.efi
 KERNEL_UNUSED_CHECKED_AMD64 := \
 	kernel/arch/amd64/boot/main.tkb \
 	kernel/arch/amd64/boot/fault.tkb \
+	kernel/arch/amd64/boot/tables.tkb \
+	kernel/arch/amd64/boot/clock.tkb \
+	kernel/arch/amd64/boot/event_check.tkb \
+	kernel/arch/amd64/boot/firmware.tkb \
+	kernel/arch/amd64/boot/devices.tkb \
+	kernel/arch/amd64/boot/pci_report.tkb \
+	kernel/arch/amd64/mm/device_space.tkb \
+	kernel/arch/amd64/kernel/ecam.tkb \
 	kernel/arch/amd64/kernel/com1.tkb \
+	kernel/arch/amd64/kernel/halt.tkb \
+	kernel/arch/amd64/kernel/event_wait.tkb \
 	kernel/arch/amd64/kernel/descriptors.tkb \
 	kernel/arch/amd64/kernel/cpu_control.tkb \
-	kernel/arch/amd64/mm/page_table.tkb
+	kernel/arch/amd64/mm/page_table.tkb \
+	kernel/arch/amd64/kernel/clock_math.tkb \
+	kernel/arch/amd64/kernel/pit.tkb \
+	kernel/arch/amd64/kernel/timer.tkb \
+	kernel/boot/acpi.tkb \
+	kernel/boot/acpi_walk.tkb \
+	kernel/boot/uefi.tkb \
+	kernel/lib/boot_hardware.tkb
 # The Takibi functions that the AMD64 kernel assembly names, held to the .S
 # files by scripts/buildcheck_kernel_asm_entries.py.
 KERNEL_AMD64_ASM_ENTRIES := amd64_boot_main
+# The narrow device accesses that kernel/lib/device_mmio.tkb asks every
+# platform for (GitHub issues #2701, #2673) and that nothing in the image calls
+# yet. Not in the list above, since no assembly names them.
+KERNEL_AMD64_NARROW_ENTRIES := platform_device_read8 platform_device_write8 \
+	platform_device_read16 platform_device_write16
 KERNEL_AMD64_UNUSED_CHECK = \
-	$(foreach entry,$(KERNEL_AMD64_ASM_ENTRIES),--external-entry $(entry)) \
+	$(foreach entry,$(KERNEL_AMD64_ASM_ENTRIES) $(KERNEL_AMD64_NARROW_ENTRIES),--external-entry $(entry)) \
 	$(foreach file,$(KERNEL_UNUSED_CHECKED_AMD64),--check-unused-file $(file))
 
 $(KERNEL_AMD64_BUILD_DIR):
 	mkdir -p $@
 
-$(KERNEL_AMD64_BOOT_O): $(AMD64_BOOT_DIR)/main.tkb $(TAKIBI) $(KERNEL_RAW_DEREF_DEPS) kernel/RAW_MINT_FILES kernel/EXECUTION_MODEL scripts/buildcheck_frame_size.py scripts/buildcheck_stack_depth.py scripts/call_graph_table.py | $(KERNEL_AMD64_BUILD_DIR)
-	$(NICE_HEAVY) $(TAKIBI) $< $(KERNEL_AMD64_COMPILE_FLAGS) $(KERNEL_RAW_CONFINE) $(KERNEL_EXECUTION_MODEL) $(KERNEL_AMD64_UNUSED_CHECK) --facts $@.facts --require-ir -o $@
+$(KERNEL_AMD64_BOOT_O): $(AMD64_BOOT_DIR)/main.tkb $(TAKIBI) scripts/allowed_callers.tsv $(KERNEL_RAW_DEREF_DEPS) kernel/RAW_MINT_FILES kernel/EXECUTION_MODEL scripts/buildcheck_frame_size.py scripts/buildcheck_stack_depth.py scripts/call_graph_table.py | $(KERNEL_AMD64_BUILD_DIR)
+	$(NICE_HEAVY) $(TAKIBI) $< $(KERNEL_AMD64_COMPILE_FLAGS) $(KERNEL_RAW_CONFINE) $(KERNEL_EXECUTION_MODEL) $(KERNEL_AMD64_UNUSED_CHECK) --kernel-allowed-callers scripts/allowed_callers.tsv --facts $@.facts --require-ir -o $@
 	$(record_inputs)
 	python3 scripts/buildcheck_kernel_unused_coverage.py amd64 $@.facts/deps.d
 	python3 scripts/buildcheck_frame_size.py $@
@@ -4331,8 +4391,13 @@ $(KERNEL_AMD64_BOOT_ENTRY_O): $(AMD64_BOOT_DIR)/efi_entry.S | $(KERNEL_AMD64_BUI
 	$(LLVM_MC) --triple=x86_64-unknown-none-elf --filetype=obj $< -o $@
 	$(record_inputs)
 
-$(KERNEL_AMD64_BOOT_ELF): $(AMD64_BOOT_DIR)/link.ld $(KERNEL_AMD64_BOOT_ENTRY_O) $(KERNEL_AMD64_BOOT_O)
-	$(LLD) -static -nostdlib -T $< $(KERNEL_AMD64_BOOT_ENTRY_O) $(KERNEL_AMD64_BOOT_O) -o $@
+# The invlpg and CR3 reload leaves of the typed table layer (mm/table.tkb).
+$(KERNEL_AMD64_BOOT_TLB_O): kernel/arch/amd64/mm/tlb.S | $(KERNEL_AMD64_BUILD_DIR)
+	$(LLVM_MC) --triple=x86_64-unknown-none-elf --filetype=obj $< -o $@
+	$(record_inputs)
+
+$(KERNEL_AMD64_BOOT_ELF): $(AMD64_BOOT_DIR)/link.ld $(KERNEL_AMD64_BOOT_ENTRY_O) $(KERNEL_AMD64_BOOT_O) $(KERNEL_AMD64_BOOT_LEAF_OBJS)
+	$(LLD) -static -nostdlib -T $< $(KERNEL_AMD64_BOOT_ENTRY_O) $(KERNEL_AMD64_BOOT_O) $(KERNEL_AMD64_BOOT_LEAF_OBJS) -o $@
 	$(record_inputs)
 
 $(KERNEL_AMD64_BOOT_EFI): $(KERNEL_AMD64_BOOT_ELF) scripts/build_amd64_boot_image.py scripts/buildcheck_amd64_boot_image.py
@@ -4346,12 +4411,18 @@ _amd64-boot-image: $(KERNEL_AMD64_BOOT_EFI)
 amd64-boot-image: build
 	@$(KERNEL_BUILD_LOCK_RUN) $(MAKE) _amd64-boot-image
 
+.PHONY: amd64-boot-qemu
+## amd64-boot-qemu: boot the AMD64 image under OVMF (needs qemu-system-x86_64 and ovmf)
+amd64-boot-qemu: amd64-boot-image
+	python3 scripts/run_amd64_boot_qemutest.py $(KERNEL_AMD64_BOOT_ELF) $(KERNEL_AMD64_BOOT_EFI) $(KERNEL_AMD64_BOOT_ENTRY_O) $(KERNEL_AMD64_BOOT_LEAF_OBJS) -- $(NICE_HEAVY) $(abspath $(TAKIBI)) $(AMD64_BOOT_DIR)/main.tkb $(KERNEL_AMD64_COMPILE_FLAGS) $(KERNEL_RAW_CONFINE) $(KERNEL_EXECUTION_MODEL) $(KERNEL_AMD64_UNUSED_CHECK) --kernel-allowed-callers $(abspath scripts/allowed_callers.tsv)
+
 # -- test/amd64_entry_image: a freestanding AMD64 image (GitHub issue #2698) --
 # The generated exception_entry and exception_restore on a CPU: it traps from
-# ring 0 and ring 3, returns and prints. amd64-entry-image only builds it:
-# every kernelbuild, allcheck, CI (langcheck is in cicheck-lang) and allbuild
-# do. With allbuild alone, an image that did not compile could be published
-# (GitHub issue #2781). amd64-entry-qemu runs it and is in no aggregate.
+# ring 0 and ring 3, returns and prints, then makes system calls (#2710).
+# amd64-entry-image only builds it: every kernelbuild, allcheck, CI (langcheck
+# is in cicheck-lang) and allbuild do. With allbuild alone, an image that did
+# not compile could be published (GitHub issue #2781). amd64-entry-qemu runs
+# it and is in no aggregate.
 AMD64_ENTRY_DIR   := test/amd64_entry_image
 AMD64_ENTRY_BUILD := _build/amd64-entry-image
 AMD64_ENTRY_IMAGE := $(AMD64_ENTRY_BUILD)/image.elf
@@ -4359,16 +4430,22 @@ AMD64_ENTRY_IMAGE := $(AMD64_ENTRY_BUILD)/image.elf
 # A kernel target, but no kernel compile: it takes no kernel regions, device
 # semantics or AArch64 flags (scripts/check_kernel_compile_flags.py).
 define AMD64_ENTRY_COMPILE
-	$(NICE_HEAVY) $(TAKIBI) $< -o $@ --target x86_64-unknown-none-elf --external-entry kmain --external-entry kernel_done --check-unused-file $< --facts $@.facts
+	$(NICE_HEAVY) $(TAKIBI) $< -o $@ --target x86_64-unknown-none-elf --arch-dir kernel/arch/amd64 --external-entry kmain --external-entry kernel_done --external-entry syscall_done --external-entry nest_next --check-unused-file $< --facts $@.facts
 endef
-$(AMD64_ENTRY_BUILD)/kernel.o: $(AMD64_ENTRY_DIR)/kernel.tkb kernel/printk/number.tkb $(TAKIBI)
+$(AMD64_ENTRY_BUILD)/kernel.o: $(AMD64_ENTRY_DIR)/kernel.tkb kernel/printk/number.tkb kernel/arch/amd64/kernel/descriptors.tkb kernel/arch/amd64/kernel/syscall.tkb $(TAKIBI)
 	@mkdir -p $(AMD64_ENTRY_BUILD)
 	$(AMD64_ENTRY_COMPILE)
 -include $(AMD64_ENTRY_BUILD)/kernel.o.facts/deps.d
 $(AMD64_ENTRY_BUILD)/boot.o: $(AMD64_ENTRY_DIR)/boot.S
 	@mkdir -p $(AMD64_ENTRY_BUILD)
 	$(LLVM_MC) --triple=x86_64-unknown-none-elf --filetype=obj $< -o $@
-$(AMD64_ENTRY_IMAGE): $(AMD64_ENTRY_DIR)/link.ld $(AMD64_ENTRY_BUILD)/boot.o $(AMD64_ENTRY_BUILD)/kernel.o
+$(AMD64_ENTRY_BUILD)/cpu_stop.o: kernel/arch/amd64/kernel/cpu_stop.S
+	@mkdir -p $(AMD64_ENTRY_BUILD)
+	$(LLVM_MC) --triple=x86_64-unknown-none-elf --filetype=obj $< -o $@
+$(AMD64_ENTRY_BUILD)/tlb.o: kernel/arch/amd64/mm/tlb.S
+	@mkdir -p $(AMD64_ENTRY_BUILD)
+	$(LLVM_MC) --triple=x86_64-unknown-none-elf --filetype=obj $< -o $@
+$(AMD64_ENTRY_IMAGE): $(AMD64_ENTRY_DIR)/link.ld $(AMD64_ENTRY_BUILD)/boot.o $(AMD64_ENTRY_BUILD)/kernel.o $(AMD64_ENTRY_BUILD)/cpu_stop.o $(AMD64_ENTRY_BUILD)/tlb.o
 	$(LLD) -static -nostdlib -T $< -o $@ $(filter %.o,$^)
 
 .PHONY: amd64-entry-image amd64-entry-qemu
@@ -4747,7 +4824,7 @@ kernelcheck-reverted-boots-qemu: kernelbuild-check
 	@bash scripts/run_lane.sh $@ $(MAKE) --no-print-directory _kernelcheck-reverted-boots-qemu
 _kernelcheck-reverted-boots-qemu:
 	@bash scripts/run_line_locked.sh "$(KERNEL_CHECK_OUTPUT_LOCK)" env KERNEL_QEMU_RACE_WINDOW=603 KERNEL_QEMU_RACE_WINDOW_ARMED=skip KERNEL_QEMU_RACE_WINDOW_SIGNATURE='^sched: STARVED cpu=[0-9]+ idled beside Ready pid=' KERNEL_QEMU_SERIAL_PORT=18570 KERNEL_QEMU_QMP_PORT=18571 KERNEL_QEMU_NETDEV_LOCAL_PORT=18572 KERNEL_QEMU_NETDEV_REMOTE_PORT=18573 bash scripts/run_kernel_race_window_qemutest.sh
-	@bash scripts/run_line_locked.sh "$(KERNEL_CHECK_OUTPUT_LOCK)" env KERNEL_QEMU_RACE_WINDOW=638-no-consult KERNEL_QEMU_RACE_WINDOW_ARMED=skip KERNEL_QEMU_RACE_WINDOW_REQUIRE_FAILURE=1 KERNEL_QEMU_RACE_WINDOW_SIGNATURE='^(protocol-trace: el1 preempt|oops:|scheduler: el1 preempt: failed)' KERNEL_QEMU_SERIAL_PORT=18529 KERNEL_QEMU_QMP_PORT=18530 KERNEL_QEMU_NETDEV_LOCAL_PORT=18531 KERNEL_QEMU_NETDEV_REMOTE_PORT=18532 bash scripts/run_kernel_race_window_qemutest.sh
+	@bash scripts/run_line_locked.sh "$(KERNEL_CHECK_OUTPUT_LOCK)" env KERNEL_QEMU_RACE_WINDOW=638-no-consult KERNEL_QEMU_RACE_WINDOW_ARMED=skip KERNEL_QEMU_RACE_WINDOW_REQUIRE_FAILURE=1 KERNEL_QEMU_RACE_WINDOW_SIGNATURE='^(protocol-trace: el1 preempt|oops:|scheduler: kernel preempt: failed)' KERNEL_QEMU_SERIAL_PORT=18529 KERNEL_QEMU_QMP_PORT=18530 KERNEL_QEMU_NETDEV_LOCAL_PORT=18531 KERNEL_QEMU_NETDEV_REMOTE_PORT=18532 bash scripts/run_kernel_race_window_qemutest.sh
 	@bash scripts/run_line_locked.sh "$(KERNEL_CHECK_OUTPUT_LOCK)" env KERNEL_QEMU_RACE_WINDOW=651 KERNEL_QEMU_RACE_WINDOW_ARMED=skip KERNEL_QEMU_RACE_WINDOW_REQUIRE_FAILURE=1 KERNEL_QEMU_RACE_WINDOW_SIGNATURE='^console contention stage: secondary-never-ready$$' KERNEL_QEMU_SERIAL_PORT=18513 KERNEL_QEMU_QMP_PORT=18514 KERNEL_QEMU_NETDEV_LOCAL_PORT=18515 KERNEL_QEMU_NETDEV_REMOTE_PORT=18516 bash scripts/run_kernel_race_window_qemutest.sh
 	@bash scripts/run_line_locked.sh "$(KERNEL_CHECK_OUTPUT_LOCK)" env KERNEL_QEMU_RACE_WINDOW=609 KERNEL_QEMU_RACE_WINDOW_ARMED=skip KERNEL_QEMU_RACE_WINDOW_SIGNATURE='^oops: activity=start-on-owned-stack$$' KERNEL_QEMU_SERIAL_PORT=18668 KERNEL_QEMU_QMP_PORT=18669 KERNEL_QEMU_NETDEV_LOCAL_PORT=18670 KERNEL_QEMU_NETDEV_REMOTE_PORT=18675 bash scripts/run_kernel_race_window_qemutest.sh
 	@bash scripts/run_line_locked.sh "$(KERNEL_CHECK_OUTPUT_LOCK)" env KERNEL_QEMU_UART_WAKE_MODE=peer-net-control KERNEL_QEMU_UART_WAKE_ELF="$(KERNEL_QEMU_NET_WAKE_CONTROL_ELF)" KERNEL_QEMU_UART_WAKE_SERIAL_PORT=18574 KERNEL_QEMU_UART_WAKE_GDB_PORT=18575 KERNEL_QEMU_UART_WAKE_NETDEV_LOCAL_PORT=18576 KERNEL_QEMU_UART_WAKE_NETDEV_REMOTE_PORT=18577 KERNEL_QEMU_UART_WAKE_ARTIFACT_DIR="$(TAKIBI_LANE_ARTIFACT_ROOT)/kernel-reverted-boots-netrx" bash scripts/run_kernel_uart_wake_qemutest.sh

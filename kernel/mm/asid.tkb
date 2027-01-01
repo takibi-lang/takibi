@@ -97,6 +97,7 @@ use "kernel/mm/asid_boot_config.tkb";
 use "kernel/lib/pool_lock.tkb";
 use "kernel/lib/locked_cell.tkb";
 use "kernel/lib/occupancy.tkb";
+use "kernel/lib/phys_addr.tkb";
 
 // ASID 0 is never assigned: TTBR0_EL1 has that value before an address
 // space exists, so address_space.tkb may test `asid != 0`.
@@ -118,7 +119,7 @@ use "kernel/lib/occupancy.tkb";
 // order to get right (issue #466). One cell, one critical section.
 struct AsidInstalled {
     number: usize;
-    l1_physical: usize;
+    l1_physical: PhysAddr;
 }
 
 struct AsidState {
@@ -206,7 +207,7 @@ fn asid_install_begin() -> LockedCellGuard[&asid_cell] {
 // never gets a new one: its core's record was copied at every rollover since
 // the stamp.
 fn asid_install_choose(guard: borrow LockedCellGuard[&asid_cell], cpu: CpuHere,
-                       l1_physical: usize, number: usize, stamp: usize) -> (usize, usize) {
+                       l1_physical: PhysAddr, number: usize, stamp: usize) -> (usize, usize) {
     let mut state: AsidState = locked_cell_load(guard, &asid_cell);
     let mut value: usize = number;
     // A stamp of 0 is "never assigned"; the generation starts at 1.
@@ -304,7 +305,7 @@ private fn asid_is_kept(state: borrow &mut AsidState, number: usize) -> bool {
 }
 
 private fn asid_is_kept_for(state: borrow &mut AsidState, number: usize,
-                            l1_physical: usize) -> bool {
+                            l1_physical: PhysAddr) -> bool {
     for cpu: usize in 0..<KERNEL_MAX_CORES {
         if (state.kept[cpu].number == number &&
                 state.kept[cpu].l1_physical == l1_physical) { return true; }

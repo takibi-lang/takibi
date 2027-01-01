@@ -5704,7 +5704,7 @@ let check_builtin_not_shadowed tyenv (e : Ast.expr) =
                     || String.starts_with ~prefix:"<" e.loc.pos_fname ->
       ()  (* written with the prefix, or the compiler's own source *)
   | Ast.Call _ when Hashtbl.mem Event_call.sites e.loc ->
-      check (Hashtbl.find Event_call.sites e.loc)  (* on riscv32, likewise *)
+      check (Hashtbl.find Event_call.sites e.loc)  (* a call of Event_call's *)
   | Ast.Call _ when Hashtbl.mem Generic_variant.place_borrow_sites e.loc ->
       check "place_borrow"  (* rewritten to a place_take; judge what was written *)
   | Ast.Call _ when Generic_variant.is_proven_empty_put e -> ()  (* inserted *)
@@ -13137,6 +13137,22 @@ let infer_program_once (prog : Ast.toplevel list) : program_types =
               decl_kind decl_name frame rname))
         ) register_set
   in
+  (* GitHub issue #2710: the two words that the system call entry reaches
+     through GS. *)
+  let validate_syscall_cpu decl_name loc cpu =
+    let struct_def = List.find_map (function
+      | Ast.StructDef (n, fields, is_packed, _, _, _) when n = cpu ->
+          Some (fields, is_packed)
+      | _ [@catch_all "the slot is a plain struct of that name"] -> None) prog
+    in
+    match struct_def with
+    | Some (fields, true)
+      when List.sort compare fields
+           = ["kernel_rsp", Ast.TypeUsize; "user_rsp", Ast.TypeUsize] -> ()
+    | _ -> raise (TypeError (loc, Printf.sprintf
+        "exception_entry '%s' syscall_cpu '%s' must be a packed struct of the usize fields kernel_rsp and user_rsp, and no other"
+        decl_name cpu))
+  in
   (* GitHub issue #1423: the second definition's own position. *)
   let toplevel_locs = Hashtbl.create 64 in
   let claim_toplevel_name ~loc name kind =
@@ -15164,7 +15180,8 @@ let infer_program_once (prog : Ast.toplevel list) : program_types =
         and before_name = ref None and guard_shift = ref None
         and guard_stack = ref None and guard_handler = ref None
         and dispatch_stack = ref None and after_switch = ref None
-        and tail = ref None in
+        and tail = ref None and syscall_cpu = ref None
+        and user_cs = ref None and user_ss = ref None in
         List.iter (fun (key, value) -> match key with
           | "frame" -> frame_name := Some value
           | "dispatch" -> dispatch_name := Some value
@@ -15175,8 +15192,11 @@ let infer_program_once (prog : Ast.toplevel list) : program_types =
           | "dispatch_stack" -> dispatch_stack := Some value
           | "after_switch" -> after_switch := Some value
           | "tail" -> tail := Some value
+          | "syscall_cpu" -> syscall_cpu := Some value
+          | "user_cs" -> user_cs := Some value
+          | "user_ss" -> user_ss := Some value
           | other -> raise (TypeError (loc, Printf.sprintf
-              "exception_entry '%s' has unknown key '%s' (expected frame, dispatch, tail, before, after_switch, dispatch_stack, stack_guard_shift, stack_guard_stack, or stack_guard_handler)"
+              "exception_entry '%s' has unknown key '%s' (expected frame, dispatch, tail, before, after_switch, dispatch_stack, stack_guard_shift, stack_guard_stack, stack_guard_handler, syscall_cpu, user_cs, or user_ss)"
               name other))
         ) fields;
         (* GitHub issue #1671: the riscv32 lowering is frame, dispatch,
@@ -15276,6 +15296,28 @@ let infer_program_once (prog : Ast.toplevel list) : program_types =
            preempted process's context cannot live on a stack the next
            interrupt reuses -- so this moves the handler, not the frame. *)
         Option.iter (check_symbol_target "dispatch_stack") !dispatch_stack;
+        (* GitHub issue #2710: the system call entry. The CPU gives it no
+           stack and no selectors, so it takes all three or it is the trap
+           entry. *)
+        (match (!syscall_cpu, !user_cs, !user_ss) with
+         | (None, None, None) -> ()
+         | (Some cpu, Some cs, Some ss) ->
+             validate_syscall_cpu name loc cpu;
+             (* A selector of another ring would make the restore return
+                there, on the program's stack. *)
+             List.iter (fun (key, c) ->
+               check_private_global_access loc c;
+               match Const_env.find c with
+               | Some v when v > 0 && v <= 0xffff && v land 3 = 3 -> ()
+               | Some v -> raise (TypeError (loc, Printf.sprintf
+                   "exception_entry '%s' %s '%s' is %d, which is not a selector of ring 3 (its low two bits are 3)"
+                   name key c v))
+               | None -> raise (TypeError (loc, Printf.sprintf
+                   "exception_entry '%s' %s '%s' is not a compile-time integer constant"
+                   name key c))) ["user_cs", cs; "user_ss", ss]
+         | _ -> raise (TypeError (loc, Printf.sprintf
+             "exception_entry '%s' must give all three of syscall_cpu, user_cs and user_ss, or none of them"
+             name)));
         validate_exception_frame "exception_entry" name loc frame
     | Ast.ExceptionRestoreDef (name, fields, loc) ->
         (* GitHub issue #1578: the target gate, from the decision codegen
@@ -19215,14 +19257,17 @@ let infer_program_once (prog : Ast.toplevel list) : program_types =
         StringSet.add key found
     | _ -> found
   ) declared_effects StringSet.empty in
-  let close_property seed direct_property =
+  (* [cut]: functions that the closure never adds. *)
+  let close_property ?(cut = StringSet.empty) seed direct_property =
     let rec loop current =
       let next = StringMap.fold
         (fun caller (callees, direct_effects, _, indirect_effects,
                      direct_unsafe, unknown_indirect) acc ->
-        if direct_property direct_effects indirect_effects direct_unsafe
-             unknown_indirect
-           || StringSet.exists (fun callee -> StringSet.mem callee acc) callees
+        if not (StringSet.mem caller cut)
+           && (direct_property direct_effects indirect_effects direct_unsafe
+                 unknown_indirect
+               || StringSet.exists (fun callee -> StringSet.mem callee acc)
+                    callees)
         then StringSet.add caller acc
         else acc
       ) effect_summaries current in
@@ -19237,8 +19282,24 @@ let infer_program_once (prog : Ast.toplevel list) : program_types =
       (fun direct indirect _ _ ->
         StringSet.mem eff direct || StringSet.mem eff indirect))
   ) (compositional_effects
-     @ [Effect_rules.any_lock_class; Effect_rules.masks_irq_annotation;
-        Effect_rules.may_unmask]) in
+     @ [Effect_rules.any_lock_class; Effect_rules.may_unmask]) in
+  (* GitHub issue #2803 (maintainer): a mask on the way to a stop of the
+     kernel is seen by nothing, since no flow goes on after it. So a
+     `kernel_stop` function never counts as one that may mask, and neither
+     does a caller only through it. An unmask on the way still counts: an
+     interrupt would run on the section that the caller was on. *)
+  let stops = StringMap.fold (fun key effects stops ->
+    match effects with
+    | Some effects when List.mem "kernel_stop" effects -> StringSet.add key stops
+    | _ -> stops
+  ) declared_effects StringSet.empty in
+  let masks =
+    let word = Effect_rules.masks_irq_annotation in
+    close_property ~cut:stops (StringSet.diff (explicit_effect word) stops)
+      (fun direct indirect _ _ ->
+        StringSet.mem word direct || StringSet.mem word indirect) in
+  let closed_effects =
+    (Effect_rules.masks_irq_annotation, masks) :: closed_effects in
   let closed_effect eff = List.assoc eff closed_effects in
   (* GitHub issue #2137: the functions that reach unsafe code, derived from
      the bodies. A call through a value counts once any function that is used

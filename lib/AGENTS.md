@@ -198,11 +198,11 @@ test tier.
   narrow non-literal operands execute as i32, so literal siblings must not be
   materialized at an incompatible i8 or i16 width.
 - `interrupt_wait` and `interrupt_notify` are instructions on ARM/AArch64. On
-  riscv32 `event_call.ml` turns them into calls of the program's
-  `arch_event_wait` and `arch_event_notify` before type inference (#85), so no
-  later stage needs a case for them there. AMD64 and riscv64 must reject them
-  until an equally race-free retained-event protocol exists; a bare `hlt` or
-  `wfi` is not equivalent.
+  riscv32 and an AMD64 kernel target `event_call.ml` turns them into calls of
+  the program's `arch_event_wait` and `arch_event_notify` before type inference
+  (#85, #2700), so no later stage needs a case for them there. riscv64 and
+  hosted x86-64 must reject them until an equally race-free retained-event
+  protocol exists; a bare `hlt` or `wfi` is not equivalent.
 - RISC-V has no lowering for `dma_prepare_tx`, `dma_prepare_rx`, or
   `dma_finish_rx`. Reject these operations instead of silently lowering them
   to a barrier. AArch64 uses real VA-range cache maintenance.

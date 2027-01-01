@@ -1,0 +1,9 @@
+// kernel/lib/boot_once.tkb's stop (declared there without a body, GitHub
+// issue #2209) for the programs that hold hello.tkb, which defines uart_puts.
+// It is a file of its own because most of them read no cell, and hello.tkb is
+// checked for functions that nothing reaches. The run does not end; its
+// runner times out.
+fn boot_once_unwritten_stop() {
+    uart_puts(bs"FAIL riscv32: a boot-once cell read before its write\n");
+    while (true) {}
+}

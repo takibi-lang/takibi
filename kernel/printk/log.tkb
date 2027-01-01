@@ -3256,7 +3256,7 @@ fn kernel_boot_log_syscall_unreachable(number: usize) {
 // resolve, as Linux's show_unhandled_signals line does.
 fn kernel_boot_log_el0_fault(pid: usize, signal: usize, esr: usize,
                              fault_address: usize) {
-    kernel_boot_log(bs"el0 fault: pid=");
+    kernel_boot_log(bs"user fault: pid=");
     uart_put_udec(pid);
     kernel_boot_log(bs" signal=");
     uart_put_udec(signal);
