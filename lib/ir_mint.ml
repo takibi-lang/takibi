@@ -136,6 +136,13 @@ let authorities (program : program) =
     Guarded_registry.clauses;
   Hashtbl.iter (fun _ (d : Owned_by_registry.decl) ->
     add d.token (Opens_store "a slot of an `owned_by` field")) Owned_by_registry.decls;
+  Hashtbl.iter (fun (record, field) -> function
+    | Guarded_registry.Authorities authorities ->
+        List.iter (fun (a : Guarded_registry.authority) ->
+          add a.kind (Opens_store
+            (Printf.sprintf "'%s.%s', which is guarded_by it" record field)))
+          authorities
+    | Global _ | Own_field _ -> ()) Guarded_registry.fields;
   Option.iter (fun name -> add name (Opens_store "the per-CPU stores"))
     (Per_cpu_registry.authority_name ());
   add Type_inf.stop_authority_name (Opens_store "what only a stopped machine lends");
@@ -146,7 +153,7 @@ let authorities (program : program) =
     instrs f (fun i ->
       if i.scope <> None then marked := true;
       List.iter (fun place -> List.iter (function
-        | Under (Guard { holder; _ }) ->
+        | Under (Guard { holder; lock = (Global_lock _ | Lock_place _) }) ->
             Option.iter (fun name -> add name (Lock_guard what_the_lock_protects))
               (owning_name holder.place_ty)
         | _ [@catch_all "no guard"] -> ()) place.path) (op_places i.op));

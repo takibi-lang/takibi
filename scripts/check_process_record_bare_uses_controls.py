@@ -14,6 +14,11 @@ def main() -> int:
     assert not problems(inline_lookup), "an inline accessor must retain its body identity"
     controls = {
         "public view mint": replace_once(source, "private linear view ProcessCurrent[", "linear view ProcessCurrent["),
+        # GitHub issues #2135, #2620: only process.tkb makes a reservation.
+        "public reservation field": replace_in_function(
+            source, "linear struct ProcessReserved[", "private none:", "none:"),
+        "public reservation mint": replace_once(
+            source, "private inline fn process_reserved_new(", "inline fn process_reserved_new("),
         "owner lookup restores raw escape": replace_once(source, "let record = scheduled_process_transfer_owned_loan(source, owner);", "let record = scheduled_process_record_at(owner.pool_index);"),
         # GitHub issue #845: the owned transfer's own marker. The bare
         # marker repeats, and its first copy was the locked transfer's.
@@ -45,7 +50,7 @@ def main() -> int:
     assert not part_problems(parts), "the production parts must pass"
     # GitHub issue #2325: a part that another file or a lock-free view reaches.
     part_controls = {
-        "public run part": replace_once(parts, "private part: ProcessRunPart;", "part: ProcessRunPart;"),
+        "public run part": replace_once(parts, "private part: ProcessRunPart\n", "part: ProcessRunPart\n"),
         "public group signals": replace_once(parts, "private signals: ProcessSignals;", "signals: ProcessSignals;"),
         "public group accessor": replace_once(
             parts, "private fn thread_group_locked(", "fn thread_group_locked("),
@@ -59,14 +64,15 @@ def main() -> int:
         "any lock's guard": replace_in_function(
             parts, "fn scheduled_process_run_live_locked(",
             "ProcessRunGuard[&scheduled_process_run_lock]", "ProcessRunGuard[lock]"),
-        "public exec part": replace_once(parts, "private part: ProcessExecPart;", "part: ProcessExecPart;"),
-        "public identity part": replace_once(parts, "private part: ProcessIdentityPart;", "part: ProcessIdentityPart;"),
+        "public exec part": replace_once(parts, "private part: ProcessExecPart\n", "part: ProcessExecPart\n"),
+        "public identity part": replace_once(
+            parts, "private part: ProcessIdentityPart\n", "part: ProcessIdentityPart\n"),
         "exec part by any lock's guard": replace_in_function(
             parts, "fn scheduled_process_exec_of_slot(",
             "ProcessRunGuard[&scheduled_process_run_lock]", "ProcessRunGuard[lock]"),
         "public owner accessor": replace_once(
-            parts, "private inline fn scheduled_process_identity_owned(",
-            "inline fn scheduled_process_identity_owned("),
+            parts, "private inline fn scheduled_process_identity_reserved(",
+            "inline fn scheduled_process_identity_reserved("),
         "public shared backing": replace_in_function(
             parts, "struct ProcessBackingSharedCell {", "private words:", "words:"),
         "public own backing": replace_in_function(
@@ -79,11 +85,11 @@ def main() -> int:
             "\nfn unreviewed(record: borrow &mut ProcessRecord)\n"
             "        -> &mut ProcessBackingOwnCell @ record { return &record.backing_own; }\n",
         "public family part": replace_once(
-            parts, "private part: ProcessFamilyPart;", "part: ProcessFamilyPart;"),
+            parts, "private part: ProcessFamilyPart\n", "part: ProcessFamilyPart\n"),
         "public time part": replace_once(
-            parts, "private part: ProcessTimePart;", "part: ProcessTimePart;"),
+            parts, "private part: ProcessTimePart\n", "part: ProcessTimePart\n"),
         "public wait part": replace_once(
-            parts, "private part: ProcessWaitPart;", "part: ProcessWaitPart;"),
+            parts, "private part: ProcessWaitPart\n", "part: ProcessWaitPart\n"),
         "public wait reason": replace_once(
             parts, "private reason: Atomic(ProcessWaitReason);",
             "reason: Atomic(ProcessWaitReason);"),
@@ -91,13 +97,16 @@ def main() -> int:
             parts, "fn process_wait_status_ptr(",
             "guard: borrow ProcessRunGuard[&scheduled_process_run_lock],", ""),
         "public schedule part": replace_once(
-            parts, "private part: ProcessSchedulePart;", "part: ProcessSchedulePart;"),
+            parts, "private part: ProcessSchedulePart\n", "part: ProcessSchedulePart\n"),
         "schedule value without the guard": replace_in_function(
             parts, "fn process_schedule_next(",
             "guard: borrow ProcessRunGuard[&scheduled_process_run_lock],", ""),
         "stack owner written without the guard": replace_in_function(
             parts, "fn process_schedule_set_stack_owner(",
             "guard: borrow ProcessRunGuard[&scheduled_process_run_lock],", ""),
+        "public record writer": replace_once(
+            parts, "private inline fn scheduled_process_state_record_owned(",
+            "inline fn scheduled_process_state_record_owned("),
         "public saved frame word": replace_once(
             parts, "struct ProcessSavedFrame {\n    private sp: AtomicWord;",
             "struct ProcessSavedFrame {\n    sp: AtomicWord;"),
@@ -108,7 +117,7 @@ def main() -> int:
             parts, "private orphaned: AtomicWord;", "orphaned: AtomicWord;"),
         "family field without the guard": replace_in_function(
             parts, "fn process_family_parent(",
-            "guard: borrow ProcessRunGuard[lock],", ""),
+            "guard: borrow ProcessRunGuard[&scheduled_process_run_lock],", ""),
         "time field without the guard": replace_in_function(
             parts, "fn process_itimer_real_set_due(",
             "guard: borrow ProcessRunGuard[&scheduled_process_run_lock],", ""),
@@ -145,6 +154,9 @@ def main() -> int:
             "        -> ScheduledProcessOwner[process] { return owner; }\n",
         "unreviewed carrier": source +
             "\nvariant Unreviewed { Kept(exists p: usize. ScheduledProcessOwner[p]); }\n",
+        "unreviewed field beside a clause": source +
+            "\nstruct Unreviewed { private kept: Place(exists p: usize. ScheduledProcessOwner[p])"
+            " guarded_by(scheduled_process_run_lock); }\n",
         "unreviewed global": source +
             "\nprivate let mut unreviewed: Place(exists p: usize. ScheduledProcessOwner[p]);\n",
     }

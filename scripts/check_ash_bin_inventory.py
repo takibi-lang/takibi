@@ -98,12 +98,12 @@ def busybox_sleep_probe_is_real(makefile: str, stdin: str,
         and "number != AARCH64_NR_CLOCK_NANOSLEEP" in workload
         and re.search(
             r"fn kernel_process_current_parent_pid\(\s*"
-            r"guard: borrow ProcessRunGuard\[process_run\]\)"
+            r"guard: borrow ProcessRunGuard\[&scheduled_process_run_lock\]\)"
             r" -> usize", process)
             is not None
         and re.search(
             r"fn kernel_process_current_affinity_mask\(\s*"
-            r"guard: borrow ProcessRunGuard\[process_run\]\)"
+            r"guard: borrow ProcessRunGuard\[&scheduled_process_run_lock\]\)"
             r" -> usize", process)
             is not None
         and peer_affinity_gate_is_guarded(syscall, process)

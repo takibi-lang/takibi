@@ -53,8 +53,8 @@ def main() -> int:
         "603: a wait left on a Running process", process,
         read(process) + """
 private fn reverted_control_603(
-        current: borrow ProcessCurrent[process, ProcessState::Running]) {
-    scheduled_process_record_current(current).state.value =
+        owner: borrow ScheduledProcessOwner[process]) {
+    scheduled_process_record_owned_mut(owner).state.value =
         ProcessRecordState::Resuming(0);
 }
 """,

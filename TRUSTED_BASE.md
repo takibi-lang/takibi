@@ -259,6 +259,16 @@ index equality alone cannot establish a physical lifetime relationship.
 Existing source aliases do not transfer. The contract adds no runtime pin or
 synchronization; ordinary call overhead depends on inlining.
 
+## A saved frame outlives the guards
+
+`FrameRef` is declared `outlives_guard` on arm64 and riscv32 (GitHub issue
+#2596), so the compiler does not tie a FrameRef to a lock guard, neither one
+that a call returns under a lent guard nor one that arrives as a parameter.
+Trusted: that no lock is what keeps a FrameRef true. Its frame is resumed only
+by whoever holds that process's scheduling, so it stays the same frame after a
+guard is given up. Every mint's condition in `frame_ref.tkb` has to hold without
+a lock.
+
 ## Returned guard loans and synchronous callbacks
 
 The raw void `task_mutex_acquire_boot` leaf is confined by the compiled caller
@@ -317,6 +327,19 @@ block says that the author accepts the missing proof for that local operation.
 It does not make neighboring operations correct and does not weaken ownership
 rules globally.
 
+- A field that authorities protect (`guarded_by(ProcessCurrent[self, phase],
+  ProcessReserved[self, held])`, GitHub issues #2135, #2620). Trusted: each named
+  authority's mint; the `-> &T @ i` of a function declared in the file of a
+  struct, which says which record the reference reaches; and that no two values
+  of the named types with one index stand for two writers at once. The borrow
+  check keeps one writable view live per authority value, not per index. For a
+  process record (kernel/CONCURRENCY.md) the last one rests on these: the
+  state written in the record, which a start checks at run time before it
+  makes a reservation and which no type ties to the reservations that exist;
+  that one process does not run on two CPUs at once; that
+  `scheduled_process_running_take` is given only a process that this CPU
+  runs; and that the several `ProcessCurrent` values one CPU makes are used
+  one at a time.
 - Raw pointers and casts trust address validity, bounds, alignment, provenance,
   lifetime, and aliasing as applicable. A write and a read through a
   `*T` stand in an `unsafe` block (GitHub issues #2158, #2137); an access
@@ -937,7 +960,11 @@ rules globally.
   A struct value brings no padding, a variant's unused bytes are padding, and
   a byte view of storage that is no tracked place (behind a reference or a raw
   pointer, a slice element, an ordinary global) needs a type without padding.
-  A read through a raw pointer that was cast to another type is not checked.
+  A direct cast from a pointer, reference or slice that leads to a padded
+  struct, directly or through arrays, to a pointer to another element is
+  refused (#2564). A pointer made from an integer is not checked: the cast
+  needs `unsafe` unless the integer is a literal, each read through it needs
+  `unsafe`, and that `unsafe` asserts that the bytes read were written.
   Z3 re-checks finite leaf coverage at tracked reads, whole-record contracts
   and output returns, plus the existing interval goals. Its premises are
   the flow checker's state facts and layout leaves, not an independently

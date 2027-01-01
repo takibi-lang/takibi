@@ -65,10 +65,16 @@ PART_FIELDS = {
     # Atomic cells that the running process writes with no lock.
     "ProcessWaitDecision": ("reason", "deadline_ticks", "deadline_result"),
 }
-# Only their own file may call them: an owner does not say that its process
-# runs nowhere, and a whole group would show its other fields.
+# Only their own file may call them: a whole group would show its other
+# fields, and the identity part is written through its file's functions.
 PRIVATE_ACCESSORS = ("thread_group_locked", "thread_group_of_words", "thread_group_locked_view_record",
-                     "thread_group_transfer_loan", "scheduled_process_identity_owned")
+                     "thread_group_transfer_loan", "scheduled_process_identity_reserved",
+                     # GitHub issue #2135: the record as `&mut`, for the
+                     # writers of its state, which has no clause.
+                     "scheduled_process_record_owned_mut",
+                     "scheduled_process_state_record_found",
+                     "scheduled_process_state_record_live_locked",
+                     "scheduled_process_state_record_owned")
 # The only functions that return a part, and the authority each one takes.
 PART_ACCESSORS = {
     "scheduled_process_run_live_locked":
@@ -96,14 +102,19 @@ PART_ACCESSORS = {
         "guard: borrow ProcessRunGuard[&scheduled_process_run_lock]",
     "scheduled_process_identity_current":
         "running: borrow ProcessCurrent[process, phase]",
-    "scheduled_process_identity_owned":
-        "owner: borrow ScheduledProcessOwner[process]",
-    # Any run lock's guard: a probe walks a parent's children with a guard
-    # that it forges, to show what happens without the lock.
-    "scheduled_process_family_live_locked": "guard: borrow ProcessRunGuard[lock]",
+    "scheduled_process_identity_reserved":
+        "owner: borrow ScheduledProcessOwner[process], "
+        "reserved: borrow ProcessReserved[process, held]",
+    # The fields that only a record's creator writes (process.tkb); its
+    # callers are the rows of scripts/allowed_callers.tsv.
+    "scheduled_process_fixed_creating":
+        "owner: borrow ScheduledProcessOwner[process], "
+        "reserved: borrow ProcessReserved[process, ProcessState::Constructing]",
+    "scheduled_process_family_live_locked":
+        "guard: borrow ProcessRunGuard[&scheduled_process_run_lock]",
     "scheduled_process_family_found":
-        "found: sink ProcessRecordLockedView[lock, pool], "
-        "guard: borrow ProcessRunGuard[lock]",
+        "found: sink ProcessRecordLockedView[&scheduled_process_run_lock, pool], "
+        "guard: borrow ProcessRunGuard[&scheduled_process_run_lock]",
     "scheduled_process_time_live_locked":
         "guard: borrow ProcessRunGuard[&scheduled_process_run_lock]",
     "scheduled_process_schedule_found":
@@ -152,6 +163,8 @@ CONTRACTS = {
 }
 PRIVATE = (
     "scheduled_process_owner_new", "process_running_new",
+    # GitHub issues #2135, #2620: the mint of a reservation.
+    "process_reserved_new",
     "scheduled_process_transfer_owned_loan",
     "scheduled_process_transfer_locked_loan",
     "scheduled_process_transfer_current_loan",
@@ -166,7 +179,8 @@ PRIVATE = (
 OWNER_PREFIX = "ScheduledProcess"
 OWNER_VARIANTS = frozenset(OWNER_PREFIX + name for name in (
     "AllocResult", "ReadyTakeResult", "ConstructingTakeResult",
-    "ExitedTakeResult", "RunningTakeResult", "BlockedTakeResult"))
+    "ExitedTakeResult", "RunningTakeResult", "BlockedTakeResult",
+    "ProbeRootResult"))
 LASTING_OWNER_RESULTS = frozenset((
     "scheduled_process_owner_new",
     "scheduled_process_alloc_finish",
@@ -181,7 +195,10 @@ OWNER_WORD_RE = re.compile(
 TYPE_BLOCK_RE = re.compile(r"\b(?:struct|variant)\s+(\w+)[^{;]*\{")
 GLOBAL_RE = re.compile(r"^(?:private\s+)?let\s+(?:mut\s+)?(\w+)\s*:([^;=]*)", re.M)
 EFFECTS_RE = re.compile(r"!\s*\{[^{}]*\}")
-TIE_RE = re.compile(r"@\s*\w+\s*(?:borrows\s*\([^()]*\))?\s*$")
+# GitHub issue #2135: a clause names the types of the authorities that protect
+# a field; the field holds none of them.
+GUARD_CLAUSE_RE = re.compile(r"guarded_by\s*\([^()]*\)")
+TIE_RE = re.compile(r"@\s*&?\w+\s*(?:borrows\s*\([^()]*\))?\s*$")
 FN_RE = function_header(suffix=r"\(")
 CONTRACT_RE = function_header(suffix=r"\([\s\S]*?\)\s*(?:->[^{}]+)?!\{([^}]*)\}")
 # GitHub issue #1573: unanchored literal prefixes, so re skips ahead with a
@@ -241,6 +258,10 @@ def problems(text: str) -> list[str]:
                       "reviewed allocation/state-transfer bodies")
     if "\nprivate linear view ProcessCurrent[" not in "\n" + text:
         result.append("ProcessCurrent must remain a private view mint")
+    if not re.search(r"\nlinear struct ProcessReserved\[[^{]*\{\s*private none:",
+                     "\n" + text):
+        result.append("ProcessReserved must keep its field private, so only "
+                      "this file makes one")
     for name in PRIVATE:
         if name not in private:
             result.append(f"{name} must remain private to its mint module")
@@ -258,6 +279,7 @@ def owner_results(code: str) -> tuple:
     """(the types and globals of one file that carry an owner; its functions
     whose result carries one, each with whether that result spells a tie)."""
     code = EFFECTS_RE.sub("", BOUNDED_TYPE_RE.sub("Bounded", code))
+    code = GUARD_CLAUSE_RE.sub("", code)
     types = []
     for match in TYPE_BLOCK_RE.finditer(code):
         depth = 1
@@ -344,6 +366,13 @@ def signatures_of(code: str) -> tuple:
     return returns, tuple(bare)
 
 
+@per_file
+def privacy_of(code: str) -> tuple:
+    """(name, whether private) for each function header of one file: a search
+    of the joined text for each name costs more than this check may (#51)."""
+    return tuple((match[1], header_is_private(match)) for match in headers_of(code))
+
+
 def part_problems(text: str) -> list[str]:
     files = tuple(map(code_only_of_file, text.split(FILE_BREAK)))
     text = FILE_BREAK.join(files)
@@ -364,9 +393,12 @@ def part_problems(text: str) -> list[str]:
     for code in files:
         for name in signatures_of(code)[1]:
             result.append(f"{name} must take the guard of the run lock or MachineStopped")
+    privacy: dict = {}
+    for code in files:
+        for name, private in privacy_of(code):
+            privacy.setdefault(name, private)
     for name in PRIVATE_ACCESSORS:
-        header = function_header(name, suffix=r"\b").search(text)
-        if header is None or not header_is_private(header):
+        if not privacy.get(name):
             result.append(f"{name} must stay private to its file")
     return result
 

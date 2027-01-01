@@ -546,7 +546,10 @@ it.
 
 Ordinary record pointers borrow the process-run guard, the scheduled owner, or
 Running evidence. The owner and Running paths need no additional run lock or
-pin. These authority indices have different meanings (generation, slot, lock
+pin. Such a pointer does not open the record's own fields: the address space
+and the other backing words, the identity and the fields that only a creator
+writes are opened by `ProcessCurrent` or `ProcessReserved` (below; GitHub
+issues #2135, #2620). These authority indices have different meanings (generation, slot, lock
 address); they are not proof of different physical records.
 
 `scheduled_process_slot_remove` declares
@@ -595,7 +598,25 @@ the record is being created and no handle exists. The compiler holds the other
 takes to this (GitHub issue #2620): the Ready, Constructing, Running and Blocked
 takes declare their result `@ lock`, so their owners and tokens cannot be used
 after the run guard is released, and a second take in a later hold makes no
-second owner. The compiler does not keep that tie on an owner that a function
+second owner.
+
+`ProcessReserved[generation, state]` is a linear struct that only process.tkb
+makes: the right to the own fields of a record that no CPU runs. Its one mint,
+`process_reserved_new`, takes the state token that its state comes from, at
+four places: a new record's two (`scheduled_process_alloc_finish`,
+`scheduled_process_alloc_boot_thread`, Constructing), a start (Running), whose
+write of Running stops the kernel unless the record is still Ready, and the
+exited take (Reapable), which writes Reaping. An owner from any other take
+gives no write, so two takes of one record make no second writer. The state
+says what the reservation may be used for: only a Constructing one writes the
+creator's fields and publishes, only a Running one installs the root or gives
+a Running token back, and only a Reapable one is torn down. A reservation ends
+where another CPU may have the process:
+`scheduled_process_publish` consumes it, `scheduled_process_reserved_running`
+consumes it and returns the Running token that a yield, a block or an exit
+takes, `process_resuming_new` consumes it for the successor of an exit, and
+the reap consumes it before the record is removed. One Ready process starts
+once: the second start of one hold finds the record Running. The compiler does not keep that tie on an owner that a function
 hands back, so `scripts/check_process_record_bare_uses.py` refuses such a
 function that neither repeats the tie nor is one of the listed ones. Two takes
 of one record within one hold both succeed; nothing counts them. That the
@@ -1650,7 +1671,8 @@ lifetime or arbitrary control flow.
 ## Root activation authority
 
 An activation entry takes the actual current Running authority or a retained
-scheduled-process owner with the same allocation generation's Running state.
+scheduled-process owner with the same allocation generation's Running
+reservation (`ProcessReserved`).
 The permanent boot-root entry takes no process authority and can select only
 root 0. A root rebuilt from a saved slot word is data for table inspection,
 not an activation permission. Root 0 is also a valid kernel thread's root;
@@ -1667,7 +1689,7 @@ physical page-table lifetime.
 
 A prepared activation carries both its root-slot identity and the retaining
 process generation. Commit re-borrows the actual current authority or the
-same owner and Running state and checks the saved root's slot and backing
+same owner and reservation and checks the saved root's slot and backing
 address/generation against that authority's root before installation. It
 still validates backing liveness, and takes a new ASID if a rollover made the
 root's old one void (#1738). Image commit

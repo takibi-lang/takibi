@@ -102,6 +102,62 @@ let path_to_string display path =
 let layout_size : (Ast.type_expr -> int option) ref = ref (fun _ -> None)
 let layout_align : (Ast.type_expr -> int option) ref = ref (fun _ -> None)
 
+(* The leaves of a value of type [ty], padding included. A leaf whose path
+   ends in [pad] is storage that no field store writes. *)
+let layout_leaves ~struct_fields ~variant_cases ~variant_payload =
+  let size_of t = !layout_size t in
+  (* Unknown layout counts as padded: viewing it as bytes then needs a
+     zero fill, which is the sound direction. *)
+  let has_padding name fields =
+    let sizes = List.map (fun (_, t) -> size_of t) fields in
+    match size_of (Ast.TypeNamed name) with
+    | Some total when List.for_all Option.is_some sizes ->
+        List.fold_left (fun acc s -> acc + Option.get s) 0 sizes < total
+    | _ -> true
+  in
+  let rec leaves_of prefix seen ty =
+    match strip ty with
+    | (Ast.TypeNamed n | Ast.TypeIndexed (n, _)) when not (List.mem n seen) ->
+        (match struct_fields n with
+         | Some fields ->
+             List.concat_map (fun (f, fty) ->
+               leaves_of (prefix @ [f]) (n :: seen) fty) fields
+             @ (if has_padding n fields then [(prefix @ [pad], Ast.TypeVoid)]
+                else [])
+         | None -> variant_leaves prefix seen n ty (variant_cases n))
+    | Ast.TypeVariant (n, _, _) as t ->
+        variant_leaves prefix seen n t
+          (Some (Option.value ~default:["", true] (variant_cases n)))
+    | (Ast.TypeArray (element, _) | Ast.TypeSlice (element, _, _)) as t ->
+        let element_leaves = leaves_of [] seen element in
+        (prefix, t) :: (if List.exists (fun (path, _) -> is_pad path) element_leaves
+          then [(prefix @ [pad], t)] else [])
+    | t -> [(prefix, t)]
+  (* GitHub issue #2336: storing a case writes the tag and that payload. The
+     gap between them and the payloads of other cases are padding, which only
+     a variant with one case can be without. *)
+  and variant_leaves prefix seen n ty cases =
+    let padded = match cases with
+      | Some [case, true] ->
+          (match variant_payload n case with
+           | Some payload ->
+               List.exists (fun (path, _) -> is_pad path)
+                 (leaves_of [] (n :: seen) payload)
+               || (match size_of ty, size_of payload with
+                   | Some total, Some size -> size_of Ast.TypeI32 <> Some (total - size)
+                   | _ -> true)
+           | None -> true)
+      | Some cases -> List.exists snd cases
+      | None -> false in
+    (prefix, ty) :: (if padded then [(prefix @ [pad], Ast.TypeVoid)] else [])
+  in
+  leaves_of
+
+(* GitHub issue #2564: does a value of type [ty] hold padding? *)
+let type_padded ~struct_fields ~variant_cases ~variant_payload ty =
+  List.exists (fun (path, _) -> is_pad path)
+    (layout_leaves ~struct_fields ~variant_cases ~variant_payload [] [] ty)
+
 (* GitHub issue #954: the flow state. [u] is the set of leaves that may be
    uninitialized (as before); [iv] holds, for a leaf in [u] that is an array
    or slice, intervals of its elements known initialized (Init_pred); [eqs]
@@ -231,51 +287,8 @@ let check
   let error loc msg =
     if not !fault_silent then errors := (loc, msg) :: !errors in
   let size_of t = !layout_size t in
-  (* Unknown layout counts as padded: viewing it as bytes then needs a
-     zero fill, which is the sound direction. *)
-  let has_padding name fields =
-    let sizes = List.map (fun (_, t) -> size_of t) fields in
-    match size_of (Ast.TypeNamed name) with
-    | Some total when List.for_all Option.is_some sizes ->
-        List.fold_left (fun acc s -> acc + Option.get s) 0 sizes < total
-    | _ -> true
-  in
-  let rec leaves_of prefix seen ty =
-    match strip ty with
-    | (Ast.TypeNamed n | Ast.TypeIndexed (n, _)) when not (List.mem n seen) ->
-        (match struct_fields n with
-         | Some fields ->
-             List.concat_map (fun (f, fty) ->
-               leaves_of (prefix @ [f]) (n :: seen) fty) fields
-             @ (if has_padding n fields then [(prefix @ [pad], Ast.TypeVoid)]
-                else [])
-         | None -> variant_leaves prefix seen n ty (variant_cases n))
-    | Ast.TypeVariant (n, _, _) as t ->
-        variant_leaves prefix seen n t
-          (Some (Option.value ~default:["", true] (variant_cases n)))
-    | (Ast.TypeArray (element, _) | Ast.TypeSlice (element, _, _)) as t ->
-        let element_leaves = leaves_of [] seen element in
-        (prefix, t) :: (if List.exists (fun (path, _) -> is_pad path) element_leaves
-          then [(prefix @ [pad], t)] else [])
-    | t -> [(prefix, t)]
-  (* GitHub issue #2336: storing a case writes the tag and that payload. The
-     gap between them and the payloads of other cases are padding, which only
-     a variant with one case can be without. *)
-  and variant_leaves prefix seen n ty cases =
-    let padded = match cases with
-      | Some [case, true] ->
-          (match variant_payload n case with
-           | Some payload ->
-               List.exists (fun (path, _) -> is_pad path)
-                 (leaves_of [] (n :: seen) payload)
-               || (match size_of ty, size_of payload with
-                   | Some total, Some size -> size_of Ast.TypeI32 <> Some (total - size)
-                   | _ -> true)
-           | None -> true)
-      | Some cases -> List.exists snd cases
-      | None -> false in
-    (prefix, ty) :: (if padded then [(prefix @ [pad], Ast.TypeVoid)] else [])
-  in
+  let leaves_of =
+    layout_leaves ~struct_fields ~variant_cases ~variant_payload in
   let roots : (string, root) Hashtbl.t = Hashtbl.create 8 in
   let all_leaves key =
     match Hashtbl.find_opt roots key with

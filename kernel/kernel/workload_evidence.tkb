@@ -800,7 +800,7 @@ private fn workload_busy_absolute_difference(left: usize, right: usize)
 // thing a second core is measured against, which is why 1 is "stop
 // reporting" and not "stop".
 private fn workload_busy_record_progress_locked(
-        guard: borrow ProcessRunGuard[lock],
+        guard: borrow ProcessRunGuard[&scheduled_process_run_lock],
         tag: usize, checksum: usize,
         input_steps: usize) -> WorkloadBusyProgressResult {
     let restart_state_cell: &Atomic(WorkloadRestartReportState) = &workload_busy_pair.restart_report_state;

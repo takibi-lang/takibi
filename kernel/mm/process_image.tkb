@@ -1320,13 +1320,14 @@ fn process_image_activate_root(
 #[test_only]
 fn process_image_activate_owned_root(
         owner: borrow ScheduledProcessOwner[source],
-        running: borrow ScheduledProcessState[source, ProcessState::Running]) {
-    let mut root: AddressSpaceRoot = scheduled_process_address_space_root_owned(owner);
+        reserved: borrow ProcessReserved[source, ProcessState::Running]) {
+    let mut root: AddressSpaceRoot =
+        scheduled_process_address_space_root_owned(owner, reserved);
     if (root_slot_is_kernel(address_space_root_slot(root))) {
         process_image_activate_boot_root();
         return;
     }
-    kernel_process_activate_stable_owned_root(owner, running);
+    kernel_process_activate_stable_owned_root(owner, reserved);
 }
 
 fn process_image_activate_boot_root() {
@@ -1337,9 +1338,9 @@ fn process_image_activate_boot_root() {
 // The reservation, not the returned prepared token alone, retains the root.
 fn process_image_prepare_activation(
         owner: borrow ScheduledProcessOwner[source],
-        running: borrow ScheduledProcessState[source, ProcessState::Running])
+        reserved: borrow ProcessReserved[source, ProcessState::Running])
         -> AddressSpaceActivationPrepareResult[source] {
-    return address_space_prepare_activation(owner, running);
+    return address_space_prepare_activation(owner, reserved);
 }
 
 fn process_image_prepare_current_activation(
@@ -1364,10 +1365,10 @@ private fn process_image_activation_committed(result: AddressSpaceActivationComm
 
 fn process_image_commit_activation(
         owner: borrow ScheduledProcessOwner[source],
-        running: borrow ScheduledProcessState[source, ProcessState::Running],
+        reserved: borrow ProcessReserved[source, ProcessState::Running],
         prepared: sink AddressSpaceActivationPrepared[root, source]) -> AddressSpaceActivationCommitResult {
     return process_image_activation_committed(
-        address_space_commit_activation(owner, running, prepared));
+        address_space_commit_activation(owner, reserved, prepared));
 }
 
 fn process_image_commit_current_activation(
@@ -1487,31 +1488,32 @@ fn process_image_clone_growth_probe() -> bool {
     // not the bare number 1 -- see
     // scheduled_process_probe_slot_acquire for why a probe has to be a
     // process to have a root of its own.
-    let ScheduledProcessRunningTakeResult::Running(resources) =
+    let ScheduledProcessProbeRootResult::Reserved(resources) =
         scheduled_process_probe_root_acquire() else {
-        ScheduledProcessRunningTakeResult::Missing => { return false; }
+        ScheduledProcessProbeRootResult::Missing => { return false; }
     };
-    let (child_owner, child_running) = resources;
-    let mut child_root_root: AddressSpaceRoot = scheduled_process_address_space_root_owned(child_owner);
+    let (child_owner, child_reserved) = resources;
+    let mut child_root_root: AddressSpaceRoot =
+        scheduled_process_address_space_root_owned(child_owner, child_reserved);
     if (address_space_is_live(child_root_root)) {
-        scheduled_process_probe_root_release(child_owner, child_running);
+        scheduled_process_probe_root_release(child_owner, child_reserved);
         return false;
     }
-    match address_space_ensure_root_owned(child_owner) {
+    match address_space_ensure_root_owned(child_owner, child_reserved) {
         AddressSpaceEnsureResult::Ok => {}
         AddressSpaceEnsureResult::InvalidRoot => {
-            scheduled_process_probe_root_release(child_owner, child_running);
+            scheduled_process_probe_root_release(child_owner, child_reserved);
             return false;
         }
         AddressSpaceEnsureResult::OutOfMemory => {
-            scheduled_process_probe_root_release(child_owner, child_running);
+            scheduled_process_probe_root_release(child_owner, child_reserved);
             return false;
         }
     }
     match page_alloc(PageOwnerTag::UserPage) {
         PageAllocResult::OutOfMemory => {
             address_space_release_root(child_root_root);
-            scheduled_process_probe_root_release(child_owner, child_running);
+            scheduled_process_probe_root_release(child_owner, child_reserved);
             return false;
         }
         PageAllocResult::Allocated(stack_page) => {
@@ -1521,12 +1523,12 @@ fn process_image_clone_growth_probe() -> bool {
                     address_space_boot_root(), process_stack_top_page(), stack_page, user_protection_pte_flags(UserProtection::RwXn)) {
                 AddressSpacePteWriteResult::Invalid => {
                     address_space_release_root(child_root_root);
-                    scheduled_process_probe_root_release(child_owner, child_running);
+                    scheduled_process_probe_root_release(child_owner, child_reserved);
                     return false;
                 }
                 AddressSpacePteWriteResult::OutOfMemory => {
                     address_space_release_root(child_root_root);
-                    scheduled_process_probe_root_release(child_owner, child_running);
+                    scheduled_process_probe_root_release(child_owner, child_reserved);
                     return false;
                 }
                 AddressSpacePteWriteResult::Written => {
@@ -1567,7 +1569,7 @@ fn process_image_clone_growth_probe() -> bool {
         process_image_set_heap(child_root_root, heap);
         heap = process_image_heap(address_space_boot_root());
         if (heap.current != USER_TEXT_VA + 0x1000) { ok = false; }
-        process_image_activate_owned_root(child_owner, child_running);
+        process_image_activate_owned_root(child_owner, child_reserved);
         // fork must initially share the parent's top stack page, with both
         // PTEs marked COW. A simulated EL0 write-permission fault then gives
         // only root 1 a private writable page while root 0 retains the
@@ -1583,7 +1585,7 @@ fn process_image_clone_growth_probe() -> bool {
         }
         cow_parent_physical = user_pte_physical(parent_before);
         // Resolve the child's present COW PTE under its running reservation.
-        if (ok && (address_space_resolve_owned_cow(child_owner, child_running, top_page) == false ||
+        if (ok && (address_space_resolve_owned_cow(child_owner, child_reserved, top_page) == false ||
             address_space_pte_is_cow(address_space_pte_read(child_root_root, top_page)) ||
             address_space_pte_is_writable(address_space_pte_read(child_root_root, top_page)) == false ||
             user_pte_physical(address_space_pte_read(address_space_boot_root(), top_page)) ==
@@ -1636,7 +1638,7 @@ fn process_image_clone_growth_probe() -> bool {
     process_image_set_stack_lowest_leaf_table(evidence, process_stack_top_page());
     process_image_set_heap(address_space_boot_root(), heap_before);
     address_space_release_root(child_root_root);
-    scheduled_process_probe_root_release(child_owner, child_running);
+    scheduled_process_probe_root_release(child_owner, child_reserved);
     return ok;
 }
 
@@ -1801,8 +1803,9 @@ private fn process_image_exec_teardown(target: AddressSpaceRoot,
 // (address_space_release_reapable_root), and it has no mapping to clear.
 inline fn process_image_reap_legacy_teardown(
         owner: borrow ScheduledProcessOwner[process],
+        reserved: borrow ProcessReserved[process, ProcessState::Reapable],
         recovery: borrow ScheduledProcessState[process, ProcessState::Reapable]) {
-    process_image_reap_record(scheduled_process_address_space_root_owned(owner));
+    process_image_reap_record(scheduled_process_address_space_root_owned(owner, reserved));
 }
 
 fn process_image_reap_teardown(retired: borrow OrdinaryRootTablesGone[process]) {

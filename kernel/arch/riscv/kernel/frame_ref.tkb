@@ -20,7 +20,8 @@ use "kernel/arch/riscv/kernel/trap_frame.tkb";
 
 enum ExceptionLevel { El0; El1; }
 
-affine struct FrameRef[process: usize, level: ExceptionLevel] { private sp: usize; }
+// Trusted, as on arm64 (#2596): no lock is what keeps a FrameRef true.
+affine struct FrameRef[process: usize, level: ExceptionLevel] outlives_guard { private sp: usize; }
 
 // A frame whose level was read from its sstatus.SPP.
 variant LeveledFrame[process: usize] {
