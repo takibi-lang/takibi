@@ -266,6 +266,10 @@ fn gem_rings_claim() -> bool {
 
 // Whether the armed RX descriptor holds a frame, from one snapshot. The
 // owner stays Armed; the record lets gem_rx_ring_filled confirm it.
+// Only net_rx_acquire, which holds the receive capability, looks (GitHub issue
+// #2964, scripts/allowed_callers.tsv): while the owner is out its slot is
+// Empty, which the holder's look reads as "no frame", so another context that
+// looked made the holder miss a frame that no later interrupt announces.
 fn gem_rx_ring_poll() -> bool {
     let Place::Full(held) = gem_rx_ring_take_held() else {
         Place::Empty => { return false; }

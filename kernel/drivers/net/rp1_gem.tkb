@@ -491,12 +491,12 @@ fn net_rx_ready() -> bool { return atomic_word_load(&gem_rx_seen) != 0; }
 
 #[test_only]
 fn net_rx_wait() !{may_block} {
-    if (gem_rx_ring_poll()) { return; }
-    // GitHub issue #187: wakes on a real GEM RX interrupt, or on
-    // kernel/platform/rpi5/timer_irq.tkb's periodic ~15ms tick if nothing
-    // arrives -- callers (kernel/net/{arp,icmp,tcp}.tkb) keep their own
-    // unchanged CNTPCT-based deadline loops, which now get to re-check
-    // regularly instead of only after a long busy-spin.
+    // GitHub issue #2964: the flag, not the ring. The ring is the capability
+    // holder's, which may be another CPU's tcp_pump now.
+    // Wakes on a GEM interrupt or the periodic ~15ms tick (#187), so the
+    // caller looks through net_rx_acquire after each return and keeps its own
+    // deadline.
+    if (net_rx_ready()) { return; }
     workload_profile_interrupt_wait();
 }
 
