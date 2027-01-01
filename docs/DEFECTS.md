@@ -21,7 +21,7 @@ Each row records where it came from. The periods are not equally complete:
 
 | provenance | rows | dates | meaning |
 | --- | --- | --- | --- |
-| `audit` | 3319 | 2026-10-12 .. 2027-01-01 | a row of a session audit's defect table (complete from 2026-10-11) |
+| `audit` | 3320 | 2026-10-12 .. 2027-01-01 | a row of a session audit's defect table (complete from 2026-10-11) |
 | `issue+commit` | 485 | 2026-08-27 .. 2026-12-27 | reconstructed from a closed issue's Found-by and its closing commit only |
 | `intermittent` | 13 | 2026-09-29 .. 2026-12-09 | a live row of docs/KNOWN_INTERMITTENTS.md (cause not yet known) |
 | `wont-compile` | 11 | 2026-07-04 .. 2026-12-10 | a defect class of docs/wont-compile, enforced by the compiler |
@@ -69,7 +69,7 @@ every total and trend below leaves them out.
 
 | reason | rows |
 | --- | --- |
-| class `worker-slip` (a slip in a worker's own procedure) | 500 |
+| class `worker-slip` (a slip in a worker's own procedure) | 501 |
 | class `not-a-defect` (the row records no defect) | 87 |
 | `duplicate_of` set (a later copy of an earlier row) | 173 |
 
@@ -1405,3 +1405,4 @@ every total and trend below leaves them out.
 | D7417 | 2027-01-01 | worker-slip | the first cut of the reservation that replaces the owner had no state index, so a new record's or a reaper's reservation gave a Running token and installed a root | type system | #2135 |
 | D7418 | 2027-01-01 | worker-slip | a proof-only linear struct with a pointer field was passed in a register, and the test-only text of both test kernels passed its ceiling | build check | #2135 |
 | D7419 | 2027-01-01 | worker-slip | slice 3 of #2135 added a run-time stop on a start of a record that is not Ready, and the unlocked phase of the schedule contention probe starts one record from several cores by design, so every boot of the test kernel stopped there | test | #2135 |
+| D7420 | 2027-01-01 | worker-slip | a restack of the #2135 slices moved the model-map restamps out of the commits that change mapped functions into a later records commit, so eight commits did not pass make kernelbuild on their own | test | #2135 |
