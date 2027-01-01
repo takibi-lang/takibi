@@ -107,6 +107,13 @@ unsafe fn memory_map_transferred_page_array(physical: usize) -> [u8; 4096..] {
     return unsafe { base[0..<4096] } as [u8; 4096..];
 }
 
+// The same page as words. What they hold is whatever the holder wrote.
+unsafe fn memory_map_transferred_page_words(physical: usize) -> [usize; 512..] {
+    static_assert(512 * sizeof(usize) <= PAGE_SIZE, "the words are in the page");
+    let base: *usize = unsafe { physical as *usize };
+    return unsafe { base[0..<512] } as [usize; 512..];
+}
+
 // page_run_probe only: every page of a run it was just given is payload to
 // its last bytes. Writes a pattern at the end of each page and reads it back.
 //

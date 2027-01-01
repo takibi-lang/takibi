@@ -55,7 +55,7 @@ RELEASERS = (
     "syscall_dispatch_finish", "kernel_syscall_child_exec_return",
     "kernel_syscall_dispatch_action", "syscall_finish_ext2_reader",
     "syscall_execve", "syscall_pipe_io", "syscall_socket_io", "syscall_accept",
-    "syscall_connect", "syscall_fcntl_lock",
+    "syscall_connect", "syscall_unix_connect", "syscall_fcntl_lock",
 )
 
 # The typed retirement cut is one caller-to-drain edge. These body digests
@@ -118,6 +118,7 @@ MUTATING_ARMS = {
                 "renameat (38), truncate (45), ftruncate (46), and "
                 "openat with O_CREAT or O_TRUNC (56, #967/#1016)",
     "syscall_attributes": "fchmod (52), fchmodat (53) and utimensat (88)",
+    "syscall_unix_bind": "bind (200)",
     "syscall_truncate_parked": "truncate (45) to a retained inode",
     "kernel_syscall_private": "the test root's private calls (0x0100_0000.., "
                               "#1726, #1743): tag 31's deferred-reclaim fixture "

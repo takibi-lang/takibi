@@ -219,6 +219,8 @@ const LINUX_SOCK_FLAGS: usize = 0x80800;
 let LINUX_EPIPE: usize = 0 - 32;
 // GitHub issue #1116: read on a listening or never-connected TCP socket.
 let LINUX_ENOTCONN: usize = 0 - 107;
+let LINUX_ETOOMANYREFS: usize = 0 - 109;
+let LINUX_ENXIO: usize = 0 - 6;
 let LINUX_EMSGSIZE: usize = 0 - 90;
 let LINUX_ENOBUFS: usize = 0 - 105;
 // GitHub issue #1864: getpeername on a descriptor that is not a socket.
@@ -234,7 +236,10 @@ let LINUX_ENOPROTOOPT: usize = 0 - 92;
 let LINUX_ECONNRESET: usize = 0 - 104;
 const LINUX_SIGPIPE: usize = 13;
 // GitHub issue #1113: send/sendto's flag for EPIPE without SIGPIPE.
+// struct sockaddr_un, with the byte that ends a path of 108.
+const SOCKADDR_UN_BYTES: usize = 2 + UNIX_NAME_BYTES;
 const LINUX_MSG_PEEK: usize = 0x2;
+const LINUX_MSG_CTRUNC: usize = 0x8;
 const LINUX_MSG_WAITALL: usize = 0x100;
 const LINUX_MSG_NOSIGNAL: usize = 0x4000;
 const LINUX_MSG_CMSG_CLOEXEC: usize = 0x40000000;
@@ -1846,7 +1851,7 @@ private fn syscall_mmap_descriptor(reader: borrow &SyscallExt2Reader,
         UnifiedFdKind::Socket => { return SyscallAction::Resume(LINUX_ENODEV); }
         UnifiedFdKind::PipeRead => { return SyscallAction::Resume(LINUX_ENODEV); }
         UnifiedFdKind::PipeWrite => { return SyscallAction::Resume(LINUX_ENODEV); }
-        UnifiedFdKind::SocketPair => { return SyscallAction::Resume(LINUX_ENODEV); }
+        UnifiedFdKind::UnixSocket => { return SyscallAction::Resume(LINUX_ENODEV); }
         UnifiedFdKind::Epoll => { return SyscallAction::Resume(LINUX_ENODEV); }
         UnifiedFdKind::EventFd => { return SyscallAction::Resume(LINUX_ENODEV); }
         UnifiedFdKind::TimerFd => { return SyscallAction::Resume(LINUX_ENODEV); }
@@ -2826,6 +2831,13 @@ private fn syscall_copy_path_name(
         SyscallUserStringResult::Unterminated => { return SyscallPathResult::Errno(LINUX_ENAMETOOLONG); }
         SyscallUserStringResult::Terminated(count) => { count }
     };
+    return syscall_path_split(path_view, copied);
+}
+
+// The path of `copied` bytes in the buffer, with zeros behind it, as the walks
+// take one.
+private fn syscall_path_split(path_view: borrow [u8; SYSCALL_PATH_MAX..], copied: usize)
+        -> SyscallPathResult {
     let length: usize = syscall_path_join_slashes(path_view, copied);
     if (length < 1 || length >= SYSCALL_PATH_MAX) {
         return SyscallPathResult::Empty;
@@ -3172,7 +3184,7 @@ fn kernel_syscall_pipe_is_open(fd: usize) -> bool {
 // a timerfd or a pseudo terminal.
 private inline fn syscall_kind_is_pipe(kind: UnifiedFdKind) -> bool {
     return kind == UnifiedFdKind::PipeRead || kind == UnifiedFdKind::PipeWrite ||
-           kind == UnifiedFdKind::SocketPair || kind == UnifiedFdKind::EventFd ||
+           kind == UnifiedFdKind::UnixSocket || kind == UnifiedFdKind::EventFd ||
            kind == UnifiedFdKind::TimerFd || syscall_kind_is_pty(kind);
 }
 
@@ -3189,6 +3201,13 @@ struct SyscallBuffers {
     name_length: usize;
     // The msg_flags for the header.
     flags: usize;
+    // recvmsg's room for control messages.
+    control: usize;
+    control_length: usize;
+    // GitHub issue #2384: a page of open files (kernel/kernel/unix_files.tkb), 0
+    // for none: what sendmsg passes until they are in the pipe, or what a receive
+    // got. What is still here at the end of the call is released.
+    files: usize;
 }
 
 // Where in them the next byte goes: the segment, and the bytes of it done.
@@ -3344,6 +3363,7 @@ private noinline fn syscall_pipe_io(reader: borrow &mut SyscallExt2Reader, frame
             syscall_fd_hold_end(hold);
         }
     }
+    unified_files_drop(asked.files);
     if (broken && operation == SyscallSocketIo::Write) {
         kernel_process_current_signal(current, LINUX_SIGPIPE);
         if (kernel_process_current_signal_terminates(LINUX_SIGPIPE)) {
@@ -3361,7 +3381,7 @@ private noinline fn syscall_pipe_io(reader: borrow &mut SyscallExt2Reader, frame
 
 // The answer, and whether nobody reads the pipe that was written.
 private fn syscall_pipe_transfer(current: borrow ProcessCurrent[process, ProcessState::Running],
-        file: UnifiedObjectHandle, buffers: borrow &SyscallBuffers, operation: SyscallSocketIo,
+        file: UnifiedObjectHandle, buffers: &mut SyscallBuffers, operation: SyscallSocketIo,
         wait: SyscallIoWait) -> (usize, bool) !{may_block} {
     let write: bool = syscall_socket_io_writes(operation);
     let UnifiedPipeResult::Found(found) = unified_object_pipe(file, write) else {
@@ -3375,7 +3395,8 @@ private fn syscall_pipe_transfer(current: borrow ProcessCurrent[process, Process
     };
     let (pipe_address, pipe_generation, read_end) = found;
     if (read_end == write) { return (LINUX_EBADF, false); }
-    let pair: bool = unified_object_is_pair(file);
+    let unix: bool = unified_object_is_unix(file);
+    if (unix && write && pipe_address == 0) { return (LINUX_ENOTCONN, false); }
     let total: usize = match syscall_buffer_total(current, buffers) {
         SyscallBufferTotal::Errno(errno) => { return (errno, false); }
         SyscallBufferTotal::Total(sum) => { sum }
@@ -3392,16 +3413,20 @@ private fn syscall_pipe_transfer(current: borrow ProcessCurrent[process, Process
             PipeTakeResult::Missing => { return (syscall_partial_answer(done, LINUX_EBADF), false); }
         };
         let mut amount: usize = 0;
+        if (unix && pipe_of(owner).socket != PipeSocket::Connected && write == false) {
+            pipe_put(owner);
+            return (LINUX_EINVAL, false);
+        }
         if (write) {
             if (pipe_reader_gone(pipe_of(owner))) {
                 pipe_put(owner);
                 // A pipe's writer gets SIGPIPE whatever it wrote before, a
                 // socket's only when it wrote nothing (Linux's unix_stream_sendmsg).
-                return (syscall_partial_answer(done, LINUX_EPIPE), done == 0 || pair == false);
+                return (syscall_partial_answer(done, LINUX_EPIPE), done == 0 || unix == false);
             }
             amount = pipe_write_amount(pipe_of(owner), total - done);
         } else {
-            amount = min(total - done, pipe_length(pipe_of(owner)));
+            amount = pipe_read_amount(pipe_of(owner), total - done);
             if (amount == 0 && pipe_writer_gone(pipe_of(owner))) {
                 pipe_put(owner);
                 return (done, false);
@@ -3424,14 +3449,17 @@ private fn syscall_pipe_transfer(current: borrow ProcessCurrent[process, Process
         }
         if (write == false) {
             let taken: usize = syscall_ring_copy(current, &pipe_of(owner).ring, buffers, &cursor, amount, false);
+            buffers.files = pipe_files_due(owner, taken, operation == SyscallSocketIo::Peek);
             if (operation == SyscallSocketIo::Peek) {
+                unified_files_retain(buffers.files);
                 pipe_put(owner);
                 return (syscall_partial_answer(taken, LINUX_EFAULT), false);
             }
             let consumed = pipe_consume(owner, taken);
             pipe_put_changed(owner, consumed);
             done = done + taken;
-            if (operation == SyscallSocketIo::ReadAll && taken == amount && done < total) { continue; }
+            if (operation == SyscallSocketIo::ReadAll && taken == amount && done < total &&
+                buffers.files == 0) { continue; }
             return (syscall_partial_answer(done, LINUX_EFAULT), false);
         }
         let ready: usize = byte_ring_reserve(&pipe_of(owner).ring, amount);
@@ -3440,6 +3468,11 @@ private fn syscall_pipe_transfer(current: borrow ProcessCurrent[process, Process
             return (syscall_partial_answer(done, LINUX_ENOMEM), false);
         }
         let added: usize = syscall_ring_copy(current, &pipe_of(owner).ring, buffers, &cursor, ready, true);
+        if (buffers.files != 0 && added != 0) {
+            // With the first bytes, as in Linux's unix_stream_sendmsg.
+            pipe_files_attach(owner, buffers.files, added);
+            buffers.files = 0;
+        }
         let produced = pipe_produce(owner, added);
         pipe_put_changed(owner, produced);
         done = done + added;
@@ -4512,6 +4545,8 @@ private noinline fn syscall_socket_io(reader: borrow &mut SyscallExt2Reader, fra
             syscall_fd_hold_end(hold);
         }
     }
+    // The descriptor was an AF_UNIX socket's until another thread changed it.
+    unified_files_drop(asked.files);
     if (broken && operation == SyscallSocketIo::Write) {
         kernel_process_current_signal(current, LINUX_SIGPIPE);
         if (kernel_process_current_signal_terminates(LINUX_SIGPIPE)) {
@@ -4619,7 +4654,7 @@ private fn syscall_socket_step(current: borrow ProcessCurrent[process, ProcessSt
     let mut operation: SyscallSocketIo = SyscallSocketIo::Read;
     if (write) { operation = SyscallSocketIo::Write; }
     let (record, generation) = kernel_socket_transport(fd);
-    let mut buffers: SyscallBuffers = { address, length, false, 0, 0, 0 };
+    let mut buffers: SyscallBuffers = { address, length, false, 0, 0, 0, 0, 0, 0 };
     let mut cursor: SyscallBufferCursor = { 0, 0 };
     let mut pumped: bool = false;
     while (true) {
@@ -4667,13 +4702,15 @@ private fn syscall_pipe_step(current: borrow ProcessCurrent[current_process, Pro
         address: usize, length: usize, pipe_address: usize, pipe_generation: usize, write: bool)
         -> SyscallIoResult {
     if (length == 0) { return SyscallIoResult::Transferred(0); }
+    // An AF_UNIX socket that is not connected writes none.
+    if (write && pipe_address == 0) { return SyscallIoResult::Errno(LINUX_ENOTCONN); }
     let PipeTakeResult::Ready(owner) = pipe_take(pipe_address, pipe_generation) else {
         PipeTakeResult::Missing => { return SyscallIoResult::Errno(LINUX_EBADF); }
     };
-    let mut buffers: SyscallBuffers = { address, length, false, 0, 0, 0 };
+    let mut buffers: SyscallBuffers = { address, length, false, 0, 0, 0, 0, 0, 0 };
     let mut cursor: SyscallBufferCursor = { 0, 0 };
     if (write == false) {
-        let amount: usize = min(length, pipe_length(pipe_of(owner)));
+        let amount: usize = pipe_read_amount(pipe_of(owner), length);
         if (amount == 0) {
             if (pipe_writer_gone(pipe_of(owner))) {
                 pipe_put(owner);
@@ -4683,8 +4720,10 @@ private fn syscall_pipe_step(current: borrow ProcessCurrent[current_process, Pro
             return SyscallIoResult::PipeWait;
         }
         let taken: usize = syscall_ring_copy(current, &pipe_of(owner).ring, &buffers, &cursor, amount, false);
+        let files: usize = pipe_files_due(owner, taken, false);
         let consumed = pipe_consume(owner, taken);
         pipe_put_changed(owner, consumed);
+        unified_files_drop(files);
         if (taken == 0) { return SyscallIoResult::Errno(LINUX_EFAULT); }
         return SyscallIoResult::Transferred(taken);
     }
@@ -4854,14 +4893,14 @@ fn syscall_pipe2(current_authority: borrow ProcessCurrent[current_process, Proce
     return SyscallAction::Resume(0);
 }
 
-// ---- socketpair (GitHub issue #2384) ----
+// ---- AF_UNIX sockets: what they are ready for, and socketpair (GitHub issue #2384) ----
 
-private fn syscall_socket_pair_is_open(fd: usize) -> bool {
-    return unified_fd_kind(kernel_syscall_process_key(), fd) == UnifiedFdKind::SocketPair;
+private fn syscall_unix_is_open(fd: usize) -> bool {
+    return unified_fd_kind(kernel_syscall_process_key(), fd) == UnifiedFdKind::UnixSocket;
 }
 
 // What pipe_poll_state says of one direction; one that is gone is closed.
-private fn syscall_socket_pair_state(process: usize, fd: usize, write: bool) -> usize {
+private fn syscall_unix_state(process: usize, fd: usize, write: bool) -> usize {
     match unified_pipe_lookup(process, fd, write) {
         UnifiedPipeResult::Missing => { return syscall_pipe_state_now(0, 0); }
         UnifiedPipeResult::Found(found) => {
@@ -4879,10 +4918,18 @@ private fn syscall_pipe_state_now(address: usize, generation: usize) -> usize {
 }
 
 // unix_poll: readable with bytes or at the end of file, hung up once both
-// directions have ended, and writable for room alone.
-private fn syscall_socket_pair_bits(read: usize, write: usize) -> usize {
+// directions have ended, and writable for room alone. A socket that listens is
+// readable with a connection to accept, and one that is not connected is hung up.
+private fn syscall_unix_bits(read: usize, write: usize) -> usize {
     let mut mask: usize = 0;
     let ended: bool = pipe_poll_writer_closed(read);
+    if (pipe_poll_unconnected(read) || pipe_poll_listening(read)) {
+        if (pipe_poll_unconnected(read)) { mask = POLLOUT | POLLHUP; }
+        if (pipe_poll_listener_ended(read)) { mask = POLLHUP; }
+        if (pipe_poll_readable(read)) { mask = mask | POLLIN; }
+        if (ended) { mask = mask | POLLIN | TCP_READY_RDHUP; }
+        return mask;
+    }
     if (pipe_poll_readable(read) || ended) { mask = POLLIN; }
     if (ended) { mask = mask | TCP_READY_RDHUP; }
     if (pipe_poll_writable(write)) { mask = mask | POLLOUT; }
@@ -4890,18 +4937,29 @@ private fn syscall_socket_pair_bits(read: usize, write: usize) -> usize {
     return mask;
 }
 
-private fn syscall_socket_pair_mask(process: usize, fd: usize) -> usize {
-    return syscall_socket_pair_bits(syscall_socket_pair_state(process, fd, false),
-                                    syscall_socket_pair_state(process, fd, true));
+private fn syscall_unix_mask(process: usize, fd: usize) -> usize {
+    return syscall_unix_bits(syscall_unix_state(process, fd, false),
+                             syscall_unix_state(process, fd, true));
 }
 
-// shutdown(2): SHUT_RD ends what comes in, SHUT_WR what goes out.
-private fn syscall_socket_pair_shutdown(fd: usize, how: usize) {
-    if (how != 0) { syscall_socket_pair_shut(fd, true); }
-    if (how != 1) { syscall_socket_pair_shut(fd, false); }
+// shutdown(2): SHUT_RD ends what comes in, SHUT_WR what goes out. Without a pipe
+// for what goes out the socket remembers it, and then there is a second look for
+// one that connect has just made.
+private fn syscall_unix_shutdown(fd: usize, how: usize) {
+    if (how != 0 && syscall_unix_connected(fd) == false) {
+        match unified_pipe_lookup(kernel_syscall_process_key(), fd, false) {
+            UnifiedPipeResult::Missing => {}
+            UnifiedPipeResult::Found(found) => {
+                let (address, generation, reader) = found;
+                pipe_socket_mute(address, generation);
+            }
+        }
+    }
+    if (how != 0) { syscall_unix_shut(fd, true); }
+    if (how != 1) { syscall_unix_shut(fd, false); }
 }
 
-private fn syscall_socket_pair_shut(fd: usize, write: bool) {
+private fn syscall_unix_shut(fd: usize, write: bool) {
     match unified_pipe_lookup(kernel_syscall_process_key(), fd, write) {
         UnifiedPipeResult::Missing => {}
         UnifiedPipeResult::Found(found) => {
@@ -4911,14 +4969,56 @@ private fn syscall_socket_pair_shut(fd: usize, write: bool) {
     }
 }
 
-// An unnamed AF_UNIX address: the family alone.
-private fn syscall_socket_pair_name(
+// The sockaddr of a name into `out`, and its length: the family alone for none.
+private fn syscall_unix_sockaddr(name: borrow &UnixName, out: borrow [u8; SOCKADDR_UN_BYTES..])
+        -> {2..<SOCKADDR_UN_BYTES + 1 as usize} {
+    out[0] = LINUX_AF_UNIX as u8;
+    out[1] = 0;
+    slice_copy(out[2..<SOCKADDR_UN_BYTES], name.bytes as []const u8);
+    return 2 + name.length;
+}
+
+// getsockname, or getpeername, whose name is that of who reads what this writes.
+private fn syscall_unix_name(
         current_authority: borrow ProcessCurrent[current_process, ProcessState::Running],
-        address: usize, length_address: usize) -> usize {
-    let mut name: [u8; 2] = { LINUX_AF_UNIX as u8, 0 };
-    match syscall_write_sockaddr(current_authority, address, length_address, name as []const u8) {
+        fd: usize, peer: bool, address: usize, length_address: usize) -> usize {
+    let UnifiedPipeResult::Found(found) =
+            unified_pipe_lookup(kernel_syscall_process_key(), fd, peer) else {
+        UnifiedPipeResult::Missing => { return LINUX_EBADF; }
+    };
+    let (pipe_address, pipe_generation, reader) = found;
+    if (pipe_address == 0) { return LINUX_ENOTCONN; }
+    let mut name: UnixName = pipe_name_get(pipe_address, pipe_generation);
+    let mut bytes: [u8; SOCKADDR_UN_BYTES];
+    zero_fill(bytes as []u8);
+    let length: {2..<SOCKADDR_UN_BYTES + 1 as usize} =
+        syscall_unix_sockaddr(&name, bytes as [u8; SOCKADDR_UN_BYTES..]);
+    let written: []const u8 = bytes as []const u8;
+    match syscall_write_sockaddr(current_authority, address, length_address, written[0..<length]) {
         SyscallAcceptPeerWrite::Errno(errno) => { return errno; }
         SyscallAcceptPeerWrite::Written => { return 0; }
+    }
+}
+
+// The errno of a type or a protocol that AF_UNIX does not have, or 0. Datagrams
+// and SOCK_SEQPACKET are not served.
+private fn syscall_unix_type_errno(type_: usize, protocol: usize) -> usize {
+    if (protocol != 0 && protocol != LINUX_AF_UNIX) { return LINUX_EPROTONOSUPPORT; }
+    let kind: usize = type_ & ~LINUX_SOCK_FLAGS;
+    if (kind >= LINUX_SOCK_MAX) { return LINUX_EINVAL; }
+    if (kind != 1) { return LINUX_ESOCKTNOSUPPORT; }
+    return 0;
+}
+
+// The part of a new pipe for the socket that is to read it.
+private fn syscall_unix_begin(pipe: (usize, usize), connected: bool) {
+    let (address, generation) = pipe;
+    match pipe_take(address, generation) {
+        PipeTakeResult::Missing => {}
+        PipeTakeResult::Ready(owner) => {
+            pipe_socket_begin(owner, connected);
+            pipe_put(owner);
+        }
     }
 }
 
@@ -4932,10 +5032,8 @@ private noinline fn syscall_socketpair(
     };
     if (family == LINUX_AF_INET || family == LINUX_AF_INET6) { return LINUX_EOPNOTSUPP; }
     if (family != LINUX_AF_UNIX) { return LINUX_EAFNOSUPPORT; }
-    if (protocol != 0 && protocol != LINUX_AF_UNIX) { return LINUX_EPROTONOSUPPORT; }
-    let kind: usize = type_ & ~LINUX_SOCK_FLAGS;
-    if (kind > 15) { return LINUX_EINVAL; }
-    if (kind != 1) { return LINUX_ESOCKTNOSUPPORT; }
+    let refused: usize = syscall_unix_type_errno(type_, protocol);
+    if (refused != 0) { return refused; }
     let PipeAllocResult::Allocated(first) = pipe_alloc() else {
         PipeAllocResult::Full => { return LINUX_ENOMEM; }
     };
@@ -4945,6 +5043,8 @@ private noinline fn syscall_socketpair(
             return LINUX_ENOMEM;
         }
     };
+    syscall_unix_begin(first, true);
+    syscall_unix_begin(second, true);
     let left: usize = syscall_socket_pair_end(first, second, type_);
     if (syscall_ppoll_errno(left)) {
         syscall_socket_pair_drop(second, first);
@@ -4978,7 +5078,7 @@ private fn syscall_socket_pair_end(read: (usize, usize), write: (usize, usize), 
         }
     };
     let fd: usize = unified_fd_place_number(place);
-    match unified_socket_pair_end_create(place, read, write, (type_ & LINUX_O_NONBLOCK) != 0) {
+    match unified_unix_socket_create(place, read, write, (type_ & LINUX_O_NONBLOCK) != 0) {
         UnifiedOpenResult::Ok => { return fd; }
         UnifiedOpenResult::Invalid => {
             syscall_socket_pair_drop(read, write);
@@ -5036,7 +5136,7 @@ fn syscall_lseek(reader: borrow &SyscallExt2Reader, fd: usize, offset: usize, wh
         UnifiedFdKind::Socket => { return LINUX_ESPIPE; }
         UnifiedFdKind::PipeRead => { return LINUX_ESPIPE; }
         UnifiedFdKind::PipeWrite => { return LINUX_ESPIPE; }
-        UnifiedFdKind::SocketPair => { return LINUX_ESPIPE; }
+        UnifiedFdKind::UnixSocket => { return LINUX_ESPIPE; }
         UnifiedFdKind::Epoll => { return 0; }
         UnifiedFdKind::EventFd => { return 0; }
         UnifiedFdKind::TimerFd => { return 0; }
@@ -5060,7 +5160,7 @@ private fn syscall_lseek_unheld(kind: UnifiedFdKind) -> usize {
         UnifiedFdKind::Socket => { return LINUX_ESPIPE; }
         UnifiedFdKind::PipeRead => { return LINUX_ESPIPE; }
         UnifiedFdKind::PipeWrite => { return LINUX_ESPIPE; }
-        UnifiedFdKind::SocketPair => { return LINUX_ESPIPE; }
+        UnifiedFdKind::UnixSocket => { return LINUX_ESPIPE; }
         UnifiedFdKind::Epoll => { return 0; }
         UnifiedFdKind::EventFd => { return 0; }
         UnifiedFdKind::TimerFd => { return 0; }
@@ -5366,7 +5466,7 @@ fn syscall_write_segment_with(slot: borrow SyscallSlot[0],
             UnifiedFdKind::PidFd => { return SyscallIoResult::Errno(LINUX_EINVAL); }
             UnifiedFdKind::PtyMaster => { return SyscallIoResult::Errno(LINUX_EINVAL); }
             UnifiedFdKind::PtySlave => { return SyscallIoResult::Errno(LINUX_EINVAL); }
-            UnifiedFdKind::SocketPair => {
+            UnifiedFdKind::UnixSocket => {
                 return syscall_write_pipe_end(current_authority, process, fd, address, length);
             }
             // GitHub issue #1846: /dev/null takes the whole write without
@@ -5634,11 +5734,12 @@ private fn syscall_pipe_poll_parked(frame: MaybeFrame,
 // ---- sendmsg, recvmsg, sendto and recvfrom ----
 //
 // Every socket here is a stream, so a message has no bounds and no sender's
-// name (GitHub issues #1122 and #2384).
+// name (GitHub issues #1122 and #2384). An AF_UNIX one passes open files
+// (SCM_RIGHTS) with the bytes that they were sent with.
 //
-// Current limitations (2026-12-27):
-// - A control message that would pass something (SCM_RIGHTS) is EINVAL on an
-//   AF_UNIX socket. None ever comes with what is received.
+// Current limitations (2027-01-01):
+// - SCM_CREDENTIALS is EINVAL on an AF_UNIX socket, and none ever comes with what
+//   is received.
 // - Of the flags of a receive, those that are not named in
 //   LINUX_MSG_RECEIVE_SERVED are refused. Those of a send that are not
 //   served are ignored.
@@ -5647,7 +5748,7 @@ const LINUX_MSG_RECEIVE_SERVED: usize = LINUX_MSG_DONTWAIT + LINUX_MSG_NOSIGNAL 
     LINUX_MSG_PEEK + LINUX_MSG_WAITALL + LINUX_MSG_CMSG_CLOEXEC;
 
 // What a receive writes besides the bytes: the length of the sender's name,
-// which a stream does not have, and in a msghdr that no control message came.
+// which a stream does not have, and in a msghdr the control messages that came.
 private fn syscall_received(current: borrow ProcessCurrent[process, ProcessState::Running],
         asked: borrow &SyscallBuffers, answer: usize) -> usize {
     if (syscall_ppoll_errno(answer)) { return answer; }
@@ -5661,22 +5762,87 @@ private fn syscall_received(current: borrow ProcessCurrent[process, ProcessState
     }
     if (refused != 0) { return refused; }
     if (asked.header == 0) { return answer; }
+    let mut flags: usize = asked.flags;
+    let mut used: usize = 0;
+    if (asked.files != 0) {
+        let (control, cut) = syscall_receive_files(current, asked);
+        used = control;
+        if (cut) { flags = flags | LINUX_MSG_CTRUNC; }
+    }
     let UserWriteRangeResult::Ok(range) = user_range_check_write(current, asked.header, sizeof(Msghdr)) else {
         UserWriteRangeResult::Fault => { return LINUX_EFAULT; }
     };
     match user_write_join(
-            user_write_u32(current, range, offsetof(Msghdr, flags), asked.flags as u32),
-            user_write_word(current, range, offsetof(Msghdr, control_length), 0)) {
+            user_write_u32(current, range, offsetof(Msghdr, flags), flags as u32),
+            user_write_word(current, range, offsetof(Msghdr, control_length), used)) {
         UserWriteResult::Fault => { return LINUX_EFAULT; }
         UserWriteResult::Written => { return answer; }
     }
 }
 
-// Whether the socket can move bytes, or the errno of one that cannot.
+// Gives the process a descriptor for each of the files that came, as many as the
+// control buffer has room for and the process may have, and writes their numbers
+// there as one SCM_RIGHTS message: Linux's scm_detach_fds. Answers how much of the
+// buffer that took, and whether some of the files did not get one.
+private fn syscall_receive_files(current: borrow ProcessCurrent[process, ProcessState::Running],
+        asked: borrow &SyscallBuffers) -> (usize, bool) {
+    let count: usize = unix_page_count(asked.files);
+    let close_on_exec: bool = (asked.flags & LINUX_MSG_CMSG_CLOEXEC) != 0;
+    let mut room: usize = 0;
+    if (asked.control != 0 && asked.control_length > sizeof(Cmsghdr)) {
+        room = (asked.control_length - sizeof(Cmsghdr)) / 4;
+    }
+    let most: usize = min(count, room);
+    if (most == 0) { return (0, count != 0); }
+    let bytes: usize = sizeof(Cmsghdr) + 4 * most;
+    let UserWriteRangeResult::Ok(range) = user_range_check_write(current, asked.control, bytes) else {
+        UserWriteRangeResult::Fault => { return (0, true); }
+    };
+    let mut given: usize = 0;
+    for index: usize in 0..<UNIX_FILES_MAX {
+        if (index < most && given == index) {
+            let UnifiedFdAllocResult::Allocated(place) =
+                    unified_fd_alloc(kernel_syscall_process_key(), 0, close_on_exec) else {
+                UnifiedFdAllocResult::Refused(why) => { break; }
+            };
+            let mut file: UnifiedObjectHandle = unified_files_file(asked.files, index);
+            match user_write_u32(current, range, sizeof(Cmsghdr) + 4 * index,
+                                 unified_fd_place_number(place) as u32) {
+                UserWriteResult::Fault => { unified_fd_place_cancel(place); }
+                UserWriteResult::Written => {
+                    match unified_fd_install(place, unified_object_handle_slot(file),
+                                             unified_object_handle_generation(file)) {
+                        UnifiedFdInstallResult::Ok => { given = given + 1; }
+                        UnifiedFdInstallResult::Invalid => {}
+                        UnifiedFdInstallResult::RefOverflow => {}
+                        UnifiedFdInstallResult::NoMemory => {}
+                    }
+                }
+            }
+        }
+    }
+    if (given == 0) { return (0, true); }
+    let length: usize = sizeof(Cmsghdr) + 4 * given;
+    match user_write_join(user_write_word(current, range, offsetof(Cmsghdr, length), length),
+            user_write_join(user_write_u32(current, range, offsetof(Cmsghdr, level), 1),
+                            user_write_u32(current, range, offsetof(Cmsghdr, type_), 1))) {
+        UserWriteResult::Fault => { return (0, true); }
+        UserWriteResult::Written => {}
+    }
+    return (min(syscall_control_aligned(length), asked.control_length), given < count);
+}
+
+// CMSG_ALIGN.
+private inline fn syscall_control_aligned(length: usize) -> usize {
+    return (length + sizeof(usize) - 1) & ~(sizeof(usize) - 1);
+}
+
+// Whether the socket can move bytes, or the errno of one that cannot. An AF_UNIX
+// socket says so itself (syscall_pipe_transfer).
 private fn syscall_message_socket(fd: usize) -> usize {
     let not_socket: usize = syscall_socket_fd_errno(fd);
     if (not_socket != 0) { return not_socket; }
-    if (kernel_socket_connected(fd) || syscall_socket_pair_is_open(fd)) { return 0; }
+    if (kernel_socket_connected(fd) || syscall_unix_is_open(fd)) { return 0; }
     return LINUX_ENOTCONN;
 }
 
@@ -5686,7 +5852,7 @@ private fn syscall_message_io(reader: borrow &mut SyscallExt2Reader, frame: Mayb
         !{may_block, changes_witness_ProcessCurrent} {
     let mut wait: SyscallIoWait = SyscallIoWait::Descriptor(fd);
     if ((flags & LINUX_MSG_DONTWAIT) != 0) { wait = SyscallIoWait::Refused; }
-    if (syscall_socket_pair_is_open(fd)) {
+    if (syscall_unix_is_open(fd)) {
         return syscall_pipe_io(reader, frame, current, fd, buffers, operation, wait);
     }
     return syscall_socket_io(reader, frame, current, fd, buffers, operation, wait);
@@ -5708,7 +5874,7 @@ private noinline fn syscall_recvfrom(reader: borrow &mut SyscallExt2Reader, fram
         current: sink ProcessCurrent[process, ProcessState::Running],
         fd: usize, ubuf: usize, size: usize, flags: usize, name: usize) -> SyscallAction
         !{may_block, requires_irq_unmasked} {
-    let mut buffers: SyscallBuffers = { ubuf, size, false, 0, 0, 0 };
+    let mut buffers: SyscallBuffers = { ubuf, size, false, 0, 0, 0, 0, 0, 0 };
     let (entered, name_length) = syscall_sixth_argument(frame);
     if (name != 0) { buffers.name_length = name_length; }
     return syscall_receive(reader, entered, current, fd, buffers, flags);
@@ -5731,7 +5897,8 @@ private fn syscall_receive(reader: borrow &mut SyscallExt2Reader, frame: MaybeFr
 }
 
 // A destination: checked as Linux's move_addr_to_kernel does, and then of no
-// use to a connected TCP socket. An AF_UNIX stream refuses one.
+// use to a connected TCP socket. An AF_UNIX stream refuses one, as Linux's
+// unix_stream_sendmsg.
 private fn syscall_message_name(current: borrow ProcessCurrent[process, ProcessState::Running],
         fd: usize, name: usize, length: usize) -> usize {
     if (name == 0) { return 0; }
@@ -5739,7 +5906,10 @@ private fn syscall_message_name(current: borrow ProcessCurrent[process, ProcessS
         SyscallSockaddrRead::Errno(errno) => { return errno; }
         SyscallSockaddrRead::Read(found) => {}
     }
-    if (length != 0 && syscall_socket_pair_is_open(fd)) { return LINUX_EISCONN; }
+    if (length != 0 && syscall_unix_is_open(fd)) {
+        if (syscall_unix_connected(fd)) { return LINUX_EISCONN; }
+        return LINUX_EOPNOTSUPP;
+    }
     return 0;
 }
 
@@ -5747,7 +5917,7 @@ private noinline fn syscall_sendto(reader: borrow &mut SyscallExt2Reader, frame:
         current: sink ProcessCurrent[process, ProcessState::Running],
         fd: usize, buff: usize, len: usize, flags: usize, name: usize) -> SyscallAction
         !{may_block, changes_witness_ProcessCurrent} {
-    let mut buffers: SyscallBuffers = { buff, len, false, 0, 0, 0 };
+    let mut buffers: SyscallBuffers = { buff, len, false, 0, 0, 0, 0, 0, 0 };
     let (entered, name_length) = syscall_sixth_argument(frame);
     let mut refused: usize = syscall_socket_fd_errno(fd);
     if (refused == 0) { refused = syscall_message_name(current, fd, name, name_length); }
@@ -5766,6 +5936,7 @@ private fn syscall_send(reader: borrow &mut SyscallExt2Reader, frame: MaybeFrame
     if (syscall_message_socket(fd) == 0) {
         return syscall_message_io(reader, frame, current, fd, buffers, operation, flags);
     }
+    unified_files_drop(buffers.files);
     if (operation == SyscallSocketIo::WriteNoSignal) {
         return syscall_finish_current(frame, SyscallAction::Resume(LINUX_EPIPE), current);
     }
@@ -5818,7 +5989,8 @@ private noinline fn syscall_recvmsg(reader: borrow &mut SyscallExt2Reader, frame
         }
         SyscallMessage::Found(found) => { found }
     };
-    let mut buffers: SyscallBuffers = { message.vector, message.count, true, msg, 0, flags & LINUX_MSG_CMSG_CLOEXEC };
+    let mut buffers: SyscallBuffers = { message.vector, message.count, true, msg, 0,
+        flags & LINUX_MSG_CMSG_CLOEXEC, message.control, message.control_length, 0 };
     if (message.name != 0) { buffers.name_length = msg + offsetof(Msghdr, name_length); }
     return syscall_receive(reader, frame, current, fd, buffers, flags);
 }
@@ -5835,23 +6007,25 @@ private noinline fn syscall_sendmsg(reader: borrow &mut SyscallExt2Reader, frame
         }
         SyscallMessage::Found(found) => { found }
     };
-    let mut buffers: SyscallBuffers = { message.vector, message.count, true, 0, 0, 0 };
+    let mut buffers: SyscallBuffers = { message.vector, message.count, true, 0, 0, 0, 0, 0, 0 };
     if (message.name_length != 0) {
         refused = syscall_message_name(current, fd, message.name, message.name_length);
     }
     if (refused == 0 && message.control != 0) {
         refused = syscall_message_control(current, message.control, message.control_length,
-            syscall_socket_pair_is_open(fd));
+            syscall_unix_is_open(fd), &buffers);
     }
+    if (refused != 0) { unified_files_drop(buffers.files); }
     if (refused != 0) { return syscall_finish_current(frame, SyscallAction::Resume(refused), current); }
     return syscall_send(reader, frame, current, fd, buffers, flags);
 }
 
 // The control messages of a send. Those of another level are skipped. TCP takes
 // SCM_RIGHTS and SCM_CREDENTIALS and does nothing with them (Linux's
-// __sock_cmsg_send); an AF_UNIX socket would pass them on.
+// __sock_cmsg_send). The files that an AF_UNIX socket is to pass go to
+// `buffers.files`, and are the caller's also when the answer is an errno.
 private fn syscall_message_control(current: borrow ProcessCurrent[process, ProcessState::Running],
-        control: usize, length: usize, unix: bool) -> usize {
+        control: usize, length: usize, unix: bool, buffers: &mut SyscallBuffers) -> usize {
     // Linux's net.core.optmem_max.
     if (length > 131072) { return LINUX_ENOBUFS; }
     let mut at: usize = 0;
@@ -5867,10 +6041,50 @@ private fn syscall_message_control(current: borrow ProcessCurrent[process, Proce
         let (type_read, type_) = user_read_u32(range, offsetof(Cmsghdr, type_));
         if (length_read == false || level_read == false || type_read == false) { return LINUX_EFAULT; }
         if (own < sizeof(Cmsghdr) || own > length - at) { return LINUX_EINVAL; }
-        if (level == 1 && (unix || (type_ != 1 && type_ != 2))) { return LINUX_EINVAL; }
-        let next: usize = at + ((own + sizeof(usize) - 1) & ~(sizeof(usize) - 1));
+        if (level == 1 && type_ != 1 && (unix || type_ != 2)) { return LINUX_EINVAL; }
+        if (level == 1 && unix) {
+            let refused: usize = syscall_message_files(current, address + sizeof(Cmsghdr),
+                                                       (own - sizeof(Cmsghdr)) / 4, buffers);
+            if (refused != 0) { return refused; }
+        }
+        let next: usize = at + syscall_control_aligned(own);
         if (next > length) { return 0; }
         at = next;
+    }
+    return 0;
+}
+
+// The `count` descriptors of an SCM_RIGHTS message at `address`: each file gets a
+// reference and goes to `buffers.files` (Linux's scm_fp_copy).
+private fn syscall_message_files(current: borrow ProcessCurrent[process, ProcessState::Running],
+        address: usize, count: usize, buffers: &mut SyscallBuffers) -> usize {
+    if (count == 0) { return 0; }
+    if (count > UNIX_FILES_MAX) { return LINUX_EINVAL; }
+    if (buffers.files == 0) { buffers.files = unix_page_new(true); }
+    if (buffers.files == 0) { return LINUX_ENOMEM; }
+    if (unix_page_count(buffers.files) + count > UNIX_FILES_MAX) { return LINUX_EINVAL; }
+    let UserReadRangeResult::Ok(range) = user_range_check_read(current, address, 4 * count) else {
+        UserReadRangeResult::Fault => { return LINUX_EFAULT; }
+    };
+    let process: usize = kernel_syscall_process_key();
+    let most: usize = kernel_syscall_fd_limit_soft();
+    for index: usize in 0..<UNIX_FILES_MAX {
+        if (index >= count) { break; }
+        let (read, fd) = user_read_u32(range, 4 * index);
+        if (read == false) { return LINUX_EFAULT; }
+        let UnifiedSocketResult::Found(file) = unified_fd_object(process, fd as usize) else {
+            UnifiedSocketResult::Missing => { return LINUX_EBADF; }
+        };
+        match unified_object_passed_retain(file, most) {
+            UnifiedMessageRetain::Missing => { return LINUX_EBADF; }
+            UnifiedMessageRetain::TooMany => { return LINUX_ETOOMANYREFS; }
+            UnifiedMessageRetain::Ok => {
+                if (unified_files_add(buffers.files, file) == false) {
+                    unified_object_message_release(file, true);
+                    return LINUX_EINVAL;
+                }
+            }
+        }
     }
     return 0;
 }
@@ -5931,7 +6145,7 @@ fn syscall_read_segment_with(reader: borrow &SyscallExt2Reader, slot: borrow Sys
             UnifiedFdKind::PidFd => { return SyscallIoResult::Errno(LINUX_EINVAL); }
             UnifiedFdKind::PtyMaster => { return SyscallIoResult::Errno(LINUX_EINVAL); }
             UnifiedFdKind::PtySlave => { return SyscallIoResult::Errno(LINUX_EINVAL); }
-            UnifiedFdKind::SocketPair => {
+            UnifiedFdKind::UnixSocket => {
                 return syscall_read_pipe_end(current_authority, process, fd, address, requested);
             }
             // GitHub issue #1846: a read of /dev/null is end of file.
@@ -6070,7 +6284,7 @@ fn syscall_poll_fd_ready(fd: usize) -> (bool, usize) {
         UnifiedFdKind::Framebuffer => { return (true, POLLIN | POLLOUT); }
         UnifiedFdKind::PipeRead => { return syscall_poll_pipe(process, fd); }
         UnifiedFdKind::PipeWrite => { return syscall_poll_pipe(process, fd); }
-        UnifiedFdKind::SocketPair => { return (true, syscall_socket_pair_mask(process, fd)); }
+        UnifiedFdKind::UnixSocket => { return (true, syscall_unix_mask(process, fd)); }
         UnifiedFdKind::Epoll => {
             let (address, generation) = unified_epoll_lookup(process, fd);
             if (syscall_epoll_ready(address, generation)) { return (true, POLLIN); }
@@ -6620,7 +6834,7 @@ fn syscall_ppoll_dispatch(current_authority: borrow ProcessCurrent[current_proce
 const PPOLL_NOTE_READER: usize = 0x10000;
 const PPOLL_NOTE_SOCKET: usize = 0x20000;
 // One direction of a socketpair; the one to write follows the one to read.
-const PPOLL_NOTE_PAIR: usize = 0x40000;
+const PPOLL_NOTE_UNIX: usize = 0x40000;
 const PPOLL_NOTE_EPOLL: usize = 0x80000;
 // An eventfd or a timerfd, which is both ends of its record.
 const PPOLL_NOTE_EVENT: usize = 0x100000;
@@ -6655,7 +6869,7 @@ private fn syscall_ppoll_note(out: &mut SyscallPpollPipeWait,
         return;
     }
     let mut kind: usize = 0;
-    if (syscall_socket_pair_is_open(fd)) { kind = PPOLL_NOTE_PAIR; }
+    if (syscall_unix_is_open(fd)) { kind = PPOLL_NOTE_UNIX; }
     syscall_ppoll_note_pipe(out, polled, fd, false, word | kind);
     if (kind != 0) { syscall_ppoll_note_pipe(out, polled, fd, true, word | kind); }
 }
@@ -6666,6 +6880,8 @@ private fn syscall_ppoll_note_pipe(out: &mut SyscallPpollPipeWait,
         UnifiedPipeResult::Missing => {}
         UnifiedPipeResult::Found(found) => {
             let (address, generation, reader) = found;
+            // An AF_UNIX socket that is not connected writes none.
+            if (address == 0) { return; }
             let mut kind: usize = 0;
             if (reader) { kind = PPOLL_NOTE_READER; }
             syscall_ppoll_note_add(out, polled, (address, generation), word | kind);
@@ -6777,13 +6993,19 @@ private fn syscall_ppoll_register(table: sink PollTable[waiter],
         mask = syscall_pty_state_bits(syscall_pipe_state_now(address, generation),
                                       (word & PPOLL_NOTE_PTY_MASTER) != 0);
     }
-    if ((word & PPOLL_NOTE_PAIR) != 0) {
-        // Both directions are looked at once both can wake this call.
-        if (reader) { return (after, false); }
+    if ((word & PPOLL_NOTE_UNIX) != 0) {
+        // Both directions are looked at once both can wake this call. A socket that
+        // is not connected has one.
         mask = 0;
-        if (entry_index != 0) {
+        if (reader) {
+            let state: usize = syscall_pipe_state_now(address, generation);
+            if (pipe_poll_listening(state) == false && pipe_poll_unconnected(state) == false) {
+                return (after, false);
+            }
+            mask = syscall_unix_bits(state, 0);
+        } else if (entry_index != 0) {
             let before: {0..<POLL_TABLE_ENTRIES as usize} = entry_index - 1;
-            mask = syscall_socket_pair_bits(
+            mask = syscall_unix_bits(
                 syscall_pipe_state_now(polled[before * POLL_TABLE_ENTRY_WORDS],
                                        polled[before * POLL_TABLE_ENTRY_WORDS + 1]),
                 syscall_pipe_state_now(address, generation));
@@ -7289,8 +7511,8 @@ private fn syscall_poll_records_bits(records: borrow &UnifiedPollRecords) -> usi
         if (records.address == 0) { return POLLOUT | POLLHUP; }
         return tcp_connection_ready_hint(records.address, records.generation);
     }
-    if (records.kind == UnifiedFdKind::SocketPair) {
-        return syscall_socket_pair_bits(
+    if (records.kind == UnifiedFdKind::UnixSocket) {
+        return syscall_unix_bits(
             syscall_pipe_state_now(records.address, records.generation),
             syscall_pipe_state_now(records.write_address, records.write_generation));
     }
@@ -7452,7 +7674,7 @@ private noinline fn syscall_epoll_ctl(
         UnifiedFdKind::Socket => {}
         UnifiedFdKind::PipeRead => {}
         UnifiedFdKind::PipeWrite => {}
-        UnifiedFdKind::SocketPair => {}
+        UnifiedFdKind::UnixSocket => {}
         UnifiedFdKind::EventFd => {}
         UnifiedFdKind::TimerFd => {}
         UnifiedFdKind::PidFd => {}
@@ -9759,17 +9981,15 @@ private fn syscall_socket_fd_errno(fd: usize) -> usize {
         UnifiedFdSnapshot::Missing => { return LINUX_EBADF; }
         UnifiedFdSnapshot::Found(fields) => {
             if (fields.kind == UnifiedFdKind::Socket ||
-                fields.kind == UnifiedFdKind::SocketPair) { return 0; }
+                fields.kind == UnifiedFdKind::UnixSocket) { return 0; }
             return LINUX_ENOTSOCK;
         }
     }
 }
 
 // The errno of a call whose socket could not be claimed, because there is none
-// (or another thread has just put one there). A socketpair's end has no name to
-// give it, listens to nobody and is connected already.
+// (or another thread has just put one there).
 private fn syscall_no_socket_errno(fd: usize) -> usize {
-    if (syscall_socket_pair_is_open(fd)) { return LINUX_EINVAL; }
     let errno: usize = syscall_socket_fd_errno(fd);
     if (errno == 0) { return LINUX_EBADF; }
     return errno;
@@ -9991,6 +10211,9 @@ private noinline fn syscall_connect(reader: borrow &mut SyscallExt2Reader, frame
         current: sink ProcessCurrent[process, ProcessState::Running], fd: usize,
         address: usize, length: usize) -> SyscallAction
         !{may_block, changes_witness_ProcessCurrent} {
+    if (syscall_unix_is_open(fd)) {
+        return syscall_unix_connect(reader, frame, current, fd, address, length);
+    }
     if (syscall_ext2_reader_take(reader)) { kernel_ext2_read_leave(); }
     let started: SyscallConnectStart = match kernel_socket_claim(fd) {
         KernelSocketClaimResult::Missing => { SyscallConnectStart::Errno(syscall_no_socket_errno(fd)) }
@@ -10202,6 +10425,558 @@ private fn syscall_connect_wait(fd: usize, handle: UnifiedObjectHandle, started:
     return LINUX_ECONNABORTED;
 }
 
+// ---- bind, listen, connect and accept of AF_UNIX (GitHub issue #2384) ----
+//
+// A socket that is not connected has one pipe, the one that it reads, and that
+// record says what it is (PipeSocket, kernel/kernel/pipe.tkb). connect makes the
+// other pipe and the peer's socket, which reads the new one and writes the first,
+// and puts it in the queue of the socket that listens. So the connection is there
+// when connect returns, whether or not anyone accepts it, as on Linux.
+//
+// Current limitations (2027-01-01):
+// - Two threads in connect on one socket: the second gets EALREADY, where Linux
+//   lets it wait for the first.
+// - A connection that the listener closes before accept ends like any other. Linux
+//   gives ECONNRESET there, and where unread bytes are left at a close.
+
+must_use variant SyscallUnixAddress { Errno(usize); Name(UnixName); }
+
+// The name in a struct sockaddr_un, of no length when only the family is there.
+private fn syscall_unix_address(current: borrow ProcessCurrent[process, ProcessState::Running],
+                                address: usize, given: usize) -> SyscallUnixAddress {
+    let length: usize = (given as u32) as usize;
+    if (length > 128) { return SyscallUnixAddress::Errno(LINUX_EINVAL); }
+    let mut name: UnixName;
+    name.length = 0;
+    zero_fill(name.bytes as []u8);
+    if (length < 2) { return SyscallUnixAddress::Errno(LINUX_EINVAL); }
+    let UserReadRangeResult::Ok(range) = user_range_check_read(current, address, length) else {
+        UserReadRangeResult::Fault => { return SyscallUnixAddress::Errno(LINUX_EFAULT); }
+    };
+    let (low_read, low) = user_read_byte(range, 0);
+    let (high_read, high) = user_read_byte(range, 1);
+    if (low_read == false || high_read == false) { return SyscallUnixAddress::Errno(LINUX_EFAULT); }
+    // struct sockaddr_un itself is one byte less than what there is room for here.
+    if (low != (LINUX_AF_UNIX as u8) || high != 0 || length >= SOCKADDR_UN_BYTES) {
+        return SyscallUnixAddress::Errno(LINUX_EINVAL);
+    }
+    for index: usize in 0..<UNIX_NAME_BYTES - 1 {
+        if (index >= length - 2) { break; }
+        let (read, value) = user_read_byte(range, 2 + index);
+        if (read == false) { return SyscallUnixAddress::Errno(LINUX_EFAULT); }
+        // A path ends at its first zero byte. An abstract name has all.
+        if (value == 0 && index != 0 && name.bytes[0] != 0) { break; }
+        name.bytes[index] = value;
+        name.length = index + 1;
+    }
+    // And has that byte, as in unix_mkname_bsd.
+    if (name.length != 0 && name.bytes[0] != 0) {
+        let length: usize = name.length;
+        if (length < UNIX_NAME_BYTES) { name.length = length + 1; }
+    }
+    return SyscallUnixAddress::Name(name);
+}
+
+private fn syscall_unix_connected(fd: usize) -> bool {
+    match unified_pipe_lookup(kernel_syscall_process_key(), fd, true) {
+        UnifiedPipeResult::Missing => { return false; }
+        UnifiedPipeResult::Found(found) => {
+            let (address, generation, reader) = found;
+            return address != 0;
+        }
+    }
+}
+
+// A path name in the path buffer, as kernel_syscall_path_name has it there.
+private fn syscall_unix_path(slot: borrow SyscallSlot[0], name: borrow &UnixName) -> SyscallPathResult
+        ensures init(syscall_scratch[slot.index].path_buffer) {
+    zero_fill(syscall_scratch[slot.index].path_buffer as []u8);
+    let buffer = syscall_scratch[slot.index].path_buffer as [u8; SYSCALL_PATH_MAX..];
+    slice_copy(buffer[0..<UNIX_NAME_BYTES], name.bytes as []const u8);
+    let length: usize = name.length;
+    if (length == 0) { return SyscallPathResult::Empty; }
+    return syscall_path_split(buffer, length - 1);
+}
+
+private noinline fn syscall_unix_bind(frame: MaybeFrame,
+        current: sink ProcessCurrent[process, ProcessState::Running], fd: usize,
+        address: usize, length: usize) -> SyscallAction {
+    let mut name: UnixName = match syscall_unix_address(current, address, length) {
+        SyscallUnixAddress::Errno(errno) => {
+            return syscall_finish_current(frame, SyscallAction::Resume(errno), current);
+        }
+        SyscallUnixAddress::Name(given) => { given }
+    };
+    let UnifiedSocketResult::Found(file) = unified_fd_object(kernel_syscall_process_key(), fd) else {
+        UnifiedSocketResult::Missing => {
+            return syscall_finish_current(frame, SyscallAction::Resume(LINUX_EBADF), current);
+        }
+    };
+    let mut pipe: (usize, usize) = (0, 0);
+    // Another thread can have put another file there by now, whose end would not
+    // take the name back.
+    if (unified_object_is_unix(file)) {
+        match unified_object_pipe(file, false) {
+            UnifiedPipeResult::Missing => {}
+            UnifiedPipeResult::Found(found) => {
+                let (pipe_address, pipe_generation, reader) = found;
+                pipe = (pipe_address, pipe_generation);
+            }
+        }
+    }
+    let (bound, bound_generation) = pipe;
+    if (bound == 0) {
+        return syscall_finish_current(frame, SyscallAction::Resume(LINUX_EBADF), current);
+    }
+    if (name.length == 0 || name.bytes[0] == 0) {
+        let answer: usize = syscall_unix_bind_abstract(pipe, &name);
+        return syscall_finish_current(frame, SyscallAction::Resume(answer), current);
+    }
+    let MaybeFrame::Frame(entry) = frame else {
+        // Only the kernel's own dispatch has no frame.
+        MaybeFrame::NoFrame => {
+            return syscall_finish_current(MaybeFrame::NoFrame, SyscallAction::Resume(LINUX_EBADF), current);
+        }
+    };
+    let permissions: usize = syscall_umasked(current, 0x1FF, 0x1FF);
+    let mut original: ProcessWaitIdentity = kernel_process_ext2_wait_begin(current);
+    let Ext2MkdirMutationTake::Acquired(guard) = ext2_mkdir_mutation_take(entry, original) else {
+        Ext2MkdirMutationTake::Refused => { return SyscallAction::Unreachable; }
+    };
+    let ProcessRunningHere::Running(resumed) = kernel_process_ext2_wait_complete(original) else {
+        ProcessRunningHere::Idle => {
+            kernel_ext2_mutation_give(guard);
+            return SyscallAction::Unreachable;
+        }
+    };
+    let slot: SyscallSlot[0] = syscall_slot_acquire();
+    let answer: usize = syscall_unix_bind_path(slot, guard, pipe, &name, permissions);
+    syscall_slot_release(slot);
+    kernel_ext2_mutation_give(guard);
+    return syscall_finish_current(MaybeFrame::Frame(entry), SyscallAction::Resume(answer), resumed);
+}
+
+// An abstract name, or for an empty one a name of five digits that nobody has
+// (Linux's unix_autobind).
+private fn syscall_unix_bind_abstract(pipe: (usize, usize), name: borrow &UnixName) -> usize {
+    let (address, generation) = pipe;
+    if (name.length != 0) { return syscall_unix_name_errno(pipe_name_set(address, generation, name, 0)); }
+    let mut given: UnixName;
+    zero_fill(given.bytes as []u8);
+    given.length = 6;
+    let start: usize = random_word() as usize;
+    for step: usize in 0..<0x100000 {
+        let number: usize = (start + step) & 0xFFFFF;
+        for digit: usize in 0..<5 {
+            let value: usize = (number >> (16 - 4 * digit)) & 0xF;
+            let mut letter: usize = 0x30 + value;
+            if (value > 9) { letter = 0x57 + value; }
+            given.bytes[1 + digit] = letter as u8;
+        }
+        match pipe_name_set(address, generation, &given, 0) {
+            PipeNameSet::Ok => { return 0; }
+            // As on Linux, a socket that has a name keeps it.
+            PipeNameSet::HasName => { return 0; }
+            PipeNameSet::InUse => {}
+        }
+    }
+    return LINUX_ENOSPC;
+}
+
+private fn syscall_unix_name_errno(set: PipeNameSet) -> usize {
+    match set {
+        PipeNameSet::Ok => { return 0; }
+        PipeNameSet::HasName => { return LINUX_EINVAL; }
+        PipeNameSet::InUse => { return LINUX_EADDRINUSE; }
+    }
+}
+
+// A path: bind makes the file, which must not be there, and the name means its
+// inode.
+private fn syscall_unix_bind_path(slot: borrow SyscallSlot[0],
+        guard: borrow Ext2MutationGuard[&ext2_mutation_lock], pipe: (usize, usize),
+        name: borrow &UnixName, permissions: usize) -> usize {
+    let (address, generation) = pipe;
+    let mut mount: Ext2Mount = match syscall_filesystem_mutating(guard) {
+        SyscallFilesystemReady::Unconfigured => { return LINUX_EBADF; }
+        SyscallFilesystemReady::Configured(found) => { found }
+    };
+    let span: SyscallPathSpan = match syscall_unix_path(slot, name) {
+        SyscallPathResult::Errno(errno) => { return errno; }
+        SyscallPathResult::Empty => { return LINUX_ENOENT; }
+        SyscallPathResult::Name(path) => { path }
+    };
+    let buffer = syscall_scratch[slot.index].path_buffer as [u8; SYSCALL_PATH_MAX..];
+    let absolute: bool = buffer[0] == 0x2F;
+    let path: []u8 = buffer[span.start..<span.limit];
+    let parent: SyscallParent = match kernel_syscall_parent_of(&mount, LINUX_AT_FDCWD, absolute, path) {
+        SyscallParentResult::Errno(errno) => { return errno; }
+        SyscallParentResult::Found(found) => { found }
+    };
+    let leaf: []u8 = kernel_syscall_leaf(path, parent);
+    // No leaf: the root.
+    if (leaf.len == 0 || kernel_syscall_leaf_is_dot(leaf) || kernel_syscall_leaf_is_dot_dot(leaf)) {
+        return LINUX_EADDRINUSE;
+    }
+    if ((ext2_inode_mode(&mount, parent.inode) & 0xF000) != 0x4000) { return LINUX_ENOTDIR; }
+    match ext2_lookup_directory(&mount, parent.inode, leaf) {
+        Ext2LookupResult::Found(existing) => { return LINUX_EADDRINUSE; }
+        Ext2LookupResult::Invalid => { return LINUX_EIO; }
+        Ext2LookupResult::NotFound => {}
+    }
+    // A trailing slash asks for a directory.
+    if (parent.leaf_end != path.len) { return LINUX_ENOENT; }
+    if (root_medium_read_only()) { return LINUX_EROFS; }
+    let mut own: UnixName = pipe_name_get(address, generation);
+    if (own.length != 0) { return LINUX_EINVAL; }
+    let inode: usize = match ext2_create_socket_in(guard, &mount, parent.inode, leaf, permissions) {
+        Ext2CreateEmptyResult::Invalid => { return LINUX_EIO; }
+        Ext2CreateEmptyResult::NoSpace => { return LINUX_ENOSPC; }
+        Ext2CreateEmptyResult::Created(made) => { made }
+    };
+    let answer: usize = syscall_unix_name_errno(pipe_name_set(address, generation, name, inode));
+    if (answer != 0) {
+        // Another thread has given it an abstract name meanwhile.
+        let removed: usize = syscall_ext2_unlink_retaining(&mount, guard, parent.inode, leaf);
+    }
+    return answer;
+}
+
+private fn syscall_unix_listen(fd: usize, backlog: usize) -> usize {
+    let UnifiedPipeResult::Found(found) = unified_pipe_lookup(kernel_syscall_process_key(), fd, false) else {
+        UnifiedPipeResult::Missing => { return LINUX_EBADF; }
+    };
+    let (address, generation, reader) = found;
+    let mut name: UnixName = pipe_name_get(address, generation);
+    if (name.length == 0) { return LINUX_EINVAL; }
+    let PipeTakeResult::Ready(owner) = pipe_take(address, generation) else {
+        PipeTakeResult::Missing => { return LINUX_EBADF; }
+    };
+    let socket: PipeSocket = pipe_of(owner).socket;
+    if (socket != PipeSocket::Unconnected && socket != PipeSocket::Listening) {
+        pipe_put(owner);
+        return LINUX_EINVAL;
+    }
+    let listening = pipe_socket_listen(owner, min((backlog as u32) as usize, LINUX_SOMAXCONN));
+    pipe_put_changed(owner, listening);
+    return 0;
+}
+
+private noinline fn syscall_unix_connect(reader: borrow &mut SyscallExt2Reader, frame: MaybeFrame,
+        current: sink ProcessCurrent[process, ProcessState::Running], fd: usize,
+        address: usize, length: usize) -> SyscallAction
+        !{may_block, changes_witness_ProcessCurrent} {
+    let mut answer: usize = 0;
+    let mut inode: usize = 0;
+    let mut listener: (usize, usize) = (0, 0);
+    let mut name: UnixName;
+    name.length = 0;
+    zero_fill(name.bytes as []u8);
+    match syscall_unix_address(current, address, length) {
+        SyscallUnixAddress::Errno(errno) => { answer = errno; }
+        SyscallUnixAddress::Name(given) => { name = given; }
+    }
+    if (answer == 0 && name.length == 0) { answer = LINUX_EINVAL; }
+    if (answer == 0 && name.bytes[0] != 0) {
+        let slot: SyscallSlot[0] = syscall_slot_acquire();
+        match syscall_unix_path_inode(reader, slot, &name) {
+            SyscallAttributeTarget::Errno(errno) => { answer = errno; }
+            SyscallAttributeTarget::Inode(found) => { inode = found; }
+        }
+        syscall_slot_release(slot);
+    }
+    // While no writer of ext2 can give the inode to another file.
+    if (answer == 0) { listener = pipe_name_find(&name, inode); }
+    // An ext2 writer waits for every reader, so this call is none while it sleeps.
+    if (syscall_ext2_reader_take(reader)) { kernel_ext2_read_leave(); }
+    if (answer == 0) {
+        match syscall_fd_hold(current, fd) {
+            FdHeld::Missing => { answer = LINUX_EBADF; }
+            FdHeld::Held(hold) => {
+                let mut file: UnifiedObjectHandle = unified_fd_hold_file(hold);
+                answer = syscall_unix_connect_held(fd, file, listener);
+                let mut connected: UnifiedObjectHandle = unified_fd_hold_file(hold);
+                if (answer == 0) { syscall_unix_shut_early(connected); }
+                syscall_fd_hold_end(hold);
+            }
+        }
+    }
+    let MaybeFrame::Frame(entry) = frame else {
+        MaybeFrame::NoFrame => {
+            return syscall_finish_current(MaybeFrame::NoFrame, SyscallAction::Resume(answer), current);
+        }
+    };
+    return syscall_finish_wait(current, entry, answer, 0);
+}
+
+// The inode of a path that names a socket.
+private fn syscall_unix_path_inode(reader: borrow &SyscallExt2Reader, slot: borrow SyscallSlot[0],
+                                   name: borrow &UnixName) -> SyscallAttributeTarget {
+    let mut mount: Ext2Mount = match syscall_filesystem_reading(reader) {
+        SyscallFilesystemReady::Unconfigured => { return SyscallAttributeTarget::Errno(LINUX_EBADF); }
+        SyscallFilesystemReady::Configured(found) => { found }
+    };
+    let span: SyscallPathSpan = match syscall_unix_path(slot, name) {
+        SyscallPathResult::Errno(errno) => { return SyscallAttributeTarget::Errno(errno); }
+        SyscallPathResult::Empty => { return SyscallAttributeTarget::Errno(LINUX_ENOENT); }
+        SyscallPathResult::Name(path) => { path }
+    };
+    let buffer = syscall_scratch[slot.index].path_buffer as [u8; SYSCALL_PATH_MAX..];
+    let path: []u8 = buffer[span.start..<span.limit];
+    match ext2_lookup_path_last_from(&mount, EXT2_ROOT_INODE, EXT2_ROOT_INODE, path, Ext2LastLink::Follow) {
+        Ext2PathResult::Invalid => { return SyscallAttributeTarget::Errno(LINUX_EINVAL); }
+        Ext2PathResult::NotDirectory => { return SyscallAttributeTarget::Errno(LINUX_ENOTDIR); }
+        Ext2PathResult::NotFound => { return SyscallAttributeTarget::Errno(LINUX_ENOENT); }
+        Ext2PathResult::Loop => { return SyscallAttributeTarget::Errno(LINUX_ELOOP); }
+        Ext2PathResult::TooLong => { return SyscallAttributeTarget::Errno(LINUX_ENAMETOOLONG); }
+        Ext2PathResult::Found(inode) => {
+            if ((ext2_inode_mode(&mount, inode) & 0xF000) != EXT2_MODE_SOCKET) {
+                return SyscallAttributeTarget::Errno(LINUX_ECONNREFUSED);
+            }
+            return SyscallAttributeTarget::Inode(inode);
+        }
+    }
+}
+
+private fn syscall_unix_connect_held(fd: usize, file: UnifiedObjectHandle, listener: (usize, usize))
+        -> usize !{may_block} {
+    let UnifiedPipeResult::Found(found) = unified_object_pipe(file, false) else {
+        UnifiedPipeResult::Missing => { return LINUX_EBADF; }
+    };
+    let (address, generation, reader) = found;
+    let (listener_address, listener_generation) = listener;
+    if (listener_address == 0) { return LINUX_ECONNREFUSED; }
+    let PipeTakeResult::Ready(owner) = pipe_take(address, generation) else {
+        PipeTakeResult::Missing => { return LINUX_EBADF; }
+    };
+    let mut refused: usize = 0;
+    match pipe_of(owner).socket {
+        PipeSocket::Unconnected => { pipe_socket_connecting(owner); }
+        PipeSocket::Connected => { refused = LINUX_EISCONN; }
+        PipeSocket::Connecting => { refused = LINUX_EALREADY; }
+        PipeSocket::Listening => { refused = LINUX_EINVAL; }
+        PipeSocket::None => { refused = LINUX_EINVAL; }
+    }
+    pipe_put(owner);
+    if (refused != 0) {
+        // Linux looks at the listener first.
+        if (syscall_unix_listens(listener) == false) { return LINUX_ECONNREFUSED; }
+        return refused;
+    }
+    let answer: usize = syscall_unix_connect_to(fd, file, (address, generation), listener);
+    let PipeTakeResult::Ready(done) = pipe_take(address, generation) else {
+        PipeTakeResult::Missing => { return answer; }
+    };
+    pipe_socket_begin(done, answer == 0);
+    // Whoever polls the socket sees it connected.
+    let changed = pipe_changed(done);
+    pipe_put_changed(done, changed);
+    return answer;
+}
+
+private fn syscall_unix_listens(listener: (usize, usize)) -> bool {
+    let (address, generation) = listener;
+    let PipeTakeResult::Ready(owner) = pipe_take(address, generation) else {
+        PipeTakeResult::Missing => { return false; }
+    };
+    let listens: bool = pipe_of(owner).socket == PipeSocket::Listening && pipe_of(owner).shut == false;
+    pipe_put(owner);
+    return listens;
+}
+
+// After connect: a shutdown before it can have ended what the socket writes.
+private fn syscall_unix_shut_early(file: UnifiedObjectHandle) {
+    let UnifiedPipeResult::Found(read) = unified_object_pipe(file, false) else {
+        UnifiedPipeResult::Missing => { return; }
+    };
+    let (address, generation, reader) = read;
+    let PipeTakeResult::Ready(owner) = pipe_take(address, generation) else {
+        PipeTakeResult::Missing => { return; }
+    };
+    let mute: bool = pipe_of(owner).mute;
+    pipe_put(owner);
+    if (mute == false) { return; }
+    match unified_object_pipe(file, true) {
+        UnifiedPipeResult::Missing => {}
+        UnifiedPipeResult::Found(written) => {
+            let (write_address, write_generation, same) = written;
+            pipe_shut(write_address, write_generation);
+        }
+    }
+}
+
+// The pipe `read` is the socket's own. On an errno everything that was made here is
+// gone.
+private fn syscall_unix_connect_to(fd: usize, file: UnifiedObjectHandle, read: (usize, usize),
+                                   listener: (usize, usize)) -> usize !{may_block} {
+    let PipeAllocResult::Allocated(write) = pipe_alloc() else {
+        PipeAllocResult::Full => { return LINUX_ENOMEM; }
+    };
+    let (address, generation) = write;
+    let (listener_address, listener_generation) = listener;
+    syscall_unix_begin(write, true);
+    let mut name: UnixName = pipe_name_get(listener_address, listener_generation);
+    pipe_name_lend(address, generation, &name);
+    let UnifiedObjectResult::Allocated(peer) = unified_unix_socket_queued(write, read) else {
+        UnifiedObjectResult::Invalid => { syscall_unix_pipe_drop(write); return LINUX_ENOMEM; }
+        UnifiedObjectResult::Full => { syscall_unix_pipe_drop(write); return LINUX_ENOMEM; }
+    };
+    let refused: usize = syscall_unix_connect_queue(fd, peer, listener);
+    if (refused != 0) {
+        unified_object_message_release(peer, false);
+        pipe_end_close(address, generation, false);
+        return refused;
+    }
+    unified_unix_connected(file, write);
+    return 0;
+}
+
+private fn syscall_unix_pipe_drop(pipe: (usize, usize)) {
+    let (address, generation) = pipe;
+    pipe_end_close(address, generation, true);
+    pipe_end_close(address, generation, false);
+}
+
+// Puts the peer in the queue, once that has room: 0 or the errno.
+private fn syscall_unix_connect_queue(fd: usize, peer: UnifiedObjectHandle, listener: (usize, usize))
+        -> usize !{may_block} {
+    let (address, generation) = listener;
+    let ProcessTaskMutexWaiter::Task(original) = kernel_process_task_mutex_waiter() else {
+        ProcessTaskMutexWaiter::NoTask => { return LINUX_EAGAIN; }
+    };
+    let waits: bool = syscall_io_wait_refused(SyscallIoWait::Descriptor(fd)) == false;
+    while (true) {
+        let PipeTakeResult::Ready(owner) = pipe_take(address, generation) else {
+            PipeTakeResult::Missing => { return LINUX_ECONNREFUSED; }
+        };
+        if (pipe_of(owner).socket != PipeSocket::Listening || pipe_of(owner).shut) {
+            pipe_put(owner);
+            return LINUX_ECONNREFUSED;
+        }
+        if (pipe_accept_full(pipe_of(owner)) == false) {
+            if (unified_connection_push(owner, peer) == false) {
+                pipe_put(owner);
+                return LINUX_ENOMEM;
+            }
+            let queued = pipe_changed(owner);
+            pipe_put_changed(owner, queued);
+            return 0;
+        }
+        if (waits == false) {
+            pipe_put(owner);
+            return LINUX_EAGAIN;
+        }
+        pipe_put_waiting(owner);
+        let ended: usize = syscall_socket_sleep(original);
+        if (ended != 0) { return ended; }
+    }
+    return LINUX_ECONNREFUSED;
+}
+
+must_use variant SyscallUnixAccepted { Errno(usize); Peer(UnifiedObjectHandle); }
+
+private fn syscall_unix_accept_take(fd: usize, listener: UnifiedObjectHandle) -> SyscallUnixAccepted
+        !{may_block} {
+    let UnifiedPipeResult::Found(found) = unified_object_pipe(listener, false) else {
+        UnifiedPipeResult::Missing => { return SyscallUnixAccepted::Errno(LINUX_EBADF); }
+    };
+    let (address, generation, reader) = found;
+    let ProcessTaskMutexWaiter::Task(original) = kernel_process_task_mutex_waiter() else {
+        ProcessTaskMutexWaiter::NoTask => { return SyscallUnixAccepted::Errno(LINUX_EAGAIN); }
+    };
+    let waits: bool = syscall_io_wait_refused(SyscallIoWait::Descriptor(fd)) == false;
+    while (true) {
+        let PipeTakeResult::Ready(owner) = pipe_take(address, generation) else {
+            PipeTakeResult::Missing => { return SyscallUnixAccepted::Errno(LINUX_EBADF); }
+        };
+        if (pipe_of(owner).socket != PipeSocket::Listening) {
+            pipe_put(owner);
+            return SyscallUnixAccepted::Errno(LINUX_EINVAL);
+        }
+        match unified_connection_pop(owner) {
+            UnifiedConnectionPop::File(peer) => {
+                let taken = pipe_changed(owner);
+                pipe_put_changed(owner, taken);
+                return SyscallUnixAccepted::Peer(peer);
+            }
+            UnifiedConnectionPop::Empty => {}
+        }
+        if (pipe_of(owner).shut) {
+            pipe_put(owner);
+            return SyscallUnixAccepted::Errno(LINUX_EINVAL);
+        }
+        if (waits == false) {
+            pipe_put(owner);
+            return SyscallUnixAccepted::Errno(LINUX_EAGAIN);
+        }
+        pipe_put_waiting(owner);
+        let ended: usize = syscall_socket_sleep(original);
+        if (ended != 0) { return SyscallUnixAccepted::Errno(ended); }
+    }
+    return SyscallUnixAccepted::Errno(LINUX_EINVAL);
+}
+
+// The number is taken first, as Linux does it, so that a process without one left
+// takes no connection.
+private fn syscall_unix_accept(current: borrow ProcessCurrent[process, ProcessState::Running], fd: usize,
+        listener: UnifiedObjectHandle, upeer_sockaddr: usize, upeer_addrlen: usize, flags: usize)
+        -> usize !{may_block} {
+    if ((flags & ~LINUX_SOCK_FLAGS) != 0) { return LINUX_EINVAL; }
+    let UnifiedFdAllocResult::Allocated(place) =
+            unified_fd_alloc(kernel_syscall_process_key(), 0, (flags & LINUX_O_CLOEXEC) != 0) else {
+        UnifiedFdAllocResult::Refused(why) => { return syscall_fd_refused(why); }
+    };
+    let number: usize = unified_fd_place_number(place);
+    let peer: UnifiedObjectHandle = match syscall_unix_accept_take(fd, listener) {
+        SyscallUnixAccepted::Errno(errno) => {
+            unified_fd_place_cancel(place);
+            return errno;
+        }
+        SyscallUnixAccepted::Peer(taken) => { taken }
+    };
+    let mut answer: usize = syscall_unix_accept_name(current, peer, upeer_sockaddr, upeer_addrlen);
+    if (answer != 0) {
+        unified_fd_place_cancel(place);
+        unified_object_message_release(peer, false);
+        return answer;
+    }
+    if ((flags & LINUX_O_NONBLOCK) != 0) {
+        match unified_unix_set_nonblocking(peer) {
+            UnifiedFdResult::Invalid => {}
+            UnifiedFdResult::Ok => {}
+        }
+    }
+    match unified_fd_install(place, unified_object_handle_slot(peer),
+                             unified_object_handle_generation(peer)) {
+        UnifiedFdInstallResult::Ok => { answer = number; }
+        UnifiedFdInstallResult::NoMemory => { answer = LINUX_ENOMEM; }
+        UnifiedFdInstallResult::Invalid => { answer = LINUX_EMFILE; }
+        UnifiedFdInstallResult::RefOverflow => { answer = LINUX_EMFILE; }
+    }
+    // The descriptor has the socket now, or nobody has.
+    unified_object_message_release(peer, false);
+    return answer;
+}
+
+// The name of who connected, which is who reads what the new socket writes.
+private fn syscall_unix_accept_name(current: borrow ProcessCurrent[process, ProcessState::Running],
+        peer: UnifiedObjectHandle, upeer_sockaddr: usize, upeer_addrlen: usize) -> usize {
+    let UnifiedPipeResult::Found(found) = unified_object_pipe(peer, true) else {
+        UnifiedPipeResult::Missing => { return LINUX_EBADF; }
+    };
+    let (address, generation, reader) = found;
+    let mut name: UnixName = pipe_name_get(address, generation);
+    let mut bytes: [u8; SOCKADDR_UN_BYTES];
+    zero_fill(bytes as []u8);
+    let length: {2..<SOCKADDR_UN_BYTES + 1 as usize} =
+        syscall_unix_sockaddr(&name, bytes as [u8; SOCKADDR_UN_BYTES..]);
+    let written: []const u8 = bytes as []const u8;
+    match syscall_accept_write_peer(current, upeer_sockaddr, upeer_addrlen, written[0..<length]) {
+        SyscallAcceptPeerWrite::Errno(errno) => { return errno; }
+        SyscallAcceptPeerWrite::Written => { return 0; }
+    }
+}
+
 // GitHub issue #1794: accept(2)/accept4(2)'s peer address, written the
 // way Linux's move_addr_to_user writes it, once the connection is
 // established: *addrlen is read as an int, a negative one is EINVAL, at
@@ -10293,8 +11068,8 @@ private fn syscall_getpeername(
         fd: usize, address: usize, length_address: usize) -> SyscallAction {
     let refused: usize = syscall_socket_fd_errno(fd);
     if (refused != 0) { return SyscallAction::Resume(refused); }
-    if (syscall_socket_pair_is_open(fd)) {
-        return SyscallAction::Resume(syscall_socket_pair_name(current_authority, address, length_address));
+    if (syscall_unix_is_open(fd)) {
+        return SyscallAction::Resume(syscall_unix_name(current_authority, fd, true, address, length_address));
     }
     if (kernel_socket_connected(fd) == false) { return SyscallAction::Resume(LINUX_ENOTCONN); }
     let (record, generation) = kernel_socket_transport(fd);
@@ -10339,8 +11114,8 @@ private fn syscall_getsockname(
         fd: usize, address: usize, length_address: usize) -> usize {
     let refused: usize = syscall_socket_fd_errno(fd);
     if (refused != 0) { return refused; }
-    if (syscall_socket_pair_is_open(fd)) {
-        return syscall_socket_pair_name(current_authority, address, length_address);
+    if (syscall_unix_is_open(fd)) {
+        return syscall_unix_name(current_authority, fd, false, address, length_address);
     }
     let mut name: SocketName = match kernel_socket_view(fd) {
         SocketViewResult::Missing => { return LINUX_EBADF; }
@@ -10393,7 +11168,7 @@ private fn syscall_setsockopt(
         -> usize {
     let errno: usize = syscall_socket_fd_errno(fd);
     if (errno != 0) { return errno; }
-    let pair: bool = syscall_socket_pair_is_open(fd);
+    let pair: bool = syscall_unix_is_open(fd);
     // unix_stream_ops has no setsockopt, and nothing here reads SO_REUSEADDR.
     if (pair && level != LINUX_SOL_SOCKET) { return LINUX_EOPNOTSUPP; }
     let reuse: bool = pair == false && level == LINUX_SOL_SOCKET && optname == LINUX_SO_REUSEADDR;
@@ -10434,13 +11209,17 @@ must_use variant SyscallSocketOption { Errno(usize); Value(u32); }
 
 private fn syscall_socket_option(fd: usize, level: usize, optname: usize)
         -> SyscallSocketOption {
-    if (syscall_socket_pair_is_open(fd)) {
+    if (syscall_unix_is_open(fd)) {
         if (level != LINUX_SOL_SOCKET) { return SyscallSocketOption::Errno(LINUX_EOPNOTSUPP); }
         match optname {
             2 => { return SyscallSocketOption::Value(0); } // SO_REUSEADDR
             3 => { return SyscallSocketOption::Value(1); } // SO_TYPE: SOCK_STREAM
             4 => { return SyscallSocketOption::Value(0); } // SO_ERROR
-            30 => { return SyscallSocketOption::Value(0); } // SO_ACCEPTCONN
+            30 => { // SO_ACCEPTCONN
+                let state: usize = syscall_unix_state(kernel_syscall_process_key(), fd, false);
+                if (pipe_poll_listening(state)) { return SyscallSocketOption::Value(1); }
+                return SyscallSocketOption::Value(0);
+            }
             38 => { return SyscallSocketOption::Value(0); } // SO_PROTOCOL
             39 => { return SyscallSocketOption::Value(LINUX_AF_UNIX as u32); } // SO_DOMAIN
             _ => { return SyscallSocketOption::Errno(LINUX_ENOPROTOOPT); }
@@ -10569,6 +11348,9 @@ private noinline fn syscall_accept(reader: borrow &mut SyscallExt2Reader, frame:
 private fn syscall_accept_held(current: borrow ProcessCurrent[process, ProcessState::Running], fd: usize,
         listener: UnifiedObjectHandle, upeer_sockaddr: usize, upeer_addrlen: usize, flags: usize)
         -> usize !{may_block} {
+    if (unified_object_is_unix(listener)) {
+        return syscall_unix_accept(current, fd, listener, upeer_sockaddr, upeer_addrlen, flags);
+    }
     let SyscallAccepted::Child(child) = syscall_accept_take(fd, listener, flags) else {
         SyscallAccepted::Errno(errno) => { return errno; }
     };
@@ -10805,6 +11587,8 @@ private fn syscall_ext2_read_mode(number: usize, fd: usize, flags: usize,
         (number == 80 && (facts.kind == UnifiedFdKind::OpenFile ||
                           facts.kind == UnifiedFdKind::Directory)) ||
         (number == AARCH64_NR_LSEEK && facts.kind == UnifiedFdKind::OpenFile) ||
+        // GitHub issue #2384: the path of an AF_UNIX socket.
+        (number == AARCH64_NR_CONNECT && syscall_unix_is_open(fd)) ||
         (number == AARCH64_NR_FCNTL && syscall_fcntl_is_lock(fd, flags))) {
         return SyscallExt2ReadMode::Poll;
     }
@@ -12529,6 +13313,10 @@ private fn syscall_openat_inode(mount: borrow &Ext2Mount, inode_number: usize,
     if (root_medium_read_only() && (access_mode != 0 || (flags & LINUX_O_TRUNC) != 0)) {
         return SyscallAction::Resume(syscall_read_only_errno(mount, inode_number));
     }
+    // A socket is reached by connect alone.
+    if ((ext2_inode_mode(mount, inode_number) & 0xF000) == EXT2_MODE_SOCKET) {
+        return SyscallAction::Resume(LINUX_ENXIO);
+    }
     match unified_fd_alloc(kernel_syscall_process_key(), 0,
                            (flags & LINUX_O_CLOEXEC) != 0) {
         UnifiedFdAllocResult::Refused(why) => { return SyscallAction::Resume(syscall_fd_refused(why)); }
@@ -13592,7 +14380,7 @@ private fn syscall_fstat_unheld(current_authority: borrow ProcessCurrent[process
         UnifiedFdKind::Socket => {
             return syscall_stat_write_special(current_authority, address, 0xC1FF, 0);
         }
-        UnifiedFdKind::SocketPair => {
+        UnifiedFdKind::UnixSocket => {
             return syscall_stat_write_special(current_authority, address, 0xC1FF, 0);
         }
         // An anonymous inode has no type.
@@ -13903,7 +14691,7 @@ private fn syscall_attributes_fd_target(fd: usize) -> SyscallAttributeTarget {
         UnifiedFdKind::Socket => { 0 }
         UnifiedFdKind::PipeRead => { 0 }
         UnifiedFdKind::PipeWrite => { 0 }
-        UnifiedFdKind::SocketPair => { 0 }
+        UnifiedFdKind::UnixSocket => { 0 }
         UnifiedFdKind::Epoll => { 0 }
         UnifiedFdKind::EventFd => { 0 }
         UnifiedFdKind::TimerFd => { 0 }
@@ -14806,7 +15594,7 @@ private noinline fn syscall_positioned_target(facts: UnifiedCallFacts, pos: usiz
         UnifiedFdKind::Socket => { return SyscallPositioned::Refused(LINUX_ESPIPE); }
         UnifiedFdKind::PipeRead => { return SyscallPositioned::Refused(LINUX_ESPIPE); }
         UnifiedFdKind::PipeWrite => { return SyscallPositioned::Refused(LINUX_ESPIPE); }
-        UnifiedFdKind::SocketPair => { return SyscallPositioned::Refused(LINUX_ESPIPE); }
+        UnifiedFdKind::UnixSocket => { return SyscallPositioned::Refused(LINUX_ESPIPE); }
         UnifiedFdKind::Epoll => { return SyscallPositioned::Refused(LINUX_ESPIPE); }
         UnifiedFdKind::EventFd => { return SyscallPositioned::Refused(LINUX_ESPIPE); }
         UnifiedFdKind::TimerFd => { return SyscallPositioned::Refused(LINUX_ESPIPE); }
@@ -14890,12 +15678,12 @@ private noinline fn syscall_unheld_call(reader: borrow &mut SyscallExt2Reader,
     }
     if (number == 63) {
         if (facts.kind == UnifiedFdKind::Socket && kernel_socket_connected(x0)) {
-            let mut buffers: SyscallBuffers = { x1, x2, false, 0, 0, 0 };
+            let mut buffers: SyscallBuffers = { x1, x2, false, 0, 0, 0, 0, 0, 0 };
             return syscall_socket_io(reader, frame, current, x0, buffers,
                 SyscallSocketIo::Read, SyscallIoWait::Descriptor(x0));
         }
         if (syscall_kind_is_pipe(facts.kind)) {
-            let mut buffers: SyscallBuffers = { x1, x2, false, 0, 0, 0 };
+            let mut buffers: SyscallBuffers = { x1, x2, false, 0, 0, 0, 0, 0, 0 };
             return syscall_pipe_io(reader, frame, current, x0, buffers,
                 SyscallSocketIo::Read, SyscallIoWait::Descriptor(x0));
         }
@@ -14906,12 +15694,12 @@ private noinline fn syscall_unheld_call(reader: borrow &mut SyscallExt2Reader,
     }
     if (number == AARCH64_NR_READV) {
         if (syscall_kind_is_pipe(facts.kind)) {
-            let mut buffers: SyscallBuffers = { x1, x2, true, 0, 0, 0 };
+            let mut buffers: SyscallBuffers = { x1, x2, true, 0, 0, 0, 0, 0, 0 };
             return syscall_pipe_io(reader, frame, current, x0, buffers,
                 SyscallSocketIo::Read, SyscallIoWait::Descriptor(x0));
         }
         if (facts.kind == UnifiedFdKind::Socket && kernel_socket_connected(x0)) {
-            let mut buffers: SyscallBuffers = { x1, x2, true, 0, 0, 0 };
+            let mut buffers: SyscallBuffers = { x1, x2, true, 0, 0, 0, 0, 0, 0 };
             return syscall_socket_io(reader, frame, current, x0, buffers,
                 SyscallSocketIo::Read, SyscallIoWait::Descriptor(x0));
         }
@@ -15265,12 +16053,12 @@ private noinline fn syscall_unheld_write_call(reader: borrow &mut SyscallExt2Rea
         facts: UnifiedCallFacts) -> SyscallAction {
     if (number == AARCH64_NR_WRITE) {
         if (facts.kind == UnifiedFdKind::Socket && kernel_socket_connected(x0)) {
-            let mut buffers: SyscallBuffers = { x1, x2, false, 0, 0, 0 };
+            let mut buffers: SyscallBuffers = { x1, x2, false, 0, 0, 0, 0, 0, 0 };
             return syscall_socket_io(reader, frame, current, x0, buffers,
                 SyscallSocketIo::Write, SyscallIoWait::Descriptor(x0));
         }
         if (syscall_kind_is_pipe(facts.kind)) {
-            let mut buffers: SyscallBuffers = { x1, x2, false, 0, 0, 0 };
+            let mut buffers: SyscallBuffers = { x1, x2, false, 0, 0, 0, 0, 0, 0 };
             return syscall_pipe_io(reader, frame, current, x0, buffers,
                 SyscallSocketIo::Write, SyscallIoWait::Descriptor(x0));
         }
@@ -15279,12 +16067,12 @@ private noinline fn syscall_unheld_write_call(reader: borrow &mut SyscallExt2Rea
         return syscall_finish_write(frame, syscall_io_action(current, SyscallIoWait::Descriptor(x0), sent), current);
     }
     if (syscall_kind_is_pipe(facts.kind)) {
-        let mut buffers: SyscallBuffers = { x1, x2, true, 0, 0, 0 };
+        let mut buffers: SyscallBuffers = { x1, x2, true, 0, 0, 0, 0, 0, 0 };
         return syscall_pipe_io(reader, frame, current, x0, buffers,
             SyscallSocketIo::Write, SyscallIoWait::Descriptor(x0));
     }
     if (facts.kind == UnifiedFdKind::Socket && kernel_socket_connected(x0)) {
-        let mut buffers: SyscallBuffers = { x1, x2, true, 0, 0, 0 };
+        let mut buffers: SyscallBuffers = { x1, x2, true, 0, 0, 0, 0, 0, 0 };
         return syscall_socket_io(reader, frame, current, x0, buffers,
             SyscallSocketIo::Write, SyscallIoWait::Descriptor(x0));
     }
@@ -15307,7 +16095,7 @@ private fn syscall_fsync(fd: usize) -> usize {
         UnifiedFdKind::Socket => { return LINUX_EINVAL; }
         UnifiedFdKind::PipeRead => { return LINUX_EINVAL; }
         UnifiedFdKind::PipeWrite => { return LINUX_EINVAL; }
-        UnifiedFdKind::SocketPair => { return LINUX_EINVAL; }
+        UnifiedFdKind::UnixSocket => { return LINUX_EINVAL; }
         UnifiedFdKind::Epoll => { return LINUX_EINVAL; }
         UnifiedFdKind::EventFd => { return LINUX_EINVAL; }
         UnifiedFdKind::TimerFd => { return LINUX_EINVAL; }
@@ -15448,6 +16236,37 @@ private fn syscall_action_delivered(taken: sink TakenSignal[signal], action: Sys
     return action;
 }
 
+// socket(2) of AF_UNIX: a pipe to read, which nobody writes yet.
+private fn syscall_unix_socket(type_: usize, protocol: usize) -> usize {
+    let refused: usize = syscall_unix_type_errno(type_, protocol);
+    if (refused != 0) { return refused; }
+    let PipeAllocResult::Allocated(pipe) = pipe_alloc() else {
+        PipeAllocResult::Full => { return LINUX_ENOMEM; }
+    };
+    let (address, generation) = pipe;
+    syscall_unix_begin(pipe, false);
+    let UnifiedFdAllocResult::Allocated(place) =
+            unified_fd_alloc(kernel_syscall_process_key(), 0, (type_ & LINUX_O_CLOEXEC) != 0) else {
+        UnifiedFdAllocResult::Refused(why) => {
+            pipe_end_close(address, generation, true);
+            return syscall_fd_refused(why);
+        }
+    };
+    let fd: usize = unified_fd_place_number(place);
+    match unified_unix_socket_create(place, pipe, (0, 0), (type_ & LINUX_O_NONBLOCK) != 0) {
+        UnifiedOpenResult::Ok => { return fd; }
+        UnifiedOpenResult::Invalid => {
+            pipe_end_close(address, generation, true);
+            return LINUX_EMFILE;
+        }
+        UnifiedOpenResult::Full => {
+            pipe_end_close(address, generation, true);
+            kernel_boot_log_resource_exhausted(bs"shared object pool", unified_object_max_files());
+            return LINUX_ENFILE;
+        }
+    }
+}
+
 fn syscall_socket(family: usize, type_: usize, protocol: usize)
         -> usize {
     // A stream socket. GitHub issue #1910: of the type
@@ -15460,6 +16279,7 @@ fn syscall_socket(family: usize, type_: usize, protocol: usize)
     // is EAFNOSUPPORT, as Linux answers one it was built without. musl's
     // nscd lookup (getpwnam, initgroups) treats exactly that error as
     // "no nscd" and reads /etc; EINVAL made BusyBox su fail.
+    if (family == LINUX_AF_UNIX) { return syscall_unix_socket(type_, protocol); }
     if (family != LINUX_AF_INET && family != LINUX_AF_INET6) {
         return LINUX_EAFNOSUPPORT;
     }
@@ -16590,7 +17410,7 @@ fn kernel_syscall_dispatch_action(is_syscall: bool, call: borrow &SyscallCall, f
             UnifiedFdKind::PipeWrite => {
                 return syscall_close_plain_with_slot(ext2_reader, frame, x0, current_authority);
             }
-            UnifiedFdKind::SocketPair => {
+            UnifiedFdKind::UnixSocket => {
                 return syscall_close_plain_with_slot(ext2_reader, frame, x0, current_authority);
             }
             UnifiedFdKind::Epoll => {
@@ -16666,6 +17486,9 @@ fn kernel_syscall_dispatch_action(is_syscall: bool, call: borrow &SyscallCall, f
     }
 
     if (number == 200) {
+        if (syscall_unix_is_open(x0)) {
+            return syscall_unix_bind(frame, current_authority, x0, x1, x2);
+        }
         match kernel_socket_claim(x0) {
             KernelSocketClaimResult::Missing => {
                 return syscall_finish_current(frame, SyscallAction::Resume(syscall_no_socket_errno(x0)), current_authority);
@@ -16685,6 +17508,10 @@ fn kernel_syscall_dispatch_action(is_syscall: bool, call: borrow &SyscallCall, f
     }
 
     if (number == 201) {
+        if (syscall_unix_is_open(x0)) {
+            return syscall_finish_current(frame,
+                SyscallAction::Resume(syscall_unix_listen(x0, x1)), current_authority);
+        }
         match kernel_socket_claim(x0) {
             KernelSocketClaimResult::Missing => {
                 return syscall_finish_current(frame, SyscallAction::Resume(syscall_no_socket_errno(x0)), current_authority);
@@ -16737,8 +17564,8 @@ fn kernel_syscall_dispatch_action(is_syscall: bool, call: borrow &SyscallCall, f
         if (how > 2) {
             return syscall_finish_current(frame, SyscallAction::Resume(LINUX_EINVAL), current_authority);
         }
-        if (syscall_socket_pair_is_open(fd)) {
-            syscall_socket_pair_shutdown(fd, how);
+        if (syscall_unix_is_open(fd)) {
+            syscall_unix_shutdown(fd, how);
             return syscall_finish_current(frame, SyscallAction::Resume(0), current_authority);
         }
         if (kernel_socket_connected(fd)) {

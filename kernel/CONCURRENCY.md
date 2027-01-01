@@ -971,6 +971,17 @@ takes it. An end is closed when its shared object's last reference goes
 (`unified_object_release`), outside the refcount lock, so the close of a
 descriptor on one CPU and a read on another serialize on the pipe lock.
 
+An `AF_UNIX` socket (GitHub issue #2384) waits in the same way, on the pipe that
+it reads. `accept` waits as a reader for the first connection in its queue, and
+`connect` as a writer for room there, so the queue changes only with a
+`PipeChange`. One that waits for room has no end of the listener's pipe: the
+pipe's free wakes it, and it finds the record gone. The names of the sockets are a
+list under a lock of its own (`pipe_name_lock`, rank 38), which is never taken under
+a pipe's lock. `connect` by a path looks in it while it is still a reader of ext2,
+since `bind` enters the inode in it as a writer of ext2, and so the inode is
+the one that the path named. The references that such a socket holds on open files are
+given back with no lock held, and not one inside another (`unified_files_drop`).
+
 ## Lock classes
 
 Three, and the distinction is which contexts may take them.

@@ -168,6 +168,7 @@ NOT_IN_UAPI = {
     "LINUX_EPOLL_MAXEVENTS": "EP_MAX_EVENTS, fs/eventpoll.c",
     "LINUX_ERRNO_FLOOR": "MAX_ERRNO, include/linux/err.h",
     "LINUX_MSG_CMSG_CLOEXEC": "include/linux/socket.h",
+    "LINUX_MSG_CTRUNC": "include/linux/socket.h",
     "LINUX_MSG_DONTWAIT": "include/linux/socket.h",
     "LINUX_MSG_NOSIGNAL": "include/linux/socket.h",
     "LINUX_MSG_PEEK": "include/linux/socket.h",

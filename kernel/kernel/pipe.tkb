@@ -20,7 +20,14 @@
 // ring is what the slave wrote, so the master is its reader and the slave its
 // writer, of which there can be several open files or, for a while, none.
 //
-// Current limitations (2026-12-27). Keep this list current as call sites
+// An AF_UNIX stream socket (GitHub issue #2384) is two of them: it reads one,
+// which it has from the start, and writes the other, which its peer reads. The
+// one that it reads says what the socket is (PipeSocket), has its name, and has
+// the list of open files (kernel/kernel/unix_files.tkb) that came with the bytes,
+// or for a socket that listens, the connections that wait for accept. So accept,
+// connect and the receive of a file wait and wake as a reader and a writer do.
+//
+// Current limitations (2027-01-01). Keep this list current as call sites
 // change; a limitation that goes stale here is worse than none.
 // - EVERY FIELD IS UNDER THE PIPE'S OWN TaskMutex, through a linear
 //   PipeOwner minted by pipe_take and discharged by pipe_put or the free in
@@ -51,6 +58,7 @@ use "kernel/kernel/epoll.tkb";
 use "kernel/kernel/pool_lock_wait.tkb";
 use "kernel/kernel/process.tkb";
 use "kernel/kernel/pty.tkb";
+use "kernel/kernel/unix_files.tkb";
 use "kernel/mm/byte_ring.tkb";
 use "kernel/mm/page.tkb";
 use "kernel/lib/execution_model.tkb";
@@ -72,6 +80,20 @@ enum PipeContent: u8 {
     Timer;
     // A pseudo terminal: bytes, with `terminal` between them and the slave.
     Terminal;
+}
+
+// What the AF_UNIX socket is that reads the pipe; None for a pipe of pipe2.
+// Linux's TCP_CLOSE, TCP_LISTEN and TCP_ESTABLISHED, and Connecting while one
+// thread is in connect.
+enum PipeSocket: u8 { None; Unconnected; Connecting; Listening; Connected; }
+
+// A sun_path and how much of it there is, 0 for no name. A path has a zero byte
+// at its end, also one that fills the 108 bytes of sun_path, and an abstract name
+// starts with one.
+const UNIX_NAME_BYTES: usize = 109;
+struct UnixName {
+    length: {0..<UNIX_NAME_BYTES + 1 as usize};
+    bytes: [u8; UNIX_NAME_BYTES];
 }
 
 // The largest count of an eventfd.
@@ -100,6 +122,17 @@ struct Pipe {
     private due: u64;
     private interval: u64;
     terminal: PtyTerminal;
+    socket: PipeSocket;
+    // shutdown(2) ended what the socket writes before it had a pipe for that.
+    mute: bool;
+    // How many bytes have been read, modulo the word: a file's place in the
+    // stream is counted in them.
+    private taken: usize;
+    // What came with the bytes, or the connections that wait for accept, how many
+    // those are, and listen's backlog.
+    private files: UnixFiles;
+    private queued: usize;
+    private backlog: usize;
     // GitHub issue #1957 slice 2b: the pollers sleeping on this pipe
     // (kernel/lib/wait_queue.tkb), under the pipe lock like every field
     // above. pipe_put_changed walks it. Zeroed is empty.
@@ -123,7 +156,32 @@ struct PipeRecord {
     // Every bit is chosen so that zero is a new pipe's state: empty, with
     // room, both ends open -- the zeroed slot needs no store before publish.
     private poll_state: AtomicWord;
+    // Under pipe_name_lock.
+    private name: PipeNamed;
 }
+
+// GitHub issue #2384: the name of the socket that reads the pipe. One that bind
+// gave is in the list of names, by which connect finds the socket. One that accept
+// gave is only for getsockname.
+struct PipeNamed {
+    private name: UnixName;
+    // The inode of a path, 0 for an abstract name or one whose file is gone.
+    private inode: usize;
+    private listed: bool;
+    // The socket is closed, and a bind that is still at it gives no name any more.
+    private closed: bool;
+    private next: usize;
+    private next_generation: usize;
+}
+
+// The list of names, newest first.
+struct PipeNames {
+    private first: usize guarded_by(pipe_name_lock);
+    private first_generation: usize guarded_by(pipe_name_lock);
+}
+private let mut pipe_names: PipeNames;
+// Held for one walk of the list, with no pipe's lock.
+private let mut pipe_name_lock: TaskMutex;
 
 const PIPE_POLL_READABLE: usize = 1;
 const PIPE_POLL_WRITER_CLOSED: usize = 2;
@@ -133,6 +191,12 @@ const PIPE_POLL_READER_CLOSED: usize = 8;
 // to write. The four above are its ring's, so the reader is the master.
 const PIPE_POLL_SLAVE_READABLE: usize = 32;
 const PIPE_POLL_MASTER_FULL: usize = 64;
+// An AF_UNIX socket that is not connected, and one that listens, for which
+// readable is a connection to accept.
+const PIPE_POLL_UNCONNECTED: usize = 128;
+const PIPE_POLL_LISTENING: usize = 256;
+// The second of them after a shutdown of both ways.
+const PIPE_POLL_LISTENER_ENDED: usize = 512;
 // A timerfd, for pipe_poll_state alone.
 const PIPE_POLL_TIMER: usize = 16;
 private let mut pipe_pool: RegionPool(PipeRecord);
@@ -352,6 +416,18 @@ private fn pipe_poll_publish(record: borrow &mut PipeRecord) {
         atomic_word_store(&record.poll_state, state);
         return;
     }
+    if (pipe.socket == PipeSocket::Listening || pipe.socket == PipeSocket::Unconnected ||
+        pipe.socket == PipeSocket::Connecting) {
+        state = PIPE_POLL_UNCONNECTED;
+        if (pipe.socket == PipeSocket::Listening) { state = PIPE_POLL_LISTENING; }
+        if (pipe.socket == PipeSocket::Listening && pipe.shut && pipe.mute) {
+            state = state | PIPE_POLL_LISTENER_ENDED;
+        }
+        if (pipe.queued != 0) { state = state | PIPE_POLL_READABLE; }
+        if (pipe.shut) { state = state | PIPE_POLL_WRITER_CLOSED; }
+        atomic_word_store(&record.poll_state, state);
+        return;
+    }
     if (byte_ring_length(&pipe.ring) != 0) { state = state | PIPE_POLL_READABLE; }
     if (pipe_writer_gone(pipe)) { state = state | PIPE_POLL_WRITER_CLOSED; }
     if (pipe_writable(pipe) == false) { state = state | PIPE_POLL_FULL; }
@@ -408,6 +484,9 @@ fn pipe_poll_readable(state: usize) -> bool { return (state & PIPE_POLL_READABLE
 fn pipe_poll_writer_closed(state: usize) -> bool { return (state & PIPE_POLL_WRITER_CLOSED) != 0; }
 fn pipe_poll_writable(state: usize) -> bool { return (state & PIPE_POLL_FULL) == 0; }
 fn pipe_poll_reader_closed(state: usize) -> bool { return (state & PIPE_POLL_READER_CLOSED) != 0; }
+fn pipe_poll_unconnected(state: usize) -> bool { return (state & PIPE_POLL_UNCONNECTED) != 0; }
+fn pipe_poll_listening(state: usize) -> bool { return (state & PIPE_POLL_LISTENING) != 0; }
+fn pipe_poll_listener_ended(state: usize) -> bool { return (state & PIPE_POLL_LISTENER_ENDED) != 0; }
 fn pipe_poll_slave_readable(state: usize) -> bool { return (state & PIPE_POLL_SLAVE_READABLE) != 0; }
 fn pipe_poll_master_writable(state: usize) -> bool { return (state & PIPE_POLL_MASTER_FULL) == 0; }
 
@@ -555,11 +634,16 @@ private fn pipe_free(owner: sink PipeOwner[p, pipe], change: sink PipeChange[pip
     let wakes: bool = change.wakes;
     byte_ring_free(&pipe_of(owner).ring);
     pipe_of(owner).retired = true;
+    // GitHub issue #2384: a connect that waits for room in the queue of a socket
+    // that listens has no end of this pipe. It finds the record gone.
+    let named: bool = pipe_of(owner).waiting;
+    let address: usize = region_pin_address(owner.pin);
     let pin = pipe_owner_release(owner);
     match region_retire(pin) {
         RegionRetire(PipeRecord)::Pending => {}
         RegionRetire(PipeRecord)::Retired(slot) => { pipe_slot_free(slot); }
     }
+    if (named) { kernel_process_pipe_wake(address); }
 }
 
 // One end's last holder is gone: its SharedObject was freed. The pipe goes
@@ -573,7 +657,6 @@ fn pipe_end_close(address: usize, generation: usize, reader: bool) {
         PipeTakeResult::Ready(owner) => {
             let closed = pipe_end_mark(owner, reader);
             if (pipe_of(owner).reader_open == false && pipe_of(owner).writer_open == false) {
-                // Nobody can wait on a pipe with no end left to wait through.
                 pipe_free(owner, closed);
             } else {
                 pipe_put_changed(owner, closed);
@@ -589,7 +672,24 @@ private fn pipe_end_mark(owner: borrow PipeOwner[p, pipe], reader: bool)
     return closed;
 }
 
-// GitHub issue #2384: shutdown(2) of one direction of a socketpair.
+// GitHub issue #2384: the same for the pipe that an AF_UNIX socket reads. Nobody
+// will receive the files that are in it or accept the connections: their pages, for
+// unified_files_drop, or 0.
+fn pipe_socket_close(address: usize, generation: usize) -> usize {
+    match pipe_take(address, generation) {
+        PipeTakeResult::Missing => { return 0; }
+        PipeTakeResult::Ready(owner) => {
+            let closed = pipe_end_mark(owner, true);
+            let left: usize = unix_files_take(&pipe_of(owner).files);
+            pipe_of(owner).queued = 0;
+            if (pipe_of(owner).writer_open) { pipe_put_changed(owner, closed); }
+            else { pipe_free(owner, closed); }
+            return left;
+        }
+    }
+}
+
+// GitHub issue #2384: shutdown(2) of one direction of an AF_UNIX socket.
 fn pipe_shut(address: usize, generation: usize) {
     match pipe_take(address, generation) {
         PipeTakeResult::Missing => {}
@@ -604,6 +704,254 @@ private fn pipe_shut_mark(owner: borrow PipeOwner[p, pipe]) -> PipeChange[pipe] 
     pipe_of(owner).shut = true;
     let mut ended: PipeChange[pipe] = { true };
     return ended;
+}
+
+// ---- AF_UNIX sockets (GitHub issue #2384) ----
+
+// Makes a new record the one that a socket reads. Until it is connected it has no
+// writer.
+fn pipe_socket_begin(owner: borrow PipeOwner[p, pipe], connected: bool) {
+    pipe_of(owner).socket = PipeSocket::Connected;
+    if (connected == false) {
+        pipe_of(owner).socket = PipeSocket::Unconnected;
+        pipe_of(owner).writer_open = false;
+    }
+}
+
+// The first step of connect, which one thread can take: the peer that connect is
+// about to make will write this pipe.
+fn pipe_socket_connecting(owner: borrow PipeOwner[p, pipe]) {
+    pipe_of(owner).socket = PipeSocket::Connecting;
+    pipe_of(owner).writer_open = true;
+}
+
+// shutdown(2) of what a socket writes that has no pipe for it yet.
+fn pipe_socket_mute(address: usize, generation: usize) {
+    match pipe_take(address, generation) {
+        PipeTakeResult::Missing => {}
+        PipeTakeResult::Ready(owner) => {
+            pipe_of(owner).mute = true;
+            let muted = pipe_changed(owner);
+            pipe_put_changed(owner, muted);
+        }
+    }
+}
+
+// listen(2), also a second one, whose larger backlog can end a wait of connect.
+fn pipe_socket_listen(owner: borrow PipeOwner[p, pipe], backlog: usize) -> PipeChange[pipe] {
+    pipe_of(owner).socket = PipeSocket::Listening;
+    pipe_of(owner).backlog = backlog;
+    return pipe_changed(owner);
+}
+
+// Linux's unix_recvq_full: one more than the backlog can wait.
+fn pipe_accept_full(pipe: borrow &Pipe) -> bool { return pipe.queued > pipe.backlog; }
+
+// A connection for accept, with the reference that the caller has. False when
+// there is no memory for it.
+fn pipe_accept_push(owner: borrow PipeOwner[p, pipe], file: (usize, usize)) -> bool !{allocates} {
+    if (unix_files_push(&pipe_of(owner).files, file) == false) { return false; }
+    let queued: usize = pipe_of(owner).queued;
+    pipe_of(owner).queued = queued + 1;
+    return true;
+}
+
+fn pipe_accept_pop(owner: borrow PipeOwner[p, pipe]) -> UnixFilesPop {
+    let popped: UnixFilesPop = unix_files_pop(&pipe_of(owner).files);
+    let queued = pipe_of(owner).queued;
+    if (queued != 0) { pipe_of(owner).queued = queued - 1; }
+    return popped;
+}
+
+// The files of `page` come with the next `amount` bytes that are written.
+fn pipe_files_attach(owner: borrow PipeOwner[p, pipe], page: usize, amount: usize) {
+    let record: &mut Pipe = pipe_of(owner);
+    let at: usize = record.taken + byte_ring_length(&record.ring);
+    unix_files_attach(&record.files, page, at, amount);
+}
+
+// The page of files that came with the next `amount` bytes, or 0. Before
+// pipe_consume. What a MSG_PEEK gets stays in the pipe too, and needs references of
+// its own (unified_files_retain) before the owner lets go.
+fn pipe_files_due(owner: borrow PipeOwner[p, pipe], amount: usize, peek: bool) -> usize !{allocates} {
+    let record: &mut Pipe = pipe_of(owner);
+    let at: usize = record.taken;
+    if (peek) { return unix_files_peek(&record.files, at, amount); }
+    return unix_files_due(&record.files, at, amount);
+}
+
+// How much of a read to do now, with `left` bytes to go.
+fn pipe_read_amount(pipe: borrow &Pipe, left: usize) -> usize {
+    return unix_files_limit(&pipe.files, pipe.taken, min(left, byte_ring_length(&pipe.ring)));
+}
+
+private fn pipe_names_take() -> GuardedFieldGuard[&pipe_name_lock]
+        !{no_handler_lock, acquires_lock_38_guarded_field, lock_guard_38_guarded_field} {
+    preempt_lock_raise();
+    return guarded_field_take(&pipe_name_lock);
+}
+
+private fn pipe_names_give(guard: sink GuardedFieldGuard[&pipe_name_lock]) {
+    guarded_field_give(guard, &pipe_name_lock);
+    // The raise of pipe_names_take; the lock is released.
+    unsafe { preempt_lock_lower(); }
+}
+
+private fn unix_name_same(a: borrow &UnixName, b: borrow &UnixName) -> bool {
+    return a.length == b.length && slice_eq(a.bytes[0..<a.length], b.bytes[0..<b.length]);
+}
+
+// Whether connect to `name`, or to the file `inode` if that is not 0, means this.
+private fn pipe_named_matches(named: borrow &PipeNamed, name: borrow &UnixName, inode: usize) -> bool {
+    if (inode != 0) { return named.inode == inode; }
+    return named.name.bytes[0] == 0 && unix_name_same(&named.name, name);
+}
+
+// The socket in the list that has the name, or (0, 0).
+private fn pipe_names_find(guard: borrow GuardedFieldGuard[&pipe_name_lock],
+                           name: borrow &UnixName, inode: usize) -> (usize, usize) {
+    let mut address: usize = guarded_ref(guard, pipe_names.first);
+    let mut generation: usize = guarded_ref(guard, pipe_names.first_generation);
+    while (address != 0) {
+        let RegionPinned(PipeRecord)::Pinned(pin) = pipe_pin(&pipe_pool, address, generation) else {
+            RegionPinned(PipeRecord)::Stale => { return (0, 0); }
+        };
+        let named: &mut PipeNamed = &region_pin_record(pin).name;
+        let found: bool = pipe_named_matches(named, name, inode);
+        let next: usize = named.next;
+        let next_generation: usize = named.next_generation;
+        pipe_unpin(pin);
+        if (found) { return (address, generation); }
+        address = next;
+        generation = next_generation;
+    }
+    return (0, 0);
+}
+
+fn pipe_name_find(name: borrow &UnixName, inode: usize) -> (usize, usize) {
+    let guard = pipe_names_take();
+    let found: (usize, usize) = pipe_names_find(guard, name, inode);
+    pipe_names_give(guard);
+    return found;
+}
+
+enum PipeNameSet: u8 { Ok; HasName; InUse; }
+
+// bind(2): gives the socket that reads the pipe its name, with the inode of the
+// file that bind has just made for a path. Another socket in the list with that
+// inode was bound to a file that is gone.
+fn pipe_name_set(address: usize, generation: usize, name: borrow &UnixName, inode: usize)
+        -> PipeNameSet {
+    let RegionPinned(PipeRecord)::Pinned(pin) = pipe_pin(&pipe_pool, address, generation) else {
+        RegionPinned(PipeRecord)::Stale => { return PipeNameSet::HasName; }
+    };
+    let mut answer: PipeNameSet = PipeNameSet::Ok;
+    let guard = pipe_names_take();
+    let named: &mut PipeNamed = &region_pin_record(pin).name;
+    if (named.name.length != 0 || named.closed) { answer = PipeNameSet::HasName; }
+    else {
+        let (other, other_generation) = pipe_names_find(guard, name, inode);
+        if (other != 0 && inode == 0) { answer = PipeNameSet::InUse; }
+        else {
+            if (other != 0) { pipe_name_inode_clear(guard, other, other_generation); }
+            named.name.length = name.length;
+            slice_copy(named.name.bytes as []u8, name.bytes as []const u8);
+            named.inode = inode;
+            named.listed = true;
+            named.next = guarded_ref(guard, pipe_names.first);
+            named.next_generation = guarded_ref(guard, pipe_names.first_generation);
+            guarded_ref(guard, pipe_names.first) = address;
+            guarded_ref(guard, pipe_names.first_generation) = generation;
+        }
+    }
+    pipe_names_give(guard);
+    pipe_unpin(pin);
+    return answer;
+}
+
+private fn pipe_name_inode_clear(guard: borrow GuardedFieldGuard[&pipe_name_lock],
+                                 address: usize, generation: usize) {
+    match pipe_pin(&pipe_pool, address, generation) {
+        RegionPinned(PipeRecord)::Stale => {}
+        RegionPinned(PipeRecord)::Pinned(pin) => {
+            region_pin_record(pin).name.inode = 0;
+            pipe_unpin(pin);
+        }
+    }
+}
+
+// The name of the socket that reads the pipe; none for (0, 0).
+fn pipe_name_get(address: usize, generation: usize) -> UnixName {
+    let mut name: UnixName;
+    name.length = 0;
+    zero_fill(name.bytes as []u8);
+    match pipe_pin(&pipe_pool, address, generation) {
+        RegionPinned(PipeRecord)::Stale => {}
+        RegionPinned(PipeRecord)::Pinned(pin) => {
+            let guard = pipe_names_take();
+            name = region_pin_record(pin).name.name;
+            pipe_names_give(guard);
+            pipe_unpin(pin);
+        }
+    }
+    return name;
+}
+
+// The socket that accept gives has its listener's name, and is not found by it.
+fn pipe_name_lend(address: usize, generation: usize, name: borrow &UnixName) {
+    match pipe_pin(&pipe_pool, address, generation) {
+        RegionPinned(PipeRecord)::Stale => {}
+        RegionPinned(PipeRecord)::Pinned(pin) => {
+            let guard = pipe_names_take();
+            let named: &mut PipeNamed = &region_pin_record(pin).name;
+            named.name.length = name.length;
+            slice_copy(named.name.bytes as []u8, name.bytes as []const u8);
+            pipe_names_give(guard);
+            pipe_unpin(pin);
+        }
+    }
+}
+
+// The socket is closed: no connect finds it from now on.
+fn pipe_name_forget(address: usize, generation: usize) {
+    let RegionPinned(PipeRecord)::Pinned(pin) = pipe_pin(&pipe_pool, address, generation) else {
+        RegionPinned(PipeRecord)::Stale => { return; }
+    };
+    let guard = pipe_names_take();
+    let named: &mut PipeNamed = &region_pin_record(pin).name;
+    named.closed = true;
+    if (named.listed) {
+        pipe_names_unlink(guard, address, named.next, named.next_generation);
+        named.listed = false;
+    }
+    pipe_names_give(guard);
+    pipe_unpin(pin);
+}
+
+// What names the record at `address` in the list names `next` from now on.
+private fn pipe_names_unlink(guard: borrow GuardedFieldGuard[&pipe_name_lock], address: usize,
+                             next: usize, next_generation: usize) {
+    if (guarded_ref(guard, pipe_names.first) == address) {
+        guarded_ref(guard, pipe_names.first) = next;
+        guarded_ref(guard, pipe_names.first_generation) = next_generation;
+        return;
+    }
+    let mut at: usize = guarded_ref(guard, pipe_names.first);
+    let mut generation: usize = guarded_ref(guard, pipe_names.first_generation);
+    while (at != 0) {
+        let RegionPinned(PipeRecord)::Pinned(pin) = pipe_pin(&pipe_pool, at, generation) else {
+            RegionPinned(PipeRecord)::Stale => { return; }
+        };
+        let named: &mut PipeNamed = &region_pin_record(pin).name;
+        at = named.next;
+        generation = named.next_generation;
+        if (at == address) {
+            named.next = next;
+            named.next_generation = next_generation;
+            at = 0;
+        }
+        pipe_unpin(pin);
+    }
 }
 
 // ---- Numbers: eventfd and timerfd (GitHub issue #2385) ----
@@ -808,6 +1156,7 @@ fn pipe_consume(owner: borrow PipeOwner[p, pipe], amount: usize) -> PipeChange[p
     let record: &mut Pipe = pipe_of(owner);
     let before: bool = pipe_writable(record);
     byte_ring_consume(&record.ring, amount);
+    record.taken = record.taken + amount;
     let mut change: PipeChange[pipe] = { before == false && pipe_writable(record) };
     return change;
 }

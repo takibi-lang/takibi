@@ -664,6 +664,7 @@ KERNEL_UNUSED_CHECKED := \
 	kernel/kernel/epoll_watch.tkb \
 	kernel/kernel/pipe.tkb \
 	kernel/kernel/pty.tkb \
+	kernel/kernel/unix_files.tkb \
 	kernel/kernel/pool_lock_wait.tkb \
 	kernel/lib/slot_pool_wait.tkb \
 	kernel/lib/wall_clock.tkb \

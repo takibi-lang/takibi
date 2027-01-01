@@ -120,6 +120,7 @@ call kernel/init/boot_memory.tkb
 call kernel/init/boot_prologue.tkb
 call kernel/kernel/el1_preempt_scenario.tkb
 call kernel/kernel/epoll.tkb
+call kernel/kernel/pipe.tkb
 call kernel/kernel/ext2_file_position.tkb
 call kernel/kernel/ext2_inode_cache.tkb
 call kernel/kernel/ext2_mutation_contention_evidence.tkb
@@ -136,6 +137,7 @@ call kernel/kernel/schedule_contention_evidence.tkb
 call kernel/kernel/signal_contention_evidence.tkb
 call kernel/kernel/syscall.tkb
 call kernel/kernel/thread_group.tkb
+call kernel/kernel/unix_files.tkb
 call kernel/kernel/user_count_zero.tkb
 call kernel/lib/freelist.tkb
 call kernel/lib/locked_cell.tkb

@@ -48,6 +48,7 @@ MUTATORS = (
     "ext2_retirement_try",
     "ext2_recover",
     "ext2_create_empty_file_in",
+    "ext2_create_socket_in",
     "ext2_truncate_regular_file",
     "ext2_inode_change",
     "ext2_make_directory_in",

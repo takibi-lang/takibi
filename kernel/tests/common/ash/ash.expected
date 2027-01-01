@@ -298,6 +298,8 @@ socket-probe: connect is ECONNREFUSED where nobody listens, and the socket may t
 socket-probe: a connect that does not wait is EINPROGRESS; poll and SO_ERROR tell how it ended, and a full connection is EAGAIN
 socket-probe: a socketpair carries bytes both ways; shutdown ends one way and close both, as poll, read and write tell
 socket-probe: sendmsg and recvmsg move what several buffers hold, MSG_PEEK leaves it, MSG_WAITALL waits for all of it, and a message that is not one is refused
+socket-probe: an AF_UNIX socket has a path or an abstract name; connect finds who listens there, and waits while the backlog is full
+socket-probe: open files come with the bytes that they were sent with, and are closed when nobody takes them
 socket-probe: epoll tells what is ready until it is read, or once, of sockets and pairs, in turn when there are many, and forgets a closed file
 socket-probe: an eventfd counts, a timerfd tells its times and a pidfd tells that its process has ended, to read, poll, epoll and waitid
 pty-probe: a slave opens once it is unlocked; its number, path, stat and link agree, and go with the master

@@ -1,0 +1,239 @@
+// GitHub issue #2384: a list of open files that an AF_UNIX socket holds: the
+// connections that wait for accept, or what sendmsg passed with SCM_RIGHTS and
+// nobody has received yet. A file in the list has a reference, so it stays open
+// whatever the sender does (Linux's struct scm_fp_list). Here a file is the two
+// words of its handle: kernel/kernel/fd_table.tkb, which uses this file through the
+// pipe's, takes the references and gives them back (unified_files_drop).
+//
+// The list is a chain of pages. A page is one message's files with their place in
+// the stream of bytes, or a part of a queue of connections. A list belongs to a
+// pipe record (kernel/kernel/pipe.tkb), whose lock guards it. A page that is in no
+// list belongs to the call that made it or took it.
+//
+// Current limitations (2027-01-01). Keep this list current:
+// - A socket that waits in its own list, or in that of a socket which waits in its
+//   list, is never released. Linux has a collector for such rings (unix_gc). Its
+//   files count for the limit of sendmsg until the next boot, so a program that
+//   makes enough of them ends SCM_RIGHTS for all.
+// - How many connections wait for accept is limited by each listener's backlog and
+//   by the limit of open files alone, and each can hold a full pipe of bytes.
+// - When two calls drop such lists at once, the first may release the files of the
+//   other, which then returns before they are released. Linux releases them before
+//   the closing call returns.
+// - A page is known by its address, so what takes it out of a list must give it
+//   back (unified_files_drop). Nothing checks that it does.
+use "kernel/arch/@/kernel/cpu_stop_extern.tkb";
+use "kernel/mm/memory_map.tkb";
+use "kernel/mm/page.tkb";
+
+// Linux's SCM_MAX_FD, which is also what fits in a page.
+const UNIX_FILES_MAX: usize = 253;
+
+// The words of a page: the next page, the place in the stream and the number of
+// bytes that came with the files, the first file that is left, one past the last,
+// and whether sendmsg passed them, which is limited. Two words for each file follow.
+const UNIX_PAGE_WORDS: usize = 512;
+const UNIX_PAGE_NEXT: usize = 0;
+const UNIX_PAGE_AT: usize = 1;
+const UNIX_PAGE_LENGTH: usize = 2;
+const UNIX_PAGE_FIRST: usize = 3;
+const UNIX_PAGE_END: usize = 4;
+const UNIX_PAGE_PASSED: usize = 5;
+const UNIX_PAGE_FILES: usize = 6;
+
+// Zeroed is an empty list.
+struct UnixFiles {
+    private first: usize;
+    private last: usize;
+}
+
+private fn unix_page_words(page: usize) -> [usize; UNIX_PAGE_WORDS..] {
+    static_assert(UNIX_PAGE_WORDS * sizeof(usize) <= PAGE_SIZE, "the words are in the page");
+    static_assert(UNIX_PAGE_FILES + 2 * UNIX_FILES_MAX <= UNIX_PAGE_WORDS, "a full message fits");
+    if (page == 0) { kernel_invariant_stop(); }
+    // unix_page_new's page, which only its list's lock holder, or the call that
+    // has it out of a list, reaches.
+    return unsafe { memory_map_transferred_page_words(page) };
+}
+
+// A page with no file in it, 0 for no memory.
+fn unix_page_new(passed: bool) -> usize !{allocates} {
+    match page_alloc(PageOwnerTag::ByteRing) {
+        PageAllocResult::OutOfMemory => { return 0; }
+        PageAllocResult::Allocated(owner) => {
+            let physical: usize = page_physical_address(owner);
+            page_owner_transfer(owner);
+            let words = unix_page_words(physical);
+            for index: usize in 0..<UNIX_PAGE_FILES { words[index] = 0; }
+            if (passed) { words[UNIX_PAGE_PASSED] = 1; }
+            return physical;
+        }
+    }
+}
+
+// How many files are left in the page.
+fn unix_page_count(page: usize) -> usize {
+    let words = unix_page_words(page);
+    if (words[UNIX_PAGE_END] < words[UNIX_PAGE_FIRST]) { return 0; }
+    return words[UNIX_PAGE_END] - words[UNIX_PAGE_FIRST];
+}
+
+// The file at `index` among those that are left.
+fn unix_page_file(page: usize, index: usize) -> (usize, usize) {
+    let words = unix_page_words(page);
+    let at: {0..<UNIX_FILES_MAX as usize} = (words[UNIX_PAGE_FIRST] + index) % UNIX_FILES_MAX;
+    let place: {0..<UNIX_PAGE_WORDS - 1 as usize} = UNIX_PAGE_FILES + 2 * at;
+    return (words[place], words[place + 1]);
+}
+
+// Puts a file, with the reference that the caller took, in the page. False when
+// it is full.
+fn unix_page_add(page: usize, file: (usize, usize)) -> bool {
+    let words = unix_page_words(page);
+    let end: usize = words[UNIX_PAGE_END];
+    if (end >= UNIX_FILES_MAX) { return false; }
+    let index: {0..<UNIX_FILES_MAX as usize} = end;
+    let place: {0..<UNIX_PAGE_WORDS - 1 as usize} = UNIX_PAGE_FILES + 2 * index;
+    let (slot, generation) = file;
+    words[place] = slot;
+    words[place + 1] = generation;
+    words[UNIX_PAGE_END] = end + 1;
+    return true;
+}
+
+// Only the first `count` of them are left.
+fn unix_page_shorten(page: usize, count: usize) {
+    let words = unix_page_words(page);
+    words[UNIX_PAGE_END] = min(words[UNIX_PAGE_END], words[UNIX_PAGE_FIRST] + count);
+}
+
+// Whether they are files that sendmsg passed.
+fn unix_page_passed(page: usize) -> bool {
+    let words = unix_page_words(page);
+    return words[UNIX_PAGE_PASSED] != 0;
+}
+
+private fn unix_files_append(files: &mut UnixFiles, page: usize) {
+    if (files.last == 0) { files.first = page; }
+    else {
+        let words = unix_page_words(files.last);
+        words[UNIX_PAGE_NEXT] = page;
+    }
+    files.last = page;
+}
+
+private fn unix_files_first_take(files: &mut UnixFiles) -> usize {
+    let page: usize = files.first;
+    let words = unix_page_words(page);
+    files.first = words[UNIX_PAGE_NEXT];
+    if (files.first == 0) { files.last = 0; }
+    words[UNIX_PAGE_NEXT] = 0;
+    return page;
+}
+
+// ---- The files of a message ----
+
+// The page joins the list: its files came with the `length` bytes from `at` on.
+fn unix_files_attach(files: &mut UnixFiles, page: usize, at: usize, length: usize) {
+    let words = unix_page_words(page);
+    words[UNIX_PAGE_AT] = at;
+    words[UNIX_PAGE_LENGTH] = length;
+    unix_files_append(files, page);
+}
+
+// How much of `wanted` bytes one receive takes, with the stream at `at`: no more
+// than to the end of the first message that has files, as Linux's
+// unix_stream_read_generic.
+fn unix_files_limit(files: borrow &UnixFiles, at: usize, wanted: usize) -> usize {
+    if (files.first == 0) { return wanted; }
+    let words = unix_page_words(files.first);
+    return min(wanted, words[UNIX_PAGE_AT] - at + words[UNIX_PAGE_LENGTH]);
+}
+
+// Whether the next `amount` bytes, with the stream at `at`, reach the first
+// message that has files.
+private fn unix_files_reached(files: borrow &UnixFiles, at: usize, amount: usize) -> bool {
+    if (files.first == 0) { return false; }
+    let words = unix_page_words(files.first);
+    return words[UNIX_PAGE_AT] - at < amount;
+}
+
+// The page of files that came with those bytes, out of the list, or 0.
+fn unix_files_due(files: &mut UnixFiles, at: usize, amount: usize) -> usize {
+    if (unix_files_reached(files, at, amount) == false) { return 0; }
+    return unix_files_first_take(files);
+}
+
+// The same for MSG_PEEK: the files stay, and the page has them too, for which the
+// caller takes references (unified_files_retain) while the list is still locked. 0
+// also when there is no memory for it.
+fn unix_files_peek(files: borrow &UnixFiles, at: usize, amount: usize) -> usize !{allocates} {
+    if (unix_files_reached(files, at, amount) == false) { return 0; }
+    let copy: usize = unix_page_new(false);
+    if (copy == 0) { return 0; }
+    let count: usize = unix_page_count(files.first);
+    for index: usize in 0..<UNIX_FILES_MAX {
+        if (index < count) { let added: bool = unix_page_add(copy, unix_page_file(files.first, index)); }
+    }
+    return copy;
+}
+
+// ---- A queue of connections ----
+
+// Behind the others. False when there is no memory for it.
+fn unix_files_push(files: &mut UnixFiles, file: (usize, usize)) -> bool !{allocates} {
+    if (files.last != 0 && unix_page_add(files.last, file)) { return true; }
+    let page: usize = unix_page_new(false);
+    if (page == 0) { return false; }
+    unix_files_append(files, page);
+    return unix_page_add(page, file);
+}
+
+must_use variant UnixFilesPop { Empty; File((usize, usize)); }
+
+// The first one, whose reference is the caller's now.
+fn unix_files_pop(files: &mut UnixFiles) -> UnixFilesPop {
+    if (files.first == 0) { return UnixFilesPop::Empty; }
+    let page: usize = files.first;
+    let file: (usize, usize) = unix_page_file(page, 0);
+    let words = unix_page_words(page);
+    words[UNIX_PAGE_FIRST] = words[UNIX_PAGE_FIRST] + 1;
+    if (unix_page_count(page) == 0) { unix_page_free(unix_files_first_take(files)); }
+    return UnixFilesPop::File(file);
+}
+
+// ---- The end ----
+
+// Takes the whole list: what unified_files_drop is to release.
+fn unix_files_take(files: &mut UnixFiles) -> usize {
+    let first: usize = files.first;
+    files.first = 0;
+    files.last = 0;
+    return first;
+}
+
+// The last page of those from `first` on.
+fn unix_pages_last(first: usize) -> usize {
+    let mut last: usize = first;
+    while (true) {
+        let next: usize = unix_page_next(last);
+        if (next == 0) { return last; }
+        last = next;
+    }
+}
+
+// The pages from `next` on, 0 for none, behind `last`.
+fn unix_page_join(last: usize, next: usize) {
+    let words = unix_page_words(last);
+    words[UNIX_PAGE_NEXT] = next;
+}
+
+fn unix_page_next(page: usize) -> usize {
+    let words = unix_page_words(page);
+    return words[UNIX_PAGE_NEXT];
+}
+
+fn unix_page_free(page: usize) {
+    // unix_page_new took it, and no list has it any more.
+    unsafe { page_run_transferred_release_physical(page, 1); }
+}
