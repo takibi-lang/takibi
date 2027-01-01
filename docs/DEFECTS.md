@@ -21,7 +21,7 @@ Each row records where it came from. The periods are not equally complete:
 
 | provenance | rows | dates | meaning |
 | --- | --- | --- | --- |
-| `audit` | 3320 | 2026-10-12 .. 2027-01-01 | a row of a session audit's defect table (complete from 2026-10-11) |
+| `audit` | 3324 | 2026-10-12 .. 2027-01-01 | a row of a session audit's defect table (complete from 2026-10-11) |
 | `issue+commit` | 485 | 2026-08-27 .. 2026-12-27 | reconstructed from a closed issue's Found-by and its closing commit only |
 | `intermittent` | 13 | 2026-09-29 .. 2026-12-09 | a live row of docs/KNOWN_INTERMITTENTS.md (cause not yet known) |
 | `wont-compile` | 11 | 2026-07-04 .. 2026-12-10 | a defect class of docs/wont-compile, enforced by the compiler |
@@ -79,7 +79,7 @@ every total and trend below leaves them out.
 
 | class | counted rows |
 | --- | --- |
-| compiler | 673 |
+| compiler | 677 |
 | kernel | 849 |
 | linux_user | 27 |
 | model | 56 |
@@ -101,7 +101,7 @@ every total and trend below leaves them out.
 | test | 921 |
 | qemu | 77 |
 | hardware | 69 |
-| review | 1859 |
+| review | 1863 |
 | design | 11 |
 
 ### Prevention rung
@@ -112,7 +112,7 @@ every total and trend below leaves them out.
 | compiler lint | 34 |
 | model check | 74 |
 | build check | 892 |
-| test | 802 |
+| test | 806 |
 | none | 690 |
 
 ## Trends by month (counted rows)
@@ -127,7 +127,7 @@ every total and trend below leaves them out.
 | 2026-10 | 147 | 323 | 7 | 23 | 254 | 226 | 48 | 5 | 5 | 0 | 0 | 1038 |
 | 2026-11 | 89 | 165 | 10 | 20 | 127 | 138 | 26 | 0 | 20 | 0 | 0 | 595 |
 | 2026-12 | 419 | 296 | 9 | 13 | 194 | 326 | 39 | 6 | 11 | 0 | 0 | 1313 |
-| 2027-01 | 1 | 4 | 0 | 0 | 0 | 3 | 0 | 0 | 0 | 0 | 0 | 8 |
+| 2027-01 | 5 | 4 | 0 | 0 | 0 | 3 | 0 | 0 | 0 | 0 | 0 | 12 |
 
 ### Found by
 
@@ -139,7 +139,7 @@ every total and trend below leaves them out.
 | 2026-10 | 31 | 11 | 7 | 367 | 31 | 26 | 560 | 5 | 1038 |
 | 2026-11 | 31 | 3 | 2 | 225 | 2 | 0 | 332 | 0 | 595 |
 | 2026-12 | 16 | 24 | 2 | 305 | 32 | 31 | 902 | 1 | 1313 |
-| 2027-01 | 0 | 1 | 0 | 3 | 0 | 2 | 2 | 0 | 8 |
+| 2027-01 | 0 | 1 | 0 | 3 | 0 | 2 | 6 | 0 | 12 |
 
 ### Prevention rung
 
@@ -151,7 +151,7 @@ every total and trend below leaves them out.
 | 2026-10 | 157 | 7 | 33 | 355 | 280 | 206 | 1038 |
 | 2026-11 | 91 | 2 | 18 | 173 | 84 | 227 | 595 |
 | 2026-12 | 309 | 22 | 17 | 340 | 419 | 206 | 1313 |
-| 2027-01 | 1 | 1 | 0 | 2 | 4 | 0 | 8 |
+| 2027-01 | 1 | 1 | 0 | 2 | 8 | 0 | 12 |
 
 ## Root cause (rows written from 2026-12-11)
 
@@ -1406,3 +1406,7 @@ every total and trend below leaves them out.
 | D7418 | 2027-01-01 | worker-slip | a proof-only linear struct with a pointer field was passed in a register, and the test-only text of both test kernels passed its ceiling | build check | #2135 |
 | D7419 | 2027-01-01 | worker-slip | slice 3 of #2135 added a run-time stop on a start of a record that is not Ready, and the unlocked phase of the schedule contention probe starts one record from several cores by design, so every boot of the test kernel stopped there | test | #2135 |
 | D7420 | 2027-01-01 | worker-slip | a restack of the #2135 slices moved the model-map restamps out of the commits that change mapped functions into a later records commit, so eight commits did not pass make kernelbuild on their own | test | #2135 |
+| D7421 | 2027-01-01 | compiler | lending a variant that holds the guard of a lock was not lending a guard, so what a call made under it was not tied and could be used after the variant had given the lock up | test | #2596 |
+| D7422 | 2027-01-01 | compiler | the pass that instantiates generic functions kept one table of local types per function and never took an entry off, so a generic call took its type argument from a binding of the same name that was out of scope or hidden, and two forms of this were accepted with the wrong instance | test | #2128 |
+| D7423 | 2027-01-01 | compiler | the tie of a witness passed only through an argument that was itself a tied value, so what a function made from a borrowed witness had no loan and outlived the lock hold | test | #2596 |
+| D7424 | 2027-01-01 | compiler | liveness did not count a store into a field of a local as a use, so a write through a witness after its guard was given up was accepted | test | #2596 |
