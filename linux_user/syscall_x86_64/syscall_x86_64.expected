@@ -1,4 +1,4 @@
-rows of the copy: 383, with an arm64 number: 325, old calls: 22, other x86-64 only: 36
+rows of the copy: 383, with an arm64 number: 325, old calls: 24, other x86-64 only: 34
 table and translation agree with every row: PASS
 no canonical number twice: PASS
 absent where the copy has no number: PASS
