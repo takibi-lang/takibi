@@ -292,6 +292,10 @@ fixture_symlinks() {
         *"Symbolic link loop"*|*"Too many levels of symbolic links"*) ;;
         *) return 1 ;;
     esac
+    # GitHub issue #2630: a directory is a working directory under its own name,
+    # whatever link led there.
+    [ "$(cd -P /lib/symlink-dir && busybox pwd -P && ./echo from-there)" = "/bin
+from-there" ] || return 1
     [ "$(/lib/symlink-dir/echo through-symlink-dir)" = "through-symlink-dir" ] || return 1
 }
 fixture_symlinks

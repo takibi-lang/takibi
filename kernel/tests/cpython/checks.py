@@ -53,6 +53,108 @@ def map_file():
             assert mapped[:4] == b"\x7fELF"
 
 
+WORKING = r"""
+import errno, os, subprocess, sys, threading
+
+def asked(call, *arguments):
+    try:
+        return call(*arguments)
+    except OSError as error:
+        return errno.errorcode[error.errno]
+
+top = sys.argv[1]
+def here():
+    path = asked(os.getcwd)
+    return path[len(top):] or "." if path.startswith(top) else path
+
+os.makedirs(top + "/one/two")
+os.chdir(top)
+with open("one/file", "w") as file:
+    file.write("found")
+os.chdir("one/../one/./two/")
+print(here(), sorted(os.listdir("../")), open("../file").read(), os.path.samefile(".", top + "/one/two"))
+os.chdir("..")
+os.mkdir("three")
+os.rename("file", "three/moved")
+with open("near", "w") as file:
+    file.write("here")
+print(here(), sorted(os.listdir(".")), open("three/moved").read(), os.access("three/moved", os.R_OK))
+print(asked(os.chdir, "none"), asked(os.chdir, "near"), asked(os.chdir, ""), asked(os.chdir, "near/x"),
+      asked(os.fchdir, 99), asked(os.chdir, "x" * 300), here())
+directory = os.open("three", os.O_RDONLY | os.O_DIRECTORY)
+with open("near") as file:
+    print(asked(os.fchdir, file.fileno()), asked(os.fchdir, directory), here())
+# A thread's is its process's, and a child has its own, which execve keeps.
+thread = threading.Thread(target=os.chdir, args=("..",))
+thread.start()
+thread.join()
+print(here())
+with open("script", "w") as file:
+    file.write("#!/bin/sh\npwd\ncd three && pwd && cat moved\n")
+os.chmod("script", 0o755)
+for command in ["./script"], ["three/../script"], ["/bin/sh", "./script"]:
+    result = subprocess.run(command, stdout=subprocess.PIPE, text=True, check=True)
+    print(result.stdout.replace(top, "").split())
+result = subprocess.run(["/bin/sh", "-c", "pwd"], cwd="three", stdout=subprocess.PIPE, text=True, check=True)
+print(result.stdout.replace(top, "").strip())
+# The root has its own name everywhere, and the other calls start here too.
+os.truncate("script", 0)
+print(os.path.samefile("/", "//."), os.path.samefile("/", "."), os.listdir("/") == os.listdir("."),
+      os.path.getsize(top + "/one/script"), os.statvfs("script").f_bsize == os.statvfs(top).f_bsize,
+      asked(os.truncate, "none", 0), asked(os.statvfs, "none"))
+for root in "/", "//", "/.":
+    os.chdir(root)
+    print(os.getcwd(), end=" ")
+    os.chdir(top + "/one")
+print()
+# A directory that is renamed, and one that is gone, whose inode another one gets.
+os.chdir("three")
+os.rename("../three", "../four")
+print(here())
+os.unlink("moved")
+os.rmdir(top + "/one/four")
+os.mkdir(top + "/five")
+print(here(), asked(os.stat, "x"), asked(os.listdir, "x"), asked(os.mkdir, "x"), asked(open, "x", "w"))
+os.chdir("/")
+print(os.getcwd())
+os.chdir(top + "/five")
+print(here(), os.listdir("."))
+os.mkdir("gone")
+directory = os.open("gone", os.O_RDONLY | os.O_DIRECTORY)
+os.rmdir("gone")
+os.fchdir(directory)
+print(here())
+"""
+# What Linux 6 prints for it on ext4.
+WORKING_PRINT = """\
+/one/two ['file', 'two'] found True
+/one ['near', 'three', 'two'] found True
+ENOENT ENOTDIR ENOENT ENOTDIR EBADF ENAMETOOLONG /one
+ENOTDIR None /one/three
+/one
+['/one', '/one/three', 'found']
+['/one', '/one/three', 'found']
+['/one', '/one/three', 'found']
+/one/three
+True False False 0 True ENOENT ENOENT
+/ / / 
+/one/four
+ENOENT ENOENT ENOENT ENOENT ENOENT
+/
+/five []
+ENOENT
+"""
+
+
+def working_directory():
+    """chdir, fchdir and getcwd, whose they are, and a directory that is renamed or gone."""
+    directory = os.path.join(TMP, "working")
+    os.mkdir(directory)
+    result = subprocess.run([sys.executable, "-B", "-c", WORKING, directory],
+                            stdout=subprocess.PIPE, text=True, check=True)
+    assert result.stdout == WORKING_PRINT, result.stdout
+
+
 def child():
     result = subprocess.run(["/bin/sh", "-c", "read a; echo $a $B; exit 3"], input=b"in\n",
                             capture_output=True, env={"B": "x" * 40000}, check=False)
@@ -766,7 +868,7 @@ def randomness():
     assert len(os.urandom(64)) == 64 and os.urandom(16) != os.urandom(16)
 
 
-CHECKS = (files, map_file, child, no_child, broken_pipe, all_threads_drop_root,
+CHECKS = (files, working_directory, map_file, child, no_child, broken_pipe, all_threads_drop_root,
           exec_from_thread, threads, thread_probe, thread_children, signals,
           database, file_locks, growing_memory, cpu_clocks, cancelled_thread,
           nonblocking, long_pipe, free_port, loopback, connection_ends,
