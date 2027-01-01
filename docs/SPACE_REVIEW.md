@@ -5295,3 +5295,18 @@ workload was run, no image was booted for measurement, the added hold was not
 timed and riscv32 image sizes were not measured.
 
 Assessment: adopted. No storage or allocation behavior changes.
+
+## 2027-01-01 #2935, #2934: one word of parent state, and the profile mode in its own file (linked images)
+
+Measured with `scripts/space_delta.py` against the branch's base, `a0881707a`.
+The text of `kernel.elf` grows by 428 bytes on QEMU and 460 bytes on RPi5; that
+of `kernel-production.elf` by 428 and 492 bytes. Data and `usable_ram_start` do
+not change. BSS does not change, except that the RPi5 production image's is
+8,192 bytes smaller; no data or read-only symbol of `kernel.elf` changes size.
+The growth was not attributed function by function. The two words of parent
+state become one byte and one word, so by the layout rules the record keeps its
+size; that was read from the declaration, not measured. No workload was run, no
+image was booted for measurement, the added compare-and-swaps were not timed and
+riscv32 image sizes were not measured.
+
+Assessment: adopted. No new record, pool, stack or allocation class.
