@@ -1222,13 +1222,36 @@ Hardware PAN prevents a raw kernel dereference outside a window from
 accessing EL0 pages. Kernel addresses are not one interval on RPi5
 (#1184).
 
-On AMD64, where no user page is mapped, SMAP's window opens with the `stac`
-built-in. It counts as an `unsafe fn`, so in a kernel build only a file listed
-in `kernel/RAW_MINT_FILES` can write it. The compiler does not pair it with
-`clac`: that is the linear owner of the listed file, and no type sees a call
-that may block, or any other call, made while the owner is live. The generated
-AMD64 exception entry clears RFLAGS.AC, and its `iretq` restores the
-interrupted value. No other AMD64 code in the tree clears it.
+On AMD64 nothing in the tree opens SMAP's window: the compiler has no `stac`
+or `clac` built-in (#2838). The generated AMD64 exception entry clears
+RFLAGS.AC, and its `iretq` restores the interrupted value. No other AMD64 code
+in the tree clears it.
+
+The device mappings of `kernel/arch/amd64/mm/page_table.tkb` are uncached only
+while entry 3 of IA32_PAT is UC, its value at reset. Nothing under
+`kernel/arch/amd64` reads or writes that register; that the firmware leaves the
+entry so is trusted.
+
+Which GS base an AMD64 trap from ring 0 starts with is read at run time for
+the seven vectors that can arrive next to a `swapgs` (SPEC.md,
+`exception_entry`). Trusted, and typed by nothing: the kernel's GS base is in
+the kernel half and no program's is (CR4.FSGSBASE clear, `arch_prctl`), those
+vectors that can arrive while `rsp` is the program's have IST stacks, and the
+handlers of the seven resume what the entry's one saved decision fits. The
+entry of vectors 1, 8 and 18 refuses, with `#UD`, a second trap from ring 0 on
+a stack whose mark a handler left, and the entry of the NMI runs a second one
+after the first (SPEC.md, `exception_entry`). Trusted there, and typed by
+nothing: the four stacks are distinct, the handlers of those vectors leave
+only by returning, and no breakpoint stands on an instruction of the entries
+or of their returns; a second NMI does not arrive before the first has copied
+the CPU's words, nor a second trap of the other three before the mark is set
+or after it is cleared. Trusted
+too: a `dispatch` of vector 1, 8 or 18 taken from ring 3 returns the frame it
+was given and keeps no address of it, since that frame is on the per-CPU IST
+stack, which the next such trap reuses (#2898). That a
+CPU does not speculate past the `lfence` which the entry puts after its
+conditional `swapgs` (CVE-2019-1125) is the CPU vendor's statement; the tests
+see the emitted instructions, not speculation.
 
 Tests and hardware integration checks provide evidence for these properties;
 they do not convert them into language theorems.

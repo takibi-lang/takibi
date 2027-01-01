@@ -25,7 +25,6 @@
 constant KERNEL_ACTIVE_CORES
 constant KERNEL_PREEMPTIBLE
 
-exempt kernel/arch/amd64/boot/main.tkb  code of the boot CPU only: the AMD64 boot image starts no other core, and the image's descriptor and page tables are written before the CPU reads them (reviewed decision on #637, 2026-12-27)
 exempt kernel/kernel/stall_probe.tkb  diagnostic words read by GDB at a stall, off in production (KERNEL_STALL_PROBES); a torn record is accepted (#665)
 # --- Deliberately concurrent: these files ARE the two-core evidence,
 # and every shared word in them is an atomic. An assertion on the core
@@ -73,7 +72,8 @@ exempt kernel/tests/qemu/dma/virtio_blk_fixture.tkb  test-only entry boots no pe
 exempt kernel/drivers/block/virtio_blk.tkb  device state; every command is issued under device_lock.tkb's block_device_lock (GitHub issue #533)
 exempt kernel/drivers/block/virtio_blk_dma.tkb  the receive allocation's owner slot and its mint functions, reached only from virtio_blk.tkb under block_device_lock (GitHub issue #716)
 exempt kernel/drivers/virtio_net_line.tkb  the net device's interrupt line, a BootOnce written by the boot core under the BootPhase token, before any secondary runs (GitHub issues #2702, #2673)
-exempt kernel/arch/amd64/kernel/irq_line.tkb  lines and APIC ids are written by the boot core under the BootPhase token; the other words are AtomicWord and one route at a time writes a controller (GitHub issue #2763). NOT AUDITED for an input's enable or disable beside a route on another core: no AMD64 kernel starts a second core
+exempt kernel/arch/amd64/boot/devices.tkb  its five globals carry their own protection: three IoHandles attached under the BootPhase token, an array of BootOnce words written under it, and a ClaimCell that refuses a second caller (GitHub issue #2701)
+exempt kernel/arch/amd64/kernel/irq_line.tkb  message slots and APIC ids are written by the boot core under the BootPhase token; the I/O APICs are reached only under the lock inside irq_line_ioapics, which masks interrupts (ioapic.tkb, GitHub issue #2787); the other words are AtomicWord and one route runs at a time (GitHub issue #2763). A message's enable beside a route on another core may unmask an MSI-X entry while it is written (irq_line.tkb): no AMD64 kernel starts a second core
 exempt kernel/drivers/virtio_transport.tkb  the two register handles and the BootOnce words of each device, written by the boot core under the BootPhase token, before any secondary runs (GitHub issue #2702)
 exempt kernel/drivers/virtio_used.tkb  the virtio used rings' owner slots, exchanged under their own Mutexes, and the private linear reset confirmation consumed by its quiesces lowering (GitHub issue #740)
 exempt kernel/drivers/virtio_queue.tkb  the virtqueues' owner slots, each a Place guarded by block_device_lock, and the private linear reset confirmation consumed by its quiesces lowerings (GitHub issue #2550)
@@ -160,3 +160,4 @@ exempt kernel/kernel/syscall.tkb  syscall state is a ProcessRecord field, a line
 exempt kernel/arch/arm64/kernel/exception_evidence.tkb  own writes use per_cpu with the confined masked exception CpuHere mint; peer payload reads require MachineStopped or publish_copy; other state is atomic, guarded_by(kernel_world_stop), or externally debugger-set (global-protection still checks every global); no dependency on KERNEL_PREEMPTIBLE (#1486)
 exempt kernel/kernel/ddb_breakpoint_test.tkb  GitHub issue #1844: one AtomicWord written only by an external debugger while the machine is halted, read by the checkpoint; no core count is assumed
 exempt kernel/drivers/block/device_lock.tkb  one shared TaskMutex, with linear guards minted only after real blocking or one-shot acquisition; slot accounting remains outside the provider
+exempt kernel/arch/amd64/mm/table.tkb  the published kernel top table is one word, stored by an atomic store of the boot path before any process root is built and read by a plain load (#2911); the leaves that the file writes are each the slot owner's, and its flush is of one CPU (GitHub issues #2803 and #2703)

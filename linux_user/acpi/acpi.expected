@@ -3,8 +3,8 @@ entry 0x7fe00280: read
 entry 0x7fe00500: skipped
 entry 0x7fe00400: read
 entry 0x7fe00480: read
-entry: empty
 entry 0x7fe00280: duplicate
+walked the xsdt at 0x7fe00040
 cpus kept 3 found 3: 0x00000000 0x00000001 0x00000100
 local controller 0xfee10000 legacy yes
 line controllers kept 1 found 1
@@ -114,12 +114,90 @@ pm1a control memory 0x00001804
 pm1b control absent
 reset absent
 reset value 15
+fadt memory 2 at 0x00001804 bytes 2
 timer missing
 fadt reset in pci config: read; cpus 0 controllers 0 windows 0
 dsdt 0x00000001_0x7fe00f00
 pm1a control port 0x00001804
 pm1b control port 0x00000608
 reset pci config 0x00000cf9
+reset value 15
+timer missing
+fadt every register in memory: read; cpus 0 controllers 0 windows 0
+dsdt 0x00000001_0x7fe00f00
+pm1a control memory 0xfed12000
+pm1b control memory 0xfed13000
+reset memory 0xfed1f000
+reset value 15
+fadt memory 0 at 0xfed10000 bytes 8
+fadt memory 1 at 0xfed11000 bytes 8
+fadt memory 2 at 0xfed12000 bytes 4
+fadt memory 3 at 0xfed13000 bytes 4
+fadt memory 4 at 0xfed14000 bytes 1
+fadt memory 5 at 0xfed15000 bytes 4
+fadt memory 6 at 0xfed16000 bytes 16
+fadt memory 7 at 0xfed17000 bytes 32
+fadt memory 8 at 0xfed1f000 bytes 1
+fadt memory 9 at 0xfed18000 bytes 1
+fadt memory 10 at 0xfed19000 bytes 1
+timer missing
+fadt no lengths: read; cpus 0 controllers 0 windows 0
+dsdt 0x00000001_0x7fe00f00
+pm1a control memory 0xfed12000
+pm1b control memory 0xfed13000
+reset memory 0xfed1f000
+reset value 15
+fadt memory 0 at 0xfed10000 bytes 4
+fadt memory 1 at 0xfed11000 bytes 4
+fadt memory 2 at 0xfed12000 bytes 2
+fadt memory 3 at 0xfed13000 bytes 2
+fadt memory 4 at 0xfed14000 bytes 1
+fadt memory 5 at 0xfed15000 bytes 4
+fadt memory 6 at 0xfed16000 bytes 2
+fadt memory 7 at 0xfed17000 bytes 2
+fadt memory 8 at 0xfed1f000 bytes 1
+fadt memory 9 at 0xfed18000 bytes 1
+fadt memory 10 at 0xfed19000 bytes 1
+timer missing
+fadt cut in the sleep status: read; cpus 0 controllers 0 windows 0
+dsdt 0x00000001_0x7fe00f00
+pm1a control memory 0xfed12000
+pm1b control memory 0xfed13000
+reset memory 0xfed1f000
+reset value 15
+fadt memory 0 at 0xfed10000 bytes 8
+fadt memory 1 at 0xfed11000 bytes 8
+fadt memory 2 at 0xfed12000 bytes 4
+fadt memory 3 at 0xfed13000 bytes 4
+fadt memory 4 at 0xfed14000 bytes 1
+fadt memory 5 at 0xfed15000 bytes 4
+fadt memory 6 at 0xfed16000 bytes 16
+fadt memory 7 at 0xfed17000 bytes 32
+fadt memory 8 at 0xfed1f000 bytes 1
+fadt memory 9 at 0xfed18000 bytes 1
+timer missing
+fadt in memory, no reset flag: read; cpus 0 controllers 0 windows 0
+dsdt 0x00000001_0x7fe00f00
+pm1a control memory 0xfed12000
+pm1b control memory 0xfed13000
+reset absent
+reset value 0
+fadt memory 0 at 0xfed10000 bytes 8
+fadt memory 1 at 0xfed11000 bytes 8
+fadt memory 2 at 0xfed12000 bytes 4
+fadt memory 3 at 0xfed13000 bytes 4
+fadt memory 4 at 0xfed14000 bytes 1
+fadt memory 5 at 0xfed15000 bytes 4
+fadt memory 6 at 0xfed16000 bytes 16
+fadt memory 7 at 0xfed17000 bytes 32
+fadt memory 9 at 0xfed18000 bytes 1
+fadt memory 10 at 0xfed19000 bytes 1
+timer missing
+fadt nothing in memory: read; cpus 0 controllers 0 windows 0
+dsdt 0x00000001_0x7fe00f00
+pm1a control port 0xfed12000
+pm1b control pci config 0xfed13000
+reset port 0xfed1f000
 reset value 15
 timer missing
 -- hpet
@@ -129,28 +207,109 @@ hpet in port space: bad content; cpus 0 controllers 0 windows 0
 timer missing
 hpet at 0: bad content; cpus 0 controllers 0 windows 0
 timer missing
+-- iommu
+dmar two units: read; cpus 0 controllers 0 windows 0
+iommu 0 at 0xfed90000 bytes 4096
+iommu 1 at 0xfed92000 bytes 8192
+want dmar: bytes 104
+dmar again: duplicate; cpus 0 controllers 0 windows 0
+iommu 0 at 0xfed90000 bytes 4096
+iommu 1 at 0xfed92000 bytes 8192
+dmar size bits and a unit at 0: read; cpus 0 controllers 0 windows 0
+iommu 0 at 0x00000001_0x00000000 bytes 16384
+ivrs blocks of one iommu: read; cpus 0 controllers 0 windows 0
+iommu 0 at 0xfd000000 bytes 524288
+iommu 1 at 0xfd0c4000 bytes 16384
+dmar after ivrs: read; cpus 0 controllers 0 windows 0
+iommu 0 at 0xfd000000 bytes 524288
+iommu 1 at 0xfd0c4000 bytes 16384
+iommu 2 at 0xfed90000 bytes 4096
+ivrs one: read; cpus 0 controllers 0 windows 0
+iommu 0 at 0xfd000000 bytes 524288
+dmar structure past the end: bad content; cpus 0 controllers 0 windows 0
+iommu 0 at 0xfd000000 bytes 524288
+dmar then good: read; cpus 0 controllers 0 windows 0
+iommu 0 at 0xfd000000 bytes 524288
+iommu 1 at 0xfed91000 bytes 4096
+dmar length 47: bad length; cpus 0 controllers 0 windows 0
+dmar no structure: read; cpus 0 controllers 0 windows 0
+dmar half a head: bad content; cpus 0 controllers 0 windows 0
+dmar structure length 0: bad content; cpus 0 controllers 0 windows 0
+dmar structure length 3: bad content; cpus 0 controllers 0 windows 0
+dmar short unit: bad content; cpus 0 controllers 0 windows 0
+ivrs short block: bad content; cpus 0 controllers 0 windows 0
+dmar nine units: read; cpus 0 controllers 0 windows 0
+iommu 0 at 0x00000002_0x00000000 bytes 4096
+iommu 1 at 0x00000002_0x00001000 bytes 4096
+iommu 2 at 0x00000002_0x00002000 bytes 4096
+iommu 3 at 0x00000002_0x00003000 bytes 4096
+iommu 4 at 0x00000002_0x00004000 bytes 4096
+iommu 5 at 0x00000002_0x00005000 bytes 4096
+iommu 6 at 0x00000002_0x00006000 bytes 4096
+iommu 7 at 0x00000002_0x00007000 bytes 4096
+iommu 8 at 0x00000002_0x00008000 bytes 4096
+ivrs with a damaged end: bad content; cpus 0 controllers 0 windows 0
+iommu 0 at 0x00000002_0x00000000 bytes 4096
+iommu 1 at 0x00000002_0x00001000 bytes 4096
+iommu 2 at 0x00000002_0x00002000 bytes 4096
+iommu 3 at 0x00000002_0x00003000 bytes 4096
+iommu 4 at 0x00000002_0x00004000 bytes 4096
+iommu 5 at 0x00000002_0x00005000 bytes 4096
+iommu 6 at 0x00000002_0x00006000 bytes 4096
+iommu 7 at 0x00000002_0x00007000 bytes 4096
+iommu 8 at 0x00000002_0x00008000 bytes 4096
+ivrs eight more: read; cpus 0 controllers 0 windows 0
+iommu 0 at 0x00000002_0x00000000 bytes 4096
+iommu 1 at 0x00000002_0x00001000 bytes 4096
+iommu 2 at 0x00000002_0x00002000 bytes 4096
+iommu 3 at 0x00000002_0x00003000 bytes 4096
+iommu 4 at 0x00000002_0x00004000 bytes 4096
+iommu 5 at 0x00000002_0x00005000 bytes 4096
+iommu 6 at 0x00000002_0x00006000 bytes 4096
+iommu 7 at 0x00000002_0x00007000 bytes 4096
+iommu 8 at 0x00000002_0x00008000 bytes 4096
+iommu 9 at 0x00000003_0x00000000 bytes 524288
+iommu 10 at 0x00000003_0x00080000 bytes 524288
+iommu 11 at 0x00000003_0x00100000 bytes 524288
+iommu 12 at 0x00000003_0x00180000 bytes 524288
+iommu 13 at 0x00000003_0x00200000 bytes 524288
+iommu 14 at 0x00000003_0x00280000 bytes 524288
+iommu 15 at 0x00000003_0x00300000 bytes 524288
+iommu dropped
 -- pointers
 wild entry:
-entry 0xffffffff_0xfffffff0: outside memory
+entry 0xffffffff_0xfffffff0: unreadable
 entry 0x7fe00280: read
 entry 0x7fe00500: skipped
 entry 0x7fe00400: read
 entry 0x7fe00480: read
-entry: empty
 entry 0x7fe00280: duplicate
-wild xsdt: xsdt outside memory
+walked the xsdt at 0x7fe00040
+wild xsdt: xsdt: unreadable
+wild rsdp: rsdp: unreadable
+table past the memory:
+entry 0x7fe00100: read
+entry 0x7fe00280: unreadable
+entry 0x7fe00500: skipped
+entry 0x7fe00400: read
+entry 0x7fe00480: read
+entry 0x7fe00280: unreadable
+walked the xsdt at 0x7fe00040
+left; cpus 0 controllers 0 windows 2
+xsdt past the memory: xsdt: unreadable
+xsdt of another kind: xsdt: bad signature
 -- sweep, unsealed
   at 0: all four read 0 refused 36 half facts 0
-  at 64: all four read 0 refused 91 half facts 0
-  at 256: all four read 0 refused 271 half facts 0
-  at 640: all four read 0 refused 211 half facts 0
-  at 1024: all four read 0 refused 71 half facts 0
-  at 1152: all four read 0 refused 51 half facts 0
+  at 64: all four read 0 refused 92 half facts 0
+  at 256: all four read 0 refused 272 half facts 0
+  at 640: all four read 0 refused 212 half facts 0
+  at 1024: all four read 0 refused 72 half facts 0
+  at 1152: all four read 0 refused 52 half facts 0
 -- sweep, sealed
-  at 0: all four read 15 refused 13 half facts 0
-  at 64: all four read 59 refused 7 half facts 0
-  at 256: all four read 267 refused 3 half facts 0
-  at 640: all four read 190 refused 20 half facts 0
-  at 1024: all four read 66 refused 4 half facts 0
-  at 1152: all four read 46 refused 4 half facts 0
+  at 0: all four read 15 refused 20 half facts 0
+  at 64: all four read 59 refused 59 half facts 0
+  at 256: all four read 267 refused 4 half facts 0
+  at 640: all four read 190 refused 21 half facts 0
+  at 1024: all four read 66 refused 5 half facts 0
+  at 1152: all four read 46 refused 5 half facts 0
 done

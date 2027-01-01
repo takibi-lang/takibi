@@ -1,0 +1,740 @@
+// GitHub issue #2711: kernel/arch/amd64's signal frame, held against the Linux
+// x86-64 kernel that runs this program.
+//
+// Three parts. First the kernel frames a signal, and its frame is read
+// through the Takibi layout: it must lie where the Takibi placement says,
+// hold what amd64_sigcontext_save writes for the same registers, and be taken
+// back by amd64_sigcontext_restore. Then a frame that the Takibi writers
+// built is given to the kernel's rt_sigreturn, once as built and once for
+// each way of damaging it, in a child process; the Takibi checks judge the
+// same bytes, and "linux" and "takibi" below must agree, the registers, RFLAGS,
+// xmm0 and MXCSR included when both restore. Last, what the kernel here
+// cannot show: XCR0 of Takibi's own, and the placement's edges.
+//
+// Takibi's ring 3 selectors are Linux's, so both sides judge the same cs and
+// ss: this process's.
+//
+// Needs a CPU with XSAVE. What a line says does not depend on which other
+// vector state the CPU has.
+//
+// Expected output (linux_user/amd64_signal_frame/amd64_signal_frame.expected):
+//   the checks of the kernel's own frame, one line for each damaged frame,
+//   then the checks of the last part and the count of failures, 0.
+
+use "kernel/arch/@/kernel/descriptors.tkb";
+use "kernel/arch/@/kernel/vector_state.tkb";
+use "kernel/arch/@/kernel/signal_frame.tkb";
+use "linux_user/common_linux/print.tkb";
+use "linux_user/common_linux/uart.tkb";
+
+extern fn h_capture();
+// Byte `i` of the frame (0) or of the area (1) that h_capture kept.
+extern fn h_captured(which: usize, i: usize) -> usize;
+// The memory that rt_sigreturn is given: 56 bytes past a multiple of 64 the
+// frame, 512 past it the area.
+extern fn h_image_address() -> usize;
+extern fn h_image_put(i: usize, byte: usize);
+extern fn h_sigreturn(frame: usize);
+extern fn h_landed_address() -> usize;
+extern fn h_word(i: usize) -> usize;
+extern fn h_fork() -> usize;
+extern fn h_wait(pid: usize) -> usize;
+extern fn h_exit(code: usize);
+
+const W_LANDED_RSP: usize = 15;
+const W_LANDED_RFLAGS: usize = 16;
+const W_LANDED_XMM0: usize = 17;
+const W_LANDED_MXCSR: usize = 18;
+const W_INTERRUPTED_RSP: usize = 20;
+const W_HANDLER_RSP: usize = 21;
+const W_HANDLER_RDI: usize = 22;
+const W_HANDLER_RSI: usize = 23;
+const W_HANDLER_RDX: usize = 24;
+const W_HANDLER_RAX: usize = 25;
+const W_RESTORER: usize = 26;
+const W_MAGIC2: usize = 27;
+const W_RIP: usize = 28;
+const W_RFLAGS: usize = 29;
+const W_CS: usize = 30;
+const W_SS: usize = 31;
+const W_PID: usize = 32;
+
+const SIGUSR1: usize = 10;
+const SIGSEGV: usize = 11;
+const SS_DISABLE: u64 = 2;
+// The RFLAGS that a comparison looks at: those of FIX_EFLAGS but RF, which
+// pushfq does not show, and IF, IOPL, NT and ID.
+const SEEN_FLAGS: usize = 0x247FD5;
+// What h_sigreturn runs with when it makes the call: IF and the fixed bit 1.
+const CALLING_FLAGS: usize = 0x202;
+// Every bit of MXCSR that is not reserved on any CPU since SSE2.
+const MXCSR_MASK: u32 = 0xFFFF;
+
+// ---- the frame that the Takibi writers build ----
+
+// A frame as far as rt_sigreturn reads it, and its area apart, so that a case
+// can put the area where it likes.
+struct packed Frame {
+    head: Amd64SignalFrameHead;
+    stack_sp: u64;
+    stack_flags: u64;
+    stack_size: u64;
+    context: Amd64Sigcontext;
+    mask: u64;
+    info: [u64; 16];
+}
+struct Built align(64) { frame: Frame; area: Amd64XsaveArea; }
+// The bytes of the area's memory: the area, and FP_XSTATE_MAGIC2 after the
+// 576 bytes of an SSE one, at an offset from a multiple of 64.
+struct Elsewhere align(64) { bytes: [u8; 1024]; }
+// Where the frame and the area's memory lie in the harness's image.
+const IMAGE_FRAME: usize = 56;
+const IMAGE_AREA: usize = 512;
+
+let mut failures: usize = 0;
+
+fn put(text: []const u8) {
+    for byte in text { uart_putc(byte); }
+}
+
+fn check(holds: bool, what: []const u8) {
+    if (holds) {
+        put(bs"ok   ");
+    } else {
+        put(bs"FAIL ");
+        unsafe { failures = failures + 1; }
+    }
+    put(what);
+    uart_puts(bs"\r\n");
+}
+
+fn word(i: usize) -> usize { return unsafe { h_word(i) }; }
+
+fn frame_from_capture(frame: borrow uninit &mut Amd64TrapFrame) {
+    zero_fill(frame);
+    // The call number, which the frame's rax is not: it records the result.
+    frame.rax = 62;
+    frame.rbx = 0x1101;
+    frame.rcx = word(W_RIP);
+    frame.rdx = 0x1103;
+    frame.rsi = SIGUSR1;
+    frame.rdi = word(W_PID);
+    frame.rbp = 0x1106;
+    frame.r8 = 0x1107;
+    frame.r9 = 0x1108;
+    frame.r10 = 0x1109;
+    frame.r11 = word(W_RFLAGS);
+    frame.r12 = 0x110b;
+    frame.r13 = 0x110c;
+    frame.r14 = 0x110d;
+    frame.r15 = 0x110e;
+    frame.rip = word(W_RIP);
+    frame.cs = word(W_CS);
+    frame.rflags = word(W_RFLAGS);
+    frame.rsp = word(W_INTERRUPTED_RSP);
+    frame.ss = word(W_SS);
+}
+
+fn takibi_copy(context: borrow uninit &mut Amd64Sigcontext,
+               source: borrow &Amd64Sigcontext) {
+    let from: []const u8 = source as []const u8;
+    zero_fill(context);
+    let copied: usize = slice_copy(context as []u8, from);
+}
+
+// ---- the kernel's own frame ----
+
+struct CapturedArea align(64) { area: Amd64XsaveArea; }
+struct CapturedFrame { bytes: [u8; 440]; }
+
+fn u64_at(held: &CapturedFrame, at: {0..<433 as usize}) -> u64 {
+    let mut value: u64 = 0;
+    for index: usize in 0..<8 {
+        value = value | ((held.bytes[at + index] as u64) << ((index * 8) as u64));
+    }
+    return value;
+}
+
+fn frames_equal(a: &Amd64TrapFrame, b: &Amd64TrapFrame) -> bool {
+    return a.rax == b.rax && a.rbx == b.rbx && a.rcx == b.rcx &&
+        a.rdx == b.rdx && a.rsi == b.rsi && a.rdi == b.rdi &&
+        a.rbp == b.rbp && a.r8 == b.r8 && a.r9 == b.r9 && a.r10 == b.r10 &&
+        a.r11 == b.r11 && a.r12 == b.r12 && a.r13 == b.r13 &&
+        a.r14 == b.r14 && a.r15 == b.r15 && a.rip == b.rip &&
+        a.rsp == b.rsp;
+}
+
+fn kernel_frame() {
+    static_assert(sizeof(Frame) == SIGFRAME_RETURN_SIZE &&
+                  offsetof(Frame, stack_sp) == SIGFRAME_UC_STACK &&
+                  offsetof(Frame, context) == SIGFRAME_UC_MCONTEXT &&
+                  offsetof(Frame, mask) == SIGFRAME_UC_SIGMASK &&
+                  offsetof(Frame, info) == SIGFRAME_SIGINFO,
+                  "the frame of this test is rt_sigframe");
+    unsafe { h_capture(); }
+    let mut captured: CapturedFrame;
+    zero_fill(&captured);
+    for index: usize in 0..<440 {
+        captured.bytes[index] = unsafe { h_captured(0, index) } as u8;
+    }
+    let mut captured_area: CapturedArea;
+    zero_fill(&captured_area);
+    let mut area_bytes: [u8; 576];
+    for index: usize in 0..<576 {
+        area_bytes[index] = unsafe { h_captured(1, index) } as u8;
+    }
+    let whole: []u8 = &captured_area as []u8;
+    if (whole.len >= 576) {
+        let kept: usize = slice_copy(whole[0..<576], area_bytes[0..<576]);
+    }
+    let base: usize = word(W_HANDLER_RSP);
+    let isp: usize = word(W_INTERRUPTED_RSP);
+    let size: usize = captured_area.area.sw.xstate_size as usize;
+    check((base + SIGFRAME_FPSTATE) % 64 == 0 && base % 16 == 8,
+          bs"the area is 64-byte aligned and rsp is 8 modulo 16");
+    // The kernel places the frame for the area of its own CPU; give the
+    // placement the top that makes up the difference.
+    let top: usize = signal_frame_stack_top(isp) - (size + 4) +
+        (SIGFRAME_SIZE - SIGFRAME_FPSTATE);
+    match signal_frame_base(top) {
+        SignalFramePlace::Refused => { check(false, bs"the frame's place"); }
+        SignalFramePlace::At(at) => {
+            check(at == base, bs"the frame lies where the placement says, below the red zone");
+        }
+    }
+    match signal_return_frame(base + 8) {
+        SignalFramePlace::Refused => { check(false, bs"the frame of rt_sigreturn"); }
+        SignalFramePlace::At(at) => { check(at == base, bs"rt_sigreturn finds it at rsp - 8"); }
+    }
+    check(word(W_HANDLER_RDI) == SIGUSR1 &&
+          word(W_HANDLER_RSI) == base + SIGFRAME_SIGINFO &&
+          word(W_HANDLER_RDX) == base + SIGFRAME_UCONTEXT &&
+          word(W_HANDLER_RAX) == 0,
+          bs"the handler gets the signal, siginfo and ucontext, and rax 0");
+
+    let mut head: Amd64SignalFrameHead;
+    amd64_signal_frame_head(&head, word(W_RESTORER));
+    check(u64_at(&captured, 0) == head.restorer &&
+          u64_at(&captured, SIGFRAME_UC_FLAGS) == head.uc_flags &&
+          u64_at(&captured, SIGFRAME_UC_LINK) == head.uc_link,
+          bs"restorer, uc_flags and uc_link");
+    check((u64_at(&captured, SIGFRAME_SIGINFO) & 0xFFFFFFFF) == SIGUSR1 as u64,
+          bs"si_signo at the siginfo offset");
+
+    let mut frame: Amd64TrapFrame;
+    frame_from_capture(&frame);
+    let mut expected: Amd64Sigcontext;
+    amd64_sigcontext_save(&expected, &frame, 0, isp, base + SIGFRAME_FPSTATE,
+                          0, 0, 0, 0);
+    let mut theirs: Amd64Sigcontext;
+    zero_fill(&theirs);
+    let held: []u8 = captured.bytes as []u8;
+    let copied: usize = slice_copy(&theirs as []u8,
+        held[SIGFRAME_UC_MCONTEXT..<SIGFRAME_UC_MCONTEXT + 256]);
+    check(theirs.r8 == expected.r8 && theirs.r9 == expected.r9 &&
+          theirs.r10 == expected.r10 && theirs.r11 == expected.r11 &&
+          theirs.r12 == expected.r12 && theirs.r13 == expected.r13 &&
+          theirs.r14 == expected.r14 && theirs.r15 == expected.r15 &&
+          theirs.rdi == expected.rdi && theirs.rsi == expected.rsi &&
+          theirs.rbp == expected.rbp && theirs.rbx == expected.rbx &&
+          theirs.rdx == expected.rdx && theirs.rax == expected.rax &&
+          theirs.rcx == expected.rcx && theirs.rsp == expected.rsp &&
+          theirs.rip == expected.rip,
+          bs"sigcontext holds the registers as amd64_sigcontext_save writes them");
+    check((theirs.eflags & SEEN_FLAGS as u64) ==
+          (expected.eflags & SEEN_FLAGS as u64), bs"eflags");
+    check(theirs.cs == expected.cs && theirs.gs == 0 && theirs.fs == 0 &&
+          theirs.ss == expected.ss, bs"cs, gs, fs and ss");
+    check(theirs.fpstate == expected.fpstate, bs"fpstate");
+
+    let mut judged: Amd64Sigcontext;
+    takibi_copy(&judged, &theirs);
+    let mut back: Amd64TrapFrame;
+    zero_fill(&back);
+    back.rflags = CALLING_FLAGS;
+    let taken: bool = amd64_sigcontext_restore(&back, &judged, head.uc_flags);
+    check(taken && frames_equal(&back, &frame) == false && back.rax == 0,
+          bs"rt_sigreturn's checks take it, with rax from the frame");
+    back.rax = frame.rax;
+    check(taken && frames_equal(&back, &frame),
+          bs"and every other register comes back");
+
+    check(captured_area.area.sw.magic1 == FP_XSTATE_MAGIC1 &&
+          word(W_MAGIC2) == FP_XSTATE_MAGIC2 as usize &&
+          (captured_area.area.sw.xfeatures & 3) == 3 &&
+          captured_area.area.sw.extended_size as usize == size + 4,
+          bs"the software bytes and both magic words");
+    let mut xmm: u64 = 0;
+    for index: usize in 0..<8 {
+        xmm = xmm | ((captured_area.area.xmm[index] as u64) << ((index * 8) as u64));
+    }
+    check(xmm == 0x1716151413121110 && captured_area.area.mxcsr == 0x3F80,
+          bs"xmm0 and MXCSR where the area says");
+}
+
+// ---- the frame that Takibi writes, and what is done to it ----
+
+enum Damage: usize {
+    Nothing; EveryFlag; CsRpl; CsOther; SsZeroStrict; SsZero; SsRpl; GsFsJunk;
+    RipNonCanonical; RspNonCanonical; NoArea; Mxcsr; XstateBit62; Xcomp;
+    Header16; X87Only; SwX87Only; SwX87OnlyMxcsr; Magic1; Magic2; SizeHuge;
+    SizeSmall; SizeOverExtended; LegacyMxcsr; Off8; Off16; Off16Legacy;
+    Off8Legacy; NoUcFlags;
+}
+
+fn template(built: borrow uninit &mut Built, set: Amd64VectorSet) {
+    let landed: usize = unsafe { h_landed_address() };
+    let mut frame: Amd64TrapFrame;
+    zero_fill(&frame);
+    frame.rax = 0x2200; frame.rbx = 0x2201; frame.rcx = 0x2202;
+    frame.rdx = 0x2203; frame.rsi = 0x2204; frame.rdi = 0x2205;
+    frame.rbp = 0x2206; frame.r8 = 0x2207; frame.r9 = 0x2208;
+    frame.r10 = 0x2209; frame.r11 = 0x220a; frame.r12 = 0x220b;
+    frame.r13 = 0x220c; frame.r14 = 0x220d; frame.r15 = 0x220e;
+    frame.rip = landed;
+    frame.cs = word(W_CS);
+    // CF, ZF and OF.
+    frame.rflags = 0xA43;
+    frame.ss = word(W_SS);
+    zero_fill(built);
+    amd64_signal_frame_head(&built.frame.head, 0);
+    built.frame.stack_flags = SS_DISABLE;
+    amd64_sigcontext_save(&built.frame.context, &frame, 0x2200, 0x7000, 0,
+                          0, 0, 0, 0);
+    amd64_vector_state_init(&built.area);
+    for index: usize in 0..<16 { built.area.xmm[index] = (0xA0 + index) as u8; }
+    // Round toward zero.
+    built.area.mxcsr = 0x7F80;
+    built.area.xstate_bv = AMD64_XSTATE_X87 | AMD64_XSTATE_SSE;
+    amd64_signal_vector_seal(&built.area, set);
+    // FP_XSTATE_MAGIC2 after the 576 bytes of the SSE area.
+    built.area.ymm_high[0] = 0x45; built.area.ymm_high[1] = 0x58;
+    built.area.ymm_high[2] = 0x50; built.area.ymm_high[3] = 0x46;
+}
+
+// Damage the frame; the answer is the offset of the area from a multiple of
+// 64.
+fn damage(built: borrow &mut Built, what: Damage) -> {0..<64 as usize} {
+    let mut at: {0..<64 as usize} = 0;
+    match what {
+        Damage::Nothing => {}
+        Damage::EveryFlag => {
+            // Every bit of FIX_EFLAGS but TF and RF, and IF clear, IOPL 3, NT
+            // and ID.
+            built.frame.context.eflags = 0x247CD5;
+        }
+        Damage::CsRpl => { built.frame.context.cs = built.frame.context.cs & ~3; }
+        Damage::CsOther => { built.frame.context.cs = 0x10; }
+        Damage::SsZeroStrict => { built.frame.context.ss = 0; }
+        Damage::SsZero => {
+            built.frame.context.ss = 0;
+            built.frame.head.uc_flags = LINUX_UC_FP_XSTATE | LINUX_UC_SIGCONTEXT_SS;
+        }
+        Damage::SsRpl => { built.frame.context.ss = built.frame.context.ss & ~3; }
+        Damage::GsFsJunk => {
+            built.frame.context.gs = 0xFFFF;
+            built.frame.context.fs = 0x1234;
+        }
+        Damage::RipNonCanonical => { built.frame.context.rip = 0x800000000000; }
+        Damage::RspNonCanonical => { built.frame.context.rsp = 0x800000000000; }
+        Damage::NoArea => {}
+        Damage::Mxcsr => { built.area.mxcsr = 0x17F80; }
+        Damage::XstateBit62 => {
+            built.area.xstate_bv = built.area.xstate_bv | 0x4000000000000000;
+        }
+        Damage::Xcomp => { built.area.xcomp_bv = 1; }
+        Damage::Header16 => { built.area.reserved_16 = 1; }
+        // The next three show that the software bytes are read: a legacy
+        // restore would load xmm0 and refuse the MXCSR.
+        Damage::X87Only => { built.area.xstate_bv = AMD64_XSTATE_X87; }
+        Damage::SwX87Only => { built.area.sw.xfeatures = AMD64_XSTATE_X87; }
+        Damage::SwX87OnlyMxcsr => {
+            built.area.sw.xfeatures = AMD64_XSTATE_X87;
+            built.area.mxcsr = 0x17F80;
+        }
+        Damage::Magic1 => {
+            built.area.sw.magic1 = 0;
+            built.area.xcomp_bv = 1;
+        }
+        Damage::Magic2 => {
+            built.area.ymm_high[0] = 0;
+            built.area.xcomp_bv = 1;
+        }
+        Damage::SizeHuge => {
+            built.area.sw.xstate_size = 0x100000;
+            built.area.sw.extended_size = 0x100004;
+            built.area.xcomp_bv = 1;
+        }
+        Damage::SizeSmall => {
+            built.area.sw.xstate_size = 575;
+            built.area.xcomp_bv = 1;
+        }
+        Damage::SizeOverExtended => {
+            built.area.sw.extended_size = 575;
+            built.area.xcomp_bv = 1;
+        }
+        Damage::LegacyMxcsr => {
+            built.area.sw.magic1 = 0;
+            built.area.mxcsr = 0x17F80;
+        }
+        Damage::Off8 => { at = 8; }
+        Damage::Off16 => { at = 16; }
+        Damage::Off16Legacy => { built.area.sw.magic1 = 0; at = 16; }
+        Damage::Off8Legacy => { built.area.sw.magic1 = 0; at = 8; }
+        Damage::NoUcFlags => { built.frame.head.uc_flags = 0; }
+    }
+    return at;
+}
+
+// What Takibi says the registers and the vector state are after rt_sigreturn.
+struct Prediction {
+    restored: bool;
+    frame: Amd64TrapFrame;
+    xmm0: u64;
+    mxcsr: u32;
+}
+
+struct Copy align(64) { area: Amd64XsaveArea; }
+
+// Eight bytes of the area's memory, the lowest first.
+fn held_word(elsewhere: &Elsewhere, at: {0..<1016 as usize}) -> u64 {
+    let mut value: u64 = 0;
+    for index: usize in 0..<8 {
+        value = value |
+            ((elsewhere.bytes[at + index] as u64) << ((index * 8) as u64));
+    }
+    return value;
+}
+
+// Judge the area at `elsewhere.bytes[at..]`, as a kernel judges its copy of a
+// program's: false ends the process.
+fn judge_area(elsewhere: borrow &mut Elsewhere, at: {0..<64 as usize},
+              copy: borrow uninit &mut Copy) -> bool {
+    let mut sw: Amd64FpSwBytes;
+    zero_fill(&sw);
+    sw.magic1 = held_word(elsewhere, at + 464) as u32;
+    sw.extended_size = held_word(elsewhere, at + 468) as u32;
+    sw.xfeatures = held_word(elsewhere, at + 472);
+    sw.xstate_size = held_word(elsewhere, at + 480) as u32;
+    let mut magic2: u32 = 0;
+    match amd64_signal_vector_magic2(Amd64VectorSet::Sse, &sw) {
+        Amd64FpMagic2::None => {}
+        Amd64FpMagic2::At(offset) => {
+            if (offset <= 576) {
+                magic2 = held_word(elsewhere, at + offset) as u32;
+            }
+        }
+    }
+    zero_fill(copy);
+    let held: []u8 = elsewhere.bytes as []u8;
+    let fpstate: usize = unsafe { h_image_address() } + IMAGE_AREA + at;
+    match amd64_signal_vector_restore_kind(fpstate, &sw, magic2) {
+        Amd64FpRestore::Refused => { return false; }
+        Amd64FpRestore::Legacy => {
+            let c2: usize = slice_copy(&copy.area as []u8,
+                                       held[at..<at + 512]);
+            return amd64_signal_vector_check_legacy(&copy.area,
+                Amd64VectorSet::Sse, MXCSR_MASK);
+        }
+        Amd64FpRestore::Extended(features) => {
+            let c3: usize = slice_copy(&copy.area as []u8,
+                                       held[at..<at + 576]);
+            return amd64_vector_state_check(&copy.area, Amd64VectorSet::Sse,
+                features, MXCSR_MASK);
+        }
+    }
+}
+
+fn predict(built: borrow &mut Built, elsewhere: borrow &mut Elsewhere, at: {0..<64 as usize},
+           prediction: borrow uninit &mut Prediction) {
+    zero_fill(prediction);
+    prediction.frame.rflags = CALLING_FLAGS;
+    let mut context: Amd64Sigcontext;
+    takibi_copy(&context, &built.frame.context);
+    if (amd64_sigcontext_restore(&prediction.frame, &context,
+                                 built.frame.head.uc_flags) == false) {
+        return;
+    }
+    let mut copy: Copy;
+    if (context.fpstate == 0) {
+        amd64_vector_state_init(&copy.area);
+    } else if (judge_area(elsewhere, at, &copy) == false) {
+        return;
+    }
+    prediction.restored = true;
+    prediction.mxcsr = copy.area.mxcsr;
+    if ((copy.area.xstate_bv & AMD64_XSTATE_SSE) != 0) {
+        for index: usize in 0..<8 {
+            prediction.xmm0 = prediction.xmm0 |
+                ((copy.area.xmm[index] as u64) << ((index * 8) as u64));
+        }
+    }
+}
+
+fn landed_as(prediction: &Prediction) -> bool {
+    let f: &Amd64TrapFrame = &prediction.frame;
+    return word(0) == f.rax && word(1) == f.rbx && word(2) == f.rcx &&
+        word(3) == f.rdx && word(4) == f.rsi && word(5) == f.rdi &&
+        word(6) == f.rbp && word(7) == f.r8 && word(8) == f.r9 &&
+        word(9) == f.r10 && word(10) == f.r11 && word(11) == f.r12 &&
+        word(12) == f.r13 && word(13) == f.r14 && word(14) == f.r15 &&
+        word(W_LANDED_RSP) == f.rsp &&
+        (word(W_LANDED_RFLAGS) & SEEN_FLAGS) == (f.rflags & SEEN_FLAGS) &&
+        word(W_LANDED_XMM0) as u64 == prediction.xmm0 &&
+        word(W_LANDED_MXCSR) as u32 == prediction.mxcsr;
+}
+
+const CHILD_AS_PREDICTED: usize = 0;
+const CHILD_OTHERWISE: usize = 1;
+
+fn given_back(built: borrow &mut Built, elsewhere: borrow &mut Elsewhere,
+              name: []const u8, what: Damage) {
+    template(built, Amd64VectorSet::Sse);
+    let at: {0..<64 as usize} = damage(built, what);
+    // magic2 goes with the area: 580 bytes.
+    zero_fill(elsewhere);
+    let area: []const u8 = &built.area as []const u8;
+    let held: []u8 = elsewhere.bytes as []u8;
+    if (area.len >= 580) {
+        let placed: usize = slice_copy(held[at..<at + 580], area[0..<580]);
+    }
+    match what {
+        Damage::NoArea => { built.frame.context.fpstate = 0; }
+        _ => {
+            built.frame.context.fpstate =
+                (unsafe { h_image_address() } + IMAGE_AREA + at) as u64;
+        }
+    }
+    let mut prediction: Prediction;
+    predict(built, elsewhere, at, &prediction);
+    let frame_bytes: []const u8 = &built.frame as []const u8;
+    let mut put_at: usize = IMAGE_FRAME;
+    for byte in frame_bytes {
+        unsafe { h_image_put(put_at, byte as usize); }
+        put_at = put_at + 1;
+    }
+    for index: usize in 0..<1024 {
+        let byte: u8 = elsewhere.bytes[index];
+        unsafe { h_image_put(IMAGE_AREA + index, byte as usize); }
+    }
+
+    let child: usize = unsafe { h_fork() };
+    if (child == 0) {
+        unsafe { h_sigreturn(h_image_address() + IMAGE_FRAME); }
+        // Back through h_landed.
+        if (prediction.restored && landed_as(&prediction)) {
+            unsafe { h_exit(CHILD_AS_PREDICTED); }
+        }
+        unsafe { h_exit(CHILD_OTHERWISE); }
+    }
+    let status: usize = unsafe { h_wait(child) };
+    let killed: bool = (status & 127) == SIGSEGV;
+    let exited: bool = (status & 127) == 0;
+    let same: bool = (killed && prediction.restored == false) ||
+        (exited && prediction.restored && ((status >> 8) & 255) == CHILD_AS_PREDICTED);
+    if (same) {
+        put(bs"ok   ");
+    } else {
+        put(bs"FAIL ");
+        unsafe { failures = failures + 1; }
+    }
+    put(name);
+    put(bs": linux ");
+    if (killed) { put(bs"ends"); }
+    else if (exited) { put(bs"restores"); }
+    else { put(bs"?"); }
+    put(bs", takibi ");
+    if (prediction.restored) { put(bs"restores"); } else { put(bs"ends"); }
+    uart_puts(bs"\r\n");
+}
+
+fn damaged_frames() {
+    let mut b: Built;
+    zero_fill(&b);
+    let mut e: Elsewhere;
+    zero_fill(&e);
+    given_back(&b, &e, bs"as built", Damage::Nothing);
+    given_back(&b, &e, bs"every flag", Damage::EveryFlag);
+    given_back(&b, &e, bs"cs with RPL 0", Damage::CsRpl);
+    given_back(&b, &e, bs"cs of another segment", Damage::CsOther);
+    given_back(&b, &e, bs"ss 0, strict", Damage::SsZeroStrict);
+    given_back(&b, &e, bs"ss 0, not strict", Damage::SsZero);
+    given_back(&b, &e, bs"ss with RPL 0", Damage::SsRpl);
+    given_back(&b, &e, bs"gs and fs", Damage::GsFsJunk);
+    given_back(&b, &e, bs"rip not canonical", Damage::RipNonCanonical);
+    given_back(&b, &e, bs"rsp not canonical", Damage::RspNonCanonical);
+    given_back(&b, &e, bs"no area", Damage::NoArea);
+    given_back(&b, &e, bs"a reserved MXCSR bit", Damage::Mxcsr);
+    given_back(&b, &e, bs"XSTATE_BV bit 62", Damage::XstateBit62);
+    given_back(&b, &e, bs"XCOMP_BV", Damage::Xcomp);
+    given_back(&b, &e, bs"header byte 16", Damage::Header16);
+    given_back(&b, &e, bs"XSTATE_BV without SSE", Damage::X87Only);
+    given_back(&b, &e, bs"xfeatures without SSE", Damage::SwX87Only);
+    given_back(&b, &e, bs"xfeatures without SSE, a reserved MXCSR bit",
+               Damage::SwX87OnlyMxcsr);
+    given_back(&b, &e, bs"first magic broken", Damage::Magic1);
+    given_back(&b, &e, bs"second magic broken", Damage::Magic2);
+    given_back(&b, &e, bs"xstate_size too large", Damage::SizeHuge);
+    given_back(&b, &e, bs"xstate_size 575", Damage::SizeSmall);
+    given_back(&b, &e, bs"xstate_size over extended_size", Damage::SizeOverExtended);
+    given_back(&b, &e, bs"legacy, a reserved MXCSR bit", Damage::LegacyMxcsr);
+    given_back(&b, &e, bs"area 8 past 64", Damage::Off8);
+    given_back(&b, &e, bs"area 16 past 64", Damage::Off16);
+    given_back(&b, &e, bs"legacy area 16 past 64", Damage::Off16Legacy);
+    given_back(&b, &e, bs"legacy area 8 past 64", Damage::Off8Legacy);
+    given_back(&b, &e, bs"uc_flags 0", Damage::NoUcFlags);
+}
+
+// ---- what the kernel here cannot show ----
+
+fn placement_edges() {
+    check(signal_frame_stack_top(100) == 0 &&
+          signal_frame_stack_top(0x10000) == 0x10000 - 128,
+          bs"the red zone, and no wrap below it");
+    let mut low: bool = false;
+    match signal_frame_base(SIGFRAME_SIZE + 63) {
+        SignalFramePlace::Refused => { low = true; }
+        SignalFramePlace::At(at) => {}
+    }
+    let mut lowest: bool = false;
+    match signal_frame_base(SIGFRAME_SIZE + 64) {
+        SignalFramePlace::Refused => {}
+        SignalFramePlace::At(at) => {
+            lowest = at + SIGFRAME_SIZE <= SIGFRAME_SIZE + 64 &&
+                (at + SIGFRAME_FPSTATE) % 64 == 0;
+        }
+    }
+    check(low && lowest, bs"no frame below the lowest one that fits");
+    let mut inside: bool = true;
+    for below: usize in 0..<64 {
+        match signal_frame_base(0x10000 - below) {
+            SignalFramePlace::Refused => { inside = false; }
+            SignalFramePlace::At(at) => {
+                if (at + SIGFRAME_SIZE > 0x10000 - below ||
+                    (at + SIGFRAME_FPSTATE) % 64 != 0 || at % 16 != 8) {
+                    inside = false;
+                }
+            }
+        }
+    }
+    check(inside, bs"for every alignment of the top, the frame ends below it");
+    let mut none: bool = false;
+    match signal_return_frame(7) {
+        SignalFramePlace::Refused => { none = true; }
+        SignalFramePlace::At(at) => {}
+    }
+    check(none, bs"rt_sigreturn with rsp below 8 has no frame");
+    check(amd64_canonical(0x7FFFFFFFFFFF) && amd64_canonical(0xFFFF800000000000) &&
+          amd64_canonical(0x800000000000) == false &&
+          amd64_canonical(0xFFFF7FFFFFFFFFFF) == false,
+          bs"the canonical halves and the hole between");
+    check(amd64_return_rip(0x401000) == 0x401000 &&
+          amd64_return_rip(0x800000000000) == 0x7FFFFFFFF000,
+          bs"a rip that iretq refuses becomes one that faults in ring 3");
+    let mut frame: Amd64TrapFrame;
+    zero_fill(&frame);
+    frame.rflags = 0x10F02;
+    frame.rax = 99;
+    let result: usize = amd64_signal_handler_arguments(&frame, 0x1000, 10);
+    check(result == 0 && frame.rdi == 10 && frame.rsi == 0x1000 + 312 &&
+          frame.rdx == 0x1000 + 8 && frame.rflags == 0xA02 &&
+          frame.cs == AMD64_USER_CS as usize &&
+          frame.ss == AMD64_USER_SS as usize,
+          bs"a handler starts with TF, DF and RF clear and Takibi's selectors");
+    let mut context: Amd64Sigcontext;
+    zero_fill(&context);
+    context.cs = AMD64_USER_CS;
+    context.ss = AMD64_USER_SS;
+    context.eflags = 0x3000;
+    context.rip = 0xFFFFFFFF80000000;
+    frame.rflags = 0x202;
+    let taken: bool = amd64_sigcontext_restore(&frame, &context, 7);
+    check(taken && frame.rflags == 0x202 && frame.cs == AMD64_USER_CS as usize,
+          bs"IOPL and a clear IF stay out; a canonical kernel address goes to ring 3");
+    context.rip = 0x800000000000;
+    frame.r8 = 5;
+    check(amd64_sigcontext_restore(&frame, &context, 7) == false && frame.r8 == 5,
+          bs"a refused sigcontext changes nothing");
+}
+
+fn state_of(area: borrow uninit &mut Copy) {
+    amd64_vector_state_init(&area.area);
+    area.area.xstate_bv = 7;
+}
+
+fn vector_edges() {
+    let mut copy: Copy;
+    state_of(&copy);
+    check(amd64_vector_state_check(&copy.area, Amd64VectorSet::Sse, 7, 0) == false,
+          bs"AVX state is refused where XCR0 has none");
+    state_of(&copy);
+    check(amd64_vector_state_has_ymm(&copy.area, Amd64VectorSet::Sse, 7) == false &&
+          amd64_vector_state_has_ymm(&copy.area, Amd64VectorSet::Avx, 7) &&
+          amd64_vector_state_has_ymm(&copy.area, Amd64VectorSet::Avx, 3) == false,
+          bs"the YMM halves are asked for only where all three say so");
+    copy.area.reserved_24[4] = 1;
+    check(amd64_vector_state_check(&copy.area, Amd64VectorSet::Avx, 3, 0) &&
+          copy.area.xstate_bv == 3 && copy.area.reserved_24[4] == 0,
+          bs"features not asked for are initialized, and the rest of the header cleared");
+    state_of(&copy);
+    copy.area.mxcsr = 0x1FC0;
+    let without: bool = amd64_vector_state_check(&copy.area, Amd64VectorSet::Avx,
+                                                 7, 0);
+    state_of(&copy);
+    copy.area.mxcsr = 0x1FC0;
+    let with: bool = amd64_vector_state_check(&copy.area, Amd64VectorSet::Avx, 7,
+                                              MXCSR_MASK);
+    check(without == false && with,
+          bs"an MXCSR_MASK of 0 stands for 0xFFBF, which has no DAZ");
+    state_of(&copy);
+    copy.area.mxcsr = 0xFFFFFFFF;
+    check(amd64_vector_state_check(&copy.area, Amd64VectorSet::Avx, 1, 0) &&
+          copy.area.mxcsr == 0x1F80,
+          bs"with neither SSE nor AVX asked for, MXCSR is the initial one");
+    state_of(&copy);
+    copy.area.mxcsr = 0xFFFFFFFF;
+    copy.area.xstate_bv = 3;
+    check(amd64_vector_state_check(&copy.area, Amd64VectorSet::Sse, 4, 0) &&
+          copy.area.mxcsr == 0x1F80 && copy.area.xstate_bv == 0,
+          bs"AVX asked for where XCR0 has none asks for nothing");
+
+    let mut sw: Amd64FpSwBytes;
+    zero_fill(&sw);
+    sw.magic1 = FP_XSTATE_MAGIC1;
+    sw.extended_size = 836;
+    sw.xstate_size = 832;
+    let mut avx: usize = 0;
+    match amd64_signal_vector_magic2(Amd64VectorSet::Avx, &sw) {
+        Amd64FpMagic2::None => {}
+        Amd64FpMagic2::At(offset) => { avx = offset; }
+    }
+    let mut sse: bool = false;
+    match amd64_signal_vector_magic2(Amd64VectorSet::Sse, &sw) {
+        Amd64FpMagic2::None => { sse = true; }
+        Amd64FpMagic2::At(offset) => {}
+    }
+    check(avx == 832 && sse, bs"an AVX area is one only where XCR0 has AVX");
+
+    state_of(&copy);
+    for index: usize in 0..<48 { copy.area.reserved[index] = 0xEE; }
+    copy.area.sw.padding[6] = 9;
+    copy.area.xstate_bv = 0x204;
+    copy.area.xcomp_bv = 7;
+    copy.area.reserved_24[0] = 7;
+    amd64_signal_vector_seal(&copy.area, Amd64VectorSet::Avx);
+    check(copy.area.sw.magic1 == FP_XSTATE_MAGIC1 &&
+          copy.area.sw.extended_size == 836 && copy.area.sw.xfeatures == 7 &&
+          copy.area.sw.xstate_size == 832 && copy.area.sw.padding[6] == 0 &&
+          copy.area.reserved[47] == 0 && copy.area.xstate_bv == 7 &&
+          copy.area.xcomp_bv == 0 && copy.area.reserved_24[0] == 0,
+          bs"a sealed area: the software bytes, x87 and SSE marked, the rest cleared");
+}
+
+fn app_main() {
+    kernel_frame();
+    damaged_frames();
+    placement_edges();
+    vector_edges();
+    put(bs"failures ");
+    uart_println(unsafe { failures });
+}

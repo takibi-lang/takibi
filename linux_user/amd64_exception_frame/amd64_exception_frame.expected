@@ -5,3 +5,19 @@ ok user trap, another frame: swapgs on the entry only
 ok after_switch: the hook gets the frame that dispatch returned
 ok all 256 stubs push their vector and an error code
 ok exception_restore resumes a built frame in user and kernel mode
+ok ring 0 with the program's GS base: swapgs on the seven vectors only, and back
+ok ring 0 with the kernel's GS base: no swapgs on any vector
+ok a ring 0 trap with the program's GS base: registers and both bases
+ok ... and another ring 0 frame gets the program's GS base back
+ok ... and a ring 3 frame gets the program's, whatever the trap found
+ok ring 3 on such a vector: judged by cs, no rdmsr
+ok ... and after_switch keeps the decision
+ok an IST stack is taken again after its handler returned
+ok a second trap from ring 0 on an IST stack in use is refused
+ok a second NMI during the handler runs after it, on its frame
+ok an NMI resumes its own frame: what dispatch returns is not used
+ok a second NMI at every instruction of the return runs, and not inside the first
+ok and a third one at every instruction that follows
+ok system call: a trap's frame on the slot's stack and the return
+ok system call, another frame: the trap's restore resumes it
+ok syscall5 passes five arguments and gives the result

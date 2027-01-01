@@ -157,7 +157,6 @@ private noinline fn bootstrap_cell_scope_indirect(phase: borrow BootPhase[ended]
     locked_cell_give(&cell_a, guard);
     return value;
 }
-fn boot_once_unwritten_stop() { linux_exit(92); }
 private let mut bootstrap_value: BootOnce(usize);
 private fn bootstrap_cell_roundtrip() -> usize {
     let phase = boot_phase_mint();

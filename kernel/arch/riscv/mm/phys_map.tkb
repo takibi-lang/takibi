@@ -1,0 +1,12 @@
+// Where the kernel reaches physical memory (GitHub issue #2803): its map of
+// RAM is the identity, so both ways keep the number.
+
+use "kernel/lib/phys_addr.tkb";
+
+inline fn phys_to_kernel(physical: PhysAddr) -> usize {
+    return physical as usize;
+}
+
+inline fn kernel_to_phys(address: usize) -> PhysAddr {
+    return address as PhysAddr;
+}

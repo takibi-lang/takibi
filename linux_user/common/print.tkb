@@ -12,6 +12,14 @@
 // PL011 or an RP1 UART.  That boundary is exactly where the sharing stops.
 use "kernel/printk/number.tkb";
 
+// Text given as a byte slice: the length comes with it, so no terminator is
+// trusted (#2137).
+fn uart_put_text(text: []const u8) {
+    for i: usize in 0..<text.len {
+        uart_putc(text[i]);
+    }
+}
+
 fn uart_print_u32_core(n: u32) {
     uart_put_udec(n as usize);
 }

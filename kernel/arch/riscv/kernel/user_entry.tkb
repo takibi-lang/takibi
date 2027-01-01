@@ -50,9 +50,9 @@ private fn riscv_user_fault_word(scause: usize, address: usize) -> usize {
     let page: usize = (address - USER_TEXT_VA) / PAGE_SIZE;
     // The root that this hart runs on, and a leaf table that it links: only this
     // process changes its tables, and it is in this trap.
-    let leaf: usize = unsafe { mmu_user_leaf_physical(
+    let leaf: PhysAddr = unsafe { mmu_user_leaf_physical(
         mmu_root_table_of(csrr_satp()), page / USER_LEAF_ENTRY_COUNT % USER_LEAF_TABLE_COUNT) };
-    if (leaf == 0) { return riscv_user_fault_syndrome(scause, false, false); }
+    if (leaf == PhysAddr::None) { return riscv_user_fault_syndrome(scause, false, false); }
     let pte: usize = unsafe { mmu_pte_read(leaf, page % USER_LEAF_ENTRY_COUNT) };
     return riscv_user_fault_syndrome(scause, true, pte != 0);
 }

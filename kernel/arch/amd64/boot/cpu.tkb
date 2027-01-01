@@ -1,0 +1,96 @@
+// The interrupt mask and the CPU index of an AMD64 kernel (GitHub issue #2803),
+// under the names of kernel/arch/arm64/boot/cpu.tkb that neutral code takes.
+//
+// The mask is RFLAGS.IF, by `cli` (maintainer decision 2026-12-27, #2703):
+// kernel/lib/pool_lock.tkb's mutex_irq_save, and so every masking lock, rests
+// on irq_save here.
+//
+// The kernel's GS base of CPU n is amd64_cpu_block_address(n). cpu_id reads
+// it back, and stops the CPU on any other value. The same call fills the
+// block's third word, which kernel_cpu_offset (kernel/cpu_stop.S) reads
+// through GS for kernel/kernel/cpu_authority.tkb.
+//
+// Current limitations (2026-12-28). Keep this list current as call sites
+// change.
+// - No kernel links this yet: test/amd64_entry_image runs it.
+// - `cli` does not mask an NMI, and there is no priority mask, so nothing here
+//   opens a handler to a stop (arm64's irq_nest_open).
+// - No boot code writes a CPU's GS base to its block, so the first cpu_id of a
+//   kernel stops it.
+// - cpu_id reads an MSR, which costs more than a %gs load; no builtin makes
+//   one.
+// - cpu_id's stop spins and does not halt the CPU.
+// - cpu_id compares the GS base of ring 0. A trap path that misses a swapgs
+//   leaves the program's there, and only a value that is no block's is seen.
+
+use "kernel/lib/atomic_word.tkb";
+use "kernel/lib/execution_model.tkb";
+use "kernel/kernel/cpu_authority.tkb";
+use "kernel/arch/@/kernel/com1.tkb";
+
+private const AMD64_RFLAGS_IF: usize = 0x200;
+
+// What a CPU's kernel GS base points at. The first two words are
+// Amd64SyscallSlot's (kernel/syscall.tkb), which the system call entry
+// reaches through GS.
+struct Amd64CpuBlock align(64) {
+    kernel_rsp: AtomicWord;
+    user_rsp: AtomicWord;
+    // This CPU's index, shifted as cpu_authority.tkb's stack groups are.
+    cpu_offset: AtomicWord;
+}
+
+private const AMD64_CPU_BLOCK_BYTES: usize = 64;
+private const AMD64_CPU_OFFSET_SHIFT: usize = 16;
+
+private let mut amd64_cpu_blocks: [Amd64CpuBlock; KERNEL_MAX_CORES];
+
+// What a save records: 1 if interrupts were masked, 0 if they could be taken.
+// They are masked when it returns.
+fn irq_save() -> usize {
+    let flags: usize = read_rflags();
+    cli_irq();
+    if ((flags & AMD64_RFLAGS_IF) == 0) { return 1; }
+    return 0;
+}
+
+fn enable_irq() {
+    sti_irq();
+}
+
+fn disable_irq() !{masks_irq} {
+    cli_irq();
+}
+
+private fn amd64_cpu_blocks_address() -> usize {
+    static_assert(sizeof(Amd64CpuBlock) == AMD64_CPU_BLOCK_BYTES,
+                  "a block's index is its offset over the block size");
+    return (&amd64_cpu_blocks[0]) as usize;
+}
+
+// What CPU `cpu`'s kernel writes to its GS base before it asks cpu_id.
+fn amd64_cpu_block_address(cpu: {0..<KERNEL_MAX_CORES as usize}) -> usize {
+    static_assert(offsetof(Amd64CpuBlock, cpu_offset) == 16 &&
+                  AMD64_CPU_OFFSET_SHIFT == PERCPU_STACK_GROUP_SHIFT,
+                  "cpu_stop.S reads this word, and cpu_authority.tkb counts its groups");
+    atomic_word_store(&amd64_cpu_blocks[cpu].cpu_offset,
+                      cpu << AMD64_CPU_OFFSET_SHIFT);
+    return amd64_cpu_blocks_address() + cpu * AMD64_CPU_BLOCK_BYTES;
+}
+
+// A CPU that cannot be named spins: this stop changes no mask and halts no
+// CPU.
+private fn amd64_cpu_unknown() !{noreturn, kernel_stop} {
+    com1_print(bs"takibi amd64: the GS base names no CPU block\r\n");
+    while (true) {}
+}
+
+// Which CPU is asking.
+fn cpu_id() -> {0..<KERNEL_MAX_CORES as usize} {
+    let offset: usize = rdmsr_gs_base() - amd64_cpu_blocks_address();
+    let index: usize = offset / AMD64_CPU_BLOCK_BYTES;
+    if (offset % AMD64_CPU_BLOCK_BYTES == 0 && index < KERNEL_MAX_CORES) {
+        return index;
+    }
+    amd64_cpu_unknown();
+}

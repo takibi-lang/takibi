@@ -2365,9 +2365,9 @@ private fn workload_busy_pair_report(stopped: borrow MachineStopped[&kernel_worl
         kernel_boot_log(bs" wall_cycles=");
         uart_put_udec_u64(atomic_u64_cell_load(&workload_busy_pair.end_ticks) -
                       atomic_u64_cell_load(&workload_busy_pair.start_ticks));
-        kernel_boot_log(bs" el0_cycles=");
+        kernel_boot_log(bs" user_cycles=");
         uart_put_udec(atomic_word_load(&workload_profile_cores[cpu].el0_ticks));
-        kernel_boot_log(bs" el1_cycles=");
+        kernel_boot_log(bs" kernel_cycles=");
         uart_put_udec(atomic_word_load(&workload_profile_cores[cpu].el1_ticks));
         kernel_boot_log(bs" irq_cycles=");
         uart_put_udec(atomic_word_load(&workload_profile_cores[cpu].irq_ticks));

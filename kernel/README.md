@@ -418,6 +418,8 @@ make kernelcheck-affinity-gdb-qemu  # force exec argv ENOMEM on both CPUs and ve
                                    # world stop is held (#1738, #1737)
 make kernelbuild       # build every maintained kernel target
 make kernelcheck       # build and test every maintained kernel target
+make amd64-boot-qemu   # boot the AMD64 image under OVMF (needs qemu-system-x86_64 and ovmf;
+                       # no aggregate runs it)
 make kernelsh-qemu     # boot QEMU and use the current terminal as the ash UART console
 make kernelsh-rpi5     # load RPi5 over SWD and use the Debug Probe UART as the ash console
 make churn-qemu        # one sample of the process-churn workload (CHURN_ROUNDS=100)
@@ -999,8 +1001,8 @@ preserve the bounded retained boot log.
 QEMU integration runners also save `busy-pair-profile.json`. It records the
 explicit post-warm-up interval, target, active kernel CPU count, Git commit,
 input size, completed iterations, PIDs, elapsed counter cycles, and xorshift
-correctness checksums. Each CPU record partitions wall time into EL0, EL1, IRQ,
-and idle cycles and includes context switches, blocks, wakeups, syscalls, and
+correctness checksums. Each CPU record partitions wall time into user, kernel,
+IRQ, and idle cycles and includes context switches, blocks, wakeups, syscalls, and
 logical block/network byte volumes. The host rejects an artifact unless every
 CPU's four time classes sum exactly to its wall cycles, then reports whether
 running or idle time dominates in aggregate. RPi5 is the performance authority;
@@ -1072,8 +1074,9 @@ be re-audited when ordinary processes can run on more than one core.
 The host-side contract for those dumps is implemented by
 `scripts/profile_kernel_samples.py`. Its input record contract preserves
 sequence, timestamp, PC, CPU, PID, execution level, and
-sample period, followed by explicit stored, lost, and attempted totals. EL1 and
-IRQ addresses are resolved only against `--kernel-elf`; each EL0 PID requires
+sample period, followed by explicit stored, lost, and attempted totals.
+`kernel` and `irq` addresses are resolved only against `--kernel-elf`; each
+`user` PID requires
 its own `--pid-elf PID=PATH` mapping. The JSON artifact records the SHA-256 of
 every ELF it actually used, and leaves unknown PIDs or addresses unresolved
 rather than guessing a symbol. Duplicate PID mappings are rejected, and a
@@ -2262,6 +2265,41 @@ included: it mounts an ext2 image that the kernel image carries, starts PID 1
 from it, and runs processes under the same scheduler, tick and system calls as
 arm64. There is no BusyBox for riscv32, no storage or network device, and no
 second hart yet.
+
+The AMD64 port has a boot image only. `make amd64-boot-image` builds
+`kernel/build/amd64/takibi.efi` from `arch/amd64/`, and `make amd64-boot-qemu`
+starts it from UEFI under OVMF: it loads its GDT, TSS and IDT, reports the
+UEFI memory map, the command line and what the static ACPI tables say about
+CPUs, interrupt controllers, PCI windows, power registers and the HPET, loads
+its page tables, which hold a direct map of RAM in which the image's text and
+read-only data are read-only, publishes their top table and runs the rest of
+the boot under a process root built from it, lists the PCI functions and their BARs through the ECAM
+windows and sets one masked MSI-X entry in each virtio function, measures its
+TSC and local APIC timer against the PIT, counts one second of timer ticks,
+writes to a guard page and reports that fault on COM1. The same target boots a
+second guest with a planted stack overflow, which must be reported as a double
+fault, and a third that QEMU gives four CPUs, a command line and more PCI
+devices; the PCI report is compared with QEMU's own `query-pci`. In the tables
+that it reads back, no writable page may reach a frame of the image's text or
+read-only data. It also builds and boots one image for each plant of
+`scripts/amd64_boot_plants.py`: a source edit of the event wait or of its check,
+which the case it names must report, or a direct map with nothing sealed, whose
+tables must be refused. There is no scheduler tick, page allocator, user mode,
+second CPU or PCI driver yet, and no interrupt of a device has been delivered.
+
+The operations that change the page tables of a user process and the process
+stack window (`arch/amd64/mm/mmu.tkb` and `mm/stack_slot.tkb` over the typed
+layer of `mm/table.tkb`) are in no kernel yet: the boot image's process root
+has an empty user window and no program. `make amd64-entry-qemu` loads one
+such root, changes its leaves, maps a stack page and runs a program in ring 3
+in its user window; no aggregate runs it.
+
+The clock is the TSC where the CPU states an invariant one, and the count of
+timer ticks (1/64 s) where it does not; a CPU without one is not refused,
+as Linux does not refuse it. QEMU's TCG states none, so only the tick clock
+has run. Under TCG the guest's PIT and APIC timer follow the host's clock and
+its TSC is the host's, so the lane's agreement judges the kernel's programming
+and arithmetic, not a machine's clocks.
 
 ## Additional dependencies
 

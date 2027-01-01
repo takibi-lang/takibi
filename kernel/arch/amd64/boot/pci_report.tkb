@@ -1,0 +1,243 @@
+// The PCI functions of the machine, reported on COM1 in the words of Linux's
+// boot log so that the two can be compared (GitHub issue #2701), and, for a
+// virtio function, its MSI-X table opened with one message set and masked.
+//
+// Nothing here is `unsafe`: configuration space and BARs are reached through
+// the platform's functions (devices.tkb).
+//
+// Current limitations (2026-12-28). Keep this list current as call sites
+// change.
+// - Run under QEMU and OVMF only (`make amd64-boot-qemu`).
+// - No expansion ROM, no bridge window and no extended capability is read.
+// - The MSI-X entry is never unmasked and no vector has a handler, so no
+//   message has been delivered. A driver does that (GitHub issue #2673).
+// - Once: the scan's list is claimed and not given to a driver.
+
+use "kernel/arch/@/boot/tables.tkb";
+use "kernel/arch/@/kernel/com1.tkb";
+use "kernel/arch/@/kernel/msi_message.tkb";
+use "kernel/drivers/pci/pci.tkb";
+use "kernel/drivers/pci/pci_msi.tkb";
+use "kernel/lib/boot_hardware.tkb";
+
+// The vendor of virtio devices.
+private const AMD64_PCI_VENDOR_VIRTIO: u16 = 0x1AF4;
+// Where entry 0's message would arrive, were it unmasked: the boot CPU's APIC
+// and a vector that no handler takes.
+private const AMD64_PCI_TEST_VECTOR: u32 = 0x40;
+
+// The scan's list, and the resources of the function being reported: too
+// large for a stack frame.
+private region let mut amd64_pci_list: [PciFunctions; 1];
+private region let mut amd64_pci_device: [PciDevice; 1];
+
+private fn amd64_pci_hex(value: u64, digits: {1..<17 as usize}) {
+    let mut left: usize = digits;
+    for i: usize in 0..<16 {
+        if (left != 0) {
+            left = left - 1;
+            let nibble: u8 =
+                ((value >> (((left * 4) as u64) & 63)) & 15) as u8;
+            if (nibble < 10) {
+                uart_putc(48 + nibble);
+            } else {
+                uart_putc(87 + nibble);
+            }
+        }
+    }
+}
+
+// As many digits as the value takes, and at least `least`.
+private fn amd64_pci_address(value: u64, least: {1..<17 as usize}) {
+    let mut digits: {1..<17 as usize} = least;
+    for i: usize in 1..<16 {
+        if (i >= least && (value >> (((i * 4) as u64) & 63)) != 0) {
+            digits = i + 1;
+        }
+    }
+    com1_print(bs"0x");
+    amd64_pci_hex(value, digits);
+}
+
+// "takibi amd64: pci 0000:00:00.0: "
+private fn amd64_pci_name(function: &PciFunction) {
+    com1_print(bs"takibi amd64: pci ");
+    amd64_pci_hex(pci_function_segment(function) as u64, 4);
+    com1_print(bs":");
+    amd64_pci_hex(pci_function_bus(function) as u64, 2);
+    com1_print(bs":");
+    amd64_pci_hex(pci_function_device(function) as u64, 2);
+    com1_print(bs".");
+    amd64_pci_hex(pci_function_number(function) as u64, 1);
+    com1_print(bs": ");
+}
+
+private fn amd64_pci_print_id(function: &PciFunction) {
+    amd64_pci_name(function);
+    com1_print(bs"[");
+    amd64_pci_hex(pci_function_vendor(function) as u64, 4);
+    com1_print(bs":");
+    amd64_pci_hex(pci_function_device_id(function) as u64, 4);
+    com1_print(bs"] type ");
+    match pci_function_header(function) {
+        PciHeader::Device => { com1_print(bs"00"); }
+        PciHeader::Bridge => { com1_print(bs"01"); }
+        PciHeader::CardBus => { com1_print(bs"02"); }
+        PciHeader::Unknown => { com1_print(bs"??"); }
+    }
+    com1_print(bs" class ");
+    amd64_pci_address(pci_function_class(function) as u64, 6);
+    com1_print(bs"\r\n");
+}
+
+// Whether the register after BAR `index` is its upper half.
+private fn amd64_pci_wide(device: &PciDevice, index: {0..<6 as usize})
+        -> bool {
+    if (index >= 5) { return false; }
+    match pci_device_bar(device, index + 1) {
+        PciBar::UpperHalf => { return true; }
+        PciBar::Absent => {}
+        PciBar::Memory(_) => {}
+        PciBar::Io(_) => {}
+        PciBar::Unassigned(_) => {}
+        PciBar::Broken => {}
+    }
+    return false;
+}
+
+private fn amd64_pci_bar_name(function: &PciFunction,
+                              index: {0..<6 as usize}) {
+    amd64_pci_name(function);
+    com1_print(bs"BAR ");
+    amd64_pci_hex(index as u64, 1);
+}
+
+private fn amd64_pci_print_range(range: &PciRange,
+                                 digits: {1..<17 as usize}) {
+    amd64_pci_address(range.base, digits);
+    com1_print(bs"-");
+    amd64_pci_address(range.base + (range.bytes - 1), digits);
+}
+
+private fn amd64_pci_print_bar(function: &PciFunction, device: &PciDevice,
+                               index: {0..<6 as usize}) {
+    match pci_device_bar(device, index) {
+        PciBar::Absent => {}
+        PciBar::UpperHalf => {}
+        PciBar::Memory(mut range) => {
+            amd64_pci_bar_name(function, index);
+            com1_print(bs" [mem ");
+            amd64_pci_print_range(&range, 8);
+            if (amd64_pci_wide(device, index)) { com1_print(bs" 64bit"); }
+            if (range.prefetchable) { com1_print(bs" pref"); }
+            com1_print(bs"]\r\n");
+        }
+        PciBar::Io(mut range) => {
+            amd64_pci_bar_name(function, index);
+            com1_print(bs" [io  ");
+            amd64_pci_print_range(&range, 4);
+            com1_print(bs"]\r\n");
+        }
+        PciBar::Unassigned(bytes) => {
+            amd64_pci_bar_name(function, index);
+            com1_print(bs" unassigned, bytes ");
+            amd64_pci_address(bytes, 1);
+            com1_print(bs"\r\n");
+        }
+        PciBar::Broken => {
+            amd64_pci_bar_name(function, index);
+            com1_print(bs" broken\r\n");
+        }
+    }
+}
+
+private fn amd64_pci_msix(function: &PciFunction, device: &PciDevice) {
+    match pci_msix_open(device) {
+        PciMsixOpen::Missing => {}
+        PciMsixOpen::Broken => {
+            amd64_pci_name(function);
+            com1_print(bs"MSI-X broken\r\n");
+        }
+        PciMsixOpen::Refused => {
+            amd64_pci_name(function);
+            com1_print(bs"MSI-X table not mapped\r\n");
+        }
+        PciMsixOpen::Opened(mut table) => {
+            let mut message: PciMessage =
+                x86_msi_message(0, AMD64_PCI_TEST_VECTOR);
+            match pci_msix_set(&table, 0, &message) {
+                PciMsixEntry::OutOfRange => {}
+                PciMsixEntry::Done => {
+                    amd64_pci_name(function);
+                    com1_print(bs"MSI-X entries ");
+                    amd64_pci_address(pci_msix_entries(&table) as u64, 1);
+                    com1_print(bs", entry 0 set and masked\r\n");
+                }
+            }
+        }
+    }
+}
+
+private fn amd64_pci_report_function(function: &PciFunction,
+                                     device: &mut PciDevice) {
+    amd64_pci_print_id(function);
+    match pci_device_read(function, device) {
+        PciCapabilitiesResult::Read => {}
+        PciCapabilitiesResult::Broken => {
+            amd64_pci_name(function);
+            com1_print(bs"broken capability list\r\n");
+        }
+    }
+    for index: usize in 0..<6 {
+        amd64_pci_print_bar(function, device, index);
+    }
+    if (pci_function_vendor(function) == AMD64_PCI_VENDOR_VIRTIO) {
+        amd64_pci_msix(function, device);
+    }
+}
+
+// Scan every configuration window of `hardware` and report what is there.
+// Once, after amd64_devices_open.
+fn amd64_report_pci_functions(hardware: &BootHardware) {
+    let RegionOf(PciFunctions)::Taken(memory) = region_of(amd64_pci_list)
+    else {
+        RegionOf(PciFunctions)::Gone => {
+            amd64_refuse_claimed();
+            return;
+        }
+    };
+    let RegionOf(PciDevice)::Taken(one) = region_of(amd64_pci_device)
+    else {
+        RegionOf(PciDevice)::Gone => {
+            region_release(memory);
+            amd64_refuse_claimed();
+            return;
+        }
+    };
+    let functions: &mut PciFunctions = region_at(memory, 0);
+    let device: &mut PciDevice = region_at(one, 0);
+    let mut complete: bool = false;
+    match pci_scan(hardware, functions) {
+        PciScanResult::Complete => { complete = true; }
+        PciScanResult::Partial => {}
+    }
+    for i: usize in 0..<PCI_FUNCTIONS_MAX {
+        match pci_functions_at(functions, i) {
+            PciFunctionResult::OutOfRange => {}
+            PciFunctionResult::Found(mut function) => {
+                amd64_pci_report_function(&function, device);
+            }
+        }
+    }
+    com1_print(bs"takibi amd64: pci functions ");
+    amd64_pci_address(pci_functions_count(functions) as u64, 1);
+    com1_print(bs" of ");
+    amd64_pci_address(pci_functions_found(functions) as u64, 1);
+    if (complete) {
+        com1_print(bs", complete\r\n");
+    } else {
+        com1_print(bs", partial\r\n");
+    }
+    region_release(one);
+    region_release(memory);
+}

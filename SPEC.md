@@ -3423,18 +3423,24 @@ Two more things are refused in that graph (GitHub issue #1937). One is a
 function that declares `acquires_lock_<rank>_<name>`, whether or not it also
 says `locks`. The other is a call that may mask interrupts: `msr_daifset_irq`,
 `csrci_sstatus_sie`, a write of the RISC-V `sstatus` or `sie` register, the
-AMD64 `cli_irq`, `write_rflags` or `write_cr8`, or a function that declares
-`masks_irq`. The save under a masking lock is such a call, so a lock that
+AMD64 `cli_irq` or `cli_hlt`, or a function that
+declares `masks_irq`. The save under a masking lock is such a call, so a lock that
 only tries and never waits is refused too. No function type says whether a
 function masks, so every call through a function value counts as one that may,
 whatever its effect row says. So does a call of an `extern fn` without an
 effect row; a row, `!{}` included, is trusted. A function value that the
 handler only stores or passes on is not a call.
 
-Nor may the graph contain a call that may unmask interrupts (GitHub issue
-#2560): `msr_daifclr_irq`, `csrsi_sstatus_sie`, a whole write of the RISC-V
-`sstatus` or `sie`, the AMD64 `sti_irq`, `sti_hlt`, `write_rflags` or
-`write_cr8`, or a function that declares `restores_saved_irq`. An
+A function that declares `kernel_stop` is not counted, nor is a mask that the
+graph reaches only through it (GitHub issue #2803): the machine does nothing
+after the call, so no code sees that mask. This is what lets an `nmi` handler
+reach an invariant stop that masks before it halts. A function that does not
+return and does not declare `kernel_stop` is counted as any other.
+
+Nor may the graph contain a call that may unmask interrupts, on the way to a
+`kernel_stop` function too (GitHub issue #2560): `msr_daifclr_irq`, `csrsi_sstatus_sie`, a whole write of the RISC-V
+`sstatus` or `sie`, the AMD64 `sti_irq` or `sti_hlt`, or a function that
+declares `restores_saved_irq`. An
 ordinary interrupt would run on top of the section that the handler
 interrupted. No function type says `nmi`, so the compiler does not know which
 function a non-maskable interrupt enters; in the kernel
@@ -3577,8 +3583,8 @@ the guard. On riscv32 the same holds for `csrsi_sstatus_sie`, which sets
 (#2228): one write masks or unmasks as its value says, which is not judged,
 so a function that only masks with one declares `masks_irq`.
 `csrci_sstatus_sie`, which clears `sstatus.SIE`, only masks. On an AMD64 kernel
-target the unmasking instructions are `sti_irq`, `sti_hlt`, `write_rflags` and
-`write_cr8`, and `cli_irq` only masks (#2697). So is calling one of
+target the unmasking instructions are `sti_irq` and `sti_hlt`, and `cli_irq`
+and `cli_hlt` only mask (#2697). So is calling one of
 these unmasking instructions directly or calling through a
 function pointer whose target may be unknown. This also applies when a direct
 callee contains an indirect call. A guard passed to the
@@ -5563,15 +5569,19 @@ remain available for legacy allocations but do not carry this guarantee.
 a compiler-only ISR/normal-context memory boundary (side-effecting empty
 inline asm with a memory clobber, no hardware barrier instruction).
 `interrupt_wait()` / `interrupt_notify()` are a race-free event-wait pair
-on ARM/AArch64 (`wfe`/`sev`). On riscv32, which has no retained event, they
-are calls of two functions the program must define, `arch_event_wait()`
-(declared `!{may_block}`) and `arch_event_notify()`, whose effects count as
-in any call; the kernel's are in `kernel/arch/riscv/kernel/event_wait.tkb`
-(#85). No parameter, local or payload of a program that defines one may have
-its name there, so the call always means the function, and neither builtin
-may stand in a global's initializer. A riscv32 program without the function, and any other configured
-target (riscv64, x86), is a type error rather than a silent lowering to a
-racy `wfi` (#1557). `dma_prepare_tx` / `dma_prepare_rx` / `dma_finish_rx` are
+on ARM/AArch64 (`wfe`/`sev`). On riscv32 and on an AMD64 kernel target, which
+have no retained event, they are calls of two functions the program must
+define, `arch_event_wait()` (declared `!{may_block}`) and
+`arch_event_notify()`, whose effects count as in any call; the kernel's are in
+`kernel/arch/riscv/kernel/event_wait.tkb` (#85) and
+`kernel/arch/amd64/kernel/event_wait.tkb` (#2700). On AMD64 the wait sets IF,
+so `arch_event_wait` must also declare `requires_irq_unmasked`, and a masked
+caller of `interrupt_wait()` is refused there. No parameter, local or payload
+of a program that defines one may have its name there, so the call always
+means the function, and neither builtin may stand in a global's initializer. A
+program of those targets without the function, and any other configured target
+(riscv64, hosted x86), is a type error rather than a silent lowering to a racy
+`wfi` or `hlt` (#1557). `dma_prepare_tx` / `dma_prepare_rx` / `dma_finish_rx` are
 likewise rejected at type check on a target with no DMA cache-maintenance
 contract, which includes riscv64; so are a device protocol's generated
 cache steps and a `dma_fixed` record's allocation. The same rule covers
@@ -5598,6 +5608,14 @@ the register chosen by LLVM's allocator rather than by the caller:
 lower on x86-64 (`mfence`, for host-native kernel code) and `wfi` also on
 RV32.
 
+**`syscall5(nr, a0, a1, a2, a3, a4) -> usize`** (#2710) is the x86-64
+counterpart of `svc5`: the `syscall` instruction with the number in `rax` and
+the arguments in `rdi`, `rsi`, `rdx`, `r10` and `r8`; `rcx`, `r11` and the
+flags are clobbered. It lowers on an x86-64 triple spelled `x86_64`, hosted or
+kernel. It is what a program in ring 3 executes: the AMD64 kernel's own code
+never does, since its system call entry (below) takes the GS base as the
+user's.
+
 **RISC-V (RV32) instruction builtins**, the same shape: `fence` (the full
 `fence iorw, iorw`), `fence_i` (Zifencei), `sfence_vma` (no operand: every
 translation), `sfence_vma_asid(asid)` (one address space's non-global
@@ -5617,36 +5635,38 @@ not `interrupt_wait()` either (#85).
 They lower only on an AMD64 kernel target spelled `x86_64` (see "AMD64 kernel
 targets"): a hosted program cannot execute them.
 
-- Control registers: `read_cr0`, `read_cr2`, `read_cr3`, `read_cr4`,
-  `read_cr8` and `write_cr0`, `write_cr2`, `write_cr3`, `write_cr4`,
-  `write_cr8`.
+- Control registers: `read_cr0`, `read_cr2`, `read_cr4` and `write_cr0`,
+  `write_cr3`, `write_cr4`.
 - The interrupt flag: `cli_irq` and `sti_irq` (no argument); `sti_hlt`, the one
-  instruction pair `sti; hlt`, so that no interrupt is taken between them;
-  `read_rflags` (`pushfq` and a pop) and `write_rflags` (a push and `popfq`);
-  `hlt`. In the interrupt mask rules `read_rflags` is the save that `mrs_daif`
-  is on AArch64, and `write_cr8` is judged as a write of `sie` is.
-- `invlpg(va)`, `lgdt(address)` and `lidt(address)` (the address of the limit
-  and base in memory), `ltr(selector)`, `stac`, `clac`. `stac` counts as an
-  `unsafe fn`: until a `clac`, ring 0 may read and write user pages under SMAP.
-  The compiler does not pair the two; a module does that with a `linear` owner
-  that its own functions make at the `stac` and end at the `clac`, as
-  `kernel/mm/user_access.tkb` does with its window.
+  instruction pair `sti; hlt`, so that no maskable interrupt is taken between
+  them (an NMI is not held off there on every CPU);
+  `cli_hlt`, the pair `cli; hlt`, for a CPU that stops; and `read_rflags`
+  (`pushfq` and a pop). There is no `hlt` alone, so no source can halt after a
+  separate `sti` (#2700). In the interrupt mask rules `read_rflags` is the save
+  that `mrs_daif` is on AArch64. No row writes RFLAGS or CR8.
+- `lgdt(address)` and `lidt(address)` (the address of the limit and base in
+  memory) and `ltr(selector)`.
 - One row per model-specific register, never one chosen by an operand:
-  `rdmsr_<msr>() -> usize` and `wrmsr_<msr>(v: usize)` for `efer`, `pat`,
-  `apic_base`, `fs_base`, `gs_base` and `kernel_gs_base`; `wrmsr_star`,
-  `wrmsr_lstar`, `wrmsr_sfmask` and `wrmsr_tsc_deadline`.
-- `rdtsc() -> usize`, and `cpuid_eax`, `cpuid_ebx`, `cpuid_ecx` and
+  `rdmsr_<msr>() -> usize` and `wrmsr_<msr>(v: usize)` for `efer`,
+  `fs_base`, `gs_base` and `kernel_gs_base`; `rdmsr_apic_base`; `wrmsr_star`,
+  `wrmsr_lstar` and `wrmsr_sfmask`.
+- `rdtsc() -> usize`, and `cpuid_eax`, `cpuid_ebx` and
   `cpuid_edx`, each `(leaf: usize, subleaf: usize) -> usize`: one register of
   the answer, from the low 32 bits of each operand.
 - The serial port at COM1, one row per port and direction:
-  `inb_com1_data`, `inb_com1_ier`, `inb_com1_iir`, `inb_com1_lsr` (each
-  `() -> usize`) and `outb_com1_data`, `outb_com1_ier`, `outb_com1_fcr`,
+  `inb_com1_lsr() -> usize` and `outb_com1_data`, `outb_com1_ier`, `outb_com1_fcr`,
   `outb_com1_lcr`, `outb_com1_mcr` (each `(v: usize)`, the low byte).
+- The PIT, against which a kernel measures its timers: `outb_pit_control`
+  (port 0x43) and `outb_pit_channel2` (0x42), each `(v: usize)`; port 0x61,
+  which gates channel 2 and reads its output: `inb_pit_port_b() -> usize`
+  and `outb_pit_port_b(v: usize)`.
 
-`write_cr0`, `write_cr3`, `write_cr4`, `invlpg`, `lgdt`, `lidt` and the
-`wrmsr_` rows of `efer`, `pat`, `apic_base` and the three segment bases are
-counted raw sites. There is no row for `xsave`, `xrstor`, `swapgs` or a port
-other than COM1's.
+`write_cr0`, `write_cr3`, `write_cr4`, `lgdt`, `lidt` and the `wrmsr_` rows of
+`efer` and the three segment bases are counted raw sites. There is no row for
+`invlpg`, `stac`, `clac`, `xsave`, `xrstor`, `swapgs` or a port other than
+COM1's and the PIT's. A row is there for an instruction that a source uses
+(#2838); a new one has to meet the condition of DECISIONS.md (2026-12-28,
+#2803).
 
 Each instruction builtin lowers only on the targets its row in
 `lib/instr_spec.ml` lists (AArch64, x86-64, AMD64 kernel, or `riscv32*`). Once a target
@@ -7257,7 +7277,8 @@ moved across functions.
   S is tested, before anything is stored: a trap from U starts at the top of
   its kernel stack. The handler runs with `sstatus.SIE` clear.
 - On AMD64 kernel targets (GitHub issue #2698; "AMD64 kernel targets" below)
-  `exception_entry` takes only `frame`, `dispatch` and `after_switch`, and
+  `exception_entry` takes only `frame`, `dispatch`, `after_switch` and the
+  three system call keys `syscall_cpu`, `user_cs` and `user_ss` (below), and
   `exception_restore` takes `frame` and `after_switch`; every other key is a
   type error. There is no stack guard: the CPU pushes its own words before
   any test of `rsp` could run, so an overflow is met by a guard page and a
@@ -7280,10 +7301,41 @@ moved across functions.
     `rbp`, and calls `dispatch` with the frame address in `rdi` on a stack
     aligned to 16 bytes. After `dispatch` it runs `cli` before `rsp` moves
     to the returned frame. With `after_switch`, it calls the hook with the
-    new `rsp` and runs `cli` again.
+    new `rsp` and runs `cli` again. Vector 2 does neither: its entry resumes
+    the frame it saved (below).
+  - **The GS base of a trap from ring 0** (GitHub issue #2761). Ring 0 has
+    the program's GS base from `syscall`, or from a trap out of ring 3, to the
+    entry's `swapgs`, and from the restore's `swapgs` to its `iretq`, where
+    the saved `cs` says ring 0. Interrupts are masked there, so the vectors
+    that can arrive are 1 (debug), 2 (NMI), 8 (double fault) and 18 (machine
+    check), and 11, 12 and 13 (`#NP`, `#SS`, `#GP`), which the `iretq` itself
+    can raise. The stubs of these seven go to entries of their own: from ring
+    0 they read `IA32_GS_BASE`, and if bit 63 is clear they run `swapgs` and
+    keep that in `rbx` across `dispatch` and the hook. Their return runs
+    `swapgs` if the `cs` returned to is ring 3's or if the entry swapped for
+    ring 0, so a return to ring 0 gives back the GS base that the trap found.
+    This is the rule of Linux's paranoid entry without FSGSBASE. Every other
+    vector, and
+    every vector from ring 3, is judged by the saved `cs` and reads no MSR.
+  - **Speculative `swapgs`** (GitHub issue #2820, CVE-2019-1125). The trap
+    entries take or skip `swapgs` by a branch, which a CPU may predict wrong
+    and follow with `%gs` accesses through the wrong base. The entry runs
+    `lfence` where the paths join, so that nothing after them starts before
+    the branch is settled. It does so on every CPU. Linux patches its
+    `lfence` in only where it is needed -- where SMAP does not stop a
+    speculative access to a user page (no SMAP, or a CPU with Meltdown) or
+    FSGSBASE is on: on the path that skips `swapgs` for every CPU with
+    Spectre v1, and on the path that takes it only for CPUs that also
+    speculate through `swapgs` (not AMD) and run without page table
+    isolation. The restore's `swapgs` is followed by `iretq`, which
+    serializes; in the return of an NMI (below) the read of its mark and a
+    branch stand between the two, and neither way from that branch reaches
+    memory through GS before the `iretq` or the next run's own decision. The
+    system call entry's `swapgs` has no condition. Where
+    `lfence` serializes only with `DE_CFG` bit 1 (AMD), the program sets it.
   - The restore pushes `ss`, `rsp`, `rflags`, `cs` and `rip` below the frame,
     reloads the registers, runs `swapgs` if the low two bits of that `cs`
-    are not zero, and executes `iretq`. **The 40 bytes below a frame are
+    are not zero (or as the second entry above says), and executes `iretq`. **The 40 bytes below a frame are
     therefore overwritten** (and, with `after_switch`, the stack of the
     hook): a frame that is resumed, one that `dispatch` returns or that
     `exception_restore` is given, sits on a kernel stack with that room
@@ -7291,14 +7343,113 @@ moved across functions.
     `rsp` at the frame.
   - `exception_restore` takes the frame address in `rdi`, runs `cli` before
     `rsp` moves, calls its `after_switch` the same way, and runs the same
-    restore.
+    restore, judged by the frame's `cs` alone.
   - What the program must hold, and the compiler does not check: the gates
     are interrupt gates; a gate that ring 3 may use by `int` is not one of a
     vector with an error code, since `int` pushes none; no external
-    interrupt is delivered on such a vector; `swapgs` is judged by `cs`
-    alone, which is wrong for a trap that arrives in ring 0 with the user's
-    GS base -- an NMI, debug or machine-check exception between an entry or
-    a return and its `swapgs`, and a fault of the `iretq` itself.
+    interrupt is delivered on such a vector.
+  - What it must also hold for the GS base: the kernel's GS base is an address
+    of the kernel half (bit 63 set) wherever a handler reaches memory through
+    GS or ring 3 can run, and a program's never is -- `CR4.FSGSBASE` is clear
+    and `arch_prctl` refuses such a base; vectors 1, 2, 8 and 18 have stacks
+    of their own in the TSS (IST), since `rsp` may still be the program's;
+    the `dispatch` of one of the seven, taken from ring 0, returns a frame of
+    ring 3 or one whose context wants the GS base the trap found, and does not
+    resume a ring 0 context by `exception_restore` that wants the other one;
+    and no `int3` is put into an entry or a restore.
+  - **A second trap on an IST stack** (GitHub issues #2819 and #2830). The
+    CPU starts a trap of an IST vector at the top of its stack even while a
+    handler is on it, over the first one's frame: a breakpoint inside a #DB
+    handler or inside an NMI handler that interrupted one, a second machine
+    check once `MCG_STATUS.MCIP` is clear, and a second NMI once any `iretq`
+    has run. The CPU masks NMIs from the delivery of one to the next `iretq`,
+    so after an exception inside the NMI handler a second NMI can arrive at
+    any instruction of the rest of that handler and of its return. The stubs
+    of vectors 1, 8 and 18 therefore go to a third entry, which refuses the
+    second trap, and the stub of vector 2 to a fourth, which runs it after the
+    first. Both are the second entry above with 16 bytes more on the stack,
+    and both mark the stack in the word 72 bytes below its top while a handler
+    is on it. A trap from ring 3 does not read the mark.
+  - **The third entry** (vectors 1, 8, 18): from ring 0 it refuses a marked
+    stack, it sets the mark before `dispatch`, and its return clears it. The
+    refusal turns every breakpoint off (`DR7` = 0x400) and raises `#UD` with
+    the second trap's vector in `rdi` and its `rip` in `rsi`; the handler of
+    that `#UD` must not resume it. The saved `rip` is the `ud2` itself, so a
+    frame resumed unchanged raises `#UD` again without end; one whose `rip`
+    was moved past the `ud2` reaches a `cli; hlt` loop. The first
+    handler's frame is lost: this is a stop with a report, not nested
+    handling.
+  - **The entry of the NMI** (vector 2, #2830). It has no nesting and loses no
+    second NMI:
+    - A second NMI from ring 0 that finds the mark writes 0x49535443 into it
+      and returns at once by `iretq`. It runs no code of the program and
+      changes no word below the mark.
+    - The first one's return reads the mark after it has loaded every
+      register. With the second value in it, it takes the frame up again and
+      calls `dispatch` again, with the address of the frame it saved.
+    - A second NMI that arrives from the instruction that reads the mark to
+      the `iretq`, both included, takes the first one's place: the frame is
+      still whole, so it calls `dispatch` with it and does not return to the
+      interrupted return.
+    - Several NMIs that arrive before the return reads the mark are one more
+      run, as the CPU itself holds only one NMI pending.
+    - The frame resumed is the one saved at the first NMI: **what `dispatch`
+      returns for vector 2 is not used**, and `after_switch` is not run. An
+      NMI switches no context. A later run of `dispatch` sees the frame as the
+      earlier one left it.
+    - A second run reads `IA32_GS_BASE` again, since the return may already
+      have given the interrupted one back.
+  - Not handled: a second trap before the entry has marked the stack or, for
+    the third entry, after its return has cleared the mark. For the NMI, a
+    second one before the first has copied the CPU's words into its frame: its
+    delivery overwrites them. Either needs a breakpoint or a machine check on
+    exactly those instructions. No breakpoint may stand on an instruction of
+    these entries or of their returns: the handler of one that stands in the
+    NMI's return lets a second NMI in while the mark is gone.
+  - What the program must hold for the mark, and the compiler does not check:
+    vectors 1, 2, 8 and 18 each have a stack of their own; their `dispatch`
+    returns or never comes back at all -- if it leaves by `exception_restore`,
+    the mark stays, and the next trap from ring 0 on that stack is refused, or
+    for the NMI marks the stack and returns, its handler never run -- and the
+    marked word of a new stack is neither 0x49535442 nor 0x49535443, as in a
+    zeroed one. The `dispatch` of vector 2 may be run again with the same
+    frame. An NMI handler that can fault on memory keeps `CR2` itself, and no
+    entry turns breakpoints off while a handler runs (Linux does both).
+  - **A ring 3 trap on an IST vector** (GitHub issue #2898). Its frame is at
+    the top of that vector's IST stack too, and a ring 3 trap neither tests
+    the mark nor moves the frame. What the program must hold, and the compiler
+    does not check: the `dispatch` of vector 1, 8 or 18 taken from ring 3
+    returns the frame it was given and keeps no address of it, since the next
+    such trap, of any task, is saved over it. So no context is switched there.
+    Linux moves these frames to the task's stack.
+  - **The system call entry** (#2710). With `syscall_cpu: Slot; user_cs:
+    CONST; user_ss: CONST;` -- all three or none -- the declaration defines
+    no stubs: `name` is the one entry of the `syscall` instruction, the
+    address for `IA32_LSTAR`. `Slot` is a `struct packed` of the two `usize`
+    fields `kernel_rsp` and `user_rsp`, in either order, and no other;
+    `user_cs` and `user_ss` are constants that are selectors of ring 3. The
+    entry runs `swapgs`, stores the program's `rsp` at `%gs:user_rsp`, loads
+    `rsp` from `%gs:kernel_rsp`, and pushes the seven words of a trap: `ss`
+    and `cs` are the two constants, `rip` is `rcx`, `rflags` is `r11`, `rsp`
+    is the program's, `vector` is 256 and `error_code` is `rax` as the
+    program left it, the number that a restarted call needs. From there the
+    code is that of the trap entry: `rflags` becomes 2, the frame is saved
+    (`rcx` and `r11` as `syscall` left them) and `dispatch` is called. **The
+    return is that of `exception_restore`, `iretq`, never `sysretq`**, so a
+    frame of either entry is resumed by the same code, and every register and
+    `rflags` come back from the frame. The result of the call is what
+    `dispatch` puts in `rax`. The program's stack is neither read nor written.
+  - What the program must hold for it, and the compiler does not check: the
+    kernel's GS base points at the slot while the CPU is in ring 3 (in
+    `IA32_KERNEL_GS_BASE`); `kernel_rsp` is the 16-byte aligned top of this
+    thread's kernel stack, the same that the TSS names for a trap; `IA32_FMASK`
+    clears `IF` (an interrupt before `rsp` moves would run on the program's
+    stack), `TF`, `DF` and `AC`; `user_cs` and `user_ss` are the selectors
+    that `IA32_STAR` and the GDT name; no user page is mapped at the top of
+    the lower half, so that the `rip` of a `syscall` is canonical; and no code
+    in ring 0 executes `syscall`. An NMI, debug or machine-check exception
+    before the `swapgs` or before `rsp` moves is met by the rules above: its
+    stack is from the TSS and its GS base is read.
 - `inline fn name(params) -> ret { ... }` marks a Takibi-defined function
   as an explicit inlining request. In normal optimized builds the backend
   emits LLVM's `alwaysinline` function attribute and runs the corresponding
@@ -7974,12 +8125,11 @@ say counts as an
 show. These are the writes of translation and trap registers (`msr_sctlr_el1`,
 `msr_mair_el1`, `msr_tcr_el1`, `msr_ttbr0_el1`, `csrw_satp`, `csrw_stvec`,
 `csrw_sscratch`, `csrw_sepc`, `csrw_sstatus`), the calls into other software
-(`smc4`, `hvc4`, `svc5`), cache work on a range (`dma_prepare_tx`,
+(`smc4`, `hvc4`, `svc5`, `syscall5`), cache work on a range (`dma_prepare_tx`,
 `dma_prepare_rx`, `dma_finish_rx`), `dma_span_address`, `assume_init`, the
 `atomic_*` operations on an address, `io_readv` and `io_writev`. So do the
 region operations `region_bytes_assume`, `region_of_unlocked` and those whose
-name says `unproven`. So does `stac`, which takes no argument. A built-in is not
-a function value.
+name says `unproven`. A built-in is not a function value.
 
 ### unsafe { stmt* } -- block form
 

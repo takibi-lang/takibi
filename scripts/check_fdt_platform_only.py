@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """GitHub issue #2692: neutral kernel code does not read the Device Tree,
-and does not name it in what it prints (#2732).
+and does not name it in what it prints (#2732), nor an arm64 exception level
+or PSCI (#2772).
 
 The platform gives neutral code what it needs from its firmware as the types
 of kernel/lib/boot_facts.tkb. A neutral file that used the Device Tree reader
@@ -14,7 +15,10 @@ names are read from that file, so a new one is covered. The `use` rule is
 needed beside the name rule because a name reaches a file through any `use`
 in its compile. A comment may say what it likes. A string literal may not
 name the Device Tree (`DTB`, `Device Tree`, `/chosen`): a machine without one
-prints the same lines, so the platform passes the name of its source.
+prints the same lines, so the platform passes the name of its source. Nor may
+a string literal name an arm64 exception level (`EL0` to `EL3`, also inside a
+register name such as `ctr_el0`), `eret` or PSCI: the line says `user` or
+`kernel`, or the architecture supplies the word.
 
 Usage: check_fdt_platform_only.py [ROOT]   (default: the checkout)
 """
@@ -45,6 +49,12 @@ LITERAL = re.compile(r'''
 ''', re.VERBOSE)
 TREE_WORDING = re.compile(r"(?<![A-Za-z])dtb(?![A-Za-z])|device[ -]?tree|/chosen",
                           re.IGNORECASE)
+# `_` is a boundary, so a register name such as `ctr_el0` is found.
+ARCH_WORDING = re.compile(
+    r"(?<![A-Za-z0-9])(?:el[0-3][th]?|eret|psci)(?![A-Za-z0-9])",
+    re.IGNORECASE)
+# An escape is blanked first: in "\nel0" the `n` is not part of a word.
+ESCAPE = re.compile(r"\\.")
 
 
 @per_file
@@ -72,14 +82,18 @@ def boot_uses(text: str) -> tuple[tuple[str, int], ...]:
 
 
 @per_file
-def tree_wording(text: str) -> tuple[tuple[str, int], ...]:
-    """Each string literal that names the Device Tree, with its line."""
+def refused_wording(text: str) -> tuple[tuple[str, int], ...]:
+    """Each string literal that names the Device Tree or an arm64 word."""
     code = code_only(text)
-    return tuple((match.group(0), code.count("\n", 0, match.start()) + 1)
-                 for match in LITERAL.finditer(code)
-                 if match.group(0).startswith('"')
-                 and not match.group(0).startswith('"kernel/')
-                 and TREE_WORDING.search(match.group(0)))
+    found = []
+    for match in LITERAL.finditer(code):
+        literal = match.group(0)
+        if not literal.startswith('"') or literal.startswith('"kernel/'):
+            continue
+        words = ESCAPE.sub(" ", literal)
+        if TREE_WORDING.search(words) or ARCH_WORDING.search(words):
+            found.append((literal, code.count("\n", 0, match.start()) + 1))
+    return tuple(found)
 
 
 def check(root: Path) -> int:
@@ -102,7 +116,7 @@ def check(root: Path) -> int:
         failures.extend(f"{relative}:{line}: {name}"
                         for name, line in named(text, names))
         failures.extend(f"{relative}:{line}: {literal}"
-                        for literal, line in tree_wording(text))
+                        for literal, line in refused_wording(text))
     if failures:
         print("FAIL fdt-platform-only:")
         for failure in failures:
@@ -111,12 +125,14 @@ def check(root: Path) -> int:
               "the platform reads the Device Tree and fills them "
               "(kernel/platform/fdt_boot.tkb, GitHub issue #2692). What it "
               "prints names no firmware; the platform passes its source's "
-              "name (platform_boot_source, #2732).")
+              "name (platform_boot_source, #2732). It names no arm64 exception "
+              "level and no PSCI either: say `user` or `kernel`, or take the "
+              "word from the architecture (#2772).")
         return 1
     report_pass("fdt-platform-only",
                 f"{checked} neutral kernel files use no file of kernel/boot, "
                 f"name none of the {len(names)} declarations of {READER} and "
-                "print no Device Tree wording",
+                "print no Device Tree wording, arm64 exception level or PSCI",
                 files=checked, names=len(names))
     return 0
 

@@ -5,3 +5,9 @@
 inline fn cache_geometry_read_type() -> usize {
     return 0;
 }
+
+// The name the boot refusal prints beside the value. Never printed here:
+// this architecture's check always fits.
+fn cache_geometry_type_name() -> []const u8 {
+    return bs"cache_type";
+}

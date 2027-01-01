@@ -42,6 +42,11 @@
 use "kernel/lib/atomic_word.tkb";
 use "kernel/lib/execution_model.tkb";
 
+// The stop of a read before the write, declared without a body (GitHub issue
+// #2209): each program that holds this file implements it, whether or not it
+// reads a cell.
+fn boot_once_unwritten_stop();
+
 // The phase is the boot core's alone: a boot write is one release store, and
 // a second writer would need a second phase token. GitHub issue #638 stage 9:
 // this no longer rests on KERNEL_PREEMPTIBLE. The phase ends (boot_phase_end)

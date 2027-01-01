@@ -149,7 +149,7 @@ fn user_page_readable(pte: usize) -> bool {
 // space elsewhere. The caller has read or written there.
 must_use variant UserWordPlace {
     Own;
-    Shared(usize);
+    Shared(PhysAddr);
 }
 
 fn user_word_place(root: AddressSpaceRoot, address: usize) -> UserWordPlace {
@@ -157,7 +157,8 @@ fn user_word_place(root: AddressSpaceRoot, address: usize) -> UserWordPlace {
     let pte: usize = address_space_walk_pte(address_space_walk_of(root),
                                             (address - USER_TEXT_VA) / PAGE_SIZE);
     if (pte == 0 || address_space_pte_is_shared(pte) == false) { return UserWordPlace::Own; }
-    return UserWordPlace::Shared(user_pte_physical(pte) + address % PAGE_SIZE);
+    return UserWordPlace::Shared(
+        (user_pte_physical(pte) as usize + address % PAGE_SIZE) as PhysAddr);
 }
 
 fn user_page_allows(pte: usize, mode: UserAccessMode) -> bool {

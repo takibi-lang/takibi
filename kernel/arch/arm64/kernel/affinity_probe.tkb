@@ -654,7 +654,7 @@ fn affinity_probe() {
     // GitHub issue #579, said from core 0 for the console-ring reason above.
     // Deliberately free of a count: the number differs per platform and this
     // transcript is compared against both. What the number was is in the
-    // kernel's own `smp bringup: an EL0 process ran on cpus=` line, which
+    // kernel's own `smp bringup: a user process ran on cpus=` line, which
     // each platform's view compares separately.
     let mut online_count: usize = 0;
     for cpu: usize in 0..<8 {
