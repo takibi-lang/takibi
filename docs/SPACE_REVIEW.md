@@ -5188,3 +5188,16 @@ measured.
 
 Assessment: adopted. No new record, pool, stack or allocation class in an
 arm64 image.
+
+## 2027-01-01 #51: the AMD64 join on main d77df69d
+
+Measured again after the rebase, against main `d77df69de` with
+`scripts/space_delta.py`. The differences are those of the section above:
+`kernel.elf` text grows by 236 bytes on QEMU and on RPi5, production text by
+164 and 180, and data, BSS, the end of the usable RAM reservation and every
+data and read-only data symbol are unchanged. The AMD64 boot object is 82,609
+bytes of text and 399,052 of BSS. No workload was run, no image was booted for
+measurement and riscv32 image sizes were not measured.
+
+Assessment: adopted. No new record, pool, stack or allocation class in an
+arm64 image.
