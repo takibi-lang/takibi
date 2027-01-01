@@ -5673,6 +5673,14 @@ read. [docs/MEMORY_MODEL.md](docs/MEMORY_MODEL.md) section 2 defines "ordered
 before" in these terms. Programs may rely on the orderings, not on the
 instruction a target uses for them.
 
+On AArch64 and x86-64 there is one rule more (GitHub issue #2894): when a
+context makes a release store and later an acquire load, of the same word or
+of another one, every context sees the store before the load. So of two
+contexts that each store one word and then load the other's, at least one sees
+the other's store. The release store of a publication record (below) is such a
+store. The relaxed operations give no such order, and riscv32 does not give
+it: its lowering lets the load pass the store.
+
 They need no `unsafe`: the field is private to its file, so every access to
 the cell is one of these atomic instructions, and the operand is a `&AtomicWord`,
 which leads to a live cell. A `*AtomicWord` is refused, since a raw pointer may
@@ -5746,11 +5754,14 @@ it has.
 **x86-64 is supported as well**, so that a lock built on these can be
 exercised from `linux_user/` at the Linux-native tier, where a test costs
 seconds rather than a QEMU boot (`linux_user/atomic` is the first one).
-x86-64 is TSO: an ordinary load is already an acquire and an ordinary
-store already a release, so there the inline asm exists only to carry the
-memory clobber that stops the compiler reordering across it. The
-read-modify-write pair needs no target branch at all and becomes `xchgq`
-and `lock xaddq`. It is not a target this kernel runs on.
+x86-64 is TSO: an ordinary load is already an acquire, so there the load's
+inline asm exists only to carry the memory clobber that stops the compiler
+reordering across it. An ordinary store is already a release, but a later
+load of another word may pass it, so the release store is `xchgq`, a locked
+store (GitHub issue #2894; `kernel/models/litmus/StoreLoadAmd64.litmus`). The
+relaxed store stays a `movq`. The read-modify-write pair needs no target
+branch at all and becomes `xchgq` and `lock xaddq`. The AMD64 kernel uses the
+same lowering.
 
 **RV32 with the A extension** (`riscv32*` with `+a` in `--features`) is
 the third target. The load is `lw` then `fence r, rw` and the store

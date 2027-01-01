@@ -206,7 +206,7 @@ let configured_exception_frame_kind () =
 
 (* GitHub issue #1578: the other two surfaces the riscv32 sweep found that
    the type checker accepted and codegen refused.  Publication records
-   lower their acquire/release pair to AArch64 ldar/stlr, x86-64 mov or
+   lower their acquire/release pair to AArch64 ldar/stlr, x86-64 mov/xchg or
    (GitHub issue #1866) the RV32 fence mapping the atomics use;
    io_readv/io_writev need the AArch64 syscall ABI or native Linux/AMD64. *)
 let publication_lowering ~what triple =

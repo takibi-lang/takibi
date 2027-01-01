@@ -1,5 +1,5 @@
 # herd7 verdict each litmus test must get (GitHub issue #645).
-# Never: the outcome in `exists` is forbidden by the AArch64 model.
+# Never: the outcome in `exists` is forbidden by the test's architecture model.
 # Sometimes: allowed -- an unfixed control that must still find the defect.
 # GitHub issue #613: the multi-writer log ring (LogRing.tla). +plain-text is
 # not a control: it shows the claim CAS's acquire alone already orders the
@@ -33,3 +33,7 @@ MembarrierBefore Never
 MembarrierBefore+unfixed-entry Sometimes
 MembarrierAfter Never
 MembarrierAfter+unfixed-exit Sometimes
+# GitHub issue #2894: a release store and a later acquire load of another
+# word, under x86-TSO.
+StoreLoadAmd64 Never
+StoreLoadAmd64+unfixed-store Sometimes

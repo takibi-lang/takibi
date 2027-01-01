@@ -7,7 +7,7 @@ fixed tests to the RPi5 kernel object through emitted_map.txt
 .devcontainer/devcontainer.json); CI builds it once with
 scripts/build_herd7.sh, outside the checkout, and caches it.
 scripts/check_herdtools_pin.py keeps the two pins equal. A pass is bounded evidence: the
-AArch64 model says the two-thread shape is forbidden, and the lint says the
+architecture's model says the two-thread shape is forbidden, and the lint says the
 named functions use those instructions; it does not prove the Takibi code
 has no other ordering dependency.
 
@@ -128,3 +128,16 @@ before the count orders them. In MembarrierAfter it comes before them, and the
 barrier after the count does. Each control drops that barrier and is allowed.
 An exception entry or return is no barrier in the model or in the architecture.
 A tick between the two accesses has both barriers between them.
+
+## A store and a later load of another word on x86-64 (GitHub issue #2894)
+
+StoreLoadAmd64 runs under herd7's x86-TSO model. Each thread makes a release
+store to one word and an acquire load of the other. The forbidden outcome is
+that both loads read the old value. On AArch64, STLR and a later LDAR keep
+that order. x86-TSO lets a load pass an earlier plain store, so the compiler
+emits XCHG for every release store and MOV for the acquire load.
+`+unfixed-store` uses MOV for the store and is allowed. The compiler test
+"issue #2894: every x86-64 release store is an xchg" ties the instructions to
+the emitted object code. The test is the two-thread shape only; it says
+nothing about which code has that shape. QEMU's TCG is not evidence of either
+order.

@@ -110,6 +110,12 @@ contexts, even on one core. Volatile does not prevent a race.
 Orderings are written as acquire and release. How a target implements them
 (`ldar`, `fence r, rw`, and so on) is not part of the model.
 
+Acquire and release alone do not order a release store before a later acquire
+load of another place. AArch64 and x86-64 code may rely on that order between
+atomic operations (SPEC.md, "Atomic cells"); riscv32 code may not. It changes
+nothing in the definition of a data race, which a protocol that needs the
+order meets with atomics on both sides.
+
 ## 3. Rules for borrows
 
 **B1. `&mut T` and `[]T` are exclusive while lent.** Until the borrow ends,

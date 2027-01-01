@@ -442,6 +442,13 @@ rules globally.
   controls, and `scripts/run_litmus_checks.py` ties each test's STLR/LDAR to
   the named functions in the RPi5 kernel object. The two-thread shapes are
   what is checked; other orderings in log.tkb remain reviewed.
+- The order of a release store and a later acquire load (GitHub issue #2894)
+  rests on the instructions chosen: STLR and LDAR on AArch64, XCHG and MOV on
+  x86-64. The x86-64 pair is checked under herd7's x86-TSO model
+  (`kernel/models/litmus/StoreLoadAmd64.litmus`), and a compiler test reads the
+  XCHG in the object code of each kind of release store. Nothing finds code
+  that needs the order on riscv32, whose lowering does not give it, or code in
+  assembly files that needs it from a plain store.
 - DMA/cache builtins provide target-specific cache and ordering operations.
   Buffer ownership, descriptor validity, device completion, cache topology,
   and the chosen protocol remain trusted unless represented by separate

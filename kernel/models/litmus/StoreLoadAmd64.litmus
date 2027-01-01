@@ -1,0 +1,14 @@
+X86_64 StoreLoadAmd64
+
+(* GitHub issue #2894: each thread stores one word with a release store and
+   reads the other with an acquire load. The compiler emits xchg and mov. *)
+{
+uint64_t x;
+uint64_t y;
+}
+ P0              | P1              ;
+ movq $1,%rax    | movq $1,%rax    ;
+ xchgq %rax,(x)  | xchgq %rax,(y)  ;
+ movq (y),%rbx   | movq (x),%rbx   ;
+
+exists (0:rbx=0 /\ 1:rbx=0)

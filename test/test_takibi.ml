@@ -28084,8 +28084,8 @@ fn caller() { leaf(); let g = take(1); leaf(); put(g); leaf(); }
          let ir = Llvm.string_of_llmodule !Llvm_gen.the_module in
          Alcotest.(check bool) "x86-64 acquire load is a TSO load"
            true (contains_substring ir "movq ($1), $0");
-         Alcotest.(check bool) "x86-64 release store is a TSO store"
-           true (contains_substring ir "movq $1, ($0)");
+         Alcotest.(check bool) "x86-64 release store is a locked exchange"
+           true (contains_substring ir "xchgq $0, ($1)");
          Alcotest.(check bool) "x86-64 exchange is atomicrmw xchg"
            true (contains_substring ir "atomicrmw xchg");
          Alcotest.(check bool) "x86-64 exchange carries acquire ordering"
@@ -28104,6 +28104,59 @@ fn caller() { leaf(); let g = take(1); leaf(); put(g); leaf(); }
            "fn issue17_wrong_target(addr: usize) -> usize {
               return unsafe { atomic_load_acquire(addr) };
             }" ()));
+
+  (* GitHub issue #2894: x86-64 lets a later load of another word pass a plain
+     store. Every release store the compiler emits is a locked exchange, read
+     from the object code; the relaxed store stays a plain one. This is the
+     code that kernel/models/litmus/StoreLoadAmd64.litmus is about. *)
+  Alcotest.test_case
+    "issue #2894: every x86-64 release store is an xchg"
+    `Quick
+    (fun () ->
+       let text = disassemble "x86_64-unknown-none-elf"
+         "struct no_copy AtomicWord { private value: usize; }
+          struct publish Event { seq: usize; code: usize; }
+          let mut word: AtomicWord;
+          private let mut slot: Event;
+          fn release_address(addr: usize, v: usize) {
+            unsafe { atomic_store_release(addr, v); }
+          }
+          fn release_cell(v: usize) { atomic_word_store(&word, v); }
+          fn release_publication(sequence: usize) {
+            let w = publish_begin(&slot);
+            w.code = 7;
+            publish_commit(w, sequence);
+          }
+          fn release_scratch() -> usize {
+            let mut copy: Event; let mut scratch: Event;
+            return publish_copy(&slot, &copy, &scratch);
+          }
+          fn relaxed_cell(v: usize) { atomic_word_store_relaxed(&word, v); }" in
+       let body name =
+         let rec find = function
+           | [] -> Alcotest.failf "no function %s:\n%s" name text
+           | line :: rest when contains_substring line name
+               && String.ends_with ~suffix:">:" line -> take rest
+           | _ :: rest -> find rest
+         and take = function
+           | line :: rest when String.trim line <> "" -> line :: take rest
+           | _ -> [] in
+         disassembled_instructions
+           (String.concat "\n" (find (String.split_on_char '\n' text))) in
+       let exchanges name =
+         List.length (List.filter (fun i ->
+           String.starts_with ~prefix:"xchgq" i
+           && String.contains i '(') (body name)) in
+       List.iter (fun (name, stores) ->
+         Alcotest.(check int) (name ^ ": locked release stores")
+           stores (exchanges name))
+         [ "release_address", 1;
+           "release_cell", 1;
+           (* publish_begin's clear of the commit word, and the commit. *)
+           "release_publication", 2;
+           (* The clear of the scratch record's commit word. *)
+           "release_scratch", 1;
+           "relaxed_cell", 0 ]);
 
   Alcotest.test_case
     "issue #17: atomic builtin names cannot be redefined"

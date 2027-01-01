@@ -1574,6 +1574,20 @@ let emit_object machine output_path =
 
 (* -- Type helpers -------------------------------------------------------- *)
 
+(* GitHub issue #2894: the release store on x86-64. A plain store would do for
+   release alone, but x86-64 lets a later load of another word pass it, and
+   AArch64's stlr does not let a later ldar pass: code argued there would lose
+   that order here. xchg is a locked store, which no later load passes. It is
+   the one sequence for every release store the compiler emits, so a site
+   cannot keep the weaker one; a plain release for one site is a new operation
+   with its own argument and litmus test. The old value is read and dropped,
+   so the address is ordinary memory, never a device register. *)
+let build_x86_64_store_release usize addr value =
+  let fty = function_type usize [| usize; usize |] in
+  let inline =
+    const_inline_asm fty "xchgq $0, ($1)" "=r,r,0,~{memory}" true false in
+  ignore (build_call fty inline [| addr; value |] "atomic.store.old" builder)
+
 (* usize's LLVM width follows the target's pointer size (32-bit on Cortex-M7,
    64-bit on AArch64/RISC-V64). Falls back to i64 when no target machine has
    been set up yet (unit tests construct IR via gen_program with no
@@ -5574,13 +5588,9 @@ let rec gen_expr ?expected_ty locals (e : Ast.expr) : Ast.type_expr * llvalue =
          so naming them directly gives up nothing, unlike the RMW pair
          where naming the instruction would cost the a76 its better one.
          That is also the only part that has to know the target: x86-64 is
-         TSO, so its load and store carry the ordering already and the
-         inline asm exists there purely for the memory clobber.
-
-         x86-64 is supported so that a lock built on these can be exercised
-         from `linux_user/` at the Linux-native tier, where a test costs
-         seconds rather than a QEMU boot. It is not a target this kernel
-         runs on. *)
+         TSO, so its load carries the ordering already and the inline asm
+         exists there purely for the memory clobber. Its store does not:
+         [build_x86_64_store_release]. *)
       let triple = target_triple !the_module in
       let is_aarch64 = starts_with triple "aarch64" in
       let is_x86_64 = starts_with triple "x86_64" in
@@ -5621,14 +5631,15 @@ let rec gen_expr ?expected_ty locals (e : Ast.expr) : Ast.type_expr * llvalue =
            let (_, a) = gen_expr ~expected_ty:TypeUsize locals addr_e in
            let v = gen_expr_as locals TypeUsize val_e in
            let fty = function_type (void_type context) [| ity; ity |] in
-           (* Same reasoning as the load, mirrored: on x86-64 an ordinary
-              store is already a release. *)
-           let asm =
-             if is_aarch64 then "stlr $1, [$0]"
-             else if is_riscv32 then "fence rw, w\n\tsw $1, 0($0)"
-             else (assert is_x86_64; "movq $1, ($0)") in
-           let inline = const_inline_asm fty asm "r,r,~{memory}" true false in
-           ignore (build_call fty inline [| a; v |] "" builder);
+           if is_x86_64 then build_x86_64_store_release ity a v
+           else begin
+             let asm =
+               if is_aarch64 then "stlr $1, [$0]"
+               else (assert is_riscv32; "fence rw, w\n\tsw $1, 0($0)") in
+             let inline =
+               const_inline_asm fty asm "r,r,~{memory}" true false in
+             ignore (build_call fty inline [| a; v |] "" builder)
+           end;
            (TypeVoid, const_null (i1_type context))
        | Atomic_spec.Load, Atomic_spec.Relaxed, [addr_e] ->
            (* GitHub issue #2182: an LLVM atomic, so that every target picks
@@ -6046,17 +6057,19 @@ let rec gen_expr ?expected_ty locals (e : Ast.expr) : Ast.type_expr * llvalue =
         let fty = function_type (void_type context) [| ity; ity |] in
         (* GitHub issue #2048: a release orders only what comes before it.
            [before_payload] adds the store barrier that keeps the payload
-           stores after this one; x86-64 keeps stores in order by itself. *)
-        let asm =
-          if is_aarch64 then
-            (if before_payload then "stlr $1, [$0]\ndmb ishst"
-             else "stlr $1, [$0]")
-          else if is_riscv32 then
-            (if before_payload then "fence rw, w\n\tsw $1, 0($0)\n\tfence w, w"
-             else "fence rw, w\n\tsw $1, 0($0)")
-          else "movq $1, ($0)" in
-        let inline = const_inline_asm fty asm "r,r,~{memory}" true false in
-        ignore (build_call fty inline [| addr; v |] "" builder)
+           stores after this one; x86-64 keeps stores in order by itself.
+           GitHub issue #2894: x86-64 uses the atomics' release store. *)
+        let emit asm =
+          let inline = const_inline_asm fty asm "r,r,~{memory}" true false in
+          ignore (build_call fty inline [| addr; v |] "" builder) in
+        if is_aarch64 then
+          emit (if before_payload then "stlr $1, [$0]\ndmb ishst"
+                else "stlr $1, [$0]")
+        else if is_riscv32 then
+          emit (if before_payload
+                then "fence rw, w\n\tsw $1, 0($0)\n\tfence w, w"
+                else "fence rw, w\n\tsw $1, 0($0)")
+        else build_x86_64_store_release ity addr v
       in
       (* The record pointer, and the address of its publication field. *)
       let record_and_seq e =
