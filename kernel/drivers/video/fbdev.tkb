@@ -25,6 +25,7 @@ use "kernel/lib/execution_model.tkb";
 use "kernel/lib/user_abi.tkb";
 use "kernel/arch/@/kernel/user_abi_current.tkb";
 use "kernel/mm/device_window.tkb";
+use "kernel/arch/@/mm/phys_map.tkb";
 use "kernel/mm/user_memory.tkb";
 use "kernel/kernel/process.tkb";
 use "kernel/drivers/video/fb.tkb";
@@ -45,7 +46,7 @@ private let mut fbdev_window: BootOnce(UserDeviceWindow);
 // whole pages from a page boundary; there is then no /dev/fb0.
 fn fbdev_attach(phase: borrow BootPhase[boot]) -> bool {
     let mut geometry: FbGeometry = fb_geometry_now();
-    match user_device_window(phase, geometry.base, geometry.mapped) {
+    match user_device_window(phase, kernel_to_phys(geometry.base), geometry.mapped) {
         UserDeviceWindowResult::Refused => { return false; }
         UserDeviceWindowResult::Window(window) => {
             boot_once_set(&fbdev_window, phase, window);
@@ -126,7 +127,7 @@ private fn fbdev_fixed(current: borrow ProcessCurrent[process, ProcessState::Run
     let mut geometry: FbGeometry = fb_geometry_now();
     let name: [const u8; 9..] = bs"takibi fb";
     for k: usize in 0..<9 { record[k] = name[k]; }
-    fbdev_put(record as [u8; FB_VAR_BYTES..], 16, geometry.base as u32);     // smem_start
+    fbdev_put(record as [u8; FB_VAR_BYTES..], 16, (kernel_to_phys(geometry.base) as usize) as u32);     // smem_start
     fbdev_put(record as [u8; FB_VAR_BYTES..], 16 + word, geometry.size);     // smem_len
     // type and type_aux stay 0: FB_TYPE_PACKED_PIXELS.
     fbdev_put(record as [u8; FB_VAR_BYTES..], 28 + word, FB_VISUAL_PSEUDOCOLOR);

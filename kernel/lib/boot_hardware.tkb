@@ -5,10 +5,12 @@
 // ACPI tables, kernel/boot/acpi.tkb); a reader of these types does not know
 // the source. Memory and the boot seed are kernel/lib/boot_facts.tkb.
 //
-// Current limitations (2026-12-27). Keep this list current as call sites
+// Current limitations (2026-12-28). Keep this list current as call sites
 // change.
-// - No kernel target compiles this file yet: no platform fills it (the x86
-//   boot path is GitHub issue #2671). linux_user/acpi is its only caller.
+// - Filled by ACPI only, in the AMD64 boot image and linux_user/acpi. In the
+//   image the PCI scan (kernel/drivers/pci/pci.tkb) and the device mapping
+//   take the windows and the controllers; nothing takes the CPUs yet. Filling
+//   it from a Device Tree is GitHub issue #2800.
 // - Each list keeps a fixed number of entries and counts every one found. A
 //   caller that must not run with part of a list compares the two counts.
 // - A CPU hardware id is listed once among those kept. Past BOOT_CPUS_MAX

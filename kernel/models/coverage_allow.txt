@@ -96,6 +96,15 @@ SswiReason fixed HandlerLateClear: only variant lateclear clears SSIP after the 
 
 # The branch on an event read before the mask exists only in the control.
 EventWait fixed Branch: only variant latemask reads event before it masks
+EventWait hltfixed Branch: only variant latemask reads event before it masks
+EventWait hltfixed Wfi: the AMD64 form sleeps by sti and hlt, not by wfi
+EventWait hltfixed Sti: only variant hltsplit makes sti a step of its own
+EventWait hltfixed Hlt: only variant hltsplit makes hlt a step of its own
+EventWait fixed StiHlt: the AMD64 sleep, only with HLT (hltfixed)
+EventWait fixed Sti: the AMD64 sleep split, only variant hltsplit
+EventWait fixed Hlt: the AMD64 sleep split, only variant hltsplit
+EventWait fixed Wake: the end of a halt, only with HLT (hltfixed)
+EventWait fixed Remask: the AMD64 mask after a halt, only with HLT (hltfixed)
 
 # A number taken at the prepare, or in a hold of its own, is only the faulty
 # designs of variants atprepare and twoholds.

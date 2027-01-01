@@ -17526,7 +17526,7 @@ fn kernel_syscall_cow_read_probe() -> SyscallCowReadReport {
         PageAllocResult::Allocated(page) => {
             let bytes = page_bytes(page);
             zero_fill(bytes[0..<4096]);
-            let physical: usize = page_physical_address(page);
+            let physical: usize = page_physical_address(page) as usize;
             match address_space_map_page_ordinary(root, probe_index, page,
                                          user_protection_pte_flags(UserProtection::RwXn)) {
                 AddressSpacePteWriteResult::Invalid => {
@@ -17622,7 +17622,7 @@ fn kernel_syscall_cow_read_probe() -> SyscallCowReadReport {
         if (first_action == 1 && first_value == 8) {
             if (kernel_syscall_file_offset(fd) == 8 &&
                 address_space_pte_is_cow(after_first) == false &&
-                user_pte_physical(after_first) != shared_physical &&
+                user_pte_physical(after_first) as usize != shared_physical &&
                 user_probe_boot_read_matches(address, expected[0..<8])) {
                 report = SyscallCowReadReport::Delivered;
             }
@@ -17630,7 +17630,7 @@ fn kernel_syscall_cow_read_probe() -> SyscallCowReadReport {
                    kernel_syscall_file_offset(fd) == 0 &&
                    after_first == address_space_pte_cow_value(
                        shared_physical | user_protection_pte_flags(UserProtection::RwXn)) &&
-                   page_mapping_refcount_physical(shared_physical) == 2) {
+                   page_mapping_refcount_physical(shared_physical as PhysAddr) == 2) {
             let (retry_action, retry_value) = kernel_syscall_dispatch_probe(63, fd, address, 8, 0, 0);
             if (retry_action == 1 && retry_value == 8 &&
                 kernel_syscall_file_offset(fd) == 8 &&

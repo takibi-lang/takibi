@@ -1,5 +1,6 @@
 use "kernel/arch/@/arch.tkb";
 use "kernel/lib/atomic_word.tkb";
+use "kernel/arch/@/mm/phys_map.tkb";
 use "kernel/platform/soc_i9/mmu_layout.tkb";
 use "kernel/kernel/stack_symbols.tkb";
 module arch;  // #1008: the arch privacy module, listed by kernel/arch/riscv/arch.tkb
@@ -87,7 +88,7 @@ fn mmu_tlb_invalidate_all() {
 // is one page and the neutral "branch table" is the root.
 const MMU_ROOT_PAGE_COUNT: usize = 1;
 
-inline fn mmu_root_branch_table_of(root_physical: usize) -> usize {
+inline fn mmu_root_branch_table_of(root_physical: PhysAddr) -> PhysAddr {
     return root_physical;
 }
 
@@ -131,20 +132,20 @@ private fn sv32_user_root_index(branch: {0..<USER_LEAF_TABLE_COUNT as usize}) ->
 }
 
 // Unsafe: the caller shows that `leaf_physical` is a live leaf table.
-unsafe fn mmu_pte_read(leaf_physical: usize, index: {0..<USER_LEAF_ENTRY_COUNT as usize}) -> usize {
+unsafe fn mmu_pte_read(leaf_physical: PhysAddr, index: {0..<USER_LEAF_ENTRY_COUNT as usize}) -> usize {
     // The caller's condition, passed on.
-    return unsafe { sv32_entry_read(leaf_physical, index) };
+    return unsafe { sv32_entry_read(phys_to_kernel(leaf_physical), index) };
 }
 
 // A branch's leaf table, or 0 when the root entry is not a pointer (V set,
 // R/W/X clear).
 //
 // Unsafe: the caller shows that `root_physical` is a live root.
-unsafe fn mmu_user_leaf_physical(root_physical: usize, branch: {0..<USER_LEAF_TABLE_COUNT as usize}) -> usize {
+unsafe fn mmu_user_leaf_physical(root_physical: PhysAddr, branch: {0..<USER_LEAF_TABLE_COUNT as usize}) -> PhysAddr {
     // The caller's condition, passed on.
-    let entry: usize = unsafe { sv32_entry_read(root_physical, sv32_user_root_index(branch)) };
-    if ((entry & (SV32_ENTRY_VALID | SV32_ENTRY_RWX)) != SV32_ENTRY_VALID) { return 0; }
-    return (entry & SV32_ENTRY_PPN_MASK) << 2;
+    let entry: usize = unsafe { sv32_entry_read(phys_to_kernel(root_physical), sv32_user_root_index(branch)) };
+    if ((entry & (SV32_ENTRY_VALID | SV32_ENTRY_RWX)) != SV32_ENTRY_VALID) { return PhysAddr::None; }
+    return ((entry & SV32_ENTRY_PPN_MASK) << 2) as PhysAddr;
 }
 
 // One address space's non-global translations at every level, this hart.
@@ -226,7 +227,7 @@ unsafe fn mmu_stack_window_link(index: usize, leaf_physical: usize) {
     if ((running & SV32_SATP_MODE_SV32) != 0) {
         // The root this hart runs on, and the caller's cleared page.
         unsafe {
-            sv32_entry_write(mmu_root_table_of(running),
+            sv32_entry_write(phys_to_kernel(mmu_root_table_of(running)),
                              (SV32_KERNEL_ROOT_END + index) % SV32_TABLE_ENTRY_COUNT,
                              (leaf_physical >> 2) | SV32_ENTRY_VALID);
         }
@@ -314,10 +315,10 @@ private const SV32_SATP_PPN_LOW_MASK: usize = 0xFFFFF;
 //
 // Unsafe: the caller shows that root_physical is the root of a live table that
 // maps the kernel as every root does, and that asid is its number.
-unsafe fn mmu_activate_root(root_physical: usize, asid: usize) {
+unsafe fn mmu_activate_root(root_physical: PhysAddr, asid: usize) {
     // The caller's condition, passed on.
     unsafe { csrw_satp(SV32_SATP_MODE_SV32 | ((asid & SV32_SATP_ASID_MASK) << SV32_SATP_ASID_SHIFT)
-              | (root_physical >> 12)); }
+              | ((root_physical as usize) >> 12)); }
     if (asid == 0 ||
             ((csrr_satp() >> SV32_SATP_ASID_SHIFT) & SV32_SATP_ASID_MASK) != asid) {
         sfence_vma();
@@ -325,8 +326,8 @@ unsafe fn mmu_activate_root(root_physical: usize, asid: usize) {
 }
 
 // The root table address a satp value names.
-inline fn mmu_root_table_of(root_value: usize) -> usize {
-    return (root_value & SV32_SATP_PPN_LOW_MASK) << 12;
+inline fn mmu_root_table_of(root_value: usize) -> PhysAddr {
+    return ((root_value & SV32_SATP_PPN_LOW_MASK) << 12) as PhysAddr;
 }
 
 // Turn translation on for this hart. The kernel runs identity-mapped, so
@@ -334,7 +335,7 @@ inline fn mmu_root_table_of(root_value: usize) -> usize {
 // this hart's TLB held before and, like arm64's tlbi vmalle1, is local.
 // Unsafe: as mmu_activate_root, and the table maps the code that runs now at
 // its own address.
-unsafe fn kernel_mmu_activate(root_physical: usize, asid: usize) {
+unsafe fn kernel_mmu_activate(root_physical: PhysAddr, asid: usize) {
     // The caller's condition, passed on.
     unsafe { mmu_activate_root(root_physical, asid); }
     sfence_vma();

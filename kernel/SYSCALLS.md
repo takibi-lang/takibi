@@ -223,7 +223,7 @@ abort is SIGSEGV, an alignment fault, a synchronous external abort or a
 misaligned PC or SP is SIGBUS, a breakpoint instruction is SIGTRAP, and
 anything else, an undefined instruction first, is SIGILL. Its parent's
 wait4 sees that signal (never a core-dump bit), the kernel logs one
-`el0 fault: pid= signal= esr= far=` line, and every other process runs on.
+`user fault: pid= signal= esr= far=` line, and every other process runs on.
 The signal is forced: a handler, mask or `SIG_IGN` does not defer it, and
 running the handler is #946's. A fault in PID 1 fail-stops the kernel with
 the oops record and crash console, where Linux panics with "Attempted to

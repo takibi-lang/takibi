@@ -685,7 +685,7 @@ private fn ddb_parse_backtrace(
 
 must_use variant DdbByteReadResult { Fault; Read(usize); }
 must_use variant DdbWordReadResult { Fault; Read(usize); }
-must_use variant DdbUserTranslateResult { Unmapped; Fault; Mapped(usize); }
+must_use variant DdbUserTranslateResult { Unmapped; Fault; Mapped(PhysAddr); }
 
 private fn ddb_read_kernel_byte(address: usize)
         -> DdbByteReadResult {
@@ -723,7 +723,7 @@ private fn ddb_read_kernel_word(address: usize)
 }
 
 private fn ddb_translate_user(stopped: borrow MachineStopped[&kernel_world_stop],
-                              l2: usize, virtual: usize)
+                              l2_physical: PhysAddr, virtual: usize)
         -> DdbUserTranslateResult {
     if (virtual < USER_TEXT_VA) { return DdbUserTranslateResult::Unmapped; }
     let offset: usize = virtual - USER_TEXT_VA;
@@ -731,6 +731,7 @@ private fn ddb_translate_user(stopped: borrow MachineStopped[&kernel_world_stop]
     if (index >= USER_SPACE_PAGE_COUNT) {
         return DdbUserTranslateResult::Unmapped;
     }
+    let l2: usize = phys_to_kernel(l2_physical);
     if (page_ddb_kernel_address_readable(stopped, l2, PAGE_SIZE) == false) {
         return DdbUserTranslateResult::Fault;
     }
@@ -741,7 +742,7 @@ private fn ddb_translate_user(stopped: borrow MachineStopped[&kernel_world_stop]
             if ((l2_entry & 3) != 3) {
                 return DdbUserTranslateResult::Unmapped;
             }
-            let l3: usize = l2_entry & 0x0000FFFFFFFFF000;
+            let l3: usize = phys_to_kernel((l2_entry & 0x0000FFFFFFFFF000) as PhysAddr);
             if (page_ddb_kernel_address_readable(
                     stopped, l3, PAGE_SIZE) == false) {
                 return DdbUserTranslateResult::Fault;
@@ -757,7 +758,7 @@ private fn ddb_translate_user(stopped: borrow MachineStopped[&kernel_world_stop]
                     }
                     let page: usize = pte & USER_PAGE_PHYS_MASK;
                     return DdbUserTranslateResult::Mapped(
-                        page + (virtual % PAGE_SIZE));
+                        (page + (virtual % PAGE_SIZE)) as PhysAddr);
                 }
             }
         }
@@ -802,7 +803,7 @@ private fn ddb_command_kernel_memory(stopped: borrow MachineStopped[&kernel_worl
 
 private fn ddb_command_physical_memory(stopped: borrow MachineStopped[&kernel_world_stop],
                                        address: usize, count: usize) {
-    if (page_ddb_physical_address_readable(stopped, address, count) == false) {
+    if (page_ddb_physical_address_readable(stopped, address as PhysAddr, count) == false) {
         ddb_puts(bs"ddb: xp denied (not ordinary physical RAM) address=");
         ddb_put_hex(address);
         ddb_puts(bs" count="); ddb_put_udec(count);
@@ -815,7 +816,7 @@ private fn ddb_command_physical_memory(stopped: borrow MachineStopped[&kernel_wo
     let mut offset: usize = 0;
     while (offset < count && offset < 64) {
         let physical: usize = address + offset;
-        match ddb_read_kernel_byte(physical) {
+        match ddb_read_kernel_byte(phys_to_kernel(physical as PhysAddr)) {
             DdbByteReadResult::Fault => {
                 ddb_puts(bs"ddb: xp fault physical="); ddb_put_hex(physical);
                 ddb_puts(bs"\n");
@@ -861,7 +862,7 @@ private fn ddb_render_user_memory(stopped: borrow MachineStopped[&kernel_world_s
     while (offset < count && offset < 64) {
         let virtual: usize = address + offset;
         let mut physical: usize = 0;
-        match ddb_translate_user(stopped, l2, virtual) {
+        match ddb_translate_user(stopped, l2 as PhysAddr, virtual) {
             DdbUserTranslateResult::Unmapped => {
                 ddb_puts(bs"ddb: xu unmapped address="); ddb_put_hex(virtual);
                 ddb_puts(bs"\n");
@@ -873,14 +874,15 @@ private fn ddb_render_user_memory(stopped: borrow MachineStopped[&kernel_world_s
                 ddb_puts(bs"\n");
                 return;
             }
-            DdbUserTranslateResult::Mapped(mapped) => { physical = mapped; }
+            DdbUserTranslateResult::Mapped(mapped) => { physical = mapped as usize; }
         }
-        if (page_ddb_kernel_address_readable(stopped, physical, 1) == false) {
+        let kernel: usize = phys_to_kernel(physical as PhysAddr);
+        if (page_ddb_kernel_address_readable(stopped, kernel, 1) == false) {
             ddb_puts(bs"ddb: xu invalid physical="); ddb_put_hex(physical);
             ddb_puts(bs"\n");
             return;
         }
-        match ddb_read_kernel_byte(physical) {
+        match ddb_read_kernel_byte(kernel) {
             DdbByteReadResult::Fault => {
                 ddb_puts(bs"ddb: xu fault address="); ddb_put_hex(virtual);
                 ddb_puts(bs" physical="); ddb_put_hex(physical);
@@ -2781,7 +2783,8 @@ private fn ddb_vm_snapshot_stopped(
             ddb_puts(bs" reason=stale-backing\n");
         }
     }
-    let mut unavailable: AddressSpaceDiagnosticSnapshot = { false, 0, 0, 0 };
+    let mut unavailable: AddressSpaceDiagnosticSnapshot =
+        { false, PhysAddr::None, PhysAddr::None, 0 };
     return unavailable;
 }
 
@@ -2858,7 +2861,7 @@ private unsafe fn kernel_ddb_enter_stopped(
         ddb_vm_snapshot_stopped(stopped_world, scheduled_process_address_space_root_stopped(stopped_world, guarded_ref(stopped_world, ddb_state.snapshot).root_slot), guarded_ref(stopped_world, ddb_state.snapshot).process_pid);
     guarded_ref(stopped_world, ddb_state.snapshot).root_live = 0;
     if (vm.live) { guarded_ref(stopped_world, ddb_state.snapshot).root_live = 1; }
-    guarded_ref(stopped_world, ddb_state.snapshot).root_l1 = vm.l1_physical;
+    guarded_ref(stopped_world, ddb_state.snapshot).root_l1 = vm.l1_physical as usize;
     guarded_ref(stopped_world, ddb_state.snapshot).root_asid = vm.asid;
     for fd: usize in 0..<CRASH_FD_SNAPSHOT_SLOTS {
         guarded_ref(stopped_world, ddb_state.snapshot).fd_kind[fd] = 0;
@@ -2907,7 +2910,8 @@ private unsafe fn kernel_ddb_enter_stopped(
                     scheduled_process_address_space_root_stopped(stopped_world, guarded_ref(stopped_world, ddb_state.snapshot).processes[index].root_slot),
                     guarded_ref(stopped_world, ddb_state.snapshot).processes[index].pid);
             if (process_vm.live) {
-                guarded_ref(stopped_world, ddb_state.snapshot).process_l2[index] = process_vm.branch_table_physical;
+                guarded_ref(stopped_world, ddb_state.snapshot).process_l2[index] =
+                    process_vm.branch_table_physical as usize;
             }
         }
     }
@@ -3855,8 +3859,9 @@ private fn crash_snapshot_put_page_owner(what: []const u8, address: usize,
     ddb_puts(bs" -> ");
     ddb_put_hex(physical);
     ddb_puts(bs") is ");
+    let mapped: usize = phys_to_kernel(physical as PhysAddr);
     // Only printed.
-    ddb_puts(unsafe { page_owner_description_reporter(physical) });
+    ddb_puts(unsafe { page_owner_description_reporter(mapped) });
     ddb_puts(bs"\n");
 }
 
@@ -3905,17 +3910,17 @@ private fn crash_snapshot_shared_stopped(cpu: CpuHere,
         }
         AddressSpaceDiagnosticResult::Ready(vm) => {
             if (vm.live) { crash_snapshot_per_core[cpu].capture.vm_available = 1; }
-            crash_snapshot_per_core[cpu].capture.root_l1 = vm.l1_physical;
+            crash_snapshot_per_core[cpu].capture.root_l1 = vm.l1_physical as usize;
             crash_snapshot_per_core[cpu].capture.root_asid = vm.asid;
-            crash_snapshot_per_core[cpu].capture.far_physical = far_physical;
-            crash_snapshot_per_core[cpu].capture.elr_physical = elr_physical;
+            crash_snapshot_per_core[cpu].capture.far_physical = far_physical as usize;
+            crash_snapshot_per_core[cpu].capture.elr_physical = elr_physical as usize;
         }
     }
     match address_space_diagnostic_snapshot(stopped, address_space_boot_root()) {
         AddressSpaceDiagnosticResult::Busy => {}
         AddressSpaceDiagnosticResult::Stale => {}
         AddressSpaceDiagnosticResult::Ready(vm) => {
-            crash_snapshot_per_core[cpu].capture.root0_l1 = vm.l1_physical;
+            crash_snapshot_per_core[cpu].capture.root0_l1 = vm.l1_physical as usize;
             crash_snapshot_per_core[cpu].capture.root0_asid = vm.asid;
         }
     }

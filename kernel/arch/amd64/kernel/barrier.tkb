@@ -1,0 +1,8 @@
+// The memory barrier arch-neutral code names, on AMD64 (GitHub issue #2803;
+// kernel/arch/arm64/kernel/barrier.tkb's counterpart). `dsb_ish` is the
+// builtin that lowers to `mfence` on x86-64 (SPEC.md).
+
+// Every earlier memory access completes before any later one starts.
+inline fn memory_barrier_full() {
+    dsb_ish();
+}

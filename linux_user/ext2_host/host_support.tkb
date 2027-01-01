@@ -1,3 +1,5 @@
+use "linux_user/common/boot_once_stop.tkb";
+
 const KERNEL_STACK_SHIFT: usize = 14;
 fn cpu_id() -> {0..<KERNEL_MAX_CORES as usize} { return 0; }
 // Keep the absent backend's declared call contract even though its body does

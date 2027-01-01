@@ -12,3 +12,8 @@ extern fn cache_geometry_read_ctr_el0() -> usize;
 inline fn cache_geometry_read_type() -> usize {
     return unsafe { cache_geometry_read_ctr_el0() };
 }
+
+// The register's name, as the boot refusal prints it.
+fn cache_geometry_type_name() -> []const u8 {
+    return bs"ctr_el0";
+}
