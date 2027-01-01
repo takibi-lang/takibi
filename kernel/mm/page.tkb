@@ -2926,6 +2926,11 @@ must_use variant PageMappingRetainResult[frame: usize] {
 // counted, and the caller still refuses the operation and rolls back. A
 // fail-stop is a one-line change once this has run long enough to be
 // trusted.
+//
+// The two numbers belong to two locks. So the count is compared with the most
+// address spaces that have existed at once, which is read after it: that one
+// only grows, so a count that was right is never above it (GitHub issue
+// #2261). A count that is wrong shows once it is above the most.
 private let mut page_mapping_ref_bound_breaks_cell: LockedCell(usize);
 
 #[test_only]
@@ -2947,16 +2952,14 @@ fn page_mapping_ref_bound_break() {
                                          &page_mapping_ref_bound_breaks_cell);
     locked_cell_store(guard, &page_mapping_ref_bound_breaks_cell, breaks + 1);
     locked_cell_give(&page_mapping_ref_bound_breaks_cell, guard);
-    kernel_boot_log(bs"page allocator: INVARIANT BREAK -- a physical page is mapped into more address spaces than exist\n");
+    kernel_boot_log(bs"page allocator: INVARIANT BREAK -- a physical page is mapped into more address spaces than ever existed at once\n");
 }
 
-// `limit` is the caller's own count of how many address spaces exist -- see
-// page_mapping_ref_bound_break above, and kernel/mm/address_space.tkb's
-// address_space_live_count, which is what every caller passes. Taken as a
-// parameter rather than read here because how many address spaces there
-// are is not this file's business, the same shape issue #401 gave
-// refcount_pool_retain.
-private fn page_mapping_retain_count(physical: usize, limit: usize)
+// `most` is kernel/mm/address_space.tkb's address_space_most, which every
+// caller passes: how many address spaces there are is not this
+// file's business. `more` is how many references one address space can have
+// for the moment beside its mapping.
+fn page_mapping_retain_count(physical: usize, most: &AtomicWord, more: usize)
         -> PageMappingRetainCount {
     let guard = locked_cell_take(&boot_page_pool_cell);
     let pool = memory_map_pool_record(guard);
@@ -2965,7 +2968,7 @@ private fn page_mapping_retain_count(physical: usize, limit: usize)
         Place::Full(metas) => {
             let inner: PageMappingRetainCount = match place_borrow(guard, page_meta_store.extents) {
                 Place::Empty => { PageMappingRetainCount::NotMapped }
-                Place::Full(extents) => { page_mapping_retain_physical_locked(pool, metas, extents, physical, limit) }
+                Place::Full(extents) => { page_mapping_retain_physical_locked(pool, metas, extents, physical, most, more) }
             };
             inner
         }
@@ -2975,7 +2978,7 @@ private fn page_mapping_retain_count(physical: usize, limit: usize)
 }
 
 private fn page_mapping_retain_physical_locked(pool: borrow &mut BootPagePool, metas: borrow region(PageMeta)[mb, mn], extents: borrow region(PageExtent)[eb, en],
-        physical: usize, limit: usize)
+        physical: usize, most: &AtomicWord, more: usize)
         -> PageMappingRetainCount {
     if (physical % PAGE_SIZE != 0) {
         return PageMappingRetainCount::NotMapped;
@@ -2990,7 +2993,9 @@ private fn page_mapping_retain_physical_locked(pool: borrow &mut BootPagePool, m
             if (meta.occupied == false || current == 0) {
                 return PageMappingRetainCount::NotMapped;
             }
-            if (current >= limit || current >= PAGE_MAP_REF_CEILING) {
+            // After `current`: whoever gave the page a mapping in a new address
+            // space had counted that one first, and then had this lock.
+            if (current >= atomic_word_load(most) + more || current >= PAGE_MAP_REF_CEILING) {
                 return PageMappingRetainCount::RefCeilingReached;
             }
             meta.map_refcount = (current + 1) as u32;
@@ -3000,9 +3005,9 @@ private fn page_mapping_retain_physical_locked(pool: borrow &mut BootPagePool, m
 }
 
 // A successful retain gives the prospective mapping its own reference.
-inline fn page_mapping_retain_physical(physical: usize @ frame, limit: usize)
+inline fn page_mapping_retain_physical(physical: usize @ frame, most: &AtomicWord, more: usize)
         -> PageMappingRetainResult[frame] {
-    match page_mapping_retain_count(physical, limit) {
+    match page_mapping_retain_count(physical, most, more) {
         PageMappingRetainCount::NotMapped => { return PageMappingRetainResult::NotMapped; }
         PageMappingRetainCount::RefCeilingReached => {
             return PageMappingRetainResult::RefCeilingReached;
@@ -3022,106 +3027,10 @@ inline fn page_mapping_cancel_retained(physical: usize @ frame,
     unsafe { page_mapping_release_physical(physical); }
 }
 
-// GitHub issue #295 boundary test, reworked by issue #406. It used to
-// place a page's refcount at and one below a fixed PAGE_MAP_REF_MAX -- written
-// directly into pool.meta, because 4.2 million real retains is
-// not a boot-time probe -- and check the comparison fired at exactly the
-// constant. With the bound COMPUTED from how many address spaces exist,
-// the thing worth proving is that it TRACKS.
-//
-// Still writes the metadata directly: the point is the boundary itself,
-// and placing a count just below it is the only way to reach a boundary
-// without performing every mapping that would legitimately get there.
+// For page_mapping_ref_ceiling_probe of kernel/mm/address_space.tkb.
 #[test_only]
-fn page_mapping_ref_ceiling_probe() -> bool {
-    // GitHub issue #414: this probe needs at least TWO address spaces to
-    // have a below-the-ceiling case at all. With one, `bound - 1` is 0,
-    // and a page with no mappings answers NotMapped rather than "one
-    // below the ceiling" -- so the middle phase cannot run.
-    //
-    // It used to get the second one for free, from address-space backing
-    // records that were never released: the count read 35 where the
-    // number of live address spaces was 1. That leak is fixed, and this
-    // probe now acquires the address space it depends on instead of
-    // inheriting one that should not have existed. The dependency was
-    // invisible while the leak paid for it, which is the argument for
-    // measuring a pool against a baseline rather than trusting that
-    // nothing is holding anything.
-    let floor_root: usize = address_space_probe_root_acquire();
-    if (floor_root == 0) { return false; }
-    let bound: usize = address_space_live_count();
-    if (bound < 2) {
-        address_space_probe_root_release(floor_root);
-        return false;
-    }
-    match page_alloc(PageOwnerTag::UserPage) {
-        PageAllocResult::OutOfMemory => {
-            address_space_probe_root_release(floor_root);
-            return false;
-        }
-        PageAllocResult::Allocated(owner) => {
-            let physical: usize = page_physical_address(owner);
-            let index: usize = owner.index;
-
-            // At the bound: refused, and the count is not touched.
-            page_mapping_refcount_set_probe(index, bound);
-            let mut ceiling_ok: bool = false;
-            match page_mapping_retain_count(physical, bound) {
-                PageMappingRetainCount::RefCeilingReached => {
-                    ceiling_ok = true;
-                }
-                PageMappingRetainCount::NotMapped => {}
-                PageMappingRetainCount::Retained => {}
-            }
-            if (ceiling_ok == false ||
-                    page_mapping_refcount_physical(physical) != bound) {
-                page_free(owner);
-                address_space_probe_root_release(floor_root);
-                return false;
-            }
-
-            // One below: allowed, and lands exactly on the bound.
-            page_mapping_refcount_set_probe(index, bound - 1);
-            let mut below_ceiling_ok: bool = false;
-            match page_mapping_retain_count(physical, bound) {
-                PageMappingRetainCount::Retained => { below_ceiling_ok = true; }
-                PageMappingRetainCount::NotMapped => {}
-                PageMappingRetainCount::RefCeilingReached => {}
-            }
-            if (below_ceiling_ok == false ||
-                    page_mapping_refcount_physical(physical) != bound) {
-                page_free(owner);
-                address_space_probe_root_release(floor_root);
-                return false;
-            }
-
-            // ...and one more address space means the same retain that was
-            // just refused is allowed. This is the half a fixed ceiling
-            // could not have: the bound moved because the world did.
-            let extra: usize = address_space_probe_root_acquire();
-            let grown: usize = address_space_live_count();
-            let mut tracks_ok: bool =
-                extra != 0 && grown == bound + 1;
-            if (tracks_ok) {
-                match page_mapping_retain_count(physical, grown) {
-                    PageMappingRetainCount::Retained => {}
-                    PageMappingRetainCount::NotMapped => { tracks_ok = false; }
-                    PageMappingRetainCount::RefCeilingReached => {
-                        tracks_ok = false;
-                    }
-                }
-            }
-            address_space_probe_root_release(extra);
-            address_space_probe_root_release(floor_root);
-
-            page_free(owner);
-            return tracks_ok;
-        }
-    }
-}
-
-#[test_only]
-private fn page_mapping_refcount_set_probe(index: usize, value: usize) {
+fn page_mapping_refcount_set_probe(owner: borrow PageOwner[page], value: usize) {
+    let index: usize = owner.index;
     let guard = locked_cell_take(&boot_page_pool_cell);
     let pool = memory_map_pool_record(guard);
     match place_borrow(guard, page_meta_store.metas) {

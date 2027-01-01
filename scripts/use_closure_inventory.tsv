@@ -522,9 +522,6 @@ ref	kernel/mm/asid.tkb	mmu_tlb_invalidate_all	fn	kernel/mm/address_space.tkb
 ref	kernel/mm/memory_map.tkb	CowMappingLoan	type	kernel/mm/address_space.tkb
 ref	kernel/mm/memory_map.tkb	user_pte_physical	fn	kernel/mm/address_space.tkb
 ref	kernel/mm/page.tkb	CowMappingLoan	type	kernel/mm/address_space.tkb
-ref	kernel/mm/page.tkb	address_space_live_count	fn	kernel/mm/address_space.tkb
-ref	kernel/mm/page.tkb	address_space_probe_root_acquire	fn	kernel/mm/address_space.tkb
-ref	kernel/mm/page.tkb	address_space_probe_root_release	fn	kernel/mm/address_space.tkb
 ref	kernel/mm/page.tkb	cpu_id	fn	kernel/platform/qemu/boot.tkb
 ref	kernel/mm/page.tkb	cpu_id	fn	kernel/platform/rpi5/boot.tkb
 ref	kernel/mm/page.tkb	kernel_boot_log	fn	kernel/printk/log.tkb
