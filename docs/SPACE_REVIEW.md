@@ -5256,3 +5256,8 @@ accounting changes.
 Reused evidence, no new measurement. The lookups pin the open file while they
 hold the descriptor table instead of after. No record, allocation or page
 accounting changes; the changed probe frees each eventfd that it makes.
+
+## The canary's app script, pull request #2968 (2027-01-01)
+
+Reused evidence, no new measurement. The root Makefile gains one prerequisite
+of the CPython canary image; no kernel source changes.

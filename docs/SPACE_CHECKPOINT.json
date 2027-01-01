@@ -2,11 +2,11 @@
   "date": "2027-01-01",
   "event": "incremental",
   "decision": "reuse",
-  "source_sha256": "b609a16561d838eb64a79aa9b7039ff4e5a5f42dd4fd9b59b6fb86e36c6b191c",
-  "workload": "Pull request #2983 (#2621): descriptor lookups look at the open file in the same hold of the table that read the entry, and the dup3 probe of user_payload makes an eventfd in each round. Pull request #2970 (#2261): fork compares a page mapping count with the most address spaces that have existed, an atomic word that address_space_backing_make_live raises, where it took the backing pool lock for the live count of each page. The boundary probe moved between two files.",
+  "source_sha256": "fc6bfaab349273a72e1e5382bf953a125aa027bd60618df6735527bdf7d16bad",
+  "workload": "Pull request #2968 (#2383): the root Makefile names kernel/tests/cpython/app.py as a prerequisite of the CPython canary image; no kernel, compiler or CLI source changes.",
   "evidence": [
     "docs/SPACE_REVIEW.md"
   ],
-  "assessment": "Reuse. No record, allocation or page accounting changes; a lookup takes its pin while it holds the table instead of after. The probe frees each file that it makes. No image was measured.",
+  "assessment": "Reuse. No kernel image has other code or storage. The canary image, which no aggregate builds beyond its gate, holds one more script.",
   "next_trigger": "A block device on the SoC's board (SD card or flash), smaller block caches for the riscv32 images, fewer stack runs there, a second hart, or another change that adds storage, an allocation class or a feature."
 }
