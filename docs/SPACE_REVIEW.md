@@ -5230,3 +5230,16 @@ the new file and read with llvm-size: text grows from 82,609 to 82,625 bytes,
 data stays 0 and BSS stays 399,052. No storage is declared, no page is
 reserved and no allocation changes. No workload was run. The FXSAVE area of
 the same issue adds storage per task and needs its own measurement.
+
+## 2027-01-01 #2870: virtio-pci refusals name their check
+
+Incremental review on the AMD64 join; the 2027-01-01 measurement above is
+reused. `kernel/drivers/virtio_pci_capability.tkb` and
+`virtio_pci_transport.tkb` change the values that attach returns. No kernel
+image compiles them: arm64 reaches the MMIO transport through
+`kernel/arch/arm64/kernel/virtio_bus.tkb`, and the AMD64 boot image uses no
+virtio file. Nothing was measured. On a future x86 image the change adds no
+global: four more one-byte fields in a layout that lives on the attach's stack,
+and none of that is measured until a kernel holds the transport.
+
+Assessment: reuse. No new record, pool, stack or allocation class.
