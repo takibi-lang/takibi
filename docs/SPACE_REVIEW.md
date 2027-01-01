@@ -5250,3 +5250,9 @@ Reused evidence, no new measurement. The bound of a page's mapping count is
 now one static word that only grows (`address_space_most`) instead of a count
 read from the backing pool for each page. No allocation, pool record or page
 accounting changes.
+
+## Descriptor lookups in one hold, pull request #2983 (2027-01-01)
+
+Reused evidence, no new measurement. The lookups pin the open file while they
+hold the descriptor table instead of after. No record, allocation or page
+accounting changes; the changed probe frees each eventfd that it makes.
