@@ -21,7 +21,7 @@ Each row records where it came from. The periods are not equally complete:
 
 | provenance | rows | dates | meaning |
 | --- | --- | --- | --- |
-| `audit` | 3473 | 2026-10-12 .. 2027-01-01 | a row of a session audit's defect table (complete from 2026-10-11) |
+| `audit` | 3477 | 2026-10-12 .. 2027-01-01 | a row of a session audit's defect table (complete from 2026-10-11) |
 | `issue+commit` | 485 | 2026-08-27 .. 2026-12-27 | reconstructed from a closed issue's Found-by and its closing commit only |
 | `intermittent` | 13 | 2026-09-29 .. 2026-12-09 | a live row of docs/KNOWN_INTERMITTENTS.md (cause not yet known) |
 | `wont-compile` | 11 | 2026-07-04 .. 2026-12-10 | a defect class of docs/wont-compile, enforced by the compiler |
@@ -69,7 +69,7 @@ every total and trend below leaves them out.
 
 | reason | rows |
 | --- | --- |
-| class `worker-slip` (a slip in a worker's own procedure) | 579 |
+| class `worker-slip` (a slip in a worker's own procedure) | 581 |
 | class `not-a-defect` (the row records no defect) | 87 |
 | `duplicate_of` set (a later copy of an earlier row) | 179 |
 
@@ -79,11 +79,11 @@ every total and trend below leaves them out.
 
 | class | counted rows |
 | --- | --- |
-| compiler | 687 |
+| compiler | 688 |
 | kernel | 868 |
 | linux_user | 28 |
 | model | 56 |
-| test | 608 |
+| test | 609 |
 | tooling | 714 |
 | docs | 126 |
 | hardware | 14 |
@@ -98,10 +98,10 @@ every total and trend below leaves them out.
 | type-error | 81 |
 | compiler-lint | 45 |
 | runtime-check | 11 |
-| test | 938 |
+| test | 939 |
 | qemu | 77 |
 | hardware | 69 |
-| review | 1905 |
+| review | 1906 |
 | design | 11 |
 
 ### Prevention rung
@@ -112,8 +112,8 @@ every total and trend below leaves them out.
 | compiler lint | 34 |
 | model check | 74 |
 | build check | 901 |
-| test | 830 |
-| none | 713 |
+| test | 831 |
+| none | 714 |
 
 ## Trends by month (counted rows)
 
@@ -127,7 +127,7 @@ every total and trend below leaves them out.
 | 2026-10 | 147 | 323 | 7 | 23 | 254 | 226 | 48 | 5 | 5 | 0 | 0 | 1038 |
 | 2026-11 | 89 | 165 | 10 | 20 | 127 | 138 | 26 | 0 | 20 | 0 | 0 | 595 |
 | 2026-12 | 419 | 296 | 9 | 13 | 194 | 326 | 39 | 6 | 11 | 0 | 0 | 1313 |
-| 2027-01 | 15 | 23 | 1 | 0 | 13 | 14 | 11 | 0 | 0 | 0 | 0 | 77 |
+| 2027-01 | 16 | 23 | 1 | 0 | 14 | 14 | 11 | 0 | 0 | 0 | 0 | 79 |
 
 ### Found by
 
@@ -139,7 +139,7 @@ every total and trend below leaves them out.
 | 2026-10 | 31 | 11 | 7 | 367 | 31 | 26 | 560 | 5 | 1038 |
 | 2026-11 | 31 | 3 | 2 | 225 | 2 | 0 | 332 | 0 | 595 |
 | 2026-12 | 16 | 24 | 2 | 305 | 32 | 31 | 902 | 1 | 1313 |
-| 2027-01 | 2 | 5 | 0 | 20 | 0 | 2 | 48 | 0 | 77 |
+| 2027-01 | 2 | 5 | 0 | 21 | 0 | 2 | 49 | 0 | 79 |
 
 ### Prevention rung
 
@@ -151,7 +151,7 @@ every total and trend below leaves them out.
 | 2026-10 | 157 | 7 | 33 | 355 | 280 | 206 | 1038 |
 | 2026-11 | 91 | 2 | 18 | 173 | 84 | 227 | 595 |
 | 2026-12 | 309 | 22 | 17 | 340 | 419 | 206 | 1313 |
-| 2027-01 | 10 | 1 | 0 | 11 | 32 | 23 | 77 |
+| 2027-01 | 10 | 1 | 0 | 11 | 33 | 24 | 79 |
 
 ## Root cause (rows written from 2026-12-11)
 
@@ -1559,3 +1559,7 @@ every total and trend below leaves them out.
 | D7571 | 2027-01-01 | compiler | the rule that a guarded Place field holds linear content matched only the spelling Place(T) as a generic instance, which the declared-type resolver had already rewritten to a variant, so the check never ran | test | #2988 |
 | D7572 | 2027-01-01 | test | new negative cases used constructs that only AArch64 has without selecting that target, and the riscv32 rerun of the fixtures refused the three | build check | #2988 |
 | D7573 | 2027-01-01 | worker-slip | a second full build was started while the first one of the same worktree still ran, and both wrote one log | none | #2988 |
+| D7574 | 2027-01-01 | compiler | a global initializer that is alignof(T) or contains_stable_owner(T) alone is accepted by the checker and refused by code generation as an unsupported constant expression, while the same value with `as usize` and a sizeof or offsetof alone are accepted (not fixed) | none | #2988 |
+| D7575 | 2027-01-01 | worker-slip | a test binary older than its source was run, because only the alias for its input files was built | none | #2988 |
+| D7576 | 2027-01-01 | test | drafts of the new negative cases failed their first run: unprotected mutable globals, a runner that did not catch an error of code generation, and a probe flag read as the external entry of the test | test | #2988 |
+| D7577 | 2027-01-01 | worker-slip | a background shell command waited on its standard input forever and was stopped later | none | #2988 |
