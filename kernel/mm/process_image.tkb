@@ -1220,7 +1220,7 @@ private fn process_image_clone_vm_begin(
         } else if (parent_pte != 0) {
             let parent_physical: usize = user_pte_physical(parent_pte) as usize;
             let retained = match page_mapping_retain_physical(parent_physical,
-                                               address_space_live_count()) {
+                                               &address_space_most, 0) {
                 PageMappingRetainResult::Retained(reference) => { reference }
                 PageMappingRetainResult::NotMapped => {
                     process_clone_vm_rollback(dest_space);
@@ -1228,7 +1228,7 @@ private fn process_image_clone_vm_begin(
                 }
                 PageMappingRetainResult::RefCeilingReached => {
                     // Issue #406: not exhaustion. A page mapped into more
-                    // address spaces than exist says the count no longer
+                    // address spaces than ever existed says the count no longer
                     // matches reality, and this is the one real mapping
                     // path, so this is where it is recorded. The clone is
                     // still rolled back: refusing is what keeps a broken
@@ -3574,7 +3574,7 @@ private fn mmap_region_move_pages(held: borrow AddressSpaceMapsHeld, target: Add
         let pte: usize = address_space_walk_pte(walk, from + index);
         if (pte == 0) { continue; }
         let physical: usize = user_pte_physical(pte) as usize;
-        let retained = match page_mapping_retain_physical(physical, address_space_live_count() + 1) {
+        let retained = match page_mapping_retain_physical(physical, &address_space_most, 1) {
             PageMappingRetainResult::Retained(reference) => { reference }
             PageMappingRetainResult::NotMapped => { return index; }
             PageMappingRetainResult::RefCeilingReached => {

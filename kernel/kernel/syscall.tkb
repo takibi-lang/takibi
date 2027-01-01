@@ -17415,7 +17415,7 @@ fn kernel_syscall_cow_read_probe() -> SyscallCowReadReport {
         AddressSpaceEnsureResult::OutOfMemory => {}
         AddressSpaceEnsureResult::Ok => {
             match page_mapping_retain_physical(shared_physical,
-                                               address_space_live_count()) {
+                                               &address_space_most, 0) {
                 PageMappingRetainResult::NotMapped => {}
                 PageMappingRetainResult::RefCeilingReached => {}
                 PageMappingRetainResult::Retained(retained) => {

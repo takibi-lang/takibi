@@ -120,6 +120,9 @@ struct AddressSpaceBacking {
 // pin (address_space_backing_read/_write), so no pointer to it outlives
 // the access and none is handed out.
 private let mut address_space_backing_pool: RegionPool(AddressSpaceBacking);
+// The most address spaces that have existed at once, root 0's included. It
+// only grows, under the pool's lock.
+let mut address_space_most: AtomicWord = atomic_word_initial(1);
 
 // One page per chunk: a backing is five words.
 const ADDRESS_SPACE_BACKING_CHUNK_PAGES: usize = 1;
@@ -210,10 +213,7 @@ private fn address_space_install_here(evidence: borrow AddressSpaceBackingExists
 // backing is a static rather than a pool allocation -- it is created with
 // the MMU off, before any allocator -- so it is counted separately and not
 // forgotten.
-//
-// This is the number a physical page's mapping refcount is bounded by: a
-// page can be mapped into an address space at most once, so it cannot be
-// mapped into more address spaces than exist.
+#[test_only]
 fn address_space_live_count() -> usize {
     let guard = address_space_backing_pool_lock(&address_space_backing_pool);
     let live: usize = region_pool_live_count(guard);
@@ -222,10 +222,7 @@ fn address_space_live_count() -> usize {
 }
 
 // GitHub issue #406: one MORE live address space, for a probe that needs
-// the mapping bound to move. Plain usizes in and out so
-// kernel/mm/page.tkb -- parsed before this file, and the home of the probe
-// because it needs the allocator's own metadata -- can call it: a function
-// resolves regardless of file order, a type does not.
+// the mapping bound to move.
 #[test_only]
 fn address_space_probe_root_acquire() -> usize {
     let mut slot: ProcessSlot = scheduled_process_probe_slot_acquire();
@@ -246,6 +243,45 @@ fn address_space_probe_root_acquire() -> usize {
 #[test_only]
 fn address_space_probe_root_release(word: usize) {
     scheduled_process_probe_slot_release_word(word);
+}
+
+// GitHub issue #295 boundary test, reworked by issues #406 and #2261: a count
+// at the bound is refused and stays, one below it is retained, and with a bound
+// one higher the retain that was just refused is allowed. The count is written
+// directly, because the boundary is the point and not how it is reached. And
+// the bound has to follow the address spaces, and not fall when they go.
+#[test_only]
+fn page_mapping_ref_ceiling_probe() -> bool {
+    let first: usize = address_space_probe_root_acquire();
+    let second: usize = address_space_probe_root_acquire();
+    let most: usize = atomic_word_load(&address_space_most);
+    let live: usize = address_space_live_count();
+    address_space_probe_root_release(second);
+    address_space_probe_root_release(first);
+    if (first == 0 || second == 0 || live < 3 || most < live ||
+        atomic_word_load(&address_space_most) < most) { return false; }
+    match page_alloc(PageOwnerTag::UserPage) {
+        PageAllocResult::OutOfMemory => { return false; }
+        PageAllocResult::Allocated(owner) => {
+            let physical: usize = page_physical_address(owner) as usize;
+            page_mapping_refcount_set_probe(owner, most - 1);
+            let below: bool = address_space_probe_retains(physical, 0);
+            let at: bool = address_space_probe_retains(physical, 0);
+            let kept: bool = page_mapping_refcount_physical(physical as PhysAddr) == most;
+            let higher: bool = address_space_probe_retains(physical, 1);
+            page_free(owner);
+            return below && at == false && kept && higher;
+        }
+    }
+}
+
+#[test_only]
+private fn address_space_probe_retains(physical: usize, more: usize) -> bool {
+    match page_mapping_retain_count(physical, &address_space_most, more) {
+        PageMappingRetainCount::Retained => { return true; }
+        PageMappingRetainCount::NotMapped => { return false; }
+        PageMappingRetainCount::RefCeilingReached => { return false; }
+    }
 }
 
 #[test_only]
@@ -445,6 +481,8 @@ private fn address_space_backing_make_live(
     region_slot_zero(fresh);
     let guard = address_space_backing_pool_lock(&address_space_backing_pool);
     let mut handle: RegionHandle(AddressSpaceBacking) = region_give(guard, fresh);
+    let live: usize = region_pool_live_count(guard) + 1;
+    if (live > atomic_word_load(&address_space_most)) { atomic_word_store(&address_space_most, live); }
     address_space_backing_pool_unlock(guard);
     return handle;
 }
