@@ -5126,6 +5126,10 @@ let byte_view_len : (Lexing.position, int) Hashtbl.t = Hashtbl.create 16
 let byte_view_pointee : Ast.type_expr Local_bindings.Expr_table.t =
   Local_bindings.Expr_table.create 16
 
+(* GitHub issue #2564: pointer and slice casts away from a struct, as
+   (location, the struct, source type, target type). *)
+let pending_padded_casts : (Lexing.position * string * ty * ty) list ref = ref []
+
 (* Collect per-variable bounds from a condition: v >= lo / v < hi / && chains.
    Returns name -> (lo_opt, hi_opt). Commutative forms (lo < v) are also handled. *)
 (* Collect per-variable bounds from an if condition. A comparison
@@ -6467,6 +6471,25 @@ and infer_expr_unrecorded senv eenv tyenv fenv (e : Ast.expr) : ty =
              "cannot cast to SrcLoc; only src_loc() makes one"))
        | _ -> ());
       let tgt_ty = of_ast target_ty in
+      (* GitHub issue #2564: a pointer or slice that leads to a padded struct,
+         directly or through arrays, cast to a pointer to another element reads
+         that padding. Layout is asked after inference. A reference cast to
+         another pointee is refused below, padded or not. *)
+      (match strip_singleton src_ty, repr tgt_ty with
+       | (TPtr source | TAlignedPtr (_, source) | TSlice (source, _, _)),
+         (TPtr target | TAlignedPtr (_, target)) ->
+           let rec element t = match strip_singleton t with
+             | TIo t | TArray (t, _) -> element t
+             | TStruct n | TIndexedStruct (n, _) -> Some n
+             | _ [@catch_all "only a struct has field padding"] -> None in
+           (match element source with
+            | Some name when StringMap.mem name senv
+                             && not (StringMap.mem name eenv)
+                             && element target <> Some name ->
+                pending_padded_casts :=
+                  (e.loc, name, src_ty, tgt_ty) :: !pending_padded_casts
+            | _ -> ())
+       | _ [@catch_all "only a cast from a pointer or a slice to a pointer can reach padding"] -> ());
       (* A struct value is neither its address nor an integer stored in it.
          Reject before pointer lowering, including inside unsafe. Enums have
          their own underlying-type conversions below. *)
@@ -12855,6 +12878,7 @@ let reset_compilation_state () =
   Hashtbl.reset slice_cast_len;
   Hashtbl.reset byte_view_len;     (* GitHub issue #372, same lifetime *)
   Local_bindings.Expr_table.reset byte_view_pointee;
+  pending_padded_casts := [];
   Hashtbl.reset overflow_audit_table;
   Hashtbl.reset raw_deref_table;
   unsafe_site_table := UnsafeSites.empty;
@@ -16085,6 +16109,16 @@ let infer_program_once (prog : Ast.toplevel list) : program_types =
     | None -> None in
   let init_linear_owner = Hashtbl.mem init_linear in
   let init_variant_payload v c = Hashtbl.find_opt init_payloads (v, c) in
+  List.iter (fun (loc, name, source, target) ->
+    if Init_flow.type_padded ~struct_fields:init_struct_fields
+         ~variant_cases:init_variant_cases ~variant_payload:init_variant_payload
+         (Ast.TypeNamed name)
+    then raise (TypeError (loc, Printf.sprintf
+      "cannot cast %s to %s: '%s' has padding, which no field store writes, \
+       and a read through the new pointer would return it; read the fields, \
+       or view a zero-filled local as `[]const u8` (GitHub issue #2564)"
+      (to_string source) (to_string target) name)))
+    (List.rev !pending_padded_casts);
   (* A projected contract names a prefix of the byte view returned by one
      body-checked accessor. The expression denotes storage, and is not
      evaluated by a caller. *)

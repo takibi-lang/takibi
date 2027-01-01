@@ -7876,6 +7876,82 @@ fn f(r: &S, m: &mut S, p: *S) -> u8 !{} {
     return s;
 }
 |}));
+  Alcotest.test_case "#2564: *P as *u8 under unsafe refused" `Quick
+    (expect_type_error "'P' has padding" {|struct P { a: u8; b: u64; }
+fn f(p: *P) -> u8 { let b: *u8 = unsafe { p as *u8 }; return unsafe { b[1] }; }
+|});
+  Alcotest.test_case "#2564: &P as *u8 refused by the reference rule" `Quick
+    (expect_type_error "cannot cast reference" {|struct P { a: u8; b: u64; }
+fn f(p: &P) -> u8 { let b: *u8 = unsafe { p as *u8 }; return unsafe { b[1] }; }
+|});
+  Alcotest.test_case "#2564: a cleared local as *u8 refused" `Quick
+    (expect_type_error "'P' has padding" {|struct P { a: u8; b: u64; }
+fn f() -> u8 { let mut s: P; zero_fill(&s as []u8); let b: *u8 = unsafe { &s as *u8 }; return unsafe { b[1] }; }
+|});
+  Alcotest.test_case "#2564: *P as a pointer to another struct refused" `Quick
+    (expect_type_error "'P' has padding" {|struct P { a: u8; b: u64; }
+struct Q { a: u64; b: u64; }
+fn f(p: *P) -> u64 { let q: *Q = unsafe { p as *Q }; return unsafe { q.a }; }
+|});
+  Alcotest.test_case "#2564: a struct holding a padded struct refused" `Quick
+    (expect_type_error "'O' has padding" {|struct P { a: u8; b: u64; }
+struct O { p: P; }
+fn f(p: *O) -> u8 { let b: *u8 = unsafe { p as *u8 }; return unsafe { b[1] }; }
+|});
+  Alcotest.test_case "#2564: *P as *P accepted" `Quick
+    (expect_ok {|struct P { a: u8; b: u64; }
+fn f(p: *P) -> u64 { let q: *P = p as *P; return unsafe { q.b }; }
+|});
+  Alcotest.test_case "#2564: a packed struct as *u8 accepted" `Quick
+    (expect_ok {|struct packed T { a: u8; b: u64; }
+fn f(p: *T) -> u8 { let b: *u8 = unsafe { p as *u8 }; return unsafe { b[1] }; }
+|});
+  Alcotest.test_case "#2564: a struct without padding as *u8 accepted" `Quick
+    (expect_ok {|struct N { a: u64; b: u64; }
+fn f(p: *N) -> u8 { let b: *u8 = unsafe { p as *u8 }; return unsafe { b[1] }; }
+|});
+  Alcotest.test_case "#2564: []P as *u8 refused" `Quick
+    (expect_type_error "'P' has padding" {|struct P { a: u8; b: u64; }
+fn f(s: []P) -> u8 { let b: *u8 = s as *u8; return unsafe { b[1] }; }
+|});
+  Alcotest.test_case "#2564: []P as a pointer to another struct refused" `Quick
+    (expect_type_error "'P' has padding" {|struct P { a: u8; b: u64; }
+struct Q { a: u64; b: u64; }
+fn f(s: []P) -> u64 { let q: *Q = unsafe { s as *Q }; return unsafe { q.a }; }
+|});
+  Alcotest.test_case "#2564: *[P; 4] as *u8 refused" `Quick
+    (expect_type_error "'P' has padding" {|struct P { a: u8; b: u64; }
+fn f(p: *[P; 4]) -> u8 { let b: *u8 = p as *u8; return unsafe { b[1] }; }
+|});
+  Alcotest.test_case "#2564: a pointer to nested arrays of P as *u8 refused" `Quick
+    (expect_type_error "'P' has padding" {|struct P { a: u8; b: u64; }
+fn f(p: *[[P; 2]; 2]) -> u8 { let b: *u8 = p as *u8; return unsafe { b[1] }; }
+|});
+  Alcotest.test_case "#2564: the address of a cleared array as *u8 refused" `Quick
+    (expect_type_error "'P' has padding" {|struct P { a: u8; b: u64; }
+fn f() -> u8 { let mut r: [P; 2]; zero_fill(&r); let b: *u8 = &r as *u8; return unsafe { b[1] }; }
+|});
+  Alcotest.test_case "#2564: *[P; 4] as an array of another struct refused" `Quick
+    (expect_type_error "'P' has padding" {|struct P { a: u8; b: u64; }
+struct Q { a: u64; b: u64; }
+fn f(p: *[P; 4]) -> usize { let q: *[Q; 2] = p as *[Q; 2]; return q as usize; }
+|});
+  Alcotest.test_case "#2564: []P and *[P; 4] as *P accepted" `Quick
+    (expect_ok {|struct P { a: u8; b: u64; }
+fn f(s: []P, p: *[P; 4]) -> u64 { let q: *P = s as *P; let r: *P = p as *P; return unsafe { q.b + r.b }; }
+|});
+  Alcotest.test_case "#2564: slices and arrays without padding as *u8 accepted" `Quick
+    (expect_ok {|struct N { a: u64; b: u64; }
+struct packed T { a: u8; b: u64; }
+fn f(s: []N, t: []T, p: *[N; 4]) -> u8 {
+    let a: *u8 = s as *u8; let b: *u8 = t as *u8; let c: *u8 = p as *u8;
+    return unsafe { a[1] + b[1] + c[1] };
+}
+|});
+  Alcotest.test_case "#2564: the way through usize accepted" `Quick
+    (expect_ok {|struct P { a: u8; b: u64; }
+fn f(p: *P) -> u8 { let b: *u8 = unsafe { (p as usize) as *u8 }; return unsafe { b[1] }; }
+|});
   Alcotest.test_case "byte view: plain targets stay free" `Quick
     (fun () -> ignore (infer {|enum Kind: u8 { Z = 0; A = 1; }
 struct packed P { a: u8; b: u16; }

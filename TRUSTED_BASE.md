@@ -960,7 +960,11 @@ rules globally.
   A struct value brings no padding, a variant's unused bytes are padding, and
   a byte view of storage that is no tracked place (behind a reference or a raw
   pointer, a slice element, an ordinary global) needs a type without padding.
-  A read through a raw pointer that was cast to another type is not checked.
+  A direct cast from a pointer, reference or slice that leads to a padded
+  struct, directly or through arrays, to a pointer to another element is
+  refused (#2564). A pointer made from an integer is not checked: the cast
+  needs `unsafe` unless the integer is a literal, each read through it needs
+  `unsafe`, and that `unsafe` asserts that the bytes read were written.
   Z3 re-checks finite leaf coverage at tracked reads, whole-record contracts
   and output returns, plus the existing interval goals. Its premises are
   the flow checker's state facts and layout leaves, not an independently

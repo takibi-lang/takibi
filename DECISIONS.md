@@ -1368,3 +1368,10 @@ condition below applies, and reports the land afterwards.
   another guard, as under nested locks. Rejected: refusing every such result (B), which rejects correct code,
   and listing it as a premise (C), which leaves a value usable after the
   unlock. [active] #2831 #2140
+- 2026-12-28 #2564 padding and pointer casts (maintainer, option A): a direct cast from a pointer or reference to a padded struct to a pointer to another type is refused, also inside `unsafe`. No site in the tree did it. The way through `usize` stays unchecked; revisit from the type error if a need comes. [active] #2564
+- 2027-01-01 #2564 the same through slices and arrays (maintainer, option A):
+  the refusal covers `[]S` and `*[S; N]` with a padded element at any nesting,
+  and a cast that keeps the element is allowed. A pointer made from an integer
+  stays unchecked, and its `unsafe` asserts that the bytes were written.
+  Rejected: naming slices and arrays as unchecked (B), and waiting for #2363
+  (C). [active] #2564 #2363

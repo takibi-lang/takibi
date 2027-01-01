@@ -1058,9 +1058,15 @@ Rules:
   struct `packed`. A `borrow uninit` parameter is a tracked place, so its
   padding is known. `zero_fill`, the destination of `slice_copy` and a
   `borrow uninit` argument only write the bytes, so they accept such a view.
-  A raw pointer cast is no byte view: reading through `p as *u8`, for `p: *S`,
-  or through a pointer cast to another struct type, is not checked for
-  padding. For a tracked place, `&p as *u8` is.
+  A pointer, reference or slice that leads to a struct with padding, directly
+  or through arrays (`*S`, `&S`, `[]S`, `*[S; N]`, `*[[S; N]; M]`), cannot be
+  cast to a pointer to another element, also inside `unsafe` and also after the
+  struct was cleared (GitHub issue #2564). A cast that keeps the element, such
+  as `as *S` from `[]S` or from `*[S; N]`, is allowed. What stays unchecked is
+  a pointer made from an integer, which includes the address of a struct taken
+  as a `usize` and cast back: the cast needs `unsafe` unless the integer is a
+  literal, every read through the pointer needs `unsafe`, and that `unsafe`
+  asserts that the bytes read were written.
 - An array or slice leaf that is `uninit` also carries the set of its
   elements known `init` (GitHub issue #954). A slice leaf is a pointer/length
   descriptor, so only a `borrow uninit` slice parameter, whose descriptor the
