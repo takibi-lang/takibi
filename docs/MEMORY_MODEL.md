@@ -281,6 +281,8 @@ So are the reference counts, the chain links and the reclaim and cleanup marks
 of an ext2 inode record.
 And so is the handle of the image record in an address space's backing; its
 translation tables and its list of leaf tables carry no clause.
+A socket's name, its two options and its mark of a lent port are `guarded_by`
+the lock of the object reference counts.
 
 ## 6. Per-CPU data
 
