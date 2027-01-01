@@ -21,7 +21,7 @@ Each row records where it came from. The periods are not equally complete:
 
 | provenance | rows | dates | meaning |
 | --- | --- | --- | --- |
-| `audit` | 3460 | 2026-10-12 .. 2027-01-01 | a row of a session audit's defect table (complete from 2026-10-11) |
+| `audit` | 3465 | 2026-10-12 .. 2027-01-01 | a row of a session audit's defect table (complete from 2026-10-11) |
 | `issue+commit` | 485 | 2026-08-27 .. 2026-12-27 | reconstructed from a closed issue's Found-by and its closing commit only |
 | `intermittent` | 13 | 2026-09-29 .. 2026-12-09 | a live row of docs/KNOWN_INTERMITTENTS.md (cause not yet known) |
 | `wont-compile` | 11 | 2026-07-04 .. 2026-12-10 | a defect class of docs/wont-compile, enforced by the compiler |
@@ -69,9 +69,9 @@ every total and trend below leaves them out.
 
 | reason | rows |
 | --- | --- |
-| class `worker-slip` (a slip in a worker's own procedure) | 573 |
+| class `worker-slip` (a slip in a worker's own procedure) | 575 |
 | class `not-a-defect` (the row records no defect) | 87 |
-| `duplicate_of` set (a later copy of an earlier row) | 178 |
+| `duplicate_of` set (a later copy of an earlier row) | 179 |
 
 ## Totals
 
@@ -80,10 +80,10 @@ every total and trend below leaves them out.
 | class | counted rows |
 | --- | --- |
 | compiler | 685 |
-| kernel | 867 |
+| kernel | 868 |
 | linux_user | 28 |
 | model | 56 |
-| test | 605 |
+| test | 606 |
 | tooling | 714 |
 | docs | 126 |
 | hardware | 14 |
@@ -101,17 +101,17 @@ every total and trend below leaves them out.
 | test | 937 |
 | qemu | 77 |
 | hardware | 69 |
-| review | 1900 |
+| review | 1902 |
 | design | 11 |
 
 ### Prevention rung
 
 | rung | counted rows |
 | --- | --- |
-| type system | 584 |
+| type system | 585 |
 | compiler lint | 34 |
 | model check | 74 |
-| build check | 899 |
+| build check | 900 |
 | test | 827 |
 | none | 713 |
 
@@ -127,7 +127,7 @@ every total and trend below leaves them out.
 | 2026-10 | 147 | 323 | 7 | 23 | 254 | 226 | 48 | 5 | 5 | 0 | 0 | 1038 |
 | 2026-11 | 89 | 165 | 10 | 20 | 127 | 138 | 26 | 0 | 20 | 0 | 0 | 595 |
 | 2026-12 | 419 | 296 | 9 | 13 | 194 | 326 | 39 | 6 | 11 | 0 | 0 | 1313 |
-| 2027-01 | 13 | 22 | 1 | 0 | 10 | 14 | 11 | 0 | 0 | 0 | 0 | 71 |
+| 2027-01 | 13 | 23 | 1 | 0 | 11 | 14 | 11 | 0 | 0 | 0 | 0 | 73 |
 
 ### Found by
 
@@ -139,7 +139,7 @@ every total and trend below leaves them out.
 | 2026-10 | 31 | 11 | 7 | 367 | 31 | 26 | 560 | 5 | 1038 |
 | 2026-11 | 31 | 3 | 2 | 225 | 2 | 0 | 332 | 0 | 595 |
 | 2026-12 | 16 | 24 | 2 | 305 | 32 | 31 | 902 | 1 | 1313 |
-| 2027-01 | 2 | 5 | 0 | 19 | 0 | 2 | 43 | 0 | 71 |
+| 2027-01 | 2 | 5 | 0 | 19 | 0 | 2 | 45 | 0 | 73 |
 
 ### Prevention rung
 
@@ -151,7 +151,7 @@ every total and trend below leaves them out.
 | 2026-10 | 157 | 7 | 33 | 355 | 280 | 206 | 1038 |
 | 2026-11 | 91 | 2 | 18 | 173 | 84 | 227 | 595 |
 | 2026-12 | 309 | 22 | 17 | 340 | 419 | 206 | 1313 |
-| 2027-01 | 9 | 1 | 0 | 9 | 29 | 23 | 71 |
+| 2027-01 | 10 | 1 | 0 | 10 | 29 | 23 | 73 |
 
 ## Root cause (rows written from 2026-12-11)
 
@@ -1546,3 +1546,8 @@ every total and trend below leaves them out.
 | D7558 | 2027-01-01 | tooling | checkpoint_rebase.py re-appends trust ledger entries without --build-dir, which the checker needs for raw sites, so it stopped with the ledger uncommitted | none | #51,#1438 |
 | D7559 | 2027-01-01 | tooling | measure_trusted_base.py reads every deps.d under the kernel build directories, so one left by a weekly control object that the prebuild does not rebuild named a file main had removed and failed allcheck-prebuild | none | #51,#1622 |
 | D7560 | 2027-01-01 | tooling | the clock check of amd64-boot-qemu compares host time with the guest clock, so a loaded host failed it (1.500 s against 1.000 s) and the same image passed alone | none | #2699,#2906 |
+| D7561 | 2027-01-01 | worker-slip | #2828 S1 was written while builds were not allowed and would not have compiled: eleven struct values were bound with plain let and two immutable payload binders had their address taken | type system | #2828 |
+| D7562 | 2027-01-01 | test | two planted controls of riscv32-core-qemu-controls matched nothing after #2828 S1 changed the text they replace | build check | #2828 |
+| D7563 | 2027-01-01 | kernel | the leaf install permit of #2828 S1 as first written was indexed by the address of the leaf value, not by the value that is written, so a let mut leaf could be reassigned between the permit and the write | type system | #2828 |
+| D7564 | 2027-01-01 | worker-slip | #2828 S1 made the AMD64 boot image compile mm/user_pte.tkb, which was in no list of the unused-function check | build check | #2828 |
+| D7565 | 2027-01-01 | test | the qemu vCPU schedstat check took two samples in one slowcheck on a loaded host and passed alone afterwards | none | #2730 |
