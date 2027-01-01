@@ -4536,3 +4536,13 @@ process record keeps the count. No workload was run, no image was booted for
 measurement, and riscv32 image sizes were not measured.
 
 Assessment: adopted. A blocking write that returns short drops console output.
+
+## 2027-01-01 #2939: one record lookup when a switch publishes (D7262)
+
+Measured with `scripts/space_delta.py` against `aa4d8b08e`. Text grows by 284
+bytes on `kernel.elf` and on the production image, on QEMU and on RPi5. Data,
+BSS, `usable_ram_start` and the sizes of all data, BSS and read-only symbols
+do not change. No workload was run, no image was booted for the size
+comparison, and riscv32 image sizes were not measured.
+
+Assessment: adopted. A switch takes 3 process pool lock holds where it took 22.
