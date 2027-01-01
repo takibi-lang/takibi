@@ -88,6 +88,8 @@ const AARCH64_NR_PWRITE64: usize = 68;
 const AARCH64_NR_FSYNC: usize = 82;
 const AARCH64_NR_FCHMOD: usize = 52;
 const AARCH64_NR_FCHMODAT: usize = 53;
+const AARCH64_NR_FCHOWNAT: usize = 54;
+const AARCH64_NR_FCHOWN: usize = 55;
 const AARCH64_NR_UTIMENSAT: usize = 88;
 const AARCH64_NR_LISTXATTR: usize = 11;
 const AARCH64_NR_LLISTXATTR: usize = 12;
@@ -2383,10 +2385,12 @@ fn syscall_id_call(current_authority: borrow ProcessCurrent[current_process, Pro
 }
 
 // GitHub issue #1147: a create call's `mode` as the new inode gets it, the
-// bits `keep` names less the caller's umask.
+// bits `keep` names less the caller's umask, and EXT2_NEW_GROUP_RUNS.
 fn syscall_umasked(current_authority: borrow ProcessCurrent[current_process, ProcessState::Running],
                    mode: usize, keep: usize) -> usize {
-    return mode & keep & ~kernel_process_current_umask(current_authority);
+    let mut kept: usize = mode & keep & ~kernel_process_current_umask(current_authority);
+    if ((mode & keep & 0x408) == 0x408) { kept = kept | EXT2_NEW_GROUP_RUNS; }
+    return kept;
 }
 
 // An exec's new brk arena, for the calling process.
@@ -9349,7 +9353,33 @@ private fn syscall_ext2_write_chunk_at(slot: borrow SyscallSlot[0],
         return LINUX_EINVAL;
     }
     let content = content_buffer[0..<chunk];
+    if (syscall_drop_set_id(mount, guard, inode) == false) { return LINUX_EIO; }
     return ext2_syscall_write_at(mount, guard, inode, offset, content);
+}
+
+// Who writes a file and is not root takes its set-user-id bit away, and its
+// set-group-id bit where the group may execute it or they are not in the group:
+// Linux's file_remove_privs. False when the inode cannot be written.
+private noinline fn syscall_drop_set_id(mount: borrow &Ext2Mount,
+        guard: borrow Ext2MutationGuard[&ext2_mutation_lock], inode: usize) -> bool {
+    let mut ids: ProcessCredentials = kernel_process_current_credentials();
+    if (ids.euid == 0) { return true; }
+    let mut file: Ext2InodeStat = match ext2_inode_stat(mount, inode) {
+        Ext2InodeStatResult::Invalid => { return false; }
+        Ext2InodeStatResult::Found(stat) => { stat }
+    };
+    let mut change: Ext2InodeChange = syscall_change_none();
+    change.mode = syscall_mode_without_set_id(file.mode, ids.egid == file.gid);
+    if (change.mode == file.mode) { return true; }
+    change.mode_set = true;
+    return ext2_inode_change(guard, mount, inode, change);
+}
+
+private fn syscall_mode_without_set_id(mode: usize, grouped: bool) -> usize {
+    if ((mode & 0xF000) == 0x4000) { return mode; }
+    let mut kept: usize = mode & ~(0x800 as usize);
+    if ((mode & 8) != 0 || grouped == false) { kept = kept & ~(0x400 as usize); }
+    return kept;
 }
 
 private fn syscall_ext2_write_locked_with(slot: borrow SyscallSlot[0],
@@ -9467,7 +9497,13 @@ private fn syscall_mkdirat_under_with(slot: borrow SyscallSlot[0],
         }
     }
     return
-        ext2_syscall_mkdir(&mount, guard, parent.inode, leaf, permissions);
+        ext2_syscall_mkdir(&mount, guard, parent.inode, leaf, permissions, syscall_new_owner());
+}
+
+// The owner of a file that the caller makes: its effective ids.
+private fn syscall_new_owner() -> u64 {
+    let mut ids: ProcessCredentials = kernel_process_current_credentials();
+    return ((ids.egid as u64) << 32) | (ids.euid as u64);
 }
 
 // The same namespace guard protects validation, admission and commit.
@@ -12815,6 +12851,9 @@ private fn syscall_openat_create_under_with(slot: borrow SyscallSlot[0],
             if (mode == 0xA000) { return SyscallAction::Resume(LINUX_ELOOP); }
             let writable: bool = root_medium_read_only() == false;
             if (truncate && writable && mode == 0x8000) {
+                if (syscall_drop_set_id(&mount, guard, inode_number) == false) {
+                    return SyscallAction::Resume(LINUX_EIO);
+                }
                 match ext2_truncate_regular_file(guard, &mount, inode_number) {
                     Ext2TruncateResult::Invalid => {
                         return SyscallAction::Resume(LINUX_EIO);
@@ -12834,7 +12873,7 @@ private fn syscall_openat_create_under_with(slot: borrow SyscallSlot[0],
             }
             let leaf_view: []u8 = leaf_buffer[0..<leaf_length];
             match ext2_syscall_open_leaf(&mount, guard, parent_inode, leaf_view,
-                    create, exclusive, truncate && writable, permissions) {
+                    create, exclusive, truncate && writable, permissions, syscall_new_owner()) {
                 Ext2SyscallOpenResult::Errno(errno) => {
                     return SyscallAction::Resume(errno);
                 }
@@ -13249,6 +13288,7 @@ private fn syscall_ext2_truncate_inode(
     if (mode == 0x4000) { return LINUX_EISDIR; }
     if (mode != 0x8000) { return LINUX_EINVAL; }
     if (root_medium_read_only()) { return LINUX_EROFS; }
+    if (syscall_drop_set_id(mount, guard, inode_number) == false) { return LINUX_EIO; }
     match ext2_truncate_regular_file(guard, mount, inode_number) {
         Ext2TruncateResult::Invalid => { return LINUX_EIO; }
         Ext2TruncateResult::Truncated => { return 0; }
@@ -13438,23 +13478,24 @@ private fn syscall_statx(reader: borrow &SyscallExt2Reader, current_authority: b
 }
 
 private fn syscall_statx_write(current_authority: borrow ProcessCurrent[process, ProcessState::Running],
-        address: usize, inode: usize, mode: usize, links: usize, rdev: usize,
-        size: usize, block_size: usize, sectors: usize) -> SyscallAction {
+        address: usize, stat: borrow &SyscallStat) -> SyscallAction {
     match user_range_check_write(current_authority, address, sizeof(LinuxStatx)) {
         UserWriteRangeResult::Fault => { return SyscallAction::Resume(LINUX_EFAULT); }
         UserWriteRangeResult::Ok(range) => {
             let mut written = user_zero_fill(current_authority, range);
             written = user_write_join(written, user_write_u32(current_authority, range, offsetof(LinuxStatx, mask), STATX_FILLED));
-            written = user_write_join(written, user_write_u32(current_authority, range, offsetof(LinuxStatx, block_size), block_size as u32));
-            written = user_write_join(written, user_write_u32(current_authority, range, offsetof(LinuxStatx, links), links as u32));
+            written = user_write_join(written, user_write_u32(current_authority, range, offsetof(LinuxStatx, block_size), stat.block_size as u32));
+            written = user_write_join(written, user_write_u32(current_authority, range, offsetof(LinuxStatx, links), stat.links as u32));
+            written = user_write_join(written, user_write_u32(current_authority, range, offsetof(LinuxStatx, uid), stat.uid));
+            written = user_write_join(written, user_write_u32(current_authority, range, offsetof(LinuxStatx, gid), stat.gid));
             // stx_mode is two bytes; the word also zeroes the spare after it.
-            written = user_write_join(written, user_write_u32(current_authority, range, offsetof(LinuxStatx, mode), mode as u32));
-            written = user_write_join(written, user_write_u64(current_authority, range, offsetof(LinuxStatx, inode), inode as u64));
-            written = user_write_join(written, user_write_u64(current_authority, range, offsetof(LinuxStatx, size), size as u64));
-            written = user_write_join(written, user_write_u64(current_authority, range, offsetof(LinuxStatx, sectors), sectors as u64));
+            written = user_write_join(written, user_write_u32(current_authority, range, offsetof(LinuxStatx, mode), stat.mode as u32));
+            written = user_write_join(written, user_write_u64(current_authority, range, offsetof(LinuxStatx, inode), stat.inode as u64));
+            written = user_write_join(written, user_write_u64(current_authority, range, offsetof(LinuxStatx, size), stat.size as u64));
+            written = user_write_join(written, user_write_u64(current_authority, range, offsetof(LinuxStatx, sectors), stat.sectors as u64));
             // The caller's device number is major << 8 | minor.
-            written = user_write_join(written, user_write_u32(current_authority, range, offsetof(LinuxStatx, rdev_major), (rdev >> 8) as u32));
-            written = user_write_join(written, user_write_u32(current_authority, range, offsetof(LinuxStatx, rdev_minor), (rdev & 0xFF) as u32));
+            written = user_write_join(written, user_write_u32(current_authority, range, offsetof(LinuxStatx, rdev_major), (stat.rdev >> 8) as u32));
+            written = user_write_join(written, user_write_u32(current_authority, range, offsetof(LinuxStatx, rdev_minor), (stat.rdev & 0xFF) as u32));
             match written {
                 UserWriteResult::Fault => { return SyscallAction::Resume(LINUX_EFAULT); }
                 UserWriteResult::Written => { return SyscallAction::Resume(0); }
@@ -13463,9 +13504,9 @@ private fn syscall_statx_write(current_authority: borrow ProcessCurrent[process,
     }
 }
 
-// The device and the times of a struct stat; whole seconds, whose nanosecond
-// fields stay 0 as on a Linux ext2 with 128-byte inodes.
-struct SyscallStatOrigin { device: usize; accessed: u32; modified: u32; changed: u32; }
+// The device, the owner and the times of a struct stat; whole seconds, whose
+// nanosecond fields stay 0 as on a Linux ext2 with 128-byte inodes.
+struct SyscallStatOrigin { device: usize; uid: u32; gid: u32; accessed: u32; modified: u32; changed: u32; }
 
 // The record of stat: the architecture's (kernel/arch/@/kernel/user_stat.tkb),
 // or struct statx where it has none. Every field this kernel fills, the rest
@@ -13473,7 +13514,7 @@ struct SyscallStatOrigin { device: usize; accessed: u32; modified: u32; changed:
 private fn syscall_stat_write(current_authority: borrow ProcessCurrent[process, ProcessState::Running],
         address: usize, inode: usize, mode: usize, links: usize, rdev: usize,
         size: usize, block_size: usize, sectors: usize) -> SyscallAction {
-    let mut origin: SyscallStatOrigin = { 0, 0, 0, 0 };
+    let mut origin: SyscallStatOrigin = { 0, 0, 0, 0, 0, 0 };
     return syscall_stat_write_from(current_authority, address, inode, mode, links,
         rdev, size, block_size, sectors, origin);
 }
@@ -13487,6 +13528,8 @@ private fn syscall_stat_write_from(current_authority: borrow ProcessCurrent[proc
     stat.inode = inode;
     stat.mode = mode;
     stat.links = links;
+    stat.uid = origin.uid;
+    stat.gid = origin.gid;
     stat.rdev = rdev;
     stat.size = size;
     stat.block_size = block_size;
@@ -13498,8 +13541,7 @@ private fn syscall_stat_write_from(current_authority: borrow ProcessCurrent[proc
         LinuxStatWrite::Written => { return SyscallAction::Resume(0); }
         LinuxStatWrite::Fault => { return SyscallAction::Resume(LINUX_EFAULT); }
         LinuxStatWrite::AsStatx => {
-            return syscall_statx_write(current_authority, address, inode, mode, links, rdev,
-                size, block_size, sectors);
+            return syscall_statx_write(current_authority, address, &stat);
         }
     }
 }
@@ -13525,7 +13567,7 @@ private fn syscall_stat_write_ext2(current_authority: borrow ProcessCurrent[proc
         Ext2InodeStatResult::Found(stat) => { stat }
     };
     let mut origin: SyscallStatOrigin = {
-        ext2_device_number(mount), found.accessed, found.modified, found.changed
+        ext2_device_number(mount), found.uid, found.gid, found.accessed, found.modified, found.changed
     };
     let mode: usize = found.mode;
     let mut links: usize = 1;
@@ -13852,17 +13894,30 @@ private fn syscall_attribute_time(range: borrow UserReadRange[process], offset: 
 
 must_use variant SyscallAttributes { Errno(usize); Change(Ext2InodeChange); }
 
-// What the call asks for, read before the ext2 mutation lock. utimensat with
-// both times omitted is 0 whatever the path, as on Linux.
-private fn syscall_attributes_read(current: borrow ProcessCurrent[process, ProcessState::Running],
-        number: usize, value: usize, flags: usize) -> SyscallAttributes {
-    let mut change: Ext2InodeChange = { false, false, false, 0, 0, 0 };
-    if (number != AARCH64_NR_UTIMENSAT) {
-        change.mode_set = true;
-        change.mode = value;
-        return SyscallAttributes::Change(change);
+private fn syscall_change_none() -> Ext2InodeChange {
+    let mut change: Ext2InodeChange = { false, false, false, false, false, false, 0, 0, 0, 0, 0 };
+    return change;
+}
+
+// chown's ids, of which -1 leaves one as it is.
+private fn syscall_attributes_owner(user: usize, group: usize, flags: usize) -> SyscallAttributes {
+    if ((flags & 0xFFFFFFFF & ~(LINUX_AT_SYMLINK_NOFOLLOW | LINUX_AT_EMPTY_PATH)) != 0) {
+        return SyscallAttributes::Errno(LINUX_EINVAL);
     }
-    let flags_known: bool = (flags & ~LINUX_AT_SYMLINK_NOFOLLOW) == 0;
+    let mut change: Ext2InodeChange = syscall_change_none();
+    change.uid = user as u32;
+    change.gid = group as u32;
+    change.uid_set = change.uid != LINUX_ID_KEEP;
+    change.gid_set = change.gid != LINUX_ID_KEEP;
+    return SyscallAttributes::Change(change);
+}
+
+// The times that utimensat asks for, read before the ext2 mutation lock. With both
+// omitted it is 0 whatever the path, as on Linux.
+private fn syscall_attributes_read(current: borrow ProcessCurrent[process, ProcessState::Running],
+        value: usize, flags: usize) -> SyscallAttributes {
+    let mut change: Ext2InodeChange = syscall_change_none();
+    let flags_known: bool = (flags & ~(LINUX_AT_SYMLINK_NOFOLLOW | LINUX_AT_EMPTY_PATH)) == 0;
     if (value == 0) {
         if (flags_known == false) { return SyscallAttributes::Errno(LINUX_EINVAL); }
         let now: u32 = wall_clock_seconds();
@@ -13870,11 +13925,16 @@ private fn syscall_attributes_read(current: borrow ProcessCurrent[process, Proce
         change.content_set = true;
         change.access = now;
         change.content = now;
+        change.now = true;
         return SyscallAttributes::Change(change);
     }
     let UserReadRangeResult::Ok(range) = user_range_check_read(current, value, 32) else {
         UserReadRangeResult::Fault => { return SyscallAttributes::Errno(LINUX_EFAULT); }
     };
+    // The nanosecond words.
+    let (first, access) = user_read_u64(range, 8);
+    let (second, content) = user_read_u64(range, 24);
+    change.now = first && second && access == UTIME_NOW && content == UTIME_NOW;
     match syscall_attribute_time(range, 0) {
         SyscallAttributeTime::Invalid => { return SyscallAttributes::Errno(LINUX_EINVAL); }
         SyscallAttributeTime::Omit => {}
@@ -13925,7 +13985,12 @@ private fn syscall_attributes_path_target(slot: borrow SyscallSlot[0],
         flags: usize) -> SyscallAttributeTarget {
     let span: SyscallPathSpan = match kernel_syscall_path_name(slot, current, path_address) {
         SyscallPathResult::Errno(errno) => { return SyscallAttributeTarget::Errno(errno); }
-        SyscallPathResult::Empty => { return SyscallAttributeTarget::Errno(LINUX_ENOENT); }
+        SyscallPathResult::Empty => {
+            if ((flags & LINUX_AT_EMPTY_PATH) == 0) { return SyscallAttributeTarget::Errno(LINUX_ENOENT); }
+            // The working directory is the root (getcwd).
+            if (dirfd == LINUX_AT_FDCWD) { return SyscallAttributeTarget::Inode(EXT2_ROOT_INODE); }
+            return syscall_attributes_fd_target(dirfd);
+        }
         SyscallPathResult::Name(found) => { found }
     };
     let buffer = syscall_scratch[slot.index].path_buffer as [u8; SYSCALL_PATH_MAX..];
@@ -13968,12 +14033,12 @@ private fn syscall_attributes_target(current: borrow ProcessCurrent[process, Pro
 
 private fn syscall_attributes_under(current: borrow ProcessCurrent[process, ProcessState::Running],
         guard: borrow Ext2MutationGuard[&ext2_mutation_lock], number: usize,
-        dirfd: usize, path_address: usize, flags: usize, change: Ext2InodeChange) -> usize {
+        dirfd: usize, path_address: usize, flags: usize, asked: Ext2InodeChange) -> usize {
     let mut mount: Ext2Mount = match syscall_filesystem_mutating(guard) {
         SyscallFilesystemReady::Unconfigured => { return LINUX_EBADF; }
         SyscallFilesystemReady::Configured(found) => { found }
     };
-    let mut by_fd: bool = number == AARCH64_NR_FCHMOD;
+    let mut by_fd: bool = number == AARCH64_NR_FCHMOD || number == AARCH64_NR_FCHOWN;
     if (number == AARCH64_NR_UTIMENSAT && path_address == 0 && dirfd != LINUX_AT_FDCWD) {
         if (flags != 0) { return LINUX_EINVAL; }
         by_fd = true;
@@ -13982,33 +14047,93 @@ private fn syscall_attributes_under(current: borrow ProcessCurrent[process, Proc
         SyscallAttributeTarget::Errno(errno) => { return errno; }
         SyscallAttributeTarget::Inode(found) => { found }
     };
-    if (kernel_process_current_credentials().euid != 0) { return LINUX_EPERM; }
-    // AT_SYMLINK_NOFOLLOW utimensat changes the link's own times; Linux
+    let mut file: Ext2InodeStat = match ext2_inode_stat(&mount, inode) {
+        Ext2InodeStatResult::Invalid => { return LINUX_EIO; }
+        Ext2InodeStatResult::Found(stat) => { stat }
+    };
+    let mut change: Ext2InodeChange = asked;
+    let refused: usize = syscall_attributes_allowed(number, &file, &change);
+    if (refused != 0) { return refused; }
+    // AT_SYMLINK_NOFOLLOW changes the link's own owner or times; Linux
     // changes no link's mode through chmod.
-    if ((ext2_inode_mode(&mount, inode) & 0xF000) == 0xA000 &&
-        number != AARCH64_NR_UTIMENSAT) { return LINUX_EOPNOTSUPP; }
+    if ((file.mode & 0xF000) == 0xA000 && asked.mode_set) { return LINUX_EOPNOTSUPP; }
     if (ext2_inode_change(guard, &mount, inode, change)) { return 0; }
     return LINUX_EIO;
 }
 
-// fchmod, fchmodat and utimensat (GitHub issue #2433). Every file belongs to
-// uid 0 here, so another effective uid gets EPERM, as Linux's
-// inode_owner_or_capable.
+// Whether the caller may do that to the file, and what else changes with it, as
+// Linux's setattr_prepare and chown_common. An effective uid of 0 has the
+// capabilities. There are no supplementary groups.
+private fn syscall_attributes_allowed(number: usize, file: borrow &Ext2InodeStat,
+                                      change: &mut Ext2InodeChange) -> usize {
+    let mut ids: ProcessCredentials = kernel_process_current_credentials();
+    let capable: bool = ids.euid == 0;
+    let owner: bool = capable || ids.euid == file.uid;
+    let grouped: bool = capable || ids.egid == file.gid;
+    if (number != AARCH64_NR_FCHOWN && number != AARCH64_NR_FCHOWNAT) {
+        if (owner == false && change.now == false) { return LINUX_EPERM; }
+        if (owner == false) {
+            let mut writes: usize = 2;
+            if (ids.egid == file.gid) { writes = 0x10; }
+            if ((file.mode & writes) == 0) { return LINUX_EACCES; }
+        }
+        if (change.mode_set && grouped == false) { change.mode = change.mode & ~(0x400 as usize); }
+        return 0;
+    }
+    if (change.uid_set && capable == false && (owner == false || change.uid != file.uid)) { return LINUX_EPERM; }
+    if (change.gid_set && capable == false &&
+        (owner == false || (change.gid != file.gid && change.gid != ids.egid))) { return LINUX_EPERM; }
+    // A file that changes hands runs as nobody else any more.
+    change.mode = syscall_mode_without_set_id(file.mode, grouped);
+    change.mode_set = change.mode != file.mode;
+    if (change.mode_set && owner == false) { return LINUX_EPERM; }
+    return 0;
+}
+
+private noinline fn syscall_chmod(frame: MaybeFrame,
+        current: sink ProcessCurrent[process, ProcessState::Running], number: usize,
+        dirfd: usize, path_address: usize, mode: usize) -> SyscallAction {
+    let mut change: Ext2InodeChange = syscall_change_none();
+    change.mode_set = true;
+    change.mode = mode;
+    return syscall_attributes(frame, current, number, dirfd, path_address,
+        SyscallAttributes::Change(change), 0);
+}
+
+private noinline fn syscall_chown(frame: MaybeFrame,
+        current: sink ProcessCurrent[process, ProcessState::Running], number: usize,
+        dirfd: usize, path_address: usize, user: usize, group: usize, flags: usize) -> SyscallAction {
+    return syscall_attributes(frame, current, number, dirfd, path_address,
+        syscall_attributes_owner(user, group, flags), flags);
+}
+
+private noinline fn syscall_utimensat(frame: MaybeFrame,
+        current: sink ProcessCurrent[process, ProcessState::Running],
+        dirfd: usize, path_address: usize, times: usize, flags: usize) -> SyscallAction {
+    let asked: SyscallAttributes = syscall_attributes_read(current, times, flags);
+    return syscall_attributes(frame, current, AARCH64_NR_UTIMENSAT, dirfd, path_address, asked, flags);
+}
+
+// fchmod, fchmodat, fchown, fchownat and utimensat (GitHub issues #2433, #2632).
 private fn syscall_attributes(frame: MaybeFrame,
         current: sink ProcessCurrent[process, ProcessState::Running], number: usize,
-        dirfd: usize, path_address: usize, value: usize, flags: usize) -> SyscallAction {
+        dirfd: usize, path_address: usize, asked: SyscallAttributes, flags: usize) -> SyscallAction {
+    let mut change: Ext2InodeChange = syscall_change_none();
+    let mut answered: bool = false;
+    let mut errno: usize = 0;
+    match asked {
+        SyscallAttributes::Errno(found) => { errno = found; answered = true; }
+        SyscallAttributes::Change(wanted) => { change = wanted; }
+    }
     let MaybeFrame::Frame(entry) = frame else {
         // Only the kernel's own dispatch has no frame.
         MaybeFrame::NoFrame => {
             return syscall_finish_current(MaybeFrame::NoFrame, SyscallAction::Resume(LINUX_EBADF), current);
         }
     };
-    let change: Ext2InodeChange = match syscall_attributes_read(current, number, value, flags) {
-        SyscallAttributes::Errno(errno) => {
-            return syscall_finish_current(MaybeFrame::Frame(entry), SyscallAction::Resume(errno), current);
-        }
-        SyscallAttributes::Change(wanted) => { wanted }
-    };
+    if (answered) {
+        return syscall_finish_current(MaybeFrame::Frame(entry), SyscallAction::Resume(errno), current);
+    }
     let mut original: ProcessWaitIdentity = kernel_process_ext2_wait_begin(current);
     let Ext2MkdirMutationTake::Acquired(guard) = ext2_mkdir_mutation_take(entry, original) else {
         Ext2MkdirMutationTake::Refused => { return SyscallAction::Unreachable; }
@@ -16417,14 +16542,30 @@ fn kernel_syscall_dispatch_action(is_syscall: bool, call: borrow &SyscallCall, f
     if (number == AARCH64_NR_FCHMOD) {
         let fd: usize = x0;
         let mode: usize = x1;
-        return syscall_attributes(frame, current_authority, number, fd, 0, mode, 0);
+        return syscall_chmod(frame, current_authority, number, fd, 0, mode);
+    }
+
+    if (number == AARCH64_NR_FCHOWN) {
+        let fd: usize = x0;
+        let user: usize = x1;
+        let group: usize = x2;
+        return syscall_chown(frame, current_authority, number, fd, 0, user, group, 0);
+    }
+
+    if (number == AARCH64_NR_FCHOWNAT) {
+        let dfd: usize = x0;
+        let filename: usize = x1;
+        let user: usize = x2;
+        let group: usize = x3;
+        let flag: usize = x4;
+        return syscall_chown(frame, current_authority, number, dfd, filename, user, group, flag);
     }
 
     if (number == AARCH64_NR_FCHMODAT) {
         let dfd: usize = x0;
         let filename: usize = x1;
         let mode: usize = x2;
-        return syscall_attributes(frame, current_authority, number, dfd, filename, mode, 0);
+        return syscall_chmod(frame, current_authority, number, dfd, filename, mode);
     }
 
     if (number == AARCH64_NR_UTIMENSAT) {
@@ -16432,7 +16573,7 @@ fn kernel_syscall_dispatch_action(is_syscall: bool, call: borrow &SyscallCall, f
         let filename: usize = x1;
         let utimes: usize = x2;
         let flags: usize = x3;
-        return syscall_attributes(frame, current_authority, number, dfd, filename, utimes, flags);
+        return syscall_utimensat(frame, current_authority, dfd, filename, utimes, flags);
     }
 
     // No file here has an extended attribute, so the list of a file that is

@@ -53,6 +53,104 @@ def map_file():
             assert mapped[:4] == b"\x7fELF"
 
 
+OWNERS = """
+import ctypes, errno, os, stat, sys
+
+def at(name):
+    return os.path.join(sys.argv[1], name)
+
+def owned(name):
+    found = os.stat(at(name))
+    return found.st_uid, found.st_gid, oct(stat.S_IMODE(found.st_mode))
+
+def asked(call, name, *arguments):
+    try:
+        call(name if isinstance(name, int) else at(name), *arguments)
+    except OSError as error:
+        return errno.errorcode[error.errno]
+
+def made(name, mode):
+    os.close(os.open(at(name), os.O_CREAT | os.O_EXCL, mode))
+    return name
+
+os.umask(0)
+mine, other, several = made("mine", 0o666), made("other", 0o666), made("several", 0o666)
+os.mkdir(at("group"))
+os.chown(at("group"), 5, 6)
+# The ids of 32 bits, one alone and by a descriptor.
+os.chown(at(mine), 0x12345678, 70000)
+os.chown(at(several), 8, -1)
+with open(at(several)) as file:
+    os.fchown(file.fileno(), -1, 9)
+os.lchown(at(other), 3, 4)
+print(owned(mine), owned(several), owned(other))
+# What a file loses with its owner, and a directory does not.
+for name, mode in (made("both", 0), 0o6755), (made("lock", 0), 0o2644), ("group", 0o6755):
+    os.chmod(at(name), mode)
+    os.chown(at(name), -1, -1)
+    print(owned(name))
+libc = ctypes.CDLL(None, use_errno=True)
+with open(at(other)) as file:
+    for name, flags in (b"", 0), (b"", 0x1000), (b"mine", 1):
+        print(libc.fchownat(file.fileno(), name, 11, 12, flags) and errno.errorcode[ctypes.get_errno()])
+print(owned(other), asked(os.chown, "none", 1, 1), asked(os.fchown, 99, 1, 1), asked(os.chown, "mine/a", 1, 1))
+# Somebody who is not root, and what they make.
+for name, mode in ("written", 0o6777), ("emptied", 0o2666), ("opened", 0o6666), ("kept", 0o6777), ("closed", 0o644):
+    os.chmod(at(made(name, 0)), mode)
+with open(at("kept"), "w") as file:
+    file.write("by root")
+os.chmod(at("group"), 0o2777)
+os.chmod(at(""), 0o777)
+os.chown(at(mine), 1000, 1001)
+os.setgroups([])
+os.setresgid(1001, 1001, 1001)
+os.setresuid(1000, 1000, 1000)
+os.mkdir(at("group/inner"), 0o700)
+print(owned(made("plain", 0o600)), owned(made("group/file", 0o2770)), owned("group/inner"))
+print(asked(os.chown, mine, 1000, 1001), asked(os.chown, mine, 1000, 6), asked(os.chown, mine, 1, -1),
+      asked(os.chown, other, -1, 12), asked(os.chown, other, -1, -1), asked(os.chmod, other, 0o600),
+      asked(os.chmod, mine, 0o2600), asked(os.utime, mine, (5, 5)), asked(os.utime, other, (5, 5)))
+os.chmod(at("group/file"), 0o2770)
+print(owned(mine), owned("group/file"))
+# What a file loses when somebody writes it, and who may give it the present time.
+with open(at("written"), "r+") as file:
+    print(owned("written")[2], file.write("x"), file.flush(), owned("written")[2])
+os.truncate(at("emptied"), 0)
+open(at("opened"), "w").close()
+print(owned("emptied")[2], owned("opened")[2], owned("kept")[2])
+print(asked(os.utime, "opened"), asked(os.utime, "closed"), asked(os.utime, "opened", (1, 1)))
+os.umask(0o077)
+print(owned(made("group/masked", 0o2770)))
+"""
+# What Linux 6 prints for it on ext4.
+OWNERS_PRINT = """\
+(305419896, 70000, '0o666') (8, 9, '0o666') (3, 4, '0o666')
+(0, 0, '0o755')
+(0, 0, '0o2644')
+(5, 6, '0o6755')
+ENOENT
+0
+EINVAL
+(11, 12, '0o666') ENOENT EBADF ENOTDIR
+(1000, 1001, '0o600') (1000, 6, '0o770') (1000, 6, '0o2700')
+None EPERM EPERM EPERM None EPERM None None EPERM
+(1000, 1001, '0o2600') (1000, 6, '0o770')
+0o6777 1 None 0o777
+0o666 0o666 0o6777
+None EACCES EPERM
+(1000, 6, '0o700')
+"""
+
+
+def owners():
+    """chown in its forms, who may, and whose a new file is."""
+    directory = os.path.join(TMP, "owners")
+    os.mkdir(directory)
+    result = subprocess.run([sys.executable, "-B", "-c", OWNERS, directory],
+                            stdout=subprocess.PIPE, text=True, check=True)
+    assert result.stdout == OWNERS_PRINT, result.stdout
+
+
 def child():
     result = subprocess.run(["/bin/sh", "-c", "read a; echo $a $B; exit 3"], input=b"in\n",
                             capture_output=True, env={"B": "x" * 40000}, check=False)
@@ -766,7 +864,7 @@ def randomness():
     assert len(os.urandom(64)) == 64 and os.urandom(16) != os.urandom(16)
 
 
-CHECKS = (files, map_file, child, no_child, broken_pipe, all_threads_drop_root,
+CHECKS = (files, owners, map_file, child, no_child, broken_pipe, all_threads_drop_root,
           exec_from_thread, threads, thread_probe, thread_children, signals,
           database, file_locks, growing_memory, cpu_clocks, cancelled_thread,
           nonblocking, long_pipe, free_port, loopback, connection_ends,

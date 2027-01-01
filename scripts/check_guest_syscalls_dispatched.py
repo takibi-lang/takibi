@@ -279,6 +279,8 @@ RV32_ABSENT: dict = {
     38: "renameat: rv32 Linux lacks it; its libcs call renameat2 (276)",
     52: "fchmod: the riscv32 root is read only, and no program has tried it (#2585)",
     53: "fchmodat: as fchmod (#2585)",
+    54: "fchownat: as fchmod (#2585)",
+    55: "fchown: as fchmod (#2585)",
     67: "pread64: the arm takes the position's two words; no program has tried it (#2585)",
     68: "pwrite64: as pread64 (#2585)",
     79: "newfstatat: rv32 Linux lacks it; its libcs call statx (291)",

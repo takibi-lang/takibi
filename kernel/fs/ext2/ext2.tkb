@@ -911,6 +911,23 @@ fn ext2_read_inode(slot: borrow Ext2Slot[0], mount: borrow &Ext2Mount,
     return ext2_inode_parse(slot, mount, table_block, offset);
 }
 
+// An owner's low and high 16 bits are in two places (Linux's i_uid_low and
+// osd2.linux2.l_i_uid_high, and the same for the group).
+const EXT2_INODE_UID: usize = 2;
+const EXT2_INODE_GID: usize = 24;
+const EXT2_INODE_UID_HIGH: usize = 120;
+const EXT2_INODE_GID_HIGH: usize = 122;
+
+private fn ext2_owner_id(slot: borrow Ext2Slot[0], inode: Ext2Bytes, low: usize, high: usize) -> u32 {
+    return ((ext2_u16(slot, inode, high) as u32) << 16) | (ext2_u16(slot, inode, low) as u32);
+}
+
+private fn ext2_put_owner_id(slot: borrow Ext2Slot[0], inode: Ext2Bytes, low: usize, high: usize,
+                             id: u32) -> bool {
+    return ext2_put_u16(slot, inode, low, (id & 0xFFFF) as u16) &&
+        ext2_put_u16(slot, inode, high, (id >> 16) as u16);
+}
+
 // The inode at `offset` of inode-table block `table_block`, which the
 // metadata buffer holds.
 private fn ext2_inode_parse(slot: borrow Ext2Slot[0], mount: borrow &Ext2Mount,
@@ -1912,6 +1929,8 @@ private inline fn ext2_inode_size_with(slot: borrow Ext2Slot[0], mount: borrow &
 // What stat reports of an inode, all from one read of it. Times are whole
 // seconds since 1970; sectors are 512 bytes.
 struct Ext2InodeStat {
+    uid: u32;
+    gid: u32;
     mode: usize;
     size: usize;
     sectors: usize;
@@ -1937,7 +1956,8 @@ private fn ext2_inode_stat_with(slot: borrow Ext2Slot[0], mount: borrow &Ext2Mou
             // The slot still holds the inode table block read above.
             let mut inode_bytes: Ext2Bytes = ext2_at(ext2_metadata(), inode.table_offset);
             let mut stat: Ext2InodeStat = {
-                inode.mode, inode.size, ext2_u32(slot, inode_bytes, 28) as usize,
+                ext2_owner_id(slot, inode_bytes, EXT2_INODE_UID, EXT2_INODE_UID_HIGH),
+                ext2_owner_id(slot, inode_bytes, EXT2_INODE_GID, EXT2_INODE_GID_HIGH), inode.mode, inode.size, ext2_u32(slot, inode_bytes, 28) as usize,
                 ext2_u32(slot, inode_bytes, EXT2_INODE_ATIME),
                 ext2_u32(slot, inode_bytes, EXT2_INODE_CTIME),
                 ext2_u32(slot, inode_bytes, EXT2_INODE_MTIME)
@@ -4803,12 +4823,41 @@ private fn ext2_inode_pick(slot: borrow Ext2Slot[0], mount: borrow &Ext2Mount)
     }
 }
 
-// Logged: a claimed inode's record written whole -- mode, size, links,
+// Beside the permission bits of a new inode: the call asked for the set-group-id bit
+// and for the group to execute the file, which Linux looks at before the umask.
+const EXT2_NEW_GROUP_RUNS: usize = 0x1000;
+
+// A new inode's mode and owner.
+struct Ext2NewInode { mode: usize; uid: u32; gid: u32; }
+
+// The mode and the owner of a new inode in `parent`. `permissions` are the mode bits
+// of the call with its umask applied (GitHub issue #1147), and `owner` the caller's
+// effective user id, with the group id above it (#2632). As Linux's inode_init_owner:
+// a directory with the set-group-id bit gives its group, and a new directory in it
+// the bit too. Nobody but root gives a file that bit for a group they are not in.
+// The metadata buffer still holds the block that `parent` was read from.
+private fn ext2_new_inode_in(slot: borrow Ext2Slot[0], parent: borrow &Ext2Inode, kind: usize,
+                             permissions: usize, owner: u64) -> Ext2NewInode {
+    let mut made: Ext2NewInode = { kind | (permissions & 0xFFF), owner as u32, (owner >> 32) as u32 };
+    let group: u32 = made.gid;
+    if ((parent.mode & 0x400) == 0) { return made; }
+    made.gid = ext2_owner_id(slot, ext2_at(ext2_metadata(), parent.table_offset),
+                             EXT2_INODE_GID, EXT2_INODE_GID_HIGH);
+    if (kind == 0x4000) {
+        made.mode = made.mode | 0x400;
+    } else if ((permissions & EXT2_NEW_GROUP_RUNS) != 0 && made.uid != 0 && group != made.gid) {
+        made.mode = made.mode & ~(0x400 as usize);
+    }
+    return made;
+}
+
+// Logged: a claimed inode's record written whole -- mode, owner, size, links,
 // sectors and its first block pointer, everything else zero.
 private fn ext2_inode_init_logged(guard: borrow Ext2MutationGuard[&ext2_mutation_lock], slot: borrow Ext2Slot[0], mount: borrow &Ext2Mount,
-        undo: borrow mut Ext2Undo[0], inode_number: usize, mode: usize,
+        undo: borrow mut Ext2Undo[0], inode_number: usize, made: borrow &Ext2NewInode,
         size: usize, links: usize, sectors: usize, block: usize)
         -> bool {
+    let mode: usize = made.mode;
     if (inode_number < 2 || inode_number > mount.inode_count ||
         mode > 0xFFFF || links > 0xFFFF || size > 0xFFFFFFFF ||
         sectors > 0xFFFFFFFF || block > 0xFFFFFFFF) {
@@ -4832,6 +4881,8 @@ private fn ext2_inode_init_logged(guard: borrow Ext2MutationGuard[&ext2_mutation
     let mut inode_bytes: Ext2Bytes = ext2_at(ext2_metadata(), table_offset);
     for i: usize in 0..<128 { ext2_set_byte(slot, inode_bytes, i, 0); }
     if (ext2_put_u16(slot, inode_bytes, 0, mode as u16) == false ||
+        ext2_put_owner_id(slot, inode_bytes, EXT2_INODE_UID, EXT2_INODE_UID_HIGH, made.uid) == false ||
+        ext2_put_owner_id(slot, inode_bytes, EXT2_INODE_GID, EXT2_INODE_GID_HIGH, made.gid) == false ||
         ext2_put_u32(slot, inode_bytes, 4, size as u32) == false ||
         ext2_put_u16(slot, inode_bytes, 26, links as u16) == false ||
         ext2_put_u32(slot, inode_bytes, 28, sectors as u32) == false ||
@@ -5505,11 +5556,12 @@ private fn ext2_create_file_in_with(guard: borrow Ext2MutationGuard[&ext2_mutati
     zero_fill(ext2_scratch[slot.index].file[0..<KERNEL_BLOCK_SIZE]);
     let data = ext2_scratch[slot.index].file as []u8;
     slice_copy(data, content);
+    let mut made: Ext2NewInode = { 0x81A4, 0, 0 };
     let mut undo: Ext2Undo[0] = ext2_undo_begin();
     let mut linked: bool = false;
     let mut no_space: bool = false;
     if (ext2_claimed_write(slot, mount, claims, block) &&
-        ext2_inode_init_logged(guard, slot, mount, undo, inode_number, 0x81A4,
+        ext2_inode_init_logged(guard, slot, mount, undo, inode_number, &made,
                                content.len, 1, 2, block) &&
         ext2_inode_bitmap_logged(guard, slot, mount, undo, inode_number, true)) {
         match ext2_directory_add_logged(guard, slot, mount, undo, claims,
@@ -5541,21 +5593,19 @@ private fn ext2_create_file_in_with(guard: borrow Ext2MutationGuard[&ext2_mutati
 // here on, as a mkdirat directory is.
 must_use variant Ext2CreateEmptyResult { Invalid; NoSpace; Created(usize); }
 
-// GitHub issue #1147: `permissions` is the new inode's permission bits
-// (the low 12 of i_mode), the caller's mode with its umask applied.
 fn ext2_create_empty_file_in(guard: borrow Ext2MutationGuard[&ext2_mutation_lock], mount: borrow &Ext2Mount, directory_inode: usize,
-                             name: borrow []const u8, permissions: usize)
+                             name: borrow []const u8, permissions: usize, owner: u64)
         -> Ext2CreateEmptyResult {
     let slot: Ext2Slot[0] = ext2_slot_acquire();
     let result: Ext2CreateEmptyResult = ext2_create_empty_file_in_with(guard, slot,
-            mount, directory_inode, name, permissions);
+            mount, directory_inode, name, permissions, owner);
     ext2_slot_release(slot);
     return result;
 }
 
 private fn ext2_create_empty_file_in_with(guard: borrow Ext2MutationGuard[&ext2_mutation_lock], slot: borrow Ext2Slot[0],
         mount: borrow &Ext2Mount, directory_inode: usize, name: borrow []const u8,
-        permissions: usize)
+        permissions: usize, owner: u64)
         -> Ext2CreateEmptyResult {
     if (atomic_word_load(&ext2_fenced) != 0) { return Ext2CreateEmptyResult::Invalid; }
     match ext2_lookup_directory_with(slot, mount, directory_inode, name) {
@@ -5565,6 +5615,11 @@ private fn ext2_create_empty_file_in_with(guard: borrow Ext2MutationGuard[&ext2_
         }
         Ext2LookupResult::NotFound => { }
     }
+    let mut parent: Ext2Inode = match ext2_read_inode(slot, mount, directory_inode) {
+        Ext2InodeResult::Invalid => { return Ext2CreateEmptyResult::Invalid; }
+        Ext2InodeResult::Inode(found) => { found }
+    };
+    let mut made: Ext2NewInode = ext2_new_inode_in(slot, &parent, 0x8000, permissions, owner);
     let inode_number: usize = match ext2_inode_pick(slot, mount) {
         Ext2BitmapClaimResult::Full => { return Ext2CreateEmptyResult::NoSpace; }
         Ext2BitmapClaimResult::Invalid => {
@@ -5578,7 +5633,7 @@ private fn ext2_create_empty_file_in_with(guard: borrow Ext2MutationGuard[&ext2_
     let mut linked: bool = false;
     let mut no_space: bool = false;
     if (ext2_inode_init_logged(guard, slot, mount, undo, inode_number,
-                               0x8000 | (permissions & 0xFFF), 0, 1, 0, 0) &&
+                               &made, 0, 1, 0, 0) &&
         ext2_inode_bitmap_logged(guard, slot, mount, undo, inode_number, true)) {
         match ext2_directory_add_logged(guard, slot, mount, undo, claims,
                 directory_inode, inode_number, name) {
@@ -5654,27 +5709,26 @@ private fn ext2_linked_directory_new(block_owner: sink Ext2BlockOwner[block],
 // file that is never unlinked.
 fn ext2_directory_keep(linked: sink Ext2LinkedDirectory[inode, block]) {}
 
-// `permissions` as ext2_create_empty_file_in's (GitHub issue #1147).
 fn ext2_make_directory_in(guard: borrow Ext2MutationGuard[&ext2_mutation_lock], mount: borrow &Ext2Mount, parent_inode: usize,
-                          name: borrow []const u8, permissions: usize)
+                          name: borrow []const u8, permissions: usize, owner: u64)
         -> Ext2MkdirResult {
     let slot: Ext2Slot[0] = ext2_slot_acquire();
     let result: Ext2MkdirResult = ext2_make_directory_in_with(guard, slot, mount,
-            parent_inode, name, permissions);
+            parent_inode, name, permissions, owner);
     ext2_slot_release(slot);
     return result;
 }
 
 private fn ext2_make_directory_in_with(guard: borrow Ext2MutationGuard[&ext2_mutation_lock], slot: borrow Ext2Slot[0],
         mount: borrow &Ext2Mount, parent_inode: usize,
-                          name: borrow []const u8, permissions: usize)
+                          name: borrow []const u8, permissions: usize, owner: u64)
         -> Ext2MkdirResult {
     match ext2_lookup_directory_with(slot, mount, parent_inode, name) {
         Ext2LookupResult::Invalid => { return Ext2MkdirResult::Invalid; }
         Ext2LookupResult::Found(existing) => { return Ext2MkdirResult::Invalid; }
         Ext2LookupResult::NotFound => { }
     }
-    let parent: Ext2Inode = match ext2_read_inode(slot, mount, parent_inode) {
+    let mut parent: Ext2Inode = match ext2_read_inode(slot, mount, parent_inode) {
         Ext2InodeResult::Invalid => { return Ext2MkdirResult::Invalid; }
         Ext2InodeResult::Inode(found) => { found }
     };
@@ -5682,6 +5736,7 @@ private fn ext2_make_directory_in_with(guard: borrow Ext2MutationGuard[&ext2_mut
     if ((parent.mode & 0xF000) != 0x4000 || parent.links >= 32000) {
         return Ext2MkdirResult::Invalid;
     }
+    let mut made: Ext2NewInode = ext2_new_inode_in(slot, &parent, 0x4000, permissions, owner);
     let inode_number: usize = match ext2_inode_pick(slot, mount) {
         Ext2BitmapClaimResult::Full => { return Ext2MkdirResult::NoSpace; }
         Ext2BitmapClaimResult::Invalid => { return Ext2MkdirResult::Invalid; }
@@ -5707,8 +5762,7 @@ private fn ext2_make_directory_in_with(guard: borrow Ext2MutationGuard[&ext2_mut
     let mut linked: bool = false;
     let mut no_space: bool = false;
     if (ext2_inode_init_logged(guard, slot, mount, undo, inode_number,
-                               0x4000 | (permissions & 0xFFF),
-                               KERNEL_BLOCK_SIZE, 2, 2, block) &&
+                               &made, KERNEL_BLOCK_SIZE, 2, 2, block) &&
         ext2_inode_bitmap_logged(guard, slot, mount, undo, inode_number, true) &&
         ext2_directory_init_claimed(slot, mount, claims, block, inode_number,
                                     parent_inode)) {
@@ -6191,13 +6245,19 @@ private fn ext2_truncate_regular_file_with(guard: borrow Ext2MutationGuard[&ext2
     }
 }
 
-// What chmod and utimensat change in an inode (GitHub issue #2433). A time
-// is in seconds, all that an ext2 inode of 128 bytes keeps.
+// What chmod, chown and utimensat change in an inode (GitHub issues #2433 and
+// #2632). A time is in seconds, all that an ext2 inode of 128 bytes keeps.
 struct Ext2InodeChange {
     mode_set: bool;
+    uid_set: bool;
+    gid_set: bool;
     access_set: bool;
     content_set: bool;
+    // Both times are the present one, for which who may write the file may ask.
+    now: bool;
     mode: usize;
+    uid: u32;
+    gid: u32;
     access: u32;
     content: u32;
 }
@@ -6224,11 +6284,17 @@ private fn ext2_inode_change_with(guard: borrow Ext2MutationGuard[&ext2_mutation
     }
     let mut undo: Ext2Undo[0] = ext2_undo_begin();
     let mut done: bool = file.table_offset <= KERNEL_BLOCK_SIZE - 128 &&
-        ext2_undo_save(guard, slot, undo, file.table_block, false, file.table_offset, 20);
+        ext2_undo_save(guard, slot, undo, file.table_block, false, file.table_offset, 128);
     let mut inode_bytes: Ext2Bytes = ext2_at(ext2_metadata(), file.table_offset);
     if (done && change.mode_set) {
         done = ext2_put_u16(slot, inode_bytes, 0,
                             ((file.mode & 0xF000) | (change.mode & 0xFFF)) as u16);
+    }
+    if (done && change.uid_set) {
+        done = ext2_put_owner_id(slot, inode_bytes, EXT2_INODE_UID, EXT2_INODE_UID_HIGH, change.uid);
+    }
+    if (done && change.gid_set) {
+        done = ext2_put_owner_id(slot, inode_bytes, EXT2_INODE_GID, EXT2_INODE_GID_HIGH, change.gid);
     }
     if (done && change.access_set) {
         done = ext2_put_u32(slot, inode_bytes, EXT2_INODE_ATIME, change.access);

@@ -292,6 +292,11 @@ fixture_symlinks() {
         *"Symbolic link loop"*|*"Too many levels of symbolic links"*) ;;
         *) return 1 ;;
     esac
+    # GitHub issue #2632: a link has its own owner, and the file it names another.
+    busybox chown -h 3:4 /lib/symlink-file || return 1
+    [ "$(busybox stat -c '%u:%g' /lib/symlink-file)" = "3:4" ] || return 1
+    [ "$(busybox stat -L -c '%u:%g' /lib/symlink-file)" = "0:0" ] || return 1
+    busybox chown -h 0:0 /lib/symlink-file || return 1
     [ "$(/lib/symlink-dir/echo through-symlink-dir)" = "through-symlink-dir" ] || return 1
 }
 fixture_symlinks

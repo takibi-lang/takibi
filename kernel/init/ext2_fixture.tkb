@@ -331,7 +331,7 @@ private fn ext2_full_names_absent(mount: borrow &Ext2Mount) -> bool {
 
 private fn ext2_full_refuses(guard: borrow Ext2MutationGuard[&ext2_mutation_lock], mount: borrow &Ext2Mount) -> bool {
     let mut refused: bool = true;
-    match ext2_make_directory_in(guard, mount, 2, bs"full-dir", 0x1ED) {
+    match ext2_make_directory_in(guard, mount, 2, bs"full-dir", 0x1ED, 0) {
         Ext2MkdirResult::NoSpace => { }
         Ext2MkdirResult::Invalid => { refused = false; }
         Ext2MkdirResult::Created(directory) => {
@@ -360,7 +360,7 @@ private fn ext2_full_refuses(guard: borrow Ext2MutationGuard[&ext2_mutation_lock
 
 private fn ext2_full_control(guard: borrow Ext2MutationGuard[&ext2_mutation_lock], mount: borrow &Ext2Mount) -> bool {
     let mut ok: bool = false;
-    match ext2_make_directory_in(guard, mount, 2, bs"full-dir", 0x1ED) {
+    match ext2_make_directory_in(guard, mount, 2, bs"full-dir", 0x1ED, 0) {
         Ext2MkdirResult::NoSpace => { }
         Ext2MkdirResult::Invalid => { }
         Ext2MkdirResult::Created(directory) => {
@@ -1007,7 +1007,7 @@ private fn ext2_release_lookup(mount: borrow &Ext2Mount, name: []const u8) -> us
 // A new file of `length` payload bytes, or 0.
 private fn ext2_release_file(guard: borrow Ext2MutationGuard[&ext2_mutation_lock], mount: borrow &Ext2Mount, name: []const u8,
                              length: usize) -> usize {
-    match ext2_create_empty_file_in(guard, mount, 2, name, 0x1A4) {
+    match ext2_create_empty_file_in(guard, mount, 2, name, 0x1A4, 0) {
         Ext2CreateEmptyResult::Invalid => { return 0; }
         Ext2CreateEmptyResult::NoSpace => { return 0; }
         Ext2CreateEmptyResult::Created(inode) => {
@@ -1029,7 +1029,7 @@ private fn ext2_release_setup(guard: borrow Ext2MutationGuard[&ext2_mutation_loc
         return true;
     }
     if (op == EXT2_RELEASE_OP_MOVE) {
-        match ext2_create_empty_file_in(guard, mount, 2, bs"release.bin", 0x1A4) {
+        match ext2_create_empty_file_in(guard, mount, 2, bs"release.bin", 0x1A4, 0) {
             Ext2CreateEmptyResult::Invalid => { return false; }
             Ext2CreateEmptyResult::NoSpace => { return false; }
             Ext2CreateEmptyResult::Created(inode) => {
@@ -1039,7 +1039,7 @@ private fn ext2_release_setup(guard: borrow Ext2MutationGuard[&ext2_mutation_loc
         }
     }
     if (op == EXT2_RELEASE_OP_RMDIR) {
-        match ext2_make_directory_in(guard, mount, 2, bs"release.dir", 0x1ED) {
+        match ext2_make_directory_in(guard, mount, 2, bs"release.dir", 0x1ED, 0) {
             Ext2MkdirResult::NoSpace => { return false; }
             Ext2MkdirResult::Invalid => { return false; }
             Ext2MkdirResult::Created(directory) => {
@@ -1099,14 +1099,14 @@ private fn ext2_release_run(guard: borrow Ext2MutationGuard[&ext2_mutation_lock]
         }
     }
     if (op == EXT2_RELEASE_OP_CREATE) {
-        match ext2_create_empty_file_in(guard, mount, 2, bs"release.new", 0x1A4) {
+        match ext2_create_empty_file_in(guard, mount, 2, bs"release.new", 0x1A4, 0) {
             Ext2CreateEmptyResult::Invalid => { return false; }
             Ext2CreateEmptyResult::NoSpace => { return false; }
             Ext2CreateEmptyResult::Created(inode) => { return true; }
         }
     }
     if (op == EXT2_RELEASE_OP_MKDIR) {
-        match ext2_make_directory_in(guard, mount, 2, bs"release.dir", 0x1ED) {
+        match ext2_make_directory_in(guard, mount, 2, bs"release.dir", 0x1ED, 0) {
             Ext2MkdirResult::NoSpace => { return false; }
             Ext2MkdirResult::Invalid => { return false; }
             Ext2MkdirResult::Created(directory) => {
