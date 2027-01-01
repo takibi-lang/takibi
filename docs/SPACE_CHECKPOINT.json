@@ -2,11 +2,11 @@
   "date": "2027-01-01",
   "event": "incremental",
   "decision": "reuse",
-  "source_sha256": "6a9dcd9814cff18c80e189ddf84e0004df23aa5d004a576fe282b12eb1034853",
-  "workload": "Re-recorded by scripts/checkpoint_rebase.py after a rebase onto 19fb8b76: this branch's review, rebound to the merged sources (upstream's record was 2027-01-01 incremental/measured). Re-recorded by scripts/checkpoint_rebase.py after a rebase onto 8f100cdc: this branch's review, rebound to the merged sources (upstream's record was 2027-01-01 incremental/measured). AMD64 boot clears CR4.OSXSAVE and sets CR4.OSFXSR (#2710) on the join f9e2a109a: llvm-size of the AMD64 boot object before and after. No arm64 kernel compiles the changed file. No workload was run.",
+  "source_sha256": "657eb61af7ea436212a61882ddb384332c27f4dd7cb58439f68277e08f2f1fce",
+  "workload": "Re-recorded by scripts/checkpoint_rebase.py after a rebase onto e0d8dd77: this branch's review, rebound to the merged sources (upstream's record was 2027-01-01 incremental/reuse). Re-recorded by scripts/checkpoint_rebase.py after a rebase onto 8f100cdc: this branch's review, rebound to the merged sources (upstream's record was 2027-01-01 incremental/measured). virtio-pci refusal reasons (#2870) on the AMD64 join: no kernel image compiles the two changed drivers, so the join's 2027-01-01 measurement is reused and nothing was measured.",
   "evidence": [
     "docs/SPACE_REVIEW.md"
   ],
-  "assessment": "Adopted. The AMD64 boot object's text grows 16 bytes with data and BSS unchanged; no storage or allocation changes, so the evidence of the join is reused.",
+  "assessment": "Reuse. The linked arm64 images and the AMD64 boot object use no changed source.",
   "next_trigger": "A block device on the SoC's board (SD card or flash), smaller block caches for the riscv32 images, fewer stack runs there, a second hart, or another change that adds storage, an allocation class or a feature."
 }
