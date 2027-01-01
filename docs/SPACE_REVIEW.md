@@ -4537,7 +4537,7 @@ measurement, and riscv32 image sizes were not measured.
 
 Assessment: adopted. A blocking write that returns short drops console output.
 
-## 2027-01-01 #2939: one record lookup when a switch publishes (D7262)
+## 2027-01-01 #2939: one record lookup when a switch publishes (D7406)
 
 Measured with `scripts/space_delta.py` against `aa4d8b08e`. Text grows by 284
 bytes on `kernel.elf` and on the production image, on QEMU and on RPi5. Data,

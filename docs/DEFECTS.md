@@ -21,7 +21,7 @@ Each row records where it came from. The periods are not equally complete:
 
 | provenance | rows | dates | meaning |
 | --- | --- | --- | --- |
-| `audit` | 3305 | 2026-10-12 .. 2027-01-01 | a row of a session audit's defect table (complete from 2026-10-11) |
+| `audit` | 3310 | 2026-10-12 .. 2027-01-01 | a row of a session audit's defect table (complete from 2026-10-11) |
 | `issue+commit` | 485 | 2026-08-27 .. 2026-12-27 | reconstructed from a closed issue's Found-by and its closing commit only |
 | `intermittent` | 13 | 2026-09-29 .. 2026-12-09 | a live row of docs/KNOWN_INTERMITTENTS.md (cause not yet known) |
 | `wont-compile` | 11 | 2026-07-04 .. 2026-12-10 | a defect class of docs/wont-compile, enforced by the compiler |
@@ -69,7 +69,7 @@ every total and trend below leaves them out.
 
 | reason | rows |
 | --- | --- |
-| class `worker-slip` (a slip in a worker's own procedure) | 491 |
+| class `worker-slip` (a slip in a worker's own procedure) | 495 |
 | class `not-a-defect` (the row records no defect) | 87 |
 | `duplicate_of` set (a later copy of an earlier row) | 173 |
 
@@ -80,7 +80,7 @@ every total and trend below leaves them out.
 | class | counted rows |
 | --- | --- |
 | compiler | 672 |
-| kernel | 847 |
+| kernel | 848 |
 | linux_user | 27 |
 | model | 56 |
 | test | 595 |
@@ -98,7 +98,7 @@ every total and trend below leaves them out.
 | type-error | 79 |
 | compiler-lint | 41 |
 | runtime-check | 11 |
-| test | 918 |
+| test | 919 |
 | qemu | 77 |
 | hardware | 69 |
 | review | 1857 |
@@ -111,7 +111,7 @@ every total and trend below leaves them out.
 | type system | 575 |
 | compiler lint | 34 |
 | model check | 74 |
-| build check | 891 |
+| build check | 892 |
 | test | 799 |
 | none | 690 |
 
@@ -127,7 +127,7 @@ every total and trend below leaves them out.
 | 2026-10 | 147 | 323 | 7 | 23 | 254 | 226 | 48 | 5 | 5 | 0 | 0 | 1038 |
 | 2026-11 | 89 | 165 | 10 | 20 | 127 | 138 | 26 | 0 | 20 | 0 | 0 | 595 |
 | 2026-12 | 419 | 296 | 9 | 13 | 194 | 326 | 39 | 6 | 11 | 0 | 0 | 1313 |
-| 2027-01 | 0 | 2 | 0 | 0 | 0 | 1 | 0 | 0 | 0 | 0 | 0 | 3 |
+| 2027-01 | 0 | 3 | 0 | 0 | 0 | 1 | 0 | 0 | 0 | 0 | 0 | 4 |
 
 ### Found by
 
@@ -139,7 +139,7 @@ every total and trend below leaves them out.
 | 2026-10 | 31 | 11 | 7 | 367 | 31 | 26 | 560 | 5 | 1038 |
 | 2026-11 | 31 | 3 | 2 | 225 | 2 | 0 | 332 | 0 | 595 |
 | 2026-12 | 16 | 24 | 2 | 305 | 32 | 31 | 902 | 1 | 1313 |
-| 2027-01 | 0 | 1 | 0 | 0 | 0 | 2 | 0 | 0 | 3 |
+| 2027-01 | 0 | 1 | 0 | 1 | 0 | 2 | 0 | 0 | 4 |
 
 ### Prevention rung
 
@@ -151,7 +151,7 @@ every total and trend below leaves them out.
 | 2026-10 | 157 | 7 | 33 | 355 | 280 | 206 | 1038 |
 | 2026-11 | 91 | 2 | 18 | 173 | 84 | 227 | 595 |
 | 2026-12 | 309 | 22 | 17 | 340 | 419 | 206 | 1313 |
-| 2027-01 | 0 | 1 | 0 | 1 | 1 | 0 | 3 |
+| 2027-01 | 0 | 1 | 0 | 2 | 1 | 0 | 4 |
 
 ## Root cause (rows written from 2026-12-11)
 
@@ -1391,3 +1391,8 @@ every total and trend below leaves them out.
 | D7261 | 2027-01-01 | tooling | each of the three signal ELFs held the whole probe object, and with the terminal-write cases the ext2 image had 124 free blocks, under its floor of 128 | build check | #51,#658 |
 | D7404 | 2027-01-01 | kernel | the boot wait (net_rx_wait) took the GEM RX ring owner out of its slot without the receive capability; the holder, an idle CPU's tcp_pump, read the empty slot as no frame after clearing its wakeup flag, and GEM raised no further interrupt, so the boot echo exchange timed out | compiler lint | #2964 |
 | D7405 | 2027-01-01 | worker-slip | a first form of the fix named the capability type outside the file's use closure, and a second moved code into a trusted file without counting its lines; both were refused before a commit | build check | #2964 |
+| D7406 | 2027-01-01 | kernel | the CPU-time clock looked the current record up in five holds of the process pool lock at every publication of the current and stopped and restarted on a publication that changed nothing, so a switch took 22 holds where it had 2, raising the measured publication cost from 93 to 251 ns per pair on RPi5 | build check | #2939 |
+| D7407 | 2027-01-01 | worker-slip | wrote a mutable borrow as &mut expression, which is not Takibi syntax, and started a kernel build with it | type system | #2939 |
+| D7408 | 2027-01-01 | worker-slip | renamed a function that reads the current of this CPU without updating the two review registries that name it | build check | #2939 |
+| D7409 | 2027-01-01 | worker-slip | ran a QEMU lane runner outside make for repeat boots, so it had no session port block and two runs refused a busy port | none | #2939 |
+| D7410 | 2027-01-01 | worker-slip | continued a rebase with a ledger row that cited the hash from before the rebase | build check | #2939 |
