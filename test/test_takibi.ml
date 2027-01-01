@@ -57045,6 +57045,7 @@ type rejection_pass =
   | For_target of string
   | With_regions        (* with the region built-ins *)
   | In_policy_file      (* the program is an execution-model policy file *)
+  | As_device_file      (* a device protocol's file, through code generation *)
   | In_protocol of string (* this text of the device protocol is replaced *)
   | After_file of string (* a second file; this one is declared first *)
 let rejection_cases_by_pass = [
@@ -58685,6 +58686,274 @@ fn f() { let g: fn(multiple(8) usize) = only; }
 linear struct B[n: usize] { private x: usize; }
 fn f(c: Place(exists p: addr. A[p])) -> Place(exists n: usize. B[n]) { return c; }
 |tkb});
+  ("protocol_decl: which only a device protocol",
+   As_device_file,
+   "which only a device protocol",
+   {tkb|const PKT: usize = 64;
+private region let mut packet: [u8; 64] align(64);
+protocol Pkt[inst: usize] retains region(u8)[b, PKT]  {
+  state Free access write addressed;
+  init Free;
+  transition again(Free) -> Free;
+  property disjoint;
+  model cells 2;
+}
+|tkb});
+  ("protocol_decl: collides with a generated name",
+   As_device_file,
+   "collides with a generated name",
+   {tkb|const PKT: usize = 64;
+private region let mut packet: [u8; 64] align(64);
+protocol Pkt[inst: usize] retains region(u8)[b, PKT] txrx {
+  state Free access write { write: usize = 0; }
+  state RxPosted[req] device;
+  state Filled access write;
+  state TxPosted[req] device access read;
+  init Free;
+  transition post_rx(Free) rx -> RxPosted[fresh req];
+  observe rx_done(RxPosted[req]) -> Received[req] completes | NotYet;
+  transition fill(RxPosted[req], Received[req]) -> Filled;
+  transition post_tx(Filled) tx -> TxPosted[fresh req];
+  observe tx_done(TxPosted[req]) -> Sent[req] completes | Pending;
+  transition sent(TxPosted[req], Sent[req]) -> Free;
+  property disjoint;
+  model cells 2;
+}
+|tkb});
+  ("protocol_decl: must have a scalar type",
+   As_device_file,
+   "must have a scalar type",
+   {tkb|const PKT: usize = 64;
+private region let mut packet: [u8; 64] align(64);
+protocol Pkt[inst: usize] retains region(u8)[b, PKT] txrx {
+  state Free access write { x: [u8; 2] = 0; }
+  state RxPosted[req] device;
+  state Filled access write;
+  state TxPosted[req] device access read;
+  init Free;
+  transition post_rx(Free) rx -> RxPosted[fresh req];
+  observe rx_done(RxPosted[req]) -> Received[req] completes | NotYet;
+  transition fill(RxPosted[req], Received[req]) -> Filled;
+  transition post_tx(Filled) tx -> TxPosted[fresh req];
+  observe tx_done(TxPosted[req]) -> Sent[req] completes | Pending;
+  transition sent(TxPosted[req], Sent[req]) -> Free;
+  property disjoint;
+  model cells 2;
+}
+|tkb});
+  ("protocol_decl: takes no arguments",
+   As_device_file,
+   "takes no arguments",
+   {tkb|const PKT: usize = 64;
+private region let mut packet: [u8; 64] align(64);
+protocol Pkt[inst: usize] retains region(u8)[b, PKT] txrx {
+  state Free access write;
+  state RxPosted[req] device;
+  state Filled access write;
+  state TxPosted[req] device access read;
+  init Free;
+  transition post_rx(Free) rx -> RxPosted[fresh req];
+  observe rx_done(RxPosted[req]) -> Received[req] snapshot unordered | NotYet;
+  transition fill(RxPosted[req], Received[req]) -> Filled;
+  transition post_tx(Filled) tx -> TxPosted[fresh req];
+  observe tx_done(TxPosted[req]) -> Sent[req] completes | Pending;
+  transition sent(TxPosted[req], Sent[req]) -> Free;
+  property disjoint;
+  model cells 2;
+}
+|tkb});
+  ("protocol_decl: takes no value argument",
+   As_device_file,
+   "takes no value argument",
+   {tkb|const PKT: usize = 64;
+private region let mut packet: [u8; 64] align(64);
+protocol Pkt[inst: usize] retains region(u8)[b, PKT] txrx {
+  state Free access write;
+  state RxPosted[req] device;
+  state Filled access write;
+  state TxPosted[req] device access read;
+  init Free;
+  transition post_rx(Free) rx -> RxPosted[fresh req];
+  observe rx_done(RxPosted[req]) -> Received[req] completes | NotYet;
+  transition fill(RxPosted[req], Received[req]) -> Filled;
+  transition post_tx(Filled) tx -> TxPosted[fresh req];
+  observe tx_done(TxPosted[req]) -> Sent[req] completes | Pending;
+  transition sent(TxPosted[req], Sent[req]) -> Free;
+  observe peek(RxPosted[req], x: usize) -> Got snapshot unordered;
+  property disjoint;
+  model cells 2;
+}
+|tkb});
+  ("protocol_decl: orders the writes of a ring; it takes no",
+   As_device_file,
+   "orders the writes of a ring; it takes no",
+   {tkb|const PKT: usize = 1;
+struct D { slots: [u32; 4]; tail: u32; }
+private region let mut ring: [D; 1] align(64);
+protocol Pkt[inst: usize] retains region(D)[b, PKT] rx {
+  state Free access write;
+  state Live device access write;
+  init Free;
+  transition start(Free) -> Live;
+  transition push(Live) split first slots last tail -> Live;
+  property disjoint;
+  model cells 2;
+}
+|tkb});
+  ("protocol_decl: cannot split it",
+   As_device_file,
+   "cannot split it",
+   {tkb|const PKT: usize = 64;
+private region let mut packet: [u8; 64] align(64);
+protocol Pkt[inst: usize] retains region(u8)[b, PKT] txrx {
+  state Free access write;
+  state RxPosted[req] device;
+  state Filled access write;
+  state TxPosted[req] device access read;
+  init Free;
+  transition post_rx(Free) rx split -> RxPosted[fresh req];
+  observe rx_done(RxPosted[req]) -> Received[req] completes | NotYet;
+  transition fill(RxPosted[req], Received[req]) -> Filled;
+  transition post_tx(Filled) tx -> TxPosted[fresh req];
+  observe tx_done(TxPosted[req]) -> Sent[req] completes | Pending;
+  transition sent(TxPosted[req], Sent[req]) -> Free;
+  property disjoint;
+  model cells 2;
+}
+|tkb});
+  ("protocol_decl: unsupported region element type",
+   As_device_file,
+   "unsupported region element type",
+   {tkb|const PKT: usize = 64;
+private region let mut packet: [*u8; 64] align(64);
+protocol Pkt[inst: usize] retains region(*u8)[b, PKT] {
+  state Free access write;
+  init Free;
+  transition again(Free) -> Free;
+  property disjoint;
+  model cells 2;
+}
+fn again(s: borrow Pkt_Free[b, o, PKT]) {}
+|tkb});
+  ("protocol_decl: is not a struct",
+   As_device_file,
+   "is not a struct",
+   {tkb|const PKT: usize = 1;
+enum E: u8 { A = 0; }
+private region let mut ring: [E; 1] align(64);
+protocol Pkt[inst: usize] retains region(E)[b, PKT] tx {
+  state Free access write;
+  state Live device access write;
+  init Free;
+  transition start(Free) -> Live;
+  transition push(Live) first slots last tail -> Live;
+  property disjoint;
+  model cells 2;
+}
+fn start(s: borrow Pkt_Live[b, o, PKT]) {}
+fn push(s: borrow Pkt_Live[b, o, PKT]) {}
+|tkb});
+  ("protocol_decl: the region's element has no fields",
+   As_device_file,
+   "the region's element has no fields",
+   {tkb|const PKT: usize = 1;
+private region let mut ring: [u8; 1] align(64);
+protocol Pkt[inst: usize] retains region(u8)[b, PKT] tx {
+  state Free access write;
+  state Live device access write;
+  init Free;
+  transition start(Free) -> Live;
+  transition push(Live) first slots last tail -> Live;
+  property disjoint;
+  model cells 2;
+}
+fn start(s: borrow Pkt_Live[b, o, PKT]) {}
+fn push(s: borrow Pkt_Live[b, o, PKT]) {}
+|tkb});
+  ("protocol_decl: is packed",
+   As_device_file,
+   "is packed",
+   {tkb|const PKT: usize = 1;
+struct packed D { slots: [u32; 4]; tail: u32; }
+private region let mut ring: [D; 1] align(64);
+protocol Pkt[inst: usize] retains region(D)[b, PKT] tx {
+  state Free access write;
+  state Live device access write;
+  init Free;
+  transition start(Free) -> Live;
+  transition push(Live) first slots last tail -> Live;
+  property disjoint;
+  model cells 2;
+}
+fn start(s: borrow Pkt_Live[b, o, PKT]) {}
+fn push(s: borrow Pkt_Live[b, o, PKT]) {}
+|tkb});
+  ("protocol_decl: is private",
+   As_device_file,
+   "is private",
+   {tkb|const PKT: usize = 1;
+struct D { private slots: [u32; 4]; tail: u16; }
+private region let mut ring: [D; 1] align(64);
+protocol Pkt[inst: usize] retains region(D)[b, PKT] tx {
+  state Free access write;
+  state Live device access write;
+  init Free;
+  transition start(Free) -> Live;
+  transition push(Live) first slots last tail -> Live;
+  property disjoint;
+  model cells 2;
+}
+fn start(s: borrow Pkt_Live[b, o, PKT]) {}
+fn push(s: borrow Pkt_Live[b, o, PKT]) {}
+|tkb});
+  ("protocol_decl: u8 or of a named type",
+   As_device_file,
+   "u8 or of a named type",
+   {tkb|const PKT: usize = 64;
+private region let mut packet: [u32; 16] align(64);
+protocol Pkt[inst: usize] retains region(u32)[b, PKT] txrx {
+  state Free access write;
+  state RxPosted[req] device;
+  state Filled access write;
+  state TxPosted[req] device access read;
+  init Free;
+  transition post_rx(Free) rx -> RxPosted[fresh req];
+  observe rx_done(RxPosted[req]) -> Received[req] completes | NotYet;
+  transition fill(RxPosted[req], Received[req]) -> Filled;
+  transition post_tx(Filled) tx -> TxPosted[fresh req];
+  observe tx_done(TxPosted[req]) -> Sent[req] completes | Pending;
+  transition sent(TxPosted[req], Sent[req]) -> Free;
+  property disjoint;
+  model cells 2;
+}
+|tkb});
+  ("protocol_decl: is not a struct (2)",
+   As_device_file,
+   "is not a struct",
+   {tkb|enum E: u8 { A = 0; }
+const BUF: usize = 64;
+protocol Rx[inst: usize] retains region(E)[b, BUF] rx {
+    state Ready access write;
+    state Posted[req] device;
+    init Ready;
+    transition post(Ready) -> Posted[fresh req];
+    observe arrival(Posted[req]) -> Filled[req] completes;
+    transition take(Posted[req], Filled[req]) -> Ready;
+    observe peek(Posted[req]) -> Got snapshot first head;
+    property disjoint;
+    model cells 2;
+}
+private let mut doorbell: usize = 0;
+fn post(s: borrow Rx_Posted[b, o, 64, r]) {
+    let mut span: DmaDeviceSpan = Rx_Posted_span(s);
+    doorbell = unsafe { dma_span_address(span) };
+}
+fn arrival(s: borrow Rx_Posted[b, o, 64, r]) -> Rx_arrival_Raw {
+    return Rx_arrival_Raw::Filled;
+}
+fn take(s: borrow Rx_Posted[b, o, 64, r]) {}
+fn peek(s: borrow Rx_Posted[b, o, 64, r]) -> Rx_peek_Raw { return Rx_peek_Raw::Got; }
+|tkb});
 ]
 
 let rejection_tests_by_pass =
@@ -58705,6 +58974,16 @@ let rejection_tests_by_pass =
                   ~compiled_files:[] []) in
           Alcotest.(check bool) fragment true
             (List.exists (fun (_, m) -> contains_substring m fragment) errors)
+      | As_device_file ->
+          let check m =
+            if not (contains_substring m fragment) then
+              Alcotest.failf "error %S does not contain %S" m fragment in
+          (match compile_device ~proto:src ~use:"fn main() -> i32 { return 0; }\n" () with
+           | _ -> Alcotest.failf "expected an error containing %S" fragment
+           | exception Types.TypeError (_, m) -> check m
+           | exception Llvm_gen.Error m -> check m
+           | exception Types.MultiTypeError errors ->
+               check (String.concat " | " (List.map snd errors)))
       | In_protocol sub ->
           expect_device_error ~in_proto:true ~sub ~by:src fragment ()
       | After_file first ->
