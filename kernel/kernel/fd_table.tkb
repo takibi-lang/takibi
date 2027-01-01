@@ -743,6 +743,51 @@ private fn fd_entry_read(process: usize, fd: usize) -> FdEntry {
     return entry;
 }
 
+// GitHub issue #2621: the same, and a look at the object in the same hold, in which
+// no dup3 or close can take away the reference that the entry has. A look after the
+// hold found nothing when another thread had put a file in the place meanwhile, and
+// the descriptor seemed closed. The kind is Empty for an object that is not there.
+private fn fd_entry_live(process: usize, fd: usize) -> FdEntry {
+    let mut entry: FdEntry = { UnifiedFdKind::Empty, false, false, 0, 0 };
+    match fd_table_hold(process) {
+        FdTableHeld::Missing => {}
+        FdTableHeld::Held(table) => {
+            entry = fd_entry_of(region_pin_record(table.pin), fd);
+            entry.kind = fd_entry_object_kind(entry);
+            fd_table_hold_end(table);
+        }
+    }
+    return entry;
+}
+
+// An entry and its object, pinned in the hold that read the entry. The pin is
+// counted in the object's region, so it stays good after the hold.
+private fn fd_entry_pin(process: usize, fd: usize, entry: &mut FdEntry) -> FdEntryPinned {
+    match fd_table_hold(process) {
+        FdTableHeld::Missing => { return FdEntryPinned::None; }
+        FdTableHeld::Held(table) => {
+            *entry = fd_entry_of(region_pin_record(table.pin), fd);
+            let pinned: FdEntryPinned = fd_entry_pin_in(*entry);
+            fd_table_hold_end(table);
+            return pinned;
+        }
+    }
+}
+
+must_use variant FdEntryPinned {
+    None;
+    Object(exists pool: addr. exists object: usize. RegionPin(SharedObject)[pool, object]);
+}
+
+private fn fd_entry_pin_in(entry: FdEntry) -> FdEntryPinned {
+    if (entry.kind == UnifiedFdKind::Empty) { return FdEntryPinned::None; }
+    match object_pin_handle(&object_pool,
+            unified_object_handle_new(entry.object, entry.generation)) {
+        RegionPinned(SharedObject)::Stale => { return FdEntryPinned::None; }
+        RegionPinned(SharedObject)::Pinned(pin) => { return FdEntryPinned::Object(pin); }
+    }
+}
+
 // The object of a descriptor, when it is there and of the kind that the
 // entry says. GitHub issue #391: the (address, generation) pair is checked
 // by the pool before the record behind it is read; reading an address that
@@ -2143,7 +2188,7 @@ private fn unified_stateless_is_open(process: usize, fd: usize, kind: UnifiedFdK
 // when the number names no live descriptor. A caller that matches on the
 // result names every kind, so a new kind cannot fall through unanswered.
 fn unified_fd_kind(process: usize, fd: usize) -> UnifiedFdKind {
-    return fd_entry_object_kind(fd_entry_read(process, fd));
+    return fd_entry_live(process, fd).kind;
 }
 
 // GitHub issue #391: Full has two causes now and they are both real
@@ -2422,9 +2467,9 @@ fn unified_process_fd_limit_configure(process: usize, soft: usize, hard: usize)
 }
 
 fn unified_socket_lookup(process: usize, fd: usize) -> UnifiedSocketResult {
-    let mut entry: FdEntry = fd_entry_read(process, fd);
+    let mut entry: FdEntry = fd_entry_live(process, fd);
     let mut handle: UnifiedObjectHandle = { entry.object, entry.generation };
-    if (fd_entry_object_kind(entry) == UnifiedFdKind::Socket) {
+    if (entry.kind == UnifiedFdKind::Socket) {
         return UnifiedSocketResult::Found(handle);
     }
     return UnifiedSocketResult::Missing;
@@ -2594,7 +2639,18 @@ must_use variant FdHeld { Missing; Held(FdHold[0]); }
 // `shared` says that the process has another thread. One alone needs no hold: no
 // one else can close its descriptor while it is in the call.
 fn unified_fd_hold(process: usize, fd: usize, shared: bool) -> FdHeld {
-    let mut entry: FdEntry = fd_entry_read(process, fd);
+    match fd_table_hold(process) {
+        FdTableHeld::Missing => { return FdHeld::Missing; }
+        FdTableHeld::Held(table) => {
+            let held: FdHeld = fd_hold_entry(fd_entry_of(region_pin_record(table.pin), fd), shared);
+            fd_table_hold_end(table);
+            return held;
+        }
+    }
+}
+
+// In the hold of the table, in which the entry keeps the file (#2621).
+private fn fd_hold_entry(entry: FdEntry, shared: bool) -> FdHeld {
     if (entry.kind == UnifiedFdKind::Empty) { return FdHeld::Missing; }
     let mut file: UnifiedObjectHandle = { entry.object, entry.generation };
     let mut none: bool = true;
@@ -2810,11 +2866,10 @@ private fn fd_replace_in(ctx: borrow &mut ProcessFdContext, old_fd: usize, new_f
 // generation. Close-on-exec is copied with the descriptor entry; kind,
 // inode and status flags come from the corresponding pinned object.
 fn unified_fd_snapshot(process: usize, fd: usize) -> UnifiedFdSnapshot {
-    let mut entry: FdEntry = fd_entry_read(process, fd);
-    match object_pin_handle(&object_pool,
-            unified_object_handle_new(entry.object, entry.generation)) {
-        RegionPinned(SharedObject)::Stale => { return UnifiedFdSnapshot::Missing; }
-        RegionPinned(SharedObject)::Pinned(object_pin) => {
+    let mut entry: FdEntry = { UnifiedFdKind::Empty, false, false, 0, 0 };
+    match fd_entry_pin(process, fd, &entry) {
+        FdEntryPinned::None => { return UnifiedFdSnapshot::Missing; }
+        FdEntryPinned::Object(object_pin) => {
             let object: &mut SharedObject = region_pin_record(object_pin);
             let found: bool = entry.kind != UnifiedFdKind::Empty && object.kind == entry.kind;
             let mut fields: UnifiedFdFields = {
@@ -2839,11 +2894,10 @@ fn unified_fd_status(process: usize, fd: usize) -> UnifiedFdStatus {
 // O_NONBLOCK of the open file, which every descriptor of it shares. The
 // refcount lock keeps one change of the flags from losing another.
 fn unified_fd_set_nonblocking(process: usize, fd: usize, on: bool) -> UnifiedFdResult {
-    let mut entry: FdEntry = fd_entry_read(process, fd);
-    match object_pin_handle(&object_pool,
-            unified_object_handle_new(entry.object, entry.generation)) {
-        RegionPinned(SharedObject)::Stale => { return UnifiedFdResult::Invalid; }
-        RegionPinned(SharedObject)::Pinned(object_pin) => {
+    let mut entry: FdEntry = { UnifiedFdKind::Empty, false, false, 0, 0 };
+    match fd_entry_pin(process, fd, &entry) {
+        FdEntryPinned::None => { return UnifiedFdResult::Invalid; }
+        FdEntryPinned::Object(object_pin) => {
             let object: &mut SharedObject = region_pin_record(object_pin);
             let guard = object_refcount_take();
             let found: bool = entry.kind != UnifiedFdKind::Empty && object.kind == entry.kind;
@@ -3373,9 +3427,9 @@ fn unified_socket_transport(handle: UnifiedObjectHandle) -> (usize, usize) {
 }
 
 fn unified_file_lookup(process: usize, fd: usize) -> UnifiedFileResult {
-    let mut entry: FdEntry = fd_entry_read(process, fd);
+    let mut entry: FdEntry = fd_entry_live(process, fd);
     let mut handle: UnifiedObjectHandle = { entry.object, entry.generation };
-    if (fd_entry_object_kind(entry) == UnifiedFdKind::OpenFile) {
+    if (entry.kind == UnifiedFdKind::OpenFile) {
         return UnifiedFileResult::Found(handle);
     }
     return UnifiedFileResult::Missing;
@@ -3400,9 +3454,9 @@ fn unified_file_inode(handle: UnifiedObjectHandle) -> usize {
 must_use variant UnifiedDirectoryResult { Missing; Found(UnifiedObjectHandle); }
 
 fn unified_directory_lookup(process: usize, fd: usize) -> UnifiedDirectoryResult {
-    let mut entry: FdEntry = fd_entry_read(process, fd);
+    let mut entry: FdEntry = fd_entry_live(process, fd);
     let mut handle: UnifiedObjectHandle = { entry.object, entry.generation };
-    if (fd_entry_object_kind(entry) == UnifiedFdKind::Directory) {
+    if (entry.kind == UnifiedFdKind::Directory) {
         return UnifiedDirectoryResult::Found(handle);
     }
     return UnifiedDirectoryResult::Missing;
