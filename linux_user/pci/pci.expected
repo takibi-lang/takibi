@@ -123,4 +123,88 @@ faults: stray 0 sized while decoding 0 unmasked early 0 wrong window 0
 -- sweep
 runs 320 found 318 broken lists 4 tables opened 292 msi enabled 298 changed by reading 0
 faults: stray 0 sized while decoding 0 unmasked early 0 wrong window 0
+-- amd64 device space
+a configuration window: at 0x0, first 0xe0000000 large 0x800000000000019b, last 0xefffffff large 0x800000000000019b
+a small BAR: at 0x10000000, first 0x81010000 page 0x800000000000011b, last 0x81010fff page 0x800000000000011b
+a BAR inside a page: at 0x10001800, first 0x81011800 page 0x800000000000011b, last 0x810118ff page 0x800000000000011b
+a BAR over a page end: at 0x10002f00, first 0x81012f00 page 0x800000000000011b, last 0x810130ff page 0x800000000000011b
+a BAR above 4 GiB: at 0x10004000, first 0x3800000000 page 0x800000000000011b, last 0x3800003fff page 0x800000000000011b
+a BAR of 16 MiB: at 0x10200000, first 0x80000000 large 0x800000000000019b, last 0x80ffffff large 0x800000000000019b
+nothing: bad range
+address zero: bad range
+past the physical addresses: bad range
+a wrapping range: bad range
+more than the space: bad range
+RAM: ram
+the last page of RAM: ram
+over the start of RAM: ram
+reserved memory that can be cached: ram
+the page after RAM: at 0x10008000, first 0xff00000 page 0x800000000000011b, last 0xff00fff page 0x800000000000011b
+large pages that reach RAM: ram
+memory-mapped I/O of the map: at 0x10009000, first 0xffc00000 page 0x800000000000011b, last 0xffc00fff page 0x800000000000011b
+the local APIC: reserved
+the MSI addresses: reserved
+the configuration window again: reserved
+a range that ends in the I/O APIC: reserved
+the page of the I/O APIC: reserved
+a BAR at the I/O APIC: reserved
+the I/O APIC with another size: reserved
+a controller's driver elsewhere: reserved
+the I/O APIC: at 0x1000a000, first 0xfec00000 page 0x800000000000011b, last 0xfec0001f page 0x800000000000011b
+the I/O APIC again: reserved
+a BAR at the I/O APIC, after: reserved
+a 2 MiB range over the local APIC: reserved
+a damaged map: ram
+the HPET: reserved
+the rest of the HPET's page: reserved
+the page after the HPET: at 0x0, first 0xfed01000 page 0x800000000000011b, last 0xfed01fff page 0x800000000000011b
+the page of PM1a event: reserved
+the page of PM1b event: reserved
+the page of PM1a control: reserved
+the page of PM1b control: reserved
+the page PM1b control runs into: reserved
+the page of PM2 control: reserved
+the page of the PM timer: reserved
+the page of events 0: reserved
+the page of events 1: reserved
+the page events 1 runs into: reserved
+the page of sleep control: reserved
+the page of sleep status: reserved
+the page of the reset register: reserved
+a page between two registers: at 0x1000, first 0xfed11000 page 0x800000000000011b, last 0xfed11fff page 0x800000000000011b
+beside a full description: at 0x0, first 0xfed11000 page 0x800000000000011b, last 0xfed11fff page 0x800000000000011b
+a port's number as an address: at 0x0, first 0xfed14000 page 0x800000000000011b, last 0xfed14fff page 0x800000000000011b
+no table: at 0x1000, first 0xfed10000 page 0x800000000000011b, last 0xfed10fff page 0x800000000000011b
+a window with no room: full
+a BAR over that window: reserved
+a BAR beside it: at 0x2000, first 0x140000000 page 0x800000000000011b, last 0x140000fff page 0x800000000000011b
+every controller and window kept: at 0x0, first 0x81010000 page 0x800000000000011b, last 0x81010fff page 0x800000000000011b
+a controller dropped: reserved
+a window dropped: reserved
+a DMAR unit: reserved
+the second page of a DMAR unit: reserved
+the page between the DMAR units: at 0x0, first 0xfed92000 page 0x800000000000011b, last 0xfed92fff page 0x800000000000011b
+the last page of the second unit: reserved
+the page after the DMAR units: at 0x1000, first 0xfed95000 page 0x800000000000011b, last 0xfed95fff page 0x800000000000011b
+the end of a 512 KiB IOMMU: reserved
+the page after that IOMMU: at 0x2000, first 0xfd080000 page 0x800000000000011b, last 0xfd080fff page 0x800000000000011b
+the end of a 16 KiB IOMMU: reserved
+the page after a 16 KiB IOMMU: at 0x3000, first 0xfd0c8000 page 0x800000000000011b, last 0xfd0c8fff page 0x800000000000011b
+every IOMMU kept: at 0x0, first 0x81010000 page 0x800000000000011b, last 0x81010fff page 0x800000000000011b
+an IOMMU dropped: reserved
+pages 4089, large 504, leaf tables 8, entries 512
+after too many reservations: reserved
+a whole segment: 0xe0000000 bytes 0x10000000
+buses 64 to 65: 0xe4000000 bytes 0x200000
+last bus before the first: bad
+a base inside a bus: bad
+a base past the physical addresses: bad
+00:00.0 register 0: 0x0
+00:1f.3 register 4: 0xfb010
+ff:1f.7 register 1023: 0xffffffc
+segment 1 bus 65: 0x10111004
+segment 1 bus 63: absent
+segment 1 bus 66: absent
+another base: absent
+another segment: absent
 done

@@ -40,12 +40,12 @@ def main():
             "workload: busy pair measured skew=1 rounds=4 elapsed=10 "
             "cpu_a=9 cpu_b=1 slices=2/1 tickfreq=5 restarts=0\n"
             "profile: cpu name=busy-pair cpu=0 wall_cycles=10 "
-            "el0_cycles=6 el1_cycles=2 irq_cycles=1 idle_cycles=1 "
+            "user_cycles=6 kernel_cycles=2 irq_cycles=1 idle_cycles=1 "
             "context_switches=2 blocks=1 wakeups=1 syscalls=3 "
             "block_read_bytes=1024 block_write_bytes=0 "
             "network_rx_bytes=60 network_tx_bytes=70\n"
             "profile: cpu name=busy-pair cpu=1 wall_cycles=10 "
-            "el0_cycles=1 el1_cycles=0 irq_cycles=0 idle_cycles=9 "
+            "user_cycles=1 kernel_cycles=0 irq_cycles=0 idle_cycles=9 "
             "context_switches=0 blocks=0 wakeups=0 syscalls=0 "
             "block_read_bytes=0 block_write_bytes=0 "
             "network_rx_bytes=0 network_tx_bytes=0\n"
@@ -76,7 +76,7 @@ def main():
         if result.returncode != 0:
             raise RuntimeError(result.stderr)
         parsed = json.loads(artifact.read_text(encoding="ascii"))
-        if (parsed["schema"] != "takibi.kernel.workload/v2" or
+        if (parsed["schema"] != "takibi.kernel.workload/v3" or
                 len(parsed["accounting"]["per_cpu"]) != 2 or
                 parsed["accounting"]["dominant_state"] != "balanced" or
                 parsed["results"]["reported_cpu_cycles"] != [9, 1]):
@@ -169,7 +169,7 @@ def main():
             raise RuntimeError("timeline kind negative control did not reject")
 
         bad_text = uart.read_text(encoding="ascii").replace(
-            "el0_cycles=6", "el0_cycles=5", 1)
+            "user_cycles=6", "user_cycles=5", 1)
         uart.write_text(bad_text, encoding="ascii")
         result = run(
             "collect", "--uart-log", str(uart), "--output", str(artifact),
@@ -183,8 +183,8 @@ def main():
         # because a spurious IRQ nested inside a masked charge counted one
         # span twice. Every other CPU partitions exactly.
         uart.write_text(good_text.replace(
-            "el0_cycles=6 el1_cycles=2 irq_cycles=1 idle_cycles=1",
-            "el0_cycles=7 el1_cycles=2 irq_cycles=2 idle_cycles=0", 1),
+            "user_cycles=6 kernel_cycles=2 irq_cycles=1 idle_cycles=1",
+            "user_cycles=7 kernel_cycles=2 irq_cycles=2 idle_cycles=0", 1),
             encoding="ascii")
         result = run(
             "collect", "--uart-log", str(uart), "--output", str(artifact),

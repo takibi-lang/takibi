@@ -7,16 +7,38 @@
 // many inputs it has, and masks every one. The vector and the destination are
 // then programmed once for a line, which stays masked until it is enabled.
 //
-// The registers are reached in two steps: the number of a register is written
-// to the select word, then the window word is that register.
+// A controller's registers are a pair of words that whoever reaches them must
+// be alone with (ioapic_registers.tkb; GitHub issue #2787). Every pair is in
+// the table of IoApics, inside one lock: each function below takes it for its
+// whole work, a read of an entry together with the write that follows it.
+// Linux does the same with ioapic_lock (arch/x86/kernel/apic/io_apic.c).
+// - The compiler refuses a function that reaches the table without the lock's
+//   guard, or after the guard is given back, and a copy of a pair, of the
+//   table or of IoApics. A caller outside this file cannot name the table.
+// - The lock masks interrupts, so a handler on the holder's core does not
+//   enter between the two steps. An nmi or debug_stopped function that
+//   reaches the lock does not compile.
 //
-// Current limitations (2026-12-27). Keep this list current as call sites
+// Current limitations (2026-12-28). Keep this list current as call sites
 // change.
 // - No kernel target compiles this file yet (GitHub issue #2671).
 //   linux_user/ioapic is the caller, with fake controllers, and
 //   linux_user/virtio_pci through irq_line.tkb.
-// - Nothing takes a lock. The select and window words are one resource per
-//   controller: one caller at a time, interrupts of that core masked.
+// - The lock is a part of the IoApics value. A second IoApics that is opened
+//   on the same controllers has its own lock; the kernel has one
+//   (irq_line.tkb), and nothing refuses a second.
+// - The masking is the platform's mutex_irq_save (mutex.tkb). No AMD64 kernel
+//   has one yet, and a host program's does nothing.
+// - An unsafe function can name the table without the lock
+//   (locked_cell_take_unlocked); none does.
+// - That one function holds the lock for its read and its write is by review:
+//   the types ask that each access holds it, not that both hold it once.
+// - An exception function is not refused: a fault between the two steps that
+//   reaches this driver again would wait for its own core.
+// - ioapics_open holds the lock, interrupts masked, for the whole adoption,
+//   the platform's platform_device_map included.
+// - A mask is not read back (Linux's io_apic_sync), so the write may still be
+//   on its way when the call returns.
 // - Delivery is fixed, to one local APIC by its id (below 255). A higher
 //   x2APIC id needs interrupt remapping.
 // - A PCI function's interrupt pin has no route here: that needs the AML of
@@ -26,13 +48,10 @@
 //   the same number, also when another source's route took that line.
 // - Trusted: the MADT's addresses are I/O APICs.
 
+use "kernel/arch/@/kernel/ioapic_registers.tkb";
 use "kernel/arch/@/kernel/irq_line_id.tkb";
 use "kernel/lib/boot_hardware.tkb";
-use "kernel/lib/device_mmio.tkb";
-
-const IOAPIC_WINDOW_BYTES: u64 = 0x20;
-const IOAPIC_SELECT: usize = 0x00;
-const IOAPIC_DATA: usize = 0x10;
+use "kernel/lib/locked_cell.tkb";
 
 const IOAPIC_REGISTER_VERSION: u32 = 0x01;
 const IOAPIC_REGISTER_ENTRY0: u32 = 0x10;
@@ -51,14 +70,20 @@ const IOAPIC_ENTRY_MASKED: u32 = 0x10000;
 const IOAPIC_VECTOR_FIRST: u32 = 32;
 
 struct IoApic {
-    window: DeviceWindow;
+    registers: IoApicRegisters;
     first_line: u32;
     entries: {0..<121 as usize};
 }
 
-struct IoApics {
+// What the lock of IoApics protects.
+struct IoApicTable {
     private controllers: [IoApic; BOOT_LINE_CONTROLLERS_MAX];
     private count: {0..<9 as usize};
+}
+
+// Zeroed, it has no controller, and ioapics_open fills it.
+struct IoApics {
+    private table: LockedCell(IoApicTable);
 }
 
 must_use variant IoApicsResult {
@@ -99,61 +124,51 @@ must_use variant IoApicFind {
     Input(IoApicInput);
 }
 
-private fn ioapic_read(window: &DeviceWindow, register: u32) -> u32 {
-    device_window_write(window, IOAPIC_SELECT, register);
-    match device_window_read(window, IOAPIC_DATA) {
-        DeviceWord::Outside => { return 0xFFFFFFFF; }
-        DeviceWord::Word(value) => { return value; }
-    }
-}
-
-private fn ioapic_write(window: &DeviceWindow, register: u32, value: u32) {
-    device_window_write(window, IOAPIC_SELECT, register);
-    device_window_write(window, IOAPIC_DATA, value);
-}
-
 private fn ioapic_entry_register(entry: {0..<120 as usize}) -> u32 {
     return IOAPIC_REGISTER_ENTRY0 + (entry as u32) * 2;
 }
 
-private fn ioapic_adopt(ioapics: &mut IoApics, window: DeviceWindow,
-                        first_line: u32) -> IoApicsResult {
-    let version: u32 = ioapic_read(&window, IOAPIC_REGISTER_VERSION);
+// The controller that was just opened in the next slot of the table.
+private fn ioapic_adopt(table: &mut IoApicTable, first_line: u32)
+        -> IoApicsResult {
+    let count: {0..<9 as usize} = table.count;
+    if (count >= BOOT_LINE_CONTROLLERS_MAX) {
+        return IoApicsResult::Incomplete;
+    }
+    let version: u32 = ioapic_register_read(&table.controllers[count].registers,
+                                            IOAPIC_REGISTER_VERSION);
     let entries: usize = (((version >> 16) & 0xFF) as usize) + 1;
     if (entries > IOAPIC_ENTRIES_MAX) { return IoApicsResult::Broken; }
     if (first_line > 0xFFFFFFFF - (entries as u32)) {
         return IoApicsResult::Broken;
     }
     let end: u32 = first_line + (entries as u32);
-    let count: {0..<9 as usize} = ioapics.count;
     for i: usize in 0..<BOOT_LINE_CONTROLLERS_MAX {
         if (i < count) {
-            let other: u32 = ioapics.controllers[i].first_line;
+            let other: u32 = table.controllers[i].first_line;
             let other_end: u32 =
-                other + (ioapics.controllers[i].entries as u32);
+                other + (table.controllers[i].entries as u32);
             if (first_line < other_end && other < end) {
                 return IoApicsResult::Overlap;
             }
         }
     }
-    if (count >= BOOT_LINE_CONTROLLERS_MAX) {
-        return IoApicsResult::Incomplete;
-    }
     for entry: usize in 0..<IOAPIC_ENTRIES_MAX {
         if (entry < entries) {
             let register: u32 = ioapic_entry_register(entry);
-            ioapic_write(&window, register, IOAPIC_ENTRY_MASKED);
-            ioapic_write(&window, register + 1, 0);
+            ioapic_register_write(&table.controllers[count].registers,
+                                  register, IOAPIC_ENTRY_MASKED);
+            ioapic_register_write(&table.controllers[count].registers,
+                                  register + 1, 0);
         }
     }
-    ioapics.controllers[count].window = window;
-    ioapics.controllers[count].first_line = first_line;
-    ioapics.controllers[count].entries = entries;
-    ioapics.count = count + 1;
+    table.controllers[count].first_line = first_line;
+    table.controllers[count].entries = entries;
+    table.count = count + 1;
     return IoApicsResult::Ready;
 }
 
-private fn ioapics_adopt_all(hardware: &BootHardware, ioapics: &mut IoApics)
+private fn ioapics_adopt_all(hardware: &BootHardware, table: &mut IoApicTable)
         -> IoApicsResult {
     if (boot_hardware_line_controllers_found(hardware) !=
             boot_hardware_line_controller_count(hardware)) {
@@ -163,28 +178,27 @@ private fn ioapics_adopt_all(hardware: &BootHardware, ioapics: &mut IoApics)
         match boot_hardware_line_controller_at(hardware, i) {
             BootLineControllerResult::OutOfRange => {}
             BootLineControllerResult::Found(controller) => {
-                match device_window_open(controller.base,
-                                         IOAPIC_WINDOW_BYTES) {
-                    DeviceWindowResult::Refused => {
+                let slot: {0..<9 as usize} = table.count;
+                if (slot >= BOOT_LINE_CONTROLLERS_MAX) {
+                    return IoApicsResult::Incomplete;
+                }
+                if (ioapic_registers_open(&table.controllers[slot].registers,
+                                          controller.base) == false) {
+                    return IoApicsResult::Refused;
+                }
+                match ioapic_adopt(table, controller.first_line) {
+                    IoApicsResult::Ready => {}
+                    IoApicsResult::Incomplete => {
+                        return IoApicsResult::Incomplete;
+                    }
+                    IoApicsResult::Refused => {
                         return IoApicsResult::Refused;
                     }
-                    DeviceWindowResult::Opened(mut window) => {
-                        match ioapic_adopt(ioapics, window,
-                                           controller.first_line) {
-                            IoApicsResult::Ready => {}
-                            IoApicsResult::Incomplete => {
-                                return IoApicsResult::Incomplete;
-                            }
-                            IoApicsResult::Refused => {
-                                return IoApicsResult::Refused;
-                            }
-                            IoApicsResult::Broken => {
-                                return IoApicsResult::Broken;
-                            }
-                            IoApicsResult::Overlap => {
-                                return IoApicsResult::Overlap;
-                            }
-                        }
+                    IoApicsResult::Broken => {
+                        return IoApicsResult::Broken;
+                    }
+                    IoApicsResult::Overlap => {
+                        return IoApicsResult::Overlap;
                     }
                 }
             }
@@ -193,42 +207,51 @@ private fn ioapics_adopt_all(hardware: &BootHardware, ioapics: &mut IoApics)
     return IoApicsResult::Ready;
 }
 
-// Take every controller and mask every input. Anything but Ready leaves no
-// line usable.
-fn ioapics_open(hardware: &BootHardware,
-                ioapics: borrow uninit &mut IoApics) -> IoApicsResult
-        ensures init_fields(ioapics) {
-    zero_fill(ioapics);
-    match ioapics_adopt_all(hardware, ioapics) {
+private fn ioapic_table_open(hardware: &BootHardware, table: &mut IoApicTable)
+        -> IoApicsResult {
+    table.count = 0;
+    match ioapics_adopt_all(hardware, table) {
         IoApicsResult::Ready => { return IoApicsResult::Ready; }
         IoApicsResult::Incomplete => {
-            ioapics.count = 0;
+            table.count = 0;
             return IoApicsResult::Incomplete;
         }
         IoApicsResult::Refused => {
-            ioapics.count = 0;
+            table.count = 0;
             return IoApicsResult::Refused;
         }
         IoApicsResult::Broken => {
-            ioapics.count = 0;
+            table.count = 0;
             return IoApicsResult::Broken;
         }
         IoApicsResult::Overlap => {
-            ioapics.count = 0;
+            table.count = 0;
             return IoApicsResult::Overlap;
         }
     }
 }
 
+// Take every controller and mask every input. Anything but Ready leaves no
+// line usable.
+fn ioapics_open(hardware: &BootHardware, ioapics: &IoApics)
+        -> IoApicsResult {
+    let cell: &LockedCell(IoApicTable) = &ioapics.table;
+    let g = locked_cell_take(cell);
+    let table: &mut IoApicTable = locked_cell_record(g, cell);
+    let result: IoApicsResult = ioapic_table_open(hardware, table);
+    locked_cell_give(cell, g);
+    return result;
+}
+
 // The controller and the entry of a line.
-private fn ioapic_find(ioapics: &IoApics, line: IrqInput) -> IoApicFind {
+private fn ioapic_find(table: &IoApicTable, line: IrqInput) -> IoApicFind {
     let gsi: u32 = irq_input_gsi(line);
     for i: usize in 0..<BOOT_LINE_CONTROLLERS_MAX {
-        if (i < ioapics.count) {
-            let first: u32 = ioapics.controllers[i].first_line;
+        if (i < table.count) {
+            let first: u32 = table.controllers[i].first_line;
             if (gsi >= first) {
                 let offset: usize = (gsi - first) as usize;
-                if (offset < ioapics.controllers[i].entries &&
+                if (offset < table.controllers[i].entries &&
                     offset < IOAPIC_ENTRIES_MAX) {
                     let mut input: IoApicInput = { i, offset };
                     return IoApicFind::Input(input);
@@ -239,45 +262,68 @@ private fn ioapic_find(ioapics: &IoApics, line: IrqInput) -> IoApicFind {
     return IoApicFind::NoController;
 }
 
-// Set the line's entry and leave it masked.
-fn ioapic_line_program(ioapics: &IoApics, line: IrqInput,
-                       route: &IoApicRoute) -> IoApicResult {
-    match ioapic_find(ioapics, line) {
+private fn ioapic_table_program(table: &mut IoApicTable, line: IrqInput,
+                                route: &IoApicRoute) -> IoApicResult {
+    match ioapic_find(table, line) {
         IoApicFind::NoController => { return IoApicResult::NoController; }
         IoApicFind::Input(input) => {
-            let window: &DeviceWindow =
-                &ioapics.controllers[input.controller].window;
+            let i: {0..<8 as usize} = input.controller;
             let register: u32 = ioapic_entry_register(input.entry);
             let mut low: u32 = route.vector | IOAPIC_ENTRY_MASKED;
             if (route.active_low) { low = low | IOAPIC_ENTRY_ACTIVE_LOW; }
             if (route.level_triggered) { low = low | IOAPIC_ENTRY_LEVEL; }
-            ioapic_write(window, register, IOAPIC_ENTRY_MASKED);
-            ioapic_write(window, register + 1, route.apic << 24);
-            ioapic_write(window, register, low);
+            ioapic_register_write(&table.controllers[i].registers,
+                                  register, IOAPIC_ENTRY_MASKED);
+            ioapic_register_write(&table.controllers[i].registers,
+                                  register + 1, route.apic << 24);
+            ioapic_register_write(&table.controllers[i].registers,
+                                  register, low);
             return IoApicResult::Done;
         }
     }
 }
 
-// Change the mask or the destination of a programmed line.
-private fn ioapic_line_change(ioapics: &IoApics, line: IrqInput,
-                              masked: bool) -> IoApicResult {
-    match ioapic_find(ioapics, line) {
+// Set the line's entry and leave it masked.
+fn ioapic_line_program(ioapics: &IoApics, line: IrqInput,
+                       route: &IoApicRoute) -> IoApicResult {
+    let cell: &LockedCell(IoApicTable) = &ioapics.table;
+    let g = locked_cell_take(cell);
+    let table: &mut IoApicTable = locked_cell_record(g, cell);
+    let result: IoApicResult = ioapic_table_program(table, line, route);
+    locked_cell_give(cell, g);
+    return result;
+}
+
+// Change the mask of a programmed line.
+private fn ioapic_table_mask(table: &mut IoApicTable, line: IrqInput,
+                             masked: bool) -> IoApicResult {
+    match ioapic_find(table, line) {
         IoApicFind::NoController => { return IoApicResult::NoController; }
         IoApicFind::Input(input) => {
-            let window: &DeviceWindow =
-                &ioapics.controllers[input.controller].window;
+            let i: {0..<8 as usize} = input.controller;
             let register: u32 = ioapic_entry_register(input.entry);
-            let low: u32 = ioapic_read(window, register);
+            let low: u32 = ioapic_register_read(
+                &table.controllers[i].registers, register);
             if ((low & IOAPIC_ENTRY_VECTOR) < IOAPIC_VECTOR_FIRST) {
                 return IoApicResult::NotProgrammed;
             }
             let mut next: u32 = low & ~IOAPIC_ENTRY_MASKED;
             if (masked) { next = low | IOAPIC_ENTRY_MASKED; }
-            ioapic_write(window, register, next);
+            ioapic_register_write(&table.controllers[i].registers,
+                                  register, next);
             return IoApicResult::Done;
         }
     }
+}
+
+private fn ioapic_line_change(ioapics: &IoApics, line: IrqInput,
+                              masked: bool) -> IoApicResult {
+    let cell: &LockedCell(IoApicTable) = &ioapics.table;
+    let g = locked_cell_take(cell);
+    let table: &mut IoApicTable = locked_cell_record(g, cell);
+    let result: IoApicResult = ioapic_table_mask(table, line, masked);
+    locked_cell_give(cell, g);
+    return result;
 }
 
 fn ioapic_line_enable(ioapics: &IoApics, line: IrqInput) -> IoApicResult {
@@ -288,26 +334,39 @@ fn ioapic_line_mask(ioapics: &IoApics, line: IrqInput) -> IoApicResult {
     return ioapic_line_change(ioapics, line, true);
 }
 
-// Send the line to another local APIC.
-fn ioapic_line_route(ioapics: &IoApics, line: IrqInput,
-                     apic: {0..<255 as u32}) -> IoApicResult {
-    match ioapic_find(ioapics, line) {
+private fn ioapic_table_route(table: &mut IoApicTable, line: IrqInput,
+                              apic: {0..<255 as u32}) -> IoApicResult {
+    match ioapic_find(table, line) {
         IoApicFind::NoController => { return IoApicResult::NoController; }
         IoApicFind::Input(input) => {
-            let window: &DeviceWindow =
-                &ioapics.controllers[input.controller].window;
+            let i: {0..<8 as usize} = input.controller;
             let register: u32 = ioapic_entry_register(input.entry);
-            let low: u32 = ioapic_read(window, register);
+            let low: u32 = ioapic_register_read(
+                &table.controllers[i].registers, register);
             if ((low & IOAPIC_ENTRY_VECTOR) < IOAPIC_VECTOR_FIRST) {
                 return IoApicResult::NotProgrammed;
             }
             // The destination is changed while the entry is masked.
-            ioapic_write(window, register, low | IOAPIC_ENTRY_MASKED);
-            ioapic_write(window, register + 1, apic << 24);
-            ioapic_write(window, register, low);
+            ioapic_register_write(&table.controllers[i].registers,
+                                  register, low | IOAPIC_ENTRY_MASKED);
+            ioapic_register_write(&table.controllers[i].registers,
+                                  register + 1, apic << 24);
+            ioapic_register_write(&table.controllers[i].registers,
+                                  register, low);
             return IoApicResult::Done;
         }
     }
+}
+
+// Send the line to another local APIC.
+fn ioapic_line_route(ioapics: &IoApics, line: IrqInput,
+                     apic: {0..<255 as u32}) -> IoApicResult {
+    let cell: &LockedCell(IoApicTable) = &ioapics.table;
+    let g = locked_cell_take(cell);
+    let table: &mut IoApicTable = locked_cell_record(g, cell);
+    let result: IoApicResult = ioapic_table_route(table, line, apic);
+    locked_cell_give(cell, g);
+    return result;
 }
 
 // How the PC's legacy interrupt `source` reaches the I/O APICs: its line and

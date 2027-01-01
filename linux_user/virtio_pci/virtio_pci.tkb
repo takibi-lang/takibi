@@ -1,6 +1,8 @@
 // GitHub issue #2673: kernel/drivers/virtio_pci_transport.tkb against a fake
-// virtio-pci machine, with the maintained block driver on top of it. The
-// verdict does not depend on a PC: the transport only reads and writes
+// virtio-pci machine, with the maintained block and network drivers on top of
+// it. The network driver is the copy that the MMIO fixtures run
+// (scripts/build_virtio_net_native_fixture.py), so the ring code is the one of
+// both transports. The verdict does not depend on a PC: the transport only reads and writes
 // configuration words and device registers, and the ring code only memory.
 //
 // The fake has two functions, a block device and a network device. Each keeps
@@ -23,30 +25,49 @@
 //   and its MAC
 //   that message's line, opened and driven (kernel/arch/amd64's irq_line.tkb,
 //   GitHub issue #2763), then an input of a fake I/O APIC as a line
+//   the network driver: its queues, frames received by the message, frames
+//   sent, the MAC
 //   a sweep that damages every configuration word of the block function
 //   a device that is gone
 
+use "_build/virtio-net-native/driver.tkb";
 use "kernel/arch/@/kernel/irq_line.tkb";
 use "kernel/drivers/block/virtio_blk.tkb";
 use "kernel/drivers/pci/pci.tkb";
 use "kernel/drivers/pci/pci_message.tkb";
 use "kernel/lib/atomic_word.tkb";
 use "kernel/lib/boot_hardware.tkb";
+use "kernel/lib/device_mmio.tkb";
 use "linux_user/common/print.tkb";
 use "linux_user/common_linux/print.tkb";
 use "linux_user/common_linux/uart.tkb";
 
 // ---- the kernel names the block driver's files call ----
 
-// One host thread: nothing to mask, to preempt or to wake.
+// One host thread: nothing to preempt or to wake. The mask is a count that the
+// fake I/O APIC reads (GitHub issue #2787): the driver reaches its registers
+// between mutex_irq_save and mutex_irq_restore, or the run says so.
 linear struct PreemptOff[unit: usize] { private held: usize; }
 fn preempt_span_begin() -> PreemptOff[0] {
     let mut span: PreemptOff[0] = { 1 };
     return span;
 }
 fn preempt_span_end(span: sink PreemptOff[0]) {}
-fn mutex_irq_save() -> usize { return 0; }
-fn mutex_irq_restore(flags: usize) {}
+private let mut fake_irq_depth: AtomicWord;
+private let mut seen_ioapic_access: AtomicWord;
+private let mut seen_ioapic_unmasked: AtomicWord;
+fn mutex_irq_save() -> usize {
+    return atomic_word_fetch_add(&fake_irq_depth, 1);
+}
+fn mutex_irq_restore(flags: usize) {
+    atomic_word_store(&fake_irq_depth, flags);
+}
+fn ioapic_access() {
+    count(&seen_ioapic_access);
+    if (atomic_word_load(&fake_irq_depth) == 0) {
+        count(&seen_ioapic_unmasked);
+    }
+}
 fn task_mutex_wake(address: usize) {}
 fn task_mutex_acquire(m: &TaskMutex @ id)
         !{locks, may_block, acquires_lock_30_connection} borrows(m) {
@@ -59,7 +80,7 @@ fn counter_read() -> u64 {
     return atomic_word_load(&fake_now) as u64;
 }
 fn counter_frequency() -> u64 { return 50; }
-fn kernel_invariant_stop() !{noreturn} {
+fn kernel_invariant_stop() !{noreturn, kernel_stop} {
     uart_puts(bs"FAIL: the driver stopped on an invariant\n");
     linux_exit(1);
     while (true) {}
@@ -72,6 +93,25 @@ fn set_once_unset_stop() {
     uart_puts(bs"FAIL: a set-once word read before its write\n");
     linux_exit(1);
 }
+// The network driver's needs beyond those: the stop authority that its DDB
+// look names, the profiler's notes, the log, and the wait of a transmit, which
+// this device never leaves unfinished.
+linear struct MachineStopped[stop: addr] { private owner: usize; }
+let mut kernel_world_stop: AtomicWord;
+fn workload_profile_note_network_rx(len: usize) {}
+fn workload_profile_note_network_tx(len: usize) {}
+private let mut seen_interrupts: AtomicWord;
+fn virtio_fixture_notify() {
+    atomic_word_store(&seen_interrupts,
+                      atomic_word_load(&seen_interrupts) + 1);
+}
+private let mut seen_waits: AtomicWord;
+fn workload_profile_interrupt_wait() !{may_block} {
+    atomic_word_store(&seen_waits, atomic_word_load(&seen_waits) + 1);
+}
+// The platform's route of the NIC's line: to core 1, whose APIC is 3.
+fn nic_irq_route(line: IrqLine) { irq_line_route(line, 1); }
+
 // ---- the fake machine ----
 
 const BLK: usize = 0;
@@ -130,6 +170,8 @@ private let mut knob_refuse_features: AtomicWord;
 // The status reads after a reset that do not yet show 0.
 private let mut knob_reset_reads: AtomicWord;
 private let mut knob_drop_requests: AtomicWord;
+// The network device moves frames: set for the network driver's scenario.
+private let mut knob_net_runs: AtomicWord;
 private let mut knob_gone: AtomicWord;
 
 // What the device saw.
@@ -238,9 +280,144 @@ fn device_complete(queue: {0..<4 as usize}, head: usize) {
     poke16(used + 2, (((index as u32) + 1) & 0xFFFF) as u16);
 }
 
+// ---- the network device's work ----
+
+// With VIRTIO_F_VERSION_1 a frame follows a header of 12 bytes.
+const NET_HEADER: usize = 12;
+
+// The frames that the device took from the transmit queue.
+private let mut seen_frames: AtomicWord;
+private let mut seen_frame_length: AtomicWord;
+private let mut seen_frame_sum: AtomicWord;
+private let mut seen_header_bytes: AtomicWord;
+
+private fn net_used_add(q: {0..<4 as usize}, head: usize, written: u32) {
+    let used: usize = atomic_word_load(&dev_queue_used[q]);
+    let index: u16 = peek16(used + 2);
+    let element: usize = used + 4 + ((index as usize) % 8) * 8;
+    poke32(element, head as u32);
+    poke32(element + 4, written);
+    poke16(used + 2, (((index as u32) + 1) & 0xFFFF) as u16);
+}
+
+must_use variant NetChain {
+    None;
+    // The head of the next chain that the driver offered, taken.
+    Head(usize);
+}
+
+private fn net_next(q: {0..<4 as usize}) -> NetChain {
+    let avail: usize = atomic_word_load(&dev_queue_avail[q]);
+    let last: u16 = atomic_word_load(&dev_last_avail[q]) as u16;
+    if (last == peek16(avail + 2)) { return NetChain::None; }
+    let head: usize = peek16(avail + 4 + ((last as usize) % 8) * 2) as usize;
+    if (head >= 8) {
+        count(&seen_bad_queue);
+        return NetChain::None;
+    }
+    atomic_word_store(&dev_last_avail[q], ((last as usize) + 1) & 0xFFFF);
+    return NetChain::Head(head);
+}
+
+// Every frame on the transmit queue.
+private fn net_transmitted() {
+    let q: {0..<4 as usize} = NET * 2 + 1;
+    for step: usize in 0..<8 {
+        match net_next(q) {
+            NetChain::None => { return; }
+            NetChain::Head(head) => {
+                let desc: usize =
+                    atomic_word_load(&dev_queue_desc[q]) + head * 16;
+                let address: usize = peek64(desc) as usize;
+                let length: usize = peek32(desc + 8) as usize;
+                if ((peek16(desc + 12) & 3) != 0 || length < NET_HEADER ||
+                    length > NET_HEADER + 1514) {
+                    count(&seen_bad_queue);
+                    return;
+                }
+                let mut header: usize = 0;
+                for i: usize in 0..<NET_HEADER {
+                    header = header + (peek8(address + i) as usize);
+                }
+                let mut sum: usize = 0;
+                for i: usize in 0..<1514 {
+                    if (i < length - NET_HEADER) {
+                        sum = sum + (peek8(address + NET_HEADER + i) as usize);
+                    }
+                }
+                atomic_word_store(&seen_header_bytes, header);
+                atomic_word_store(&seen_frame_length, length - NET_HEADER);
+                atomic_word_store(&seen_frame_sum, sum);
+                count(&seen_frames);
+                net_used_add(q, head, 0);
+            }
+        }
+    }
+}
+
+// The mask under which the platform's dispatch runs a handler.
+linear struct FakeMask[unit: usize] { private held: usize; }
+private fn fake_mask_take() -> FakeMask[0] !{irq_masking_guard} {
+    let mut mask: FakeMask[0] = { 1 };
+    return mask;
+}
+private fn fake_mask_give(mask: sink FakeMask[0]) !{restores_saved_irq} {}
+
+// The function writes its message: it arrives unless the entry is masked, and
+// the platform's dispatch calls the driver's handler for the net line.
+private fn net_message() {
+    if ((atomic_word_load(&fake_table[NET * TABLE_SLOT_WORDS + 3]) & 1) == 0) {
+        let mask = fake_mask_take();
+        virtio_net_irq_handler();
+        fake_mask_give(mask);
+    }
+}
+
+// A frame of `length` bytes from the wire, byte i being (seed + i) % 251, into
+// the next receive buffer.
+fn net_receive(seed: usize, length: {0..<1515 as usize}) -> bool {
+    let q: {0..<4 as usize} = NET * 2;
+    match net_next(q) {
+        NetChain::None => { return false; }
+        NetChain::Head(head) => {
+            let desc: usize =
+                atomic_word_load(&dev_queue_desc[q]) + head * 16;
+            let address: usize = peek64(desc) as usize;
+            if ((peek16(desc + 12) & 2) == 0 ||
+                (peek32(desc + 8) as usize) < NET_HEADER + length) {
+                count(&seen_bad_queue);
+                return false;
+            }
+            for i: usize in 0..<NET_HEADER { poke8(address + i, 0); }
+            for i: usize in 0..<1514 {
+                if (i < length) {
+                    poke8(address + NET_HEADER + i,
+                          ((seed + i) % 251) as u8);
+                }
+            }
+            net_used_add(q, head, (NET_HEADER + length) as u32);
+            net_message();
+            return true;
+        }
+    }
+}
+
 fn device_kick(slot: {0..<SLOTS as usize}, queue: {0..<2 as usize}) {
     let q: {0..<4 as usize} = slot * 2 + queue;
-    if (slot != BLK) { return; }
+    if (slot != BLK) {
+        if (atomic_word_load(&knob_net_runs) == 0) { return; }
+        if ((atomic_word_load(&dev_status[slot]) & 4) == 0 ||
+            atomic_word_load(&dev_queue_enabled[q]) == 0) {
+            count(&seen_bad_queue);
+            return;
+        }
+        // A kick of the receive queue only offers buffers.
+        if (queue == 1) {
+            net_transmitted();
+            net_message();
+        }
+        return;
+    }
     if ((atomic_word_load(&dev_status[slot]) & 4) == 0 ||
         atomic_word_load(&dev_queue_enabled[q]) == 0) {
         count(&seen_bad_queue);
@@ -442,6 +619,15 @@ fn register_write(slot: {0..<SLOTS as usize}, offset: usize, width: usize,
     count(&seen_stray);
 }
 
+// The two that the driver copy asks of its fixture: where a queue's avail ring
+// is, read from the device's registers, and its index, read from memory as the
+// device does.
+fn virtio_fixture_note_avail(queue: {0..<2 as usize}) {}
+fn virtio_fixture_avail_idx(queue: {0..<2 as usize}) -> VirtioRingIndex {
+    let avail: usize = atomic_word_load(&dev_queue_avail[NET * 2 + queue]);
+    return peek16(avail + 2) as VirtioRingIndex;
+}
+
 // ---- an I/O APIC ----
 
 // A select word and a window word, 24 inputs (linux_user/ioapic has the fuller
@@ -487,10 +673,28 @@ fn ioapic_word_write(value: u32) {
 
 // ---- the platform ----
 
-fn platform_device_map(base: u64, bytes: u64) -> DeviceMapResult {
+// What the platform's map was last asked for.
+private let mut mapped_base: AtomicWord;
+private let mut mapped_bytes: AtomicWord;
+
+fn platform_device_map(base: u64, bytes: u64, asker: DeviceRangeUse)
+        -> DeviceMapResult {
+    atomic_word_store(&mapped_base, base as usize);
+    atomic_word_store(&mapped_bytes, bytes as usize);
+    // The I/O APIC's registers are its driver's, and the BARs a device's.
+    // The notify structure of doorbells(), in a BAR larger than the registers
+    // that this machine answers. Nothing is accessed through it.
+    if (base == FAKE_BAR + (FAKE_NOTIFY as u64) && bytes == 0x10000) {
+        if (asker != DeviceRangeUse::Device) { return DeviceMapResult::Refused; }
+        return DeviceMapResult::Mapped(FAKE_MAPPED + FAKE_NOTIFY);
+    }
     if (base == FAKE_IOAPIC && bytes == 0x20) {
+        if (asker != DeviceRangeUse::LineController) {
+            return DeviceMapResult::Refused;
+        }
         return DeviceMapResult::Mapped(FAKE_MAPPED_IOAPIC);
     }
+    if (asker != DeviceRangeUse::Device) { return DeviceMapResult::Refused; }
     for slot: usize in 0..<SLOTS {
         let start: u64 = FAKE_BAR + (slot as u64) * FAKE_BAR_STEP;
         if (base >= start && bytes <= FAKE_BAR_BYTES &&
@@ -603,6 +807,7 @@ fn platform_device_read16(address: usize) -> u16 {
 }
 fn platform_device_read32(address: usize) -> u32 {
     if (address == FAKE_MAPPED_IOAPIC + 0x10) {
+        ioapic_access();
         return ioapic_word(atomic_word_load(&ioapic_select));
     }
     return fake_read(address, 4);
@@ -615,8 +820,10 @@ fn platform_device_write16(address: usize, value: u16) {
 }
 fn platform_device_write32(address: usize, value: u32) {
     if (address == FAKE_MAPPED_IOAPIC) {
+        ioapic_access();
         atomic_word_store(&ioapic_select, value as usize);
     } else if (address == FAKE_MAPPED_IOAPIC + 0x10) {
+        ioapic_access();
         ioapic_word_write(value);
     } else {
         fake_write(address, 4, value);
@@ -662,7 +869,9 @@ fn pci_config_read(function: &PciFunction, register: {0..<1024 as usize})
             if (slot < SLOTS && register < WORDS) {
                 return fake_get(slot, register);
             }
-            return 0;
+            // Extended space. A capability is not read from here, and the
+            // value would pass as any field of one.
+            return 0x40;
         }
     }
 }
@@ -866,11 +1075,23 @@ fn refusals(phase: borrow BootPhase[boot], hardware: &BootHardware,
     attach_case(bs"capability past the last place", phase, hardware, functions,
                 device, 4, VirtioDevice::Block);
     fake_blk();
+    // The only usable notify capability, at 0xF0: its multiplier would be
+    // past the first 256 bytes.
+    fake_set(BLK, 20, 0x09 | (0xF0 << 8) | (20 << 16) | (2 << 24), 0);
+    fake_set(BLK, 21, 6, 0);
+    fake_set(BLK, 60, 0x09 | (0x70 << 8) | (20 << 16) | (2 << 24), 0);
+    fake_set(BLK, 61, 4, 0);
+    fake_set(BLK, 62, FAKE_NOTIFY as u32, 0);
+    fake_set(BLK, 63, 0x1000, 0);
+    attach_case(bs"notify multiplier past the last place", phase, hardware,
+                functions, device, 4, VirtioDevice::Block);
+    fake_blk();
     fake_set(BLK, 20, 0x09 | (0x70 << 8) | (16 << 16) | (2 << 24), 0);
     attach_case(bs"notify without a multiplier", phase, hardware, functions,
                 device, 4, VirtioDevice::Block);
     fake_blk();
-    fake_set(BLK, 22, (FAKE_NOTIFY as u32) + 1, 0);
+    // Odd, and still inside the BAR.
+    fake_set(BLK, 22, (FAKE_NOTIFY as u32) - 1, 0);
     attach_case(bs"notify at an odd address", phase, hardware, functions,
                 device, 4, VirtioDevice::Block);
     fake_blk();
@@ -904,18 +1125,17 @@ fn refusals(phase: borrow BootPhase[boot], hardware: &BootHardware,
 
 // ---- every configuration word damaged ----
 
-// Whether a structure that was found lies in a memory BAR of the function,
-// aligned and long enough.
-fn range_inside(device: &PciDevice, range: &VirtioPciRange, step: u64,
-                bytes: u64) -> bool {
-    if ((range.base & (step - 1)) != 0 || range.bytes < bytes) {
-        return false;
-    }
+// Whether the range that was last asked of the platform's map lies in a
+// memory BAR of the function, aligned and long enough.
+fn mapped_inside(device: &PciDevice, step: u64, bytes: u64) -> bool {
+    let base: u64 = atomic_word_load(&mapped_base) as u64;
+    let length: u64 = atomic_word_load(&mapped_bytes) as u64;
+    if ((base & (step - 1)) != 0 || length < bytes) { return false; }
     for index: usize in 0..<6 {
         match pci_device_bar(device, index) {
             PciBar::Memory(mut bar) => {
-                if (range.base >= bar.base && range.bytes <= bar.bytes &&
-                    range.base - bar.base <= bar.bytes - range.bytes) {
+                if (base >= bar.base && length <= bar.bytes &&
+                    base - bar.base <= bar.bytes - length) {
                     return true;
                 }
             }
@@ -927,6 +1147,33 @@ fn range_inside(device: &PciDevice, range: &VirtioPciRange, step: u64,
         }
     }
     return false;
+}
+
+// Each window that a complete layout opens, held to the function's BARs; the
+// number that are not. A layout that is not complete has no value to open.
+fn outside_bars(device: &PciDevice, layout: &VirtioPciLayout) -> usize {
+    let mut outside: usize = 0;
+    match virtio_pci_common_open(layout) {
+        DeviceWindowResult::Refused => {}
+        DeviceWindowResult::Opened(_) => {}
+    }
+    if (mapped_inside(device, 4, 0x38) == false) { outside = outside + 1; }
+    match virtio_pci_notify_open(layout) {
+        VirtioPciNotifyResult::Refused => {}
+        VirtioPciNotifyResult::Opened(_) => {}
+    }
+    if (mapped_inside(device, 2, 2) == false) { outside = outside + 1; }
+    match virtio_pci_isr_open(layout) {
+        DeviceWindowResult::Refused => {}
+        DeviceWindowResult::Opened(_) => {}
+    }
+    if (mapped_inside(device, 1, 1) == false) { outside = outside + 1; }
+    match virtio_pci_config_open(layout) {
+        DeviceWindowResult::Refused => {}
+        DeviceWindowResult::Opened(_) => {}
+    }
+    if (mapped_inside(device, 4, 8) == false) { outside = outside + 1; }
+    return outside;
 }
 
 fn damaged_word(case_number: usize, old: u32) -> u32 {
@@ -957,20 +1204,12 @@ fn sweep(hardware: &BootHardware, functions: &mut PciFunctions,
                 FakeRead::Read => {
                     let mut function: PciFunction =
                         pci_device_function(device);
-                    let mut layout: VirtioPciLayout;
-                    virtio_pci_layout(&function, device, 8, &layout);
-                    if (layout.found == 0xF) { complete = complete + 1; }
-                    if (((layout.found & 1) != 0 &&
-                         range_inside(device, &layout.common, 4, 0x38) ==
-                             false) ||
-                        ((layout.found & 2) != 0 &&
-                         range_inside(device, &layout.notify, 2, 2) == false) ||
-                        ((layout.found & 4) != 0 &&
-                         range_inside(device, &layout.isr, 1, 1) == false) ||
-                        ((layout.found & 8) != 0 &&
-                         range_inside(device, &layout.device, 4, 8) ==
-                             false)) {
-                        outside = outside + 1;
+                    match virtio_pci_layout(&function, device, 8) {
+                        VirtioPciLayoutResult::Incomplete => {}
+                        VirtioPciLayoutResult::Complete(mut layout) => {
+                            complete = complete + 1;
+                            outside = outside + outside_bars(device, &layout);
+                        }
                     }
                 }
             }
@@ -983,6 +1222,77 @@ fn sweep(hardware: &BootHardware, functions: &mut PciFunctions,
     uart_puts(bs" outside a BAR ");
     print_dec(outside);
     uart_puts(bs"\n");
+}
+
+// ---- doorbells ----
+
+fn doorbell_case(name: []const u8, notify: &VirtioPciNotify,
+                 notify_off: u16) {
+    uart_put_text(name);
+    match virtio_pci_doorbell(notify, notify_off) {
+        VirtioPciDoorbell::Outside => { uart_puts(bs": outside\n"); }
+        VirtioPciDoorbell::At(at) => {
+            uart_puts(bs": at ");
+            print_dec(at);
+            uart_puts(bs"\n");
+        }
+    }
+}
+
+// A queue's notify address is the device's notify offset times its
+// multiplier, inside what is mapped of the notify structure: 64 KiB at most,
+// whatever the function states.
+fn doorbells(hardware: &BootHardware, functions: &mut PciFunctions,
+             device: &mut PciDevice) {
+    fake_blk();
+    // A BAR of 256 KiB, a notify structure of 128 KiB, a multiplier of 4 KiB.
+    fake_set(BLK, 8, (FAKE_BAR & 0xFFFFFFFF) as u32 | 0x4, 0xFFFC0000);
+    fake_set(BLK, 23, 0x20000, 0);
+    fake_set(BLK, 24, 0x1000, 0);
+    // A device configuration of 4 KiB.
+    fake_set(BLK, 35, 0x1000, 0);
+    match read_function(hardware, functions, 4, device) {
+        FakeRead::Gone => { uart_puts(bs"FAIL: absent\n"); }
+        FakeRead::Read => {
+            let mut function: PciFunction = pci_device_function(device);
+            match virtio_pci_layout(&function, device, 8) {
+                VirtioPciLayoutResult::Incomplete => {
+                    uart_puts(bs"FAIL: incomplete\n");
+                }
+                VirtioPciLayoutResult::Complete(mut layout) => {
+                    match virtio_pci_config_open(&layout) {
+                        DeviceWindowResult::Refused => {
+                            uart_puts(bs"FAIL: refused\n");
+                        }
+                        DeviceWindowResult::Opened(_) => {
+                            line(bs"configuration bytes mapped: ",
+                                 atomic_word_load(&mapped_bytes));
+                        }
+                    }
+                    match virtio_pci_notify_open(&layout) {
+                        VirtioPciNotifyResult::Refused => {
+                            uart_puts(bs"FAIL: refused\n");
+                        }
+                        VirtioPciNotifyResult::Opened(mut notify) => {
+                            line(bs"notify bytes mapped: ",
+                                 atomic_word_load(&mapped_bytes));
+                            doorbell_case(bs"doorbell 0", &notify, 0);
+                            doorbell_case(bs"doorbell 15", &notify, 15);
+                            doorbell_case(bs"doorbell 16, in the stated structure",
+                                          &notify, 16);
+                            doorbell_case(bs"doorbell 65535", &notify, 0xFFFF);
+                            let sent: usize =
+                                atomic_word_load(&seen_notifies);
+                            virtio_pci_ring(&notify, 0x10000, 0);
+                            line(bs"writes past the mapped notify: ",
+                                 atomic_word_load(&seen_notifies) - sent);
+                        }
+                    }
+                }
+            }
+        }
+    }
+    print_faults();
 }
 
 // ---- the block driver ----
@@ -1042,6 +1352,12 @@ fn driver(phase: borrow BootPhase[boot], hardware: &BootHardware,
                 device, 4, VirtioDevice::Block);
     attach_case(bs"block again", phase, hardware, functions, device, 4,
                 VirtioDevice::Block);
+    // The function above has the transitional device id. The modern one is a
+    // block device too.
+    fake_set(BLK, 0, 0x10421AF4, 0);
+    attach_case(bs"block of the modern id", phase, hardware, functions, device,
+                4, VirtioDevice::Block);
+    fake_set(BLK, 0, 0x10011AF4, 0);
     yes(bs"present: ", virtio_transport_present(VirtioDevice::Block));
     let guard = block_device_take_unaccounted();
     line(bs"capacity in sectors: ", virtio_blk_capacity_sectors(guard));
@@ -1403,6 +1719,136 @@ fn input_lines(phase: borrow BootPhase[boot], hardware: &mut BootHardware) {
          atomic_word_load(&knob_meanwhile_input));
     line(bs"destinations moved while unmasked: ",
          atomic_word_load(&seen_moved_unmasked));
+    yes(bs"the I/O APIC was reached: ",
+        atomic_word_load(&seen_ioapic_access) != 0);
+    line(bs"I/O APIC accesses with interrupts unmasked: ",
+         atomic_word_load(&seen_ioapic_unmasked));
+    print_faults();
+}
+
+// ---- the network driver ----
+
+// How many frames arrived, or left, as they were given.
+struct NetTally { good: usize; }
+
+// One frame from the wire to the stack and back to the ring.
+private fn net_one_received(ready: sink NetRxCanAcquire[net], seed: usize,
+                            length: {0..<1515 as usize}, tally: &mut NetTally)
+        -> NetRxCanAcquire[net] {
+    if (net_receive(seed, length) == false) {
+        uart_puts(bs"FAIL: no receive buffer\n");
+        return ready;
+    }
+    match net_rx_acquire(ready) {
+        NetRxAcquire::None(r) => {
+            uart_puts(bs"FAIL: no frame\n");
+            return r;
+        }
+        NetRxAcquire::Acquired(packet) => {
+            let frame = net_rx_frame(packet);
+            let got: usize = net_rx_len(packet) as usize;
+            let mut same: bool = got == length;
+            for i: usize in 0..<1514 {
+                if (i < length && same) {
+                    if (frame[i] != ((seed + i) % 251) as u8) {
+                        same = false;
+                    }
+                }
+            }
+            if (same) { tally.good = tally.good + 1; }
+            return net_rx_release(packet);
+        }
+    }
+}
+
+private fn net_one_sent(ready: sink NetRxCanAcquire[net], seed: usize,
+                        length: {0..<1515 as usize}, tally: &mut NetTally)
+        -> NetRxCanAcquire[net] !{may_block} {
+    let mut frame: [u8; 1514];
+    let mut sum: usize = 0;
+    for i: usize in 0..<1514 {
+        frame[i] = ((seed + i * 3) % 251) as u8;
+        if (i < length) { sum = sum + (frame[i] as usize); }
+    }
+    let before: usize = atomic_word_load(&seen_frames);
+    let r = net_transmit_ready(ready, frame[0..<1514], length as i32);
+    if (atomic_word_load(&seen_frames) == before + 1 &&
+        atomic_word_load(&seen_frame_length) == length &&
+        atomic_word_load(&seen_frame_sum) == sum &&
+        atomic_word_load(&seen_header_bytes) == 0) {
+        tally.good = tally.good + 1;
+    }
+    return r;
+}
+
+private fn net_traffic(ready: sink NetRxCanAcquire[net]) !{may_block} {
+    let mut r = ready;
+    let mut tally: NetTally = { 0 };
+    // Past the eight entries of a ring, twice.
+    for i: usize in 0..<20 {
+        let length: {0..<1515 as usize} = 60 + i * 70;
+        r = net_one_received(r, i, length, &tally);
+    }
+    line(bs"frames received as sent: ", tally.good);
+    line(bs"interrupts the driver took: ",
+         atomic_word_load(&seen_interrupts));
+    tally.good = 0;
+    for i: usize in 0..<20 {
+        let length: {0..<1515 as usize} = 60 + i * 70;
+        r = net_one_sent(r, i, length, &tally);
+    }
+    line(bs"frames sent as given: ", tally.good);
+    // Past the eight entries, the indices that both sides count.
+    let mut at: VirtioNetShadows = virtio_net_shadows(r);
+    line(bs"receive used: ", at.rx_used_seen as u16 as usize);
+    line(bs"receive offered: ", at.rx_avail_idx as u16 as usize);
+    line(bs"transmit used: ", at.tx_used_seen as u16 as usize);
+    line(bs"transmit offered: ", at.tx_avail_idx as u16 as usize);
+    line(bs"notify offset of the last: ", atomic_word_load(&seen_notify_at));
+    line(bs"transmit timeouts: ", net_tx_timeout_count());
+    line(bs"transmit waits: ", atomic_word_load(&seen_waits));
+    line(bs"log lines: ", atomic_word_load(&timeout_logs));
+    let mut mac: [u8; 6];
+    zero_fill(&mac);
+    net_read_mac(mac[0..<6]);
+    uart_puts(bs"MAC:");
+    for i: usize in 0..<6 {
+        uart_puts(bs" ");
+        print_hex(mac[i] as u32);
+    }
+    uart_puts(bs"\n");
+    net_shutdown(r);
+}
+
+// The maintained driver over the function that network() attached, with the
+// line that message_lines() opened.
+fn net_driver() !{may_block} {
+    atomic_word_store(&knob_queue_max, 256);
+    atomic_word_store(&knob_notify_off[0], 0);
+    atomic_word_store(&knob_notify_off[1], 2);
+    atomic_word_store(&knob_refuse_vector, 0);
+    atomic_word_store(&knob_reset_reads, 0);
+    atomic_word_store(&knob_net_runs, 1);
+    yes(bs"found: ", virtio_net_find());
+    match net_init() {
+        NetInitResult::Failed => { uart_puts(bs"FAIL: net_init\n"); }
+        NetInitResult::Ready(r) => {
+            uart_puts(bs"features: ");
+            print_hex(atomic_word_load(&drv_features[2]) as u32);
+            uart_puts(bs" ");
+            print_hex(atomic_word_load(&drv_features[3]) as u32);
+            uart_puts(bs" status: ");
+            print_dec(atomic_word_load(&dev_status[NET]));
+            uart_puts(bs"\n");
+            line(bs"receive queue size: ",
+                 atomic_word_load(&dev_queue_size[NET * 2]));
+            line(bs"transmit queue vector: ",
+                 atomic_word_load(&dev_queue_vector[NET * 2 + 1]));
+            print_message(bs"the line after net_init", 0);
+            net_traffic(r);
+        }
+    }
+    atomic_word_store(&knob_net_runs, 0);
     print_faults();
 }
 
@@ -1424,7 +1870,7 @@ fn gone() {
     print_faults();
 }
 
-fn app_main() {
+fn app_main() !{may_block} {
     let mut hardware: BootHardware;
     zero_fill(&hardware);
     boot_hardware_clear_pci_windows(&hardware);
@@ -1446,7 +1892,9 @@ fn app_main() {
     network(phase, &hardware, &functions, &device);
     message_lines(phase, &device);
     input_lines(phase, &hardware);
+    net_driver();
     sweep(&hardware, &functions, &device);
+    doorbells(&hardware, &functions, &device);
     gone();
     boot_phase_end(phase);
 }

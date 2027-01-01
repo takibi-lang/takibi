@@ -4,12 +4,14 @@ compile that bypasses KERNEL_COMPILE_FLAGS, one that respells a shared flag
 beside it, a flags variable that respells one, and a kernel-compiling script
 that spells its own flags, and an opt-out of a strict default (#1027) in
 a kernel recipe, flags variable or unlisted script are each refused; an
-x86_64 kernel compile without confinement or without the execution model
-(#2671) is refused, also through a flags variable; the EL0 define and a
+x86_64 kernel compile without confinement, without the execution model
+(#2671) or without the allowed callers (#2673) is refused, also through a
+flags variable; the EL0 define and a
 prerequisite line are not invocations; each raw-dereference ratchet line of
 the real Makefile removed, made harmless or pointed at another object, and
-each of its prerequisites removed, is refused (#2784); the real Makefile and
-scripts are accepted."""
+each of its prerequisites removed, is refused (#2784); a check run on an
+arm64 kernel's output that the AMD64 section of docs/BUILD_CHECKS.md does not
+name is refused (#2778); the real Makefile and scripts are accepted."""
 
 import sys
 from pathlib import Path
@@ -36,6 +38,7 @@ OPT_OUT = ("\nplanted.o: kernel/kernel/main.tkb\n"
 OPT_OUT_VAR = "\nKERNEL_PLANTED_FLAGS := $(KERNEL_QEMU_COMPILE_FLAGS) --no-frame-pointers\n"
 AMD64 = ("\nplanted.o: kernel/arch/amd64/boot/main.tkb\n"
          "\t$(TAKIBI) $< $(KERNEL_AMD64_COMPILE_FLAGS) {} -o $@\n")
+CALLERS = "--kernel-allowed-callers scripts/allowed_callers.tsv"
 AMD64_VAR = ("\nKERNEL_PLANTED_FLAGS := $(KERNEL_AMD64_COMPILE_FLAGS) $(KERNEL_RAW_CONFINE)\n"
              "planted.o: kernel/arch/amd64/boot/main.tkb\n"
              "\t$(TAKIBI) $< $(KERNEL_PLANTED_FLAGS) -o $@\n")
@@ -85,6 +88,39 @@ def ratchet_cases(makefile, scripts):
     return failures, planted + dropped + 1
 
 
+def record_cases(makefile):
+    """A check of an arm64 kernel's output without its AMD64 record (#2778);
+    returns (failures, number of cases)."""
+    doc = (check.ROOT / "docs" / "BUILD_CHECKS.md").read_text(encoding="ascii")
+    command = "\tpython3 scripts/buildcheck_planted.py {}\n"
+    rule = "\nplanted.ok: planted.tkb\n" + command
+    variable = "\nPLANTED_FACTS = $(KERNEL_RPI5_MAIN_O).facts/x.tsv\n"
+    built = "\n$(KERNEL_QEMU_ELF): planted.ld\n" + command.format("$@")
+    named = doc.replace(check.AMD64_SECTION,
+                        check.AMD64_SECTION + "\n\n`buildcheck_planted.py`")
+    cases = {
+        "a check on the facts is refused": (True, makefile + rule.format(
+            "$(KERNEL_QEMU_MAIN_O).facts/x.tsv"), doc),
+        "the same through a variable is refused": (True, makefile + variable
+            + rule.format("$(PLANTED_FACTS)"), doc),
+        "a check in the rule of a kernel is refused": (True, makefile + built, doc),
+        "a name in the section is accepted": (False, makefile + built, named),
+        "a name outside the section does not count": (True, makefile + built,
+            "`buildcheck_planted.py`\n" + doc),
+        "a check of another object is accepted": (False, makefile + rule.format(
+            "$(KERNEL_AMD64_BOOT_O)"), doc),
+        "a document without the section is refused": (True, makefile,
+            doc.replace(check.AMD64_SECTION, "## Elsewhere")),
+        "the real Makefile and document are accepted": (False, makefile, doc),
+    }
+    failures = []
+    for label, (refuse, mk, text) in cases.items():
+        problems, _ = check.amd64_record_problems(mk, text)
+        if bool(problems) != refuse:
+            failures.append(f"{label}: got {problems}")
+    return failures, len(cases)
+
+
 def main():
     makefile = (check.ROOT / "Makefile").read_text(encoding="ascii")
     names = check.kernel_scripts(makefile)
@@ -106,13 +142,19 @@ def main():
         "an opt-out in a kernel flags variable is refused": (True, makefile + OPT_OUT_VAR, scripts),
         "an opt-out in an unlisted kernel script is refused": (True, makefile, unlisted),
         "an x86_64 kernel compile without confinement is refused":
-            (True, makefile + AMD64.format("$(KERNEL_EXECUTION_MODEL)"), scripts),
+            (True, makefile + AMD64.format(
+                "$(KERNEL_EXECUTION_MODEL) " + CALLERS), scripts),
         "an x86_64 kernel compile without the execution model is refused":
-            (True, makefile + AMD64.format("$(KERNEL_RAW_CONFINE)"), scripts),
-        "the same through a flags variable is refused": (True, makefile + AMD64_VAR, scripts),
-        "an x86_64 kernel compile with both is accepted":
-            (False, makefile + AMD64.format(
+            (True, makefile + AMD64.format(
+                "$(KERNEL_RAW_CONFINE) " + CALLERS), scripts),
+        "an x86_64 kernel compile without the allowed callers is refused":
+            (True, makefile + AMD64.format(
                 "$(KERNEL_RAW_CONFINE) $(KERNEL_EXECUTION_MODEL)"), scripts),
+        "the same through a flags variable is refused": (True, makefile + AMD64_VAR, scripts),
+        "an x86_64 kernel compile with all three is accepted":
+            (False, makefile + AMD64.format(
+                "$(KERNEL_RAW_CONFINE) $(KERNEL_EXECUTION_MODEL) " + CALLERS),
+             scripts),
         "the EL0 define is exempt": (False, exempt_el0, scripts),
         "a prerequisite line is not an invocation": (False, makefile + PREREQ, scripts),
         "the real Makefile and scripts are accepted": (False, makefile, scripts),
@@ -124,6 +166,8 @@ def main():
             failures.append(f"{label}: got {problems}")
     ratchet_failures, ratchet_count = ratchet_cases(makefile, scripts)
     failures += ratchet_failures
+    record_failures, record_count = record_cases(makefile)
+    failures += record_failures
     if len(names) < 3:
         failures.append(f"only {len(names)} kernel-compiling scripts found; "
                         "the script controls examined too little")
@@ -135,8 +179,10 @@ def main():
     report_pass("kernel-compile-flags-controls",
                 "bypass, respelling, flags-variable, unlisted define, "
                 "script, opt-out and x86_64 cases refused; "
-                f"{ratchet_count} planted ratchet faults refused; EL0 define, prerequisites "
-                "and the real tree accepted", cases=len(cases) + ratchet_count)
+                f"{ratchet_count} planted ratchet faults refused; {record_count} AMD64 "
+                "record cases judged; EL0 define, prerequisites "
+                "and the real tree accepted",
+                cases=len(cases) + ratchet_count + record_count)
     return 0
 
 

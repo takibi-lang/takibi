@@ -8,6 +8,8 @@ use "kernel/lib/atomic_word.tkb";
 use "kernel/drivers/virtio_queue.tkb";
 use "kernel/drivers/virtio_transport.tkb";
 use "kernel/drivers/virtio_net_line.tkb";
+use "linux_user/virtio_net_tx/boot_log.tkb";
+use "linux_user/virtio_net_tx/irq_line_stub.tkb";
 
 // The driver reaches these words through its IoHandle. The fixture plays the
 // device on the same words, through the address of the claimed region.
@@ -44,7 +46,6 @@ let mut fake_now: AtomicWord;
 let mut done_at: AtomicWord;
 let mut wake_ticks: AtomicWord;
 let mut waits: AtomicWord;
-let mut timeout_logs: AtomicWord;
 struct Packet { bytes: [u8; 1514]; }
 
 fn virtio_fixture_notify() {}
@@ -69,7 +70,6 @@ linear struct MachineStopped[stop: addr] { private owner: usize; }
 let mut kernel_world_stop: AtomicWord;
 fn workload_profile_note_network_rx(len: usize) {}
 fn workload_profile_note_network_tx(len: usize) {}
-fn kernel_boot_log(message: []const u8) { atomic_word_fetch_add(&timeout_logs, 1); }
 fn kernel_invariant_stop() { check(false, bs"driver stopped on an invariant"); }
 fn now() -> i64 { return atomic_word_load(&fake_now) as i64; }
 fn counter_read() -> u64 { atomic_word_fetch_add(&fake_now, 1); return atomic_word_load(&fake_now) as u64; }

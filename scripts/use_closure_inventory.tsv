@@ -492,7 +492,6 @@ ref	kernel/kernel/workload_evidence.tkb	kernel_syscall_process_slot	fn	kernel/ke
 ref	kernel/kernel/workload_evidence.tkb	kernel_workload_console_ddb_hold	fn	kernel/kernel/console_contention_evidence.tkb
 ref	kernel/kernel/workload_profile.tkb	cpu_id	fn	kernel/platform/qemu/boot.tkb
 ref	kernel/kernel/workload_profile.tkb	cpu_id	fn	kernel/platform/rpi5/boot.tkb
-ref	kernel/lib/boot_once.tkb	boot_once_unwritten_stop	fn	kernel/init/boot_prologue.tkb
 ref	kernel/lib/diagnostic_ring.tkb	cpu_id	fn	kernel/platform/qemu/boot.tkb
 ref	kernel/lib/diagnostic_ring.tkb	cpu_id	fn	kernel/platform/rpi5/boot.tkb
 ref	kernel/lib/mutex.tkb	mutex_irq_restore	fn	kernel/lib/pool_lock.tkb
@@ -869,4 +868,5 @@ ref	kernel/printk/log_ring_trace.tkb	cpu_id	fn	kernel/platform/rpi5/boot.tkb
 ref	kernel/printk/log_ring_trace.tkb	kernel_boot_log	fn	kernel/printk/log.tkb
 ref	kernel/printk/log_ring_trace.tkb	kernel_log_raw_slot_count	fn	kernel/printk/log.tkb
 ref	kernel/printk/log_ring_trace.tkb	memory_barrier_full	fn	kernel/arch/arm64/kernel/barrier.tkb
+ref	kernel/printk/number.tkb	uart_putc	fn	kernel/arch/amd64/kernel/com1.tkb
 ref	kernel/printk/number.tkb	uart_putc	fn	kernel/printk/log.tkb

@@ -21,7 +21,7 @@ Each row records where it came from. The periods are not equally complete:
 
 | provenance | rows | dates | meaning |
 | --- | --- | --- | --- |
-| `audit` | 3327 | 2026-10-12 .. 2027-01-01 | a row of a session audit's defect table (complete from 2026-10-11) |
+| `audit` | 3460 | 2026-10-12 .. 2027-01-01 | a row of a session audit's defect table (complete from 2026-10-11) |
 | `issue+commit` | 485 | 2026-08-27 .. 2026-12-27 | reconstructed from a closed issue's Found-by and its closing commit only |
 | `intermittent` | 13 | 2026-09-29 .. 2026-12-09 | a live row of docs/KNOWN_INTERMITTENTS.md (cause not yet known) |
 | `wont-compile` | 11 | 2026-07-04 .. 2026-12-10 | a defect class of docs/wont-compile, enforced by the compiler |
@@ -69,9 +69,9 @@ every total and trend below leaves them out.
 
 | reason | rows |
 | --- | --- |
-| class `worker-slip` (a slip in a worker's own procedure) | 501 |
+| class `worker-slip` (a slip in a worker's own procedure) | 573 |
 | class `not-a-defect` (the row records no defect) | 87 |
-| `duplicate_of` set (a later copy of an earlier row) | 173 |
+| `duplicate_of` set (a later copy of an earlier row) | 178 |
 
 ## Totals
 
@@ -79,13 +79,13 @@ every total and trend below leaves them out.
 
 | class | counted rows |
 | --- | --- |
-| compiler | 680 |
-| kernel | 849 |
-| linux_user | 27 |
+| compiler | 685 |
+| kernel | 867 |
+| linux_user | 28 |
 | model | 56 |
-| test | 595 |
-| tooling | 703 |
-| docs | 115 |
+| test | 605 |
+| tooling | 714 |
+| docs | 126 |
 | hardware | 14 |
 | other | 36 |
 | worker-slip | 0 |
@@ -95,25 +95,25 @@ every total and trend below leaves them out.
 
 | found_by | counted rows |
 | --- | --- |
-| type-error | 79 |
-| compiler-lint | 41 |
+| type-error | 81 |
+| compiler-lint | 45 |
 | runtime-check | 11 |
-| test | 921 |
+| test | 937 |
 | qemu | 77 |
 | hardware | 69 |
-| review | 1866 |
+| review | 1900 |
 | design | 11 |
 
 ### Prevention rung
 
 | rung | counted rows |
 | --- | --- |
-| type system | 579 |
+| type system | 584 |
 | compiler lint | 34 |
 | model check | 74 |
-| build check | 892 |
-| test | 806 |
-| none | 690 |
+| build check | 899 |
+| test | 827 |
+| none | 713 |
 
 ## Trends by month (counted rows)
 
@@ -127,7 +127,7 @@ every total and trend below leaves them out.
 | 2026-10 | 147 | 323 | 7 | 23 | 254 | 226 | 48 | 5 | 5 | 0 | 0 | 1038 |
 | 2026-11 | 89 | 165 | 10 | 20 | 127 | 138 | 26 | 0 | 20 | 0 | 0 | 595 |
 | 2026-12 | 419 | 296 | 9 | 13 | 194 | 326 | 39 | 6 | 11 | 0 | 0 | 1313 |
-| 2027-01 | 8 | 4 | 0 | 0 | 0 | 3 | 0 | 0 | 0 | 0 | 0 | 15 |
+| 2027-01 | 13 | 22 | 1 | 0 | 10 | 14 | 11 | 0 | 0 | 0 | 0 | 71 |
 
 ### Found by
 
@@ -139,7 +139,7 @@ every total and trend below leaves them out.
 | 2026-10 | 31 | 11 | 7 | 367 | 31 | 26 | 560 | 5 | 1038 |
 | 2026-11 | 31 | 3 | 2 | 225 | 2 | 0 | 332 | 0 | 595 |
 | 2026-12 | 16 | 24 | 2 | 305 | 32 | 31 | 902 | 1 | 1313 |
-| 2027-01 | 0 | 1 | 0 | 3 | 0 | 2 | 9 | 0 | 15 |
+| 2027-01 | 2 | 5 | 0 | 19 | 0 | 2 | 43 | 0 | 71 |
 
 ### Prevention rung
 
@@ -151,7 +151,7 @@ every total and trend below leaves them out.
 | 2026-10 | 157 | 7 | 33 | 355 | 280 | 206 | 1038 |
 | 2026-11 | 91 | 2 | 18 | 173 | 84 | 227 | 595 |
 | 2026-12 | 309 | 22 | 17 | 340 | 419 | 206 | 1313 |
-| 2027-01 | 4 | 1 | 0 | 2 | 8 | 0 | 15 |
+| 2027-01 | 9 | 1 | 0 | 9 | 29 | 23 | 71 |
 
 ## Root cause (rows written from 2026-12-11)
 
@@ -1413,3 +1413,136 @@ every total and trend below leaves them out.
 | D7425 | 2027-01-01 | compiler | a witness that a function lent no guard returned beside a guard was not tied to it, so it could be used after the guard was given up | type system | #2831 |
 | D7426 | 2027-01-01 | compiler | a function lent a guard that returned another guard beside a witness got no tie between the two, so under nested locks the witness could be used after its own lock was given up | type system | #2831 |
 | D7427 | 2027-01-01 | compiler | a pointer to a struct with padding could be cast to a byte pointer and read, which gives bytes that nobody wrote, and no check asked about the padding | type system | #2564 |
+| D7428 | 2027-01-01 | worker-slip | the linker's addresses went to the AMD64 table code as a struct of 14 words returned by value, which put the deepest static path of the boot image at 608 B over its 544 B budget | build check | #2785 |
+| D7429 | 2027-01-01 | worker-slip | two new controls reported PASS with the literal count 1 | build check | #2785 |
+| D7430 | 2027-01-01 | worker-slip | a command that showed a control refusing its input without the AMD64 table named a facts directory that does not exist | none | #2785 |
+| D7431 | 2027-01-01 | docs | the row of buildcheck_amd64_boot_image.py in docs/BUILD_CHECKS.md said that the AMD64 boot compile runs no raw dereference ratchet, after the commit that added the entry path had put the ratchet into that recipe | none | #2671 |
+| D7432 | 2027-01-01 | worker-slip | the first runner of the AMD64 boot lane handed QEMU a writable FAT disk and writable firmware variables, which the ext2 postcheck gate refuses | build check | #2671 |
+| D7433 | 2027-01-01 | worker-slip | longer header comments in two raw-mint files and in the entry assembly raised the trust ledger counts of lines | build check | #2671 |
+| D7434 | 2027-01-01 | worker-slip | a temporary probe used the vCPU lease function of scripts/qemu_vcpu_lease.py as a context manager, which it is not | none | #2671 |
+| D7435 | 2027-01-01 | worker-slip | a temporary gdb probe continued in the background and disconnected, which left the guest stopped, so the planted double fault did not appear | none | #2671 |
+| D7436 | 2027-01-01 | worker-slip | a temporary probe gave the monitor command memsave a high-half address as an unsigned number, and the monitor takes a signed 64-bit one | none | #2671 |
+| D7437 | 2027-01-01 | tooling | check_slot_pool_entries.py used 2464 ms of CPU against its 2000 ms member budget in a closing run on a loaded host, and langcheck was red | none | #1328 |
+| D7438 | 2027-01-01 | worker-slip | new instruction rows were written without regenerating WORDS.md, and the language words control refused the tree | build check | #2699 |
+| D7439 | 2027-01-01 | worker-slip | a new io struct for the local APIC had no sourced offset table, which the register offset check asks of every block | build check | #2699 |
+| D7440 | 2027-01-01 | worker-slip | a new static_assert of KERNEL_PREEMPTIBLE had no entry in the premise list | build check | #2699 |
+| D7441 | 2027-01-01 | worker-slip | the clock arithmetic was put in a new linux_user program, whose app_main reference the shrink-only use-closure inventory refuses | build check | #2699 |
+| D7442 | 2027-01-01 | worker-slip | a command raised a trusted-module row by one unsafe block, which is the maintainer's decision; the permission check refused the command | none | #2699 |
+| D7443 | 2027-01-01 | worker-slip | an outer timeout around the AMD64 boot lane counted the wait for a vCPU lease, so two of twelve repeat runs ended with no verdict | none | #2699 |
+| D7444 | 2027-01-01 | worker-slip | a one-off script that turns Linux's printout of the EFI memory map into descriptors took both listings that Linux prints, so the map reader refused the result as overlapping | none | #2672 |
+| D7445 | 2027-01-01 | worker-slip | a slice was committed although make linuxbuild had just failed its use-closure check, because the build and the commit stood in one command joined so that the commit did not depend on the build | none | #2672 |
+| D7446 | 2027-01-01 | worker-slip | a worker tried to add a new file to the raw-authority list of the kernel before the maintainer had decided it; the permission check of the session refused the edit | none | #2672 |
+| D7447 | 2027-01-01 | tooling | the use-closure check names a call of a function declared without a body as outside the closure of the declaring file, when the definition is in a test program, so each new test that implements an interface adds rows to a list that is to shrink only | none | #2672 |
+| D7448 | 2027-01-01 | worker-slip | the first version of the new linux_user test ran more instructions in the reference interpreter than the limit of linuxcheck, because it cleared its buffer byte by byte | build check | #2796 |
+| D7449 | 2027-01-01 | worker-slip | the AMD64 boot lane got a guest with four vCPUs without the tick-window declaration that every multi-vCPU runner carries | build check | #2672 |
+| D7450 | 2027-01-01 | worker-slip | a trust ledger entry said that the maintainer had approved a rise that the approval did not name, the static_assert premise that a new file needs, because the reasons were written for every raised category at once | none | #2672 |
+| D7451 | 2027-01-01 | worker-slip | a command line that opened two here-documents listed their bodies in the wrong order, so a commit took a script as its message and the script, which was to add ledger rows, did not run | none | #2672 |
+| D7452 | 2027-01-01 | kernel | the index and data words of an AMD64 I/O APIC, and the read and write of an entry, had no lock: two cores could pair one register number with the other access (found before an AMD64 kernel runs) | type system | #2787 |
+| D7453 | 2027-01-01 | worker-slip | the first form of ioapics_open took IoApics by exclusive borrow, which the compiler refused at the call on the global (met before the first commit) | type system | #2787 |
+| D7454 | 2027-01-01 | kernel | an AMD64 message line enabled while another core routes it may unmask an MSI-X table entry while it is written (known limitation, not fixed; no AMD64 kernel starts a second core) | none | #2674 |
+| D7455 | 2027-01-01 | worker-slip | the new x86-64 system call built-in has a safety condition and was added without its case in the compiler test of those conditions | test | #2710 |
+| D7456 | 2027-01-01 | worker-slip | code generation refused the new system call keys on AArch64 without consulting the Target_info decision that type inference makes | build check | #2710 |
+| D7457 | 2027-01-01 | worker-slip | a new catch-all arm of type inference was not marked, and the recorded count of catch-all arms grew | build check | #2710 |
+| D7458 | 2027-01-01 | worker-slip | a draft of the host test of the system call entry had an unsafe block that guarded nothing and kept a mutable global that nothing protected | type system | #2710 |
+| D7459 | 2027-01-01 | worker-slip | two new compiler test cases had a malformed struct declaration and a disassembly string that did not match the listing | test | #2710 |
+| D7460 | 2027-01-01 | tooling | preflight_kernel_file.py asks a KERNEL_UNUSED_* row for an AMD64 kernel file that no kernel image compiles, which the unused-function build check does not require | none | #2710 |
+| D7461 | 2027-01-01 | worker-slip | a new constant for the frame vector of the AMD64 system call ended in _SYSCALL, which the guest system call check reads as a system call number under kernel/ | build check | #2710 |
+| D7462 | 2027-01-01 | tooling | check_process_record_bare_uses_controls.py used 2009 ms of CPU against its 2000 ms member budget in a closing run on a loaded host, and langcheck was red | none | #2710 |
+| D7463 | 2027-01-01 | kernel | the joined AMD64 image with the firmware read of #2672 takes a 2,112 byte frame for the command line buffer, above the 2,048 byte ceiling, and a 4,544 byte static stack path against a row of 544 bytes | build check | #51,#2672 |
+| D7464 | 2027-01-01 | kernel | the joined AMD64 image has the global amd64_efi, which the firmware writes through its address, with no protection class and no unsafe-form row | build check | #51,#2672,#2785 |
+| D7465 | 2027-01-01 | linux_user | eight functions of the AMD64 table and UEFI host tests took a raw pointer parameter with no row on the reviewed list | build check | #51,#2137 |
+| D7466 | 2027-01-01 | worker-slip | a conflict resolution of the join left an empty line in place of the row of buildcheck_amd64_compile.py in docs/BUILD_CHECKS.md, and the reading of the lost-line report took the flagged row for a reworded one | build check | #51,#2788 |
+| D7467 | 2027-01-01 | worker-slip | the join of the AMD64 unused check of #2785 with the firmware read left kernel/boot/acpi.tkb and kernel/lib/boot_hardware.tkb both in the list of checked files and in the list of exempt files | build check | #51,#2672,#2785 |
+| D7468 | 2027-01-01 | worker-slip | the closing script of the join ran make -i to list every failing check and then ran the gates on the objects it left, so the second amd64-boot-qemu run ended with success and did not repeat the frame and stack checks that had failed | none | #51 |
+| D7469 | 2027-01-01 | compiler | the AMD64 instruction table had a bare hlt row beside sti_hlt, so a source could write sti_irq() and then hlt() and lose a wakeup between them | type system | #2700 |
+| D7470 | 2027-01-01 | kernel | the AMD64 trap dispatch declared no root effect, so a wait anywhere below a handler would have compiled and set IF inside the handler | type system | #2700 |
+| D7471 | 2027-01-01 | test | the boot check's notify case passed with a notify that did nothing, because earlier ticks had left the event set | test | #2700 |
+| D7472 | 2027-01-01 | test | the boot check took an APIC timer count of zero as a pending interrupt; QEMU raises it later, so the planted split of sti and hlt passed in one of two runs | test | #2700 |
+| D7473 | 2027-01-01 | worker-slip | a new static_assert of KERNEL_PREEMPTIBLE had no entry in the premise list | build check | #2700 |
+| D7474 | 2027-01-01 | worker-slip | a new local APIC register had no entry in the sourced offset table | build check | #2700 |
+| D7475 | 2027-01-01 | test | the qemu vCPU schedstat check took no sample in one allbuild on a loaded host and passed alone afterwards | none | #2700 |
+| D7476 | 2027-01-01 | kernel | the new AMD64 user fault syndrome put the leaf-table-present answer on bit 40, inside the nine-bit vector field at bits 32 to 40, so a fault with a present leaf table decoded as Other | build check | #2803 |
+| D7477 | 2027-01-01 | worker-slip | the extended amd64_tables test ran more instructions than linuxcheck allows one program in the interpreter | build check | #2803 |
+| D7478 | 2027-01-01 | worker-slip | a setter added to page_table.tkb for a file outside the boot image was an unused function of that image | build check | #2803 |
+| D7479 | 2027-01-01 | worker-slip | the 64-bit counter moved from its arm64 file to a shared file, and the arm64 file, left with no function, stayed in the list of files checked for unused functions, which the compiler refuses | build check | #2803 |
+| D7480 | 2027-01-01 | worker-slip | the AMD64 compile check kept a stand-in definition of uart_putc after the arch file it stands in for came to use the real serial driver, so one of its units defined the function twice | build check | #2803 |
+| D7481 | 2027-01-01 | compiler | the AMD64 exception entry chose swapgs by the saved cs alone, so a trap from ring 0 before the entry's swapgs or after the restore's swapgs (NMI, debug, double fault, machine check, or a fault of the iretq) ran its handler with the program's GS base | test | #2761 |
+| D7482 | 2027-01-01 | kernel | the AMD64 descriptor tables gave the debug and machine check vectors no IST stack, so one arriving at a syscall before rsp moves would push its frame on the program's stack | test | #2761 |
+| D7483 | 2027-01-01 | worker-slip | a scripted edit read a CRLF .expected file in text mode and wrote it back with LF line ends | none | #2761 |
+| D7484 | 2027-01-01 | compiler | the AMD64 exception entry took or skipped swapgs by a branch with no serializing instruction after it, so a CPU could speculate the wrong path and address memory through the program's GS base (CVE-2019-1125) | test | #2820 |
+| D7485 | 2027-01-01 | compiler | a second NMI, debug or machine check trap on an IST stack in use started at the top of the stack and the AMD64 entry saved its frame over the first one | test | #2819 |
+| D7486 | 2027-01-01 | worker-slip | the host test's second trap on vector 8 was pushed without the error code word that the CPU pushes, so the refusal read shifted words | none | #2819 |
+| D7487 | 2027-01-01 | worker-slip | a scratch script for evidence began each run with a recursive delete of its own directories, which the permission rules refuse | none | #2819 |
+| D7488 | 2027-01-01 | worker-slip | a scratch copy of the entry image's directory included its run script, which finds the repository relative to itself and failed from there | none | #2819 |
+| D7489 | 2027-01-01 | tooling | buildcheck_global_protection.py ran the boundary check of root 0's record on every global of UNSAFE_FORM, so any second row would have been judged by it | none | #2672 |
+| D7490 | 2027-01-01 | worker-slip | the AMD64 entry image's expected output kept ring 3's old code selector when the selectors changed | none | #2711 |
+| D7491 | 2027-01-01 | worker-slip | the AMD64 stack depth control compared a fixed fixture depth with the live row, so raising the row made the control fail | test | #2672 |
+| D7492 | 2027-01-01 | worker-slip | the new disassembly expectation for preempt_word_add read the inline asm operand $1 as the immediate 1, while it is the delta register | none | #2803 |
+| D7493 | 2027-01-01 | worker-slip | While PhysAddr was introduced, a physical number cast back with `as usize` was used as a kernel address in arm64 init_root, mmu_process_stack_l3 and riscv32 mmu_init_root | none | #2803 |
+| D7494 | 2027-01-01 | worker-slip | A conversion call written inside an `unsafe` statement made its arguments not plain, so three mint files gained raw sites | build check | #2803 |
+| D7495 | 2027-01-01 | tooling | The AMD64 boot files lack 13 `use` lines that the use-closure check of their image asks for (acpi_walk, pci, pci_msi, device_mmio names) | none | #2803 |
+| D7496 | 2027-01-01 | tooling | the AMD64 boot image section of BUILD_CHECKS.md did not name six checks of an arm64 kernel, one of which reads both kernels skeleton facts | build check | #2778 |
+| D7497 | 2027-01-01 | worker-slip | planted faults on copied fact tables tested nothing at first: a file that another target lists, one table where the check needs two, and a global appended in the use section | none | #2778 |
+| D7498 | 2027-01-01 | kernel | the AMD64 device mapping reserved the interrupt controllers and the configuration windows but not the HPET or the FADT memory registers that the ACPI reader gives, so a BAR over one would be mapped | test | #51,#2701,#2812 |
+| D7499 | 2027-01-01 | kernel | an AMD64 configuration window was reserved only after it was mapped, so a window that there was no room to map could be mapped as part of a BAR | test | #51,#2701,#2812 |
+| D7500 | 2027-01-01 | kernel | the AMD64 device mapping reserved the kept interrupt controllers and windows only, so one that the hardware description dropped beyond its list size was not reserved | test | #51,#2701,#2812 |
+| D7501 | 2027-01-01 | worker-slip | the host test was built with the object's name as the make target, which linked it with the C compiler and failed | none | #51,#2812 |
+| D7502 | 2027-01-01 | worker-slip | a size comparison passed a list of files to git as one zsh word, so both measured images were the new one | none | #51,#2812 |
+| D7503 | 2027-01-01 | worker-slip | the planted AMD64 images were first compiled by a recipe line without NICE_HEAVY | build check | #2809 |
+| D7504 | 2027-01-01 | kernel | the ACPI reader gave only the FADT registers that power off and reset use, and the AMD64 device mapping reserved what the reader gave, so a BAR over an event, PM2, PM timer, general purpose event or sleep register in memory would be mapped | test | #51,#2701,#2835 |
+| D7505 | 2027-01-01 | worker-slip | a new host case filled the reservation list with two more entries than a full description, forgetting the two that the case setup reserves | none | #51,#2835 |
+| D7506 | 2027-01-01 | worker-slip | a new reader fixture gave the reset register and the sleep control register one address, so the listing could not tell their slots apart | none | #51,#2835 |
+| D7507 | 2027-01-01 | worker-slip | searches for users of the instructions to delete were written in forms that printed a shell error and no match (an unquoted glob under zsh, a sed expression that the slash of a branch name ends); the empty result could be read as no user | none | #2838 |
+| D7508 | 2027-01-01 | worker-slip | The AMD64 entry image first held the page tables of the kernel half in a mutable global that no type protects | type system | #2803,#2828 |
+| D7509 | 2027-01-01 | worker-slip | Three planted programs of the AMD64 compile check expected diagnostics other than the ones the compiler gives for them (an integer literal, an unused must_use value, a witness refused by the confinement rule first) | build check | #2803,#2828 |
+| D7510 | 2027-01-01 | kernel | the AMD64 device mapping gave the one mapping of an I/O APIC to any request of its base and size, so a BAR or MSI-X table of 0x20 bytes there took it from the I/O APIC driver and gave a device driver the redirection entries | test | #51,#2812,#2837 |
+| D7511 | 2027-01-01 | worker-slip | a loop over branch names wrote a variable directly before a colon in zsh, which read it as a modifier, so the file was not read from each branch and the empty result looked like an answer | none | #51,#2837 |
+| D7512 | 2027-01-01 | worker-slip | A scratch probe replaced kernel/mm/address_space.tkb in a tree of symlinks in which kernel/mm was one link to the real directory, so the checkout's file was overwritten with one line | none | #2803 |
+| D7513 | 2027-01-01 | worker-slip | The room of the AMD64 direct map was written as 0x410000000000, which reaches 0x8000000000 into the process stack window | type system | #2803 |
+| D7514 | 2027-01-01 | worker-slip | A first commit of this slice added amd64_pt_reserve_window with no caller in the boot image, so the AMD64 boot object did not compile at that commit | build check | #2803 |
+| D7515 | 2027-01-01 | kernel | mmu_tlb_invalidate_all of AMD64 only loaded CR3, which keeps global translations, while the kernel's leaves are global and arm64's operation of that name drops everything | none | #2803 |
+| D7516 | 2027-01-01 | test | linux_user/virtio_pci's case 'notify at an odd address' put the structure past the end of its BAR, so the BAR check refused it and the alignment check was never reached | test | #2673 |
+| D7517 | 2027-01-01 | test | linux_user/virtio_pci's case 'capability past the last place' was refused for the zero its fake read past the first 256 bytes, so the bound on a capability's place was never reached | test | #2673 |
+| D7518 | 2027-01-01 | compiler | the AMD64 entry's refusal of a second trap on an IST stack cleared the mark before loading the registers and iretq, and an NMI let in by any earlier exception's iretq in the handler could arrive there and was taken as a first one over the frame being restored; SPEC.md said this needed an exception at that instruction | test | #2830,#2819 |
+| D7519 | 2027-01-01 | docs | the limitation list of the AMD64 descriptor tables still said that a second NMI, debug or machine check trap overwrites the first frame, after the entry had begun to refuse it | none | #2830 |
+| D7520 | 2027-01-01 | test | the first form of the host NMI test let the first handler run overwrite the frame's return words before anything compared them, so a generator that copied the CPU's words too late passed | test | #2830 |
+| D7521 | 2027-01-01 | test | the host harness wrote the ring 3 stack selector into the words of an injected NMI whose interrupted context was ring 0 | test | #2830 |
+| D7522 | 2027-01-01 | test | a planted control of the stub test changed the stub from which the check itself takes the address of a body, so the control failed for another reason | test | #2830 |
+| D7523 | 2027-01-01 | worker-slip | a worker started the full unit suite while it had been told to start none, and the permission check refused the command | none | #2830 |
+| D7524 | 2027-01-01 | worker-slip | The AMD64 table layer was listed as a raw mint file while no image that the frame API check reads compiled it, so the check of the slice 6 branch failed | build check | #2803 |
+| D7525 | 2027-01-01 | worker-slip | mm/table.tkb and kernel/cpu_control.tkb of AMD64 each declared a private constant named AMD64_CR4_PGE, which is one name in a program that holds both | type system | #2803 |
+| D7526 | 2027-01-01 | worker-slip | A first commit of this slice made kernel_to_phys of AMD64 read an atomic word for addresses of the image, which gave the functions of kernel/mm/page.tkb that run before the MMU is on an effect that they may not have | build check | #2803,#2840 |
+| D7527 | 2027-01-01 | worker-slip | the joined CPU stop of kernel/arch/amd64/kernel/halt.tkb called the bare hlt builtin, which the event wait branch removes, and that branch declared the effect word unsafe on the trap dispatch, which was gone from main: git merged halt.tkb without a conflict | type system | #51,#2700,#2803 |
+| D7528 | 2027-01-01 | worker-slip | the joined list of the instructions with no operand that are safe named hlt and not cli_hlt | test | #51,#2700,#2755 |
+| D7529 | 2027-01-01 | worker-slip | amd64_pt_link_directory of the PCI branch had no arm for the KernelHalfSealed step that the user table branch added | type system | #51,#2701,#2803 |
+| D7530 | 2027-01-01 | test | the two AMD64 system call dispatch targets of the entry image and of linux_user/amd64_exception_frame declared no interrupt, exception or nmi effect, which the compiler requires of an exception_entry dispatch target | type system | #51,#2710,#2808 |
+| D7531 | 2027-01-01 | tooling | kernel/arch/amd64/mm/table.tkb is in kernel/RAW_MINT_FILES and only the AMD64 entry image compiles it, so the frame API check found it in no signature table: kernelbuild failed and the public returns of the file had been judged by nothing | build check | #51,#2803,#2828 |
+| D7532 | 2027-01-01 | tooling | the command line with which amd64-boot-qemu compiles its planted images had no --kernel-allowed-callers, so the platform access rows of #2673 judged none of them and the compile flag check refused the Makefile | build check | #51,#2673,#2809 |
+| D7533 | 2027-01-01 | worker-slip | a hand resolution of the join doubled one comment line of the Makefile | none | #51 |
+| D7534 | 2027-01-01 | docs | SPEC.md and TRUSTED_BASE.md stated no obligation for a ring 3 trap on an IST vector, whose frame stays on the per-CPU stack that the next such trap reuses | none | #2830,#2898 |
+| D7535 | 2027-01-01 | docs | SPEC.md said that the AMD64 entry halts if the handler of the #UD of a refused trap returns, but the saved rip is the ud2 itself, so it raises #UD again | none | #2819 |
+| D7536 | 2027-01-01 | docs | the event wait, its model and the sti_hlt comments said that no wake is lost without saying that this assumes no NMI between sti and hlt, which the SDM leaves open | none | #2700 |
+| D7537 | 2027-01-01 | docs | a comment of the AMD64 boot trap handler kept a reason against the nmi rules that the halt no longer has | none | #2803 |
+| D7538 | 2027-01-01 | docs | BUILD_CHECKS.md said that one name of the AMD64 boot image leaves a use closure while the joined inventory had two rows | none | #51 |
+| D7539 | 2027-01-01 | docs | SPEC.md and a generator comment said that only iretq follows the restore's swapgs, which the return of an NMI no longer does | none | #2820,#2830 |
+| D7540 | 2027-01-01 | docs | no trusted text said that the AMD64 device mappings are uncached only while IA32_PAT entry 3 keeps its reset value | none | #2803 |
+| D7541 | 2027-01-01 | docs | the execution model exemption of the AMD64 device file counted three globals where it has five | none | #2701 |
+| D7542 | 2027-01-01 | docs | a limitation comment of the AMD64 clock said that no ACPI table is read, while the boot reads several | none | #2803 |
+| D7543 | 2027-01-01 | test | amd64-boot-qemu linked its planted images without mm/tlb.S, which the boot image had come to need, so their links would have failed on two undefined symbols | test | #2803,#2809 |
+| D7544 | 2027-01-01 | worker-slip | the boot_once stop change put a use declaration after an item of pool_lock_check.tkb, so eight programs did not parse, and left three use closure rows that its new use chain made stale | type system | #51 |
+| D7545 | 2027-01-01 | test | the shared QMP reply reader took at most 64 KiB of a line and answered an empty reply for a longer one, so the AMD64 boot lane, whose page listing is 88 KiB, failed with a refused monitor command | test | #51,#880 |
+| D7546 | 2027-01-01 | worker-slip | the AMD64 memory set-up added direct map cases to the amd64_tables host test and took it over the 1,000,000 interpreter instructions that make linuxcheck allows one program | none | #51,#2803 |
+| D7547 | 2027-01-01 | worker-slip | the QMP reply case was added to check_kernel_ddb_postmortem_controls.py without a new run beside a CPU hog, so its row in timing_controls_hogged.tsv named the old file and slowcheck failed | none | #51 |
+| D7548 | 2027-01-01 | kernel | the ACPI reader passed over DMAR and IVRS, so the AMD64 device mapping did not reserve the IOMMU registers and a BAR over them would be mapped | test | #51,#2812,#2836 |
+| D7549 | 2027-01-01 | worker-slip | a new host test helper took a case name as a raw pointer, which the raw parameter check refuses without a reviewed row | none | #2836 |
+| D7550 | 2027-01-01 | kernel | the typed physical address added a phys_to_kernel call to the arm64 unlink of a user leaf table, which a debug image keeps as a call, so the linked L3 retirement invariant failed and neither arm64 debug image was built | none | #51,#2803 |
+| D7551 | 2027-01-01 | tooling | the trust ledger's build-measured judge counts are recorded only by an append with a build and no gate compares them with one, so main's last entry, measured before a rebase over later tcp work, says 4004 range obligations where a build of main gives 4026 | none | #51,#952 |
+| D7552 | 2027-01-01 | tooling | the rebase over #2738 took the declaration of mmu_process_stack_release out of address_space.tkb and the AMD64 compile check of the joined branch still read it there | none | #51,#2738 |
+| D7553 | 2027-01-01 | kernel | the AMD64 boot image mapped writable data directly below the boot stack guard as soon as .data was not empty, so a fault with the stack pointer at the guard bottom pushed its frame into that data and was reported as a page fault, not a double fault | build check | #2671 |
+| D7554 | 2027-01-01 | worker-slip | a rebase loop of the join staged docs/BUILD_CHECKS.md after its resolver had failed, so a commit carries conflict markers, and one intermediate commit carries a marker line in DECISIONS.md | none | #51 |
+| D7555 | 2027-01-01 | tooling | the AMD64 compile check recorded its arch compiles under the paths of a temporary symlink tree, so the source coverage check saw five AMD64 files compiled by no gate lane and a land's allcheck would have refused the join | none | #51,#1973 |
+| D7556 | 2027-01-01 | kernel | the pipe ring, pty, epoll and mremap code that main had gained took a physical address as usize, which the join had made PhysAddr | type system | #51,#2803 |
+| D7557 | 2027-01-01 | kernel | the blocking terminal write fix slept a terminal with O_NONBLOCK, which main gained while the join waited, instead of answering the queued count | test | #51,#2378 |
+| D7558 | 2027-01-01 | tooling | checkpoint_rebase.py re-appends trust ledger entries without --build-dir, which the checker needs for raw sites, so it stopped with the ledger uncommitted | none | #51,#1438 |
+| D7559 | 2027-01-01 | tooling | measure_trusted_base.py reads every deps.d under the kernel build directories, so one left by a weekly control object that the prebuild does not rebuild named a file main had removed and failed allcheck-prebuild | none | #51,#1622 |
+| D7560 | 2027-01-01 | tooling | the clock check of amd64-boot-qemu compares host time with the guest clock, so a loaded host failed it (1.500 s against 1.000 s) and the same image passed alone | none | #2699,#2906 |

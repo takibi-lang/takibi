@@ -1,0 +1,152 @@
+// The x87, SSE and AVX state of one thread, in the standard form that XSAVE
+// writes and XRSTOR reads, and what the kernel requires of bytes a program
+// gave before XRSTOR sees them (GitHub issues #2710 and #2711).
+//
+// Written from the Intel 64 and IA-32 Architectures Software Developer's
+// Manual, volume 1, "XSAVE Area" and "Standard Form of XRSTOR". The bytes that
+// XSAVE leaves to software are Linux's struct _fpx_sw_bytes (uapi
+// asm/sigcontext.h). scripts/buildcheck_user_abi_linux.py compares the offsets
+// asserted here with that header.
+//
+// XRSTOR raises #GP on a set bit of XSTATE_BV that XCR0 does not have, on a
+// nonzero byte 8 to 23 of the header and on a reserved bit of MXCSR. #GP in
+// ring 0 is a kernel fault, so amd64_vector_state_check must accept an area
+// that a program gave before it is restored.
+//
+// Current limitations (2026-12-28). Keep this list current as call sites
+// change.
+// - No XSAVE or XRSTOR exists yet: the instructions stay in assembly (GitHub
+//   issue #2710) and no kernel switches this state.
+//   linux_user/amd64_signal_frame is the caller.
+// - That the area given to XRSTOR is one that amd64_vector_state_check
+//   accepted, or amd64_vector_state_init wrote, is not a type.
+// - XCR0 holds x87, SSE and at most AVX (#2710); no larger state.
+
+// XCR0 of this kernel: x87 and SSE, or with AVX.
+variant Amd64VectorSet { Sse; Avx; }
+
+const AMD64_XSTATE_X87: u64 = 1;
+const AMD64_XSTATE_SSE: u64 = 2;
+const AMD64_XSTATE_AVX: u64 = 4;
+// The legacy region (FXSAVE's), the header after it, and the high halves of
+// the YMM registers.
+const AMD64_FXSAVE_BYTES: usize = 512;
+const AMD64_XSAVE_SSE_BYTES: usize = 576;
+const AMD64_XSAVE_AVX_BYTES: usize = 832;
+// Intel SDM: MXCSR after reset, and the MXCSR_MASK that 0 stands for.
+const AMD64_MXCSR_INITIAL: u32 = 0x1F80;
+const AMD64_MXCSR_DEFAULT_MASK: u32 = 0xFFBF;
+
+inline fn amd64_xcr0(set: Amd64VectorSet) -> u64 {
+    match set {
+        Amd64VectorSet::Sse => { return AMD64_XSTATE_X87 | AMD64_XSTATE_SSE; }
+        Amd64VectorSet::Avx => {
+            return AMD64_XSTATE_X87 | AMD64_XSTATE_SSE | AMD64_XSTATE_AVX;
+        }
+    }
+}
+
+// The bytes that XSAVE with that XCR0 writes.
+inline fn amd64_xsave_bytes(set: Amd64VectorSet)
+        -> {AMD64_XSAVE_SSE_BYTES..<AMD64_XSAVE_AVX_BYTES + 1 as usize} {
+    match set {
+        Amd64VectorSet::Sse => { return AMD64_XSAVE_SSE_BYTES; }
+        Amd64VectorSet::Avx => { return AMD64_XSAVE_AVX_BYTES; }
+    }
+}
+
+// What software keeps at byte 464 of the legacy region of an area that is in
+// a program's memory.
+struct packed Amd64FpSwBytes {
+    magic1: u32;
+    extended_size: u32;
+    xfeatures: u64;
+    xstate_size: u32;
+    padding: [u32; 7];
+}
+
+struct packed Amd64XsaveArea align(64) {
+    fcw: u16;
+    fsw: u16;
+    ftw: u16;
+    fop: u16;
+    fip: u64;
+    fdp: u64;
+    mxcsr: u32;
+    mxcsr_mask: u32;
+    st: [u8; 128];
+    xmm: [u8; 256];
+    reserved: [u8; 48];
+    sw: Amd64FpSwBytes;
+    xstate_bv: u64;
+    xcomp_bv: u64;
+    reserved_16: u64;
+    reserved_24: [u64; 5];
+    ymm_high: [u8; 256];
+}
+
+// The state that a new program and a signal handler start with: XRSTOR
+// initializes every component whose XSTATE_BV bit is 0, and loads MXCSR.
+fn amd64_vector_state_init(area: borrow uninit &mut Amd64XsaveArea) {
+    static_assert(sizeof(Amd64FpSwBytes) == 48 && sizeof(Amd64XsaveArea) == 832,
+                  "48 software bytes in an area of 832");
+    static_assert(alignof(Amd64XsaveArea) == 64, "XSAVE asks for 64");
+    static_assert(offsetof(Amd64FpSwBytes, magic1) == 0 &&
+                  offsetof(Amd64FpSwBytes, extended_size) == 4 &&
+                  offsetof(Amd64FpSwBytes, xfeatures) == 8 &&
+                  offsetof(Amd64FpSwBytes, xstate_size) == 16 &&
+                  offsetof(Amd64FpSwBytes, padding) == 20,
+                  "struct _fpx_sw_bytes");
+    static_assert(offsetof(Amd64XsaveArea, fcw) == 0 &&
+                  offsetof(Amd64XsaveArea, fsw) == 2 &&
+                  offsetof(Amd64XsaveArea, ftw) == 4 &&
+                  offsetof(Amd64XsaveArea, fop) == 6 &&
+                  offsetof(Amd64XsaveArea, fip) == 8 &&
+                  offsetof(Amd64XsaveArea, fdp) == 16 &&
+                  offsetof(Amd64XsaveArea, mxcsr) == 24 &&
+                  offsetof(Amd64XsaveArea, mxcsr_mask) == 28 &&
+                  offsetof(Amd64XsaveArea, st) == 32 &&
+                  offsetof(Amd64XsaveArea, xmm) == 160 &&
+                  offsetof(Amd64XsaveArea, reserved) == 416 &&
+                  offsetof(Amd64XsaveArea, sw) == 464 &&
+                  offsetof(Amd64XsaveArea, xstate_bv) == 512 &&
+                  offsetof(Amd64XsaveArea, xcomp_bv) == 520 &&
+                  offsetof(Amd64XsaveArea, reserved_16) == 528 &&
+                  offsetof(Amd64XsaveArea, reserved_24) == 536 &&
+                  offsetof(Amd64XsaveArea, ymm_high) == 576,
+                  "the standard form of the XSAVE area");
+    zero_fill(area);
+    area.mxcsr = AMD64_MXCSR_INITIAL;
+}
+
+// Whether XRSTOR with XCR0 `set` can take `area`, and if it can, `area` made
+// to restore the components of `features` that it holds and to initialize
+// every other one. False leaves `area` unfit for XRSTOR. MXCSR is read by
+// XRSTOR whenever SSE or AVX is asked for, whatever XSTATE_BV says; `mask`
+// is the MXCSR_MASK that FXSAVE reported at boot, 0 included.
+fn amd64_vector_state_check(area: &mut Amd64XsaveArea, set: Amd64VectorSet,
+                            features: u64, mask: u32) -> bool {
+    if ((area.xstate_bv & ~amd64_xcr0(set)) != 0 || area.xcomp_bv != 0 ||
+        area.reserved_16 != 0) {
+        return false;
+    }
+    // XRSTOR is asked for no component that XCR0 does not have.
+    let asked: u64 = features & amd64_xcr0(set);
+    let mut writable: u32 = mask;
+    if (writable == 0) { writable = AMD64_MXCSR_DEFAULT_MASK; }
+    if ((asked & (AMD64_XSTATE_SSE | AMD64_XSTATE_AVX)) == 0) {
+        area.mxcsr = AMD64_MXCSR_INITIAL;
+    } else if ((area.mxcsr & ~writable) != 0) {
+        return false;
+    }
+    area.xstate_bv = area.xstate_bv & asked;
+    for index: usize in 0..<5 { area.reserved_24[index] = 0; }
+    return true;
+}
+
+// Whether an area needs its bytes from AMD64_XSAVE_SSE_BYTES on: the program
+// asks for AVX, the CPU has it and the header says the registers are there.
+inline fn amd64_vector_state_has_ymm(area: &Amd64XsaveArea, set: Amd64VectorSet,
+                                     features: u64) -> bool {
+    return (area.xstate_bv & features & amd64_xcr0(set) & AMD64_XSTATE_AVX) != 0;
+}

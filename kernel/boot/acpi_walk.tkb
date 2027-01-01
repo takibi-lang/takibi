@@ -1,0 +1,124 @@
+// The walk over a PC's static ACPI tables: the RSDP, the XSDT it names and
+// each table the XSDT names, read by kernel/boot/acpi.tkb (GitHub issue
+// #2672).
+//
+// The platform supplies bytes of firmware memory by physical address, and is
+// told what each table answered.
+//
+// Current limitations (2026-12-28). Keep this list current as call sites
+// change.
+// - A table's bytes are asked twice: its header, then its stated length.
+// - The XSDT's checksum is computed again for each entry.
+// - An RSDP that states more than its 36 bytes is refused.
+// - Trusted: the bytes the platform gives are those at the address asked
+//   for, and they do not change during the walk.
+
+use "kernel/boot/acpi.tkb";
+
+// The entries an XSDT of ACPI_TABLE_MAX bytes holds.
+const ACPI_XSDT_ENTRIES_MAX: usize = 8187;
+
+// The bytes of memory at `address`, `length` of them, or none where the
+// platform has no memory to read.
+fn platform_firmware_bytes(address: u64, length: usize) -> []const u8
+       ;
+
+// Told of each table the XSDT names, with its first bytes (none when they
+// are not readable) and what became of it.
+fn platform_acpi_table(address: u64, header: []const u8,
+                       result: AcpiTableResult);
+
+must_use variant AcpiWalkResult {
+    // The RSDP gave no XSDT.
+    RsdpRefused(AcpiRefusal);
+    // The XSDT was not read whole; tables before the refusal stand.
+    XsdtRefused(AcpiRefusal);
+    Walked(u64);            // the XSDT's address
+}
+
+private fn acpi_walk_table(address: u64,
+                           hardware: borrow &mut BootHardware,
+                           platform: borrow &mut AcpiPlatform) {
+    let header: []const u8 =
+        platform_firmware_bytes(address, ACPI_HEADER_BYTES);
+    if (header.len < ACPI_HEADER_BYTES) {
+        platform_acpi_table(address, header,
+            AcpiTableResult::Refused(AcpiRefusal::Unreadable));
+        return;
+    }
+    match acpi_table_want(header) {
+        AcpiWant::Refused(why) => {
+            platform_acpi_table(address, header,
+                                AcpiTableResult::Refused(why));
+        }
+        AcpiWant::Skip => {
+            platform_acpi_table(address, header, AcpiTableResult::Ignored);
+        }
+        AcpiWant::Bytes(length) => {
+            let table: []const u8 = platform_firmware_bytes(address, length);
+            if (table.len < length) {
+                platform_acpi_table(address, header,
+                    AcpiTableResult::Refused(AcpiRefusal::Unreadable));
+                return;
+            }
+            platform_acpi_table(address, header,
+                acpi_table_read(table, hardware, platform));
+        }
+    }
+}
+
+// The XSDT at `address`, table by table.
+private fn acpi_walk_xsdt(address: u64,
+                          hardware: borrow &mut BootHardware,
+                          platform: borrow &mut AcpiPlatform)
+        -> AcpiWalkResult {
+    let header: []const u8 =
+        platform_firmware_bytes(address, ACPI_HEADER_BYTES);
+    if (header.len < ACPI_HEADER_BYTES) {
+        return AcpiWalkResult::XsdtRefused(AcpiRefusal::Unreadable);
+    }
+    let length: usize = match acpi_table_want(header) {
+        AcpiWant::Bytes(stated) => { stated }
+        AcpiWant::Refused(why) => { return AcpiWalkResult::XsdtRefused(why); }
+        AcpiWant::Skip => {
+            return AcpiWalkResult::XsdtRefused(AcpiRefusal::BadSignature);
+        }
+    };
+    let xsdt: []const u8 = platform_firmware_bytes(address, length);
+    if (xsdt.len < length) {
+        return AcpiWalkResult::XsdtRefused(AcpiRefusal::Unreadable);
+    }
+    for index: usize in 0..<ACPI_XSDT_ENTRIES_MAX {
+        match acpi_root_entry(xsdt, index) {
+            AcpiRootEntry::Refused(why) => {
+                return AcpiWalkResult::XsdtRefused(why);
+            }
+            AcpiRootEntry::End => { break; }
+            AcpiRootEntry::Empty => {}
+            AcpiRootEntry::Table(table) => {
+                acpi_walk_table(table, hardware, platform);
+            }
+        }
+    }
+    return AcpiWalkResult::Walked(address);
+}
+
+// The facts of every table reachable from the RSDP at `rsdp`. `hardware`
+// and `platform` are cleared first.
+fn acpi_walk(rsdp: u64, hardware: borrow &mut BootHardware,
+             platform: borrow &mut AcpiPlatform) -> AcpiWalkResult {
+    boot_hardware_clear(hardware);
+    acpi_platform_clear(platform);
+    let bytes: []const u8 = platform_firmware_bytes(rsdp, ACPI_RSDP_BYTES);
+    if (bytes.len < ACPI_RSDP_BYTES) {
+        return AcpiWalkResult::RsdpRefused(AcpiRefusal::Unreadable);
+    }
+    match acpi_rsdp_read(bytes) {
+        AcpiRsdpResult::Refused(why) => {
+            return AcpiWalkResult::RsdpRefused(why);
+        }
+        AcpiRsdpResult::Found(address) => {
+            return acpi_walk_xsdt(address, hardware, platform);
+        }
+    }
+}

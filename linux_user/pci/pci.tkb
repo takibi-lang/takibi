@@ -13,11 +13,20 @@
 //   the functions found, then each one's BARs and capabilities
 //   then damaged BARs, capability lists, MSI and MSI-X, one line each
 //   then a sweep that damages every configuration word of one function
+//   then, for each range asked of the AMD64 device space, by a device's
+//   driver or by an I/O APIC's, what was answered and what the first and last
+//   byte of a mapping reach, and the
+//   configuration offsets of functions of two windows and of windows that
+//   cannot be
 
+use "kernel/arch/@/kernel/ecam.tkb";
+use "kernel/arch/@/mm/device_space.tkb";
+use "kernel/boot/acpi.tkb";
 use "kernel/drivers/pci/pci.tkb";
 use "kernel/drivers/pci/pci_msi.tkb";
 use "kernel/lib/atomic_word.tkb";
 use "kernel/lib/boot_hardware.tkb";
+use "kernel/lib/device_mmio.tkb";
 use "linux_user/common/print.tkb";
 use "linux_user/common_linux/print.tkb";
 use "linux_user/common_linux/uart.tkb";
@@ -191,7 +200,9 @@ fn pci_config_write(function: &PciFunction, register: {0..<1024 as usize},
     }
 }
 
-fn platform_device_map(base: u64, bytes: u64) -> DeviceMapResult {
+fn platform_device_map(base: u64, bytes: u64, asker: DeviceRangeUse)
+        -> DeviceMapResult {
+    if (asker != DeviceRangeUse::Device) { return DeviceMapResult::Refused; }
     if (base >= FAKE_HIGH && bytes <= FAKE_HIGH_BYTES &&
         base - FAKE_HIGH <= FAKE_HIGH_BYTES - bytes) {
         return DeviceMapResult::Mapped(FAKE_MAPPED +
@@ -1056,6 +1067,602 @@ fn sweep(hardware: &BootHardware, functions: &mut PciFunctions,
     uart_puts(bs"\n");
 }
 
+// ---- where the AMD64 kernel maps device registers (GitHub issue #2701) ----
+//
+// kernel/arch/amd64/mm/device_space.tkb and kernel/ecam.tkb, on a memory map
+// written here: what that platform does with a window or a BAR before the
+// files above can reach it. The walk below reads the directory and the leaf
+// tables as the CPU does, written from the Intel SDM, volume 3A, apart from
+// the code under test. No CPU loads the tables; `make amd64-boot-qemu` does
+// that.
+
+// Where the pretend space is in physical memory.
+const SPACE_PHYSICAL: u64 = 0x300000;
+const STRIDE: usize = 48;
+const DESCRIPTORS: usize = 4;
+const MAP_BYTES: usize = 192;
+
+fn poke(image: borrow [u8; MAP_BYTES..], at: usize, value: u64,
+        width: {1..<9 as usize}) {
+    for i: usize in 0..<width {
+        let slot: usize = at + i;
+        if (slot < MAP_BYTES) {
+            image[slot] = (value >> (((i * 8) & 63) as u64)) as u8;
+        }
+    }
+}
+
+fn descriptor(image: borrow [u8; MAP_BYTES..], index: usize, kind: u32,
+              base: u64, pages: u64, attribute: u64) {
+    let at: usize = index * STRIDE;
+    poke(image, at, kind as u64, 4);
+    poke(image, at + 8, base, 8);
+    poke(image, at + 24, pages, 8);
+    poke(image, at + 32, attribute, 8);
+}
+
+// The attributes: uncached (UC) and write-back (WB).
+const UC: u64 = 0x1;
+const WB: u64 = 0xF;
+
+// RAM from 1 MiB up to 255 MiB, reserved memory that can be cached, a
+// configuration window as OVMF states it (reserved and uncached only), and a
+// flash as memory-mapped I/O.
+fn memory_map(image: borrow [u8; MAP_BYTES..]) {
+    zero_fill(image);
+    descriptor(image, 0, 7, 0x100000, 0xFE00, WB);       // conventional
+    descriptor(image, 1, 0, 0x90000000, 16, WB);         // reserved
+    descriptor(image, 2, 0, 0xE0000000, 0x10000, UC);    // reserved
+    descriptor(image, 3, 11, 0xFFC00000, 0x400, UC);     // MMIO
+}
+
+fn print_hex(value: u64) {
+    uart_puts(bs"0x");
+    let mut shift: u64 = 60;
+    let mut printed: bool = false;
+    for i: usize in 0..<16 {
+        let nibble: u64 = (value >> (shift & 63)) & 15;
+        if (nibble != 0 || printed || i == 15) {
+            printed = true;
+            if (nibble < 10) {
+                uart_putc((48 + nibble) as u8);
+            } else {
+                uart_putc((87 + nibble) as u8);
+            }
+        }
+        shift = shift - 4;
+    }
+}
+
+// The physical address and the leaf's low bits that `offset` of the space
+// reaches, or that nothing is mapped there.
+fn print_reach(space: &Amd64DeviceSpace, offset: usize) {
+    let entry: u64 = space.directory[(offset / 0x200000) % 512];
+    if ((entry & 1) == 0) {
+        uart_puts(bs"nothing");
+        return;
+    }
+    if ((entry & 0x80) != 0) {
+        print_hex((entry & 0x000FFFFFFFE00000) + ((offset % 0x200000) as u64));
+        uart_puts(bs" large ");
+        print_hex(entry & 0x800000000000019F);
+        return;
+    }
+    let table: u64 =
+        ((entry & 0x000FFFFFFFFFF000) - SPACE_PHYSICAL - 4096) / 4096;
+    let word: usize =
+        (table as usize) * 512 + (offset % 0x200000) / 4096;
+    if (word >= AMD64_DEVICE_LEAF_WORDS) {
+        uart_puts(bs"outside the leaf tables");
+        return;
+    }
+    let leaf: u64 = space.leaves[word];
+    if ((leaf & 1) == 0) {
+        uart_puts(bs"nothing");
+        return;
+    }
+    print_hex((leaf & 0x000FFFFFFFFFF000) + ((offset % 4096) as u64));
+    uart_puts(bs" page ");
+    print_hex(leaf & 0x800000000000019F);
+}
+
+fn asked_case(space: &mut Amd64DeviceSpace, name: []const u8,
+              image: borrow [u8; MAP_BYTES..], base: u64, bytes: u64,
+              asker: DeviceRangeUse) {
+    uart_put_text(name);
+    uart_puts(bs": ");
+    let map: []const u8 = image as []const u8;
+    match amd64_device_space_map(space, map, STRIDE, base, bytes, asker) {
+        Amd64DeviceMapping::Mapped(offset) => {
+            uart_puts(bs"at ");
+            print_hex(offset as u64);
+            uart_puts(bs", first ");
+            print_reach(space, offset);
+            uart_puts(bs", last ");
+            print_reach(space, offset + (bytes as usize) - 1);
+        }
+        Amd64DeviceMapping::BadRange => { uart_puts(bs"bad range"); }
+        Amd64DeviceMapping::Ram => { uart_puts(bs"ram"); }
+        Amd64DeviceMapping::Reserved => { uart_puts(bs"reserved"); }
+        Amd64DeviceMapping::Full => { uart_puts(bs"full"); }
+    }
+    uart_puts(bs"\n");
+}
+
+fn map_case(space: &mut Amd64DeviceSpace, name: []const u8,
+            image: borrow [u8; MAP_BYTES..], base: u64, bytes: u64) {
+    asked_case(space, name, image, base, bytes, DeviceRangeUse::Device);
+}
+
+// What the I/O APIC's driver asks.
+fn line_case(space: &mut Amd64DeviceSpace, name: []const u8,
+             image: borrow [u8; MAP_BYTES..], base: u64, bytes: u64) {
+    asked_case(space, name, image, base, bytes,
+               DeviceRangeUse::LineController);
+}
+
+fn start(space: &mut Amd64DeviceSpace) {
+    amd64_device_space_init(space);
+    space.physical = SPACE_PHYSICAL;
+    amd64_device_space_reserve(space, 0xFEE00000, 0x100000,
+                               Amd64Reserved::Kernel);
+    amd64_device_space_reserve(space, 0xFEC00000, 0x1000,
+                               Amd64Reserved::IoApic);
+}
+
+fn mapping_cases(space: &mut Amd64DeviceSpace,
+                 image: borrow [u8; MAP_BYTES..]) {
+    memory_map(image);
+    start(space);
+    map_case(space, bs"a configuration window", image, 0xE0000000, 0x10000000);
+    amd64_device_space_reserve(space, 0xE0000000, 0x10000000,
+                               Amd64Reserved::Kernel);
+    map_case(space, bs"a small BAR", image, 0x81010000, 0x1000);
+    map_case(space, bs"a BAR inside a page", image, 0x81011800, 0x100);
+    map_case(space, bs"a BAR over a page end", image, 0x81012F00, 0x200);
+    map_case(space, bs"a BAR above 4 GiB", image, 0x3800000000, 0x4000);
+    map_case(space, bs"a BAR of 16 MiB", image, 0x80000000, 0x1000000);
+    map_case(space, bs"nothing", image, 0x81010000, 0);
+    map_case(space, bs"address zero", image, 0, 0x1000);
+    map_case(space, bs"past the physical addresses", image, 0xFFFFFFFFFF000, 0x2000);
+    map_case(space, bs"a wrapping range", image, 0xFFFFFFFFFFFFF000, 0x2000);
+    map_case(space, bs"more than the space", image, 0x100000000, 0x40001000);
+    map_case(space, bs"RAM", image, 0x200000, 0x1000);
+    map_case(space, bs"the last page of RAM", image, 0xFEFF000, 0x1000);
+    map_case(space, bs"over the start of RAM", image, 0xFF000, 0x2000);
+    map_case(space, bs"reserved memory that can be cached", image, 0x9000F000,
+             0x1000);
+    map_case(space, bs"the page after RAM", image, 0xFF00000, 0x1000);
+    // Not in RAM itself, but the 2 MiB pages that would map it are.
+    map_case(space, bs"large pages that reach RAM", image, 0xFF00000,
+             0x200000);
+    map_case(space, bs"memory-mapped I/O of the map", image, 0xFFC00000, 0x1000);
+    map_case(space, bs"the local APIC", image, 0xFEE00000, 0x1000);
+    map_case(space, bs"the MSI addresses", image, 0xFEEFF000, 0x10);
+    map_case(space, bs"the configuration window again", image, 0xE0000000, 0x1000);
+    map_case(space, bs"a range that ends in the I/O APIC", image, 0xFEBFF000, 0x1001);
+    map_case(space, bs"the page of the I/O APIC", image, 0xFEC00800, 0x10);
+    // A BAR of the controller's own size at its base, asked before the
+    // driver (GitHub issue #2837).
+    map_case(space, bs"a BAR at the I/O APIC", image, 0xFEC00000, 0x20);
+    line_case(space, bs"the I/O APIC with another size", image, 0xFEC00000,
+              0x40);
+    line_case(space, bs"a controller's driver elsewhere", image, 0x81013000,
+              0x20);
+    line_case(space, bs"the I/O APIC", image, 0xFEC00000, 0x20);
+    line_case(space, bs"the I/O APIC again", image, 0xFEC00000, 0x20);
+    map_case(space, bs"a BAR at the I/O APIC, after", image, 0xFEC00000, 0x20);
+    map_case(space, bs"a 2 MiB range over the local APIC", image, 0xFEE00000,
+             0x200000);
+    // A map that cannot be read names nothing as device registers.
+    uart_puts(bs"a damaged map: ");
+    let map: []const u8 = image as []const u8;
+    match amd64_device_space_map(space, map, 39, 0x81010000, 0x1000,
+                                 DeviceRangeUse::Device) {
+        Amd64DeviceMapping::Mapped(offset) => { uart_puts(bs"mapped"); }
+        Amd64DeviceMapping::BadRange => { uart_puts(bs"bad range"); }
+        Amd64DeviceMapping::Ram => { uart_puts(bs"ram"); }
+        Amd64DeviceMapping::Reserved => { uart_puts(bs"reserved"); }
+        Amd64DeviceMapping::Full => { uart_puts(bs"full"); }
+    }
+    uart_puts(bs"\n");
+}
+
+// Ask for `count` ranges of `bytes`, `bytes` apart from `base`, and answer
+// how many were mapped.
+fn fill(space: &mut Amd64DeviceSpace, map: []const u8, base: u64, bytes: u64,
+        count: usize) -> usize {
+    let mut mapped: usize = 0;
+    for i: usize in 0..<count {
+        match amd64_device_space_map(space, map, STRIDE,
+                                     base + (i as u64) * bytes, bytes,
+                                     DeviceRangeUse::Device) {
+            Amd64DeviceMapping::Mapped(offset) => { mapped = mapped + 1; }
+            Amd64DeviceMapping::BadRange => {}
+            Amd64DeviceMapping::Ram => {}
+            Amd64DeviceMapping::Reserved => {}
+            Amd64DeviceMapping::Full => {}
+        }
+    }
+    return mapped;
+}
+
+// Use the leaf tables up and then the directory: most of each in ranges of
+// many entries, and the rest one entry at a time, past the end. A range of
+// pages stays in one leaf table, so 511 of each take one and leave a page.
+fn fill_cases(space: &mut Amd64DeviceSpace,
+              image: borrow [u8; MAP_BYTES..]) {
+    memory_map(image);
+    start(space);
+    let map: []const u8 = image as []const u8;
+    // Ranges under 2 MiB are mapped with pages: 511 in each.
+    let pages: usize =
+        fill(space, map, 0x100000000, 0x1FF000, 8) * 511 +
+        fill(space, map, 0x200000000, 0x1000, 10);
+    // 16 large pages in each, then one in each.
+    let large: usize =
+        fill(space, map, 0x300000000, 0x2000000, 31) * 16 +
+        fill(space, map, 0x400000000, 0x200000, 10);
+    uart_puts(bs"pages ");
+    uart_print(pages);
+    uart_puts(bs", large ");
+    uart_print(large);
+    uart_puts(bs", leaf tables ");
+    uart_print(space.tables);
+    uart_puts(bs", entries ");
+    uart_print(space.entries);
+    uart_puts(bs"\n");
+}
+
+fn own_case(space: &mut Amd64DeviceSpace, name: []const u8,
+            image: borrow [u8; MAP_BYTES..], base: u64, bytes: u64) {
+    uart_put_text(name);
+    uart_puts(bs": ");
+    let map: []const u8 = image as []const u8;
+    match amd64_device_space_map_own(space, map, STRIDE, base, bytes) {
+        Amd64DeviceMapping::Mapped(offset) => { uart_puts(bs"mapped"); }
+        Amd64DeviceMapping::BadRange => { uart_puts(bs"bad range"); }
+        Amd64DeviceMapping::Ram => { uart_puts(bs"ram"); }
+        Amd64DeviceMapping::Reserved => { uart_puts(bs"reserved"); }
+        Amd64DeviceMapping::Full => { uart_puts(bs"full"); }
+    }
+    uart_puts(bs"\n");
+}
+
+// A FADT of revision 5 is the longest table the cases write.
+const FIXED_TABLE_BYTES: usize = 268;
+
+fn table_poke(table: borrow [u8; FIXED_TABLE_BYTES..], at: usize, value: u64,
+              width: {1..<9 as usize}) {
+    for i: usize in 0..<width {
+        let position: usize = at + i;
+        if (position < table.len) {
+            table[position] =
+                (value >> (((i * 8) & 63) as u64)) as u8;
+        }
+    }
+}
+
+// Seal the table of `length` bytes in `table` (its checksum is byte 9) and
+// read it.
+fn table_read(table: borrow [u8; FIXED_TABLE_BYTES..], length: usize,
+              hardware: &mut BootHardware, platform: &mut AcpiPlatform) {
+    table_poke(table, 4, length as u64, 4);
+    table_poke(table, 9, 0, 1);
+    let mut sum: u32 = 0;
+    for i: usize in 0..<length {
+        if (i < table.len) { sum = (sum + (table[i] as u32)) & 0xFF; }
+    }
+    table_poke(table, 9, ((256 - sum) & 0xFF) as u64, 1);
+    let bytes: []const u8 = table as []const u8;
+    match acpi_table_read(bytes, hardware, platform) {
+        AcpiTableResult::Read => {}
+        AcpiTableResult::Refused(why) => { uart_puts(bs"table refused\n"); }
+        AcpiTableResult::Ignored => { uart_puts(bs"table ignored\n"); }
+        AcpiTableResult::Duplicate => { uart_puts(bs"table duplicate\n"); }
+    }
+}
+
+fn table_start(table: borrow [u8; FIXED_TABLE_BYTES..], signature: []const u8) {
+    for i: usize in 0..<FIXED_TABLE_BYTES { table_poke(table, i, 0, 1); }
+    for i: usize in 0..<4 {
+        if (i < signature.len) {
+            table_poke(table, i, signature[i] as u64, 1);
+        }
+    }
+}
+
+// The HPET table, and the FADT with every field that can name memory naming
+// it, each register in a page of its own but for PM1b control, which runs
+// into the next page, and the second general purpose event block, whose
+// length takes it there. `space` is the address space of all of the FADT's.
+fn fixed_tables(table: borrow [u8; FIXED_TABLE_BYTES..], space_id: u8,
+                hardware: &mut BootHardware, platform: &mut AcpiPlatform) {
+    acpi_platform_clear(platform);
+    table_start(table, bs"HPET");
+    table_poke(table, 44, 0xFED00000, 8);
+    table_read(table, 56, hardware, platform);
+
+    table_start(table, bs"FACP");
+    table_poke(table, 40, 0x1000, 4);       // the DSDT
+    table_poke(table, 88, 4, 1);            // PM1 event bytes
+    table_poke(table, 89, 2, 1);            // PM1 control bytes
+    table_poke(table, 90, 1, 1);
+    table_poke(table, 91, 4, 1);
+    table_poke(table, 92, 8, 1);            // general purpose events 0
+    table_poke(table, 93, 8, 1);            // general purpose events 1
+    table_poke(table, 112, 0x400, 4);       // the reset register is there
+    table_poke(table, 116, space_id as u64, 1);
+    table_poke(table, 120, 0xFED30000, 8);
+    // The extended addresses: PM1a and PM1b event, PM1a and PM1b control,
+    // PM2, PM timer, events 0 and 1, then sleep control and sleep status.
+    for i: usize in 0..<10 {
+        table_poke(table, 148 + i * 12, space_id as u64, 1);
+        table_poke(table, 152 + i * 12, 0xFED10000 + (i as u64) * 0x2000, 8);
+    }
+    table_poke(table, 152 + 3 * 12, 0xFED16FFF, 8);
+    table_poke(table, 152 + 7 * 12, 0xFED1EFFC, 8);
+    table_read(table, FIXED_TABLE_BYTES, hardware, platform);
+}
+
+// A DMAR of `units` remapping units from `base`, `stride` apart, each of 4 KiB
+// times 2 to the power `size`.
+fn dmar_table(table: borrow [u8; FIXED_TABLE_BYTES..], base: u64, stride: u64,
+              units: usize, size: u8, hardware: &mut BootHardware,
+              platform: &mut AcpiPlatform) {
+    table_start(table, bs"DMAR");
+    for i: usize in 0..<13 {
+        if (i < units) {
+            table_poke(table, 50 + i * 16, 16, 2);
+            table_poke(table, 53 + i * 16, size as u64, 1);
+            table_poke(table, 56 + i * 16, base + (i as u64) * stride, 8);
+        }
+    }
+    table_read(table, 48 + units * 16, hardware, platform);
+}
+
+// An IVRS of one hardware block for each of `units` IOMMUs.
+fn ivrs_table(table: borrow [u8; FIXED_TABLE_BYTES..], base: u64, stride: u64,
+              units: usize, hardware: &mut BootHardware,
+              platform: &mut AcpiPlatform) {
+    table_start(table, bs"IVRS");
+    for i: usize in 0..<9 {
+        if (i < units) {
+            table_poke(table, 48 + i * 24, 0x10, 1);
+            table_poke(table, 50 + i * 24, 24, 2);
+            table_poke(table, 56 + i * 24, base + (i as u64) * stride, 8);
+        }
+    }
+    table_read(table, 48 + units * 24, hardware, platform);
+}
+
+// The registers of the IOMMUs that DMAR and IVRS name (GitHub issue #2836),
+// and a description of more IOMMUs than are kept.
+fn iommu_cases(space: &mut Amd64DeviceSpace,
+               image: borrow [u8; MAP_BYTES..]) {
+    let mut storage: [u8; FIXED_TABLE_BYTES];
+    for i: usize in 0..<FIXED_TABLE_BYTES { storage[i] = 0; }
+    let table: [u8; FIXED_TABLE_BYTES..] =
+        storage as [u8; FIXED_TABLE_BYTES..];
+    let mut hardware: BootHardware;
+    boot_hardware_clear(&hardware);
+    let mut platform: AcpiPlatform;
+    acpi_platform_clear(&platform);
+
+    memory_map(image);
+    start(space);
+    // Two units of 8 KiB with a page between them, and two AMD IOMMUs, one
+    // whose base allows the 512 KiB registers and one that has 16 KiB.
+    dmar_table(table, 0xFED90000, 0x3000, 2, 1, &hardware, &platform);
+    ivrs_table(table, 0xFD000000, 0xC4000, 2, &hardware, &platform);
+    amd64_device_space_reserve_acpi(space, &platform);
+    map_case(space, bs"a DMAR unit", image, 0xFED90000, 0x10);
+    map_case(space, bs"the second page of a DMAR unit", image, 0xFED91000,
+             0x10);
+    map_case(space, bs"the page between the DMAR units", image, 0xFED92000,
+             0x1000);
+    map_case(space, bs"the last page of the second unit", image, 0xFED94000,
+             0x10);
+    map_case(space, bs"the page after the DMAR units", image, 0xFED95000,
+             0x1000);
+    map_case(space, bs"the end of a 512 KiB IOMMU", image, 0xFD07F000, 0x1000);
+    map_case(space, bs"the page after that IOMMU", image, 0xFD080000, 0x1000);
+    map_case(space, bs"the end of a 16 KiB IOMMU", image, 0xFD0C7000, 0x1000);
+    map_case(space, bs"the page after a 16 KiB IOMMU", image, 0xFD0C8000,
+             0x1000);
+
+    // 9 and 7 are kept; 9 and 8 are one more than is kept.
+    start(space);
+    acpi_platform_clear(&platform);
+    dmar_table(table, 0x300000000, 0x10000, 9, 0, &hardware, &platform);
+    ivrs_table(table, 0x400000000, 0x100000, 7, &hardware, &platform);
+    amd64_device_space_close_if_dropped(space, &hardware, &platform);
+    map_case(space, bs"every IOMMU kept", image, 0x81010000, 0x1000);
+    start(space);
+    acpi_platform_clear(&platform);
+    dmar_table(table, 0x300000000, 0x10000, 9, 0, &hardware, &platform);
+    ivrs_table(table, 0x400000000, 0x100000, 8, &hardware, &platform);
+    amd64_device_space_close_if_dropped(space, &hardware, &platform);
+    map_case(space, bs"an IOMMU dropped", image, 0x81010000, 0x1000);
+}
+
+// What the HPET and FADT tables name (GitHub issue #2812), and a window that
+// there is no room to map.
+fn fixed_cases(space: &mut Amd64DeviceSpace,
+               image: borrow [u8; MAP_BYTES..]) {
+    let mut storage: [u8; FIXED_TABLE_BYTES];
+    for i: usize in 0..<FIXED_TABLE_BYTES { storage[i] = 0; }
+    let table: [u8; FIXED_TABLE_BYTES..] =
+        storage as [u8; FIXED_TABLE_BYTES..];
+    let mut hardware: BootHardware;
+    boot_hardware_clear(&hardware);
+    let mut platform: AcpiPlatform;
+    acpi_platform_clear(&platform);
+
+    memory_map(image);
+    start(space);
+    fixed_tables(table, 0, &hardware, &platform);
+    amd64_device_space_reserve_acpi(space, &platform);
+    map_case(space, bs"the HPET", image, 0xFED00000, 0x400);
+    map_case(space, bs"the rest of the HPET's page", image, 0xFED00800, 0x10);
+    map_case(space, bs"the page after the HPET", image, 0xFED01000, 0x1000);
+    map_case(space, bs"the page of PM1a event", image, 0xFED10000, 0x10);
+    map_case(space, bs"the page of PM1b event", image, 0xFED12000, 0x10);
+    map_case(space, bs"the page of PM1a control", image, 0xFED14000, 0x10);
+    map_case(space, bs"the page of PM1b control", image, 0xFED16000, 0x10);
+    map_case(space, bs"the page PM1b control runs into", image, 0xFED17000,
+             0x10);
+    map_case(space, bs"the page of PM2 control", image, 0xFED18000, 0x10);
+    map_case(space, bs"the page of the PM timer", image, 0xFED1A000, 0x10);
+    map_case(space, bs"the page of events 0", image, 0xFED1C000, 0x10);
+    map_case(space, bs"the page of events 1", image, 0xFED1E000, 0x10);
+    map_case(space, bs"the page events 1 runs into", image, 0xFED1F000, 0x10);
+    map_case(space, bs"the page of sleep control", image, 0xFED20000, 0x10);
+    map_case(space, bs"the page of sleep status", image, 0xFED22000, 0x10);
+    map_case(space, bs"the page of the reset register", image, 0xFED30000,
+             0x10);
+    map_case(space, bs"a page between two registers", image, 0xFED11000,
+             0x1000);
+
+    // The list holds the HPET, the FADT and every IOMMU that is kept beside all
+    // that a full description reserves: the local APIC's three, every I/O APIC
+    // and every window. start() has reserved two of those.
+    start(space);
+    let others: usize = 1 + BOOT_LINE_CONTROLLERS_MAX + BOOT_PCI_WINDOWS_MAX;
+    for i: usize in 0..<others {
+        amd64_device_space_reserve(space, 0x200000000 + (i as u64) * 0x1000,
+                                   0x1000, Amd64Reserved::Kernel);
+    }
+    fixed_tables(table, 0, &hardware, &platform);
+    dmar_table(table, 0x300000000, 0x10000, 8, 0, &hardware, &platform);
+    ivrs_table(table, 0x400000000, 0x100000, 8, &hardware, &platform);
+    amd64_device_space_reserve_acpi(space, &platform);
+    map_case(space, bs"beside a full description", image, 0xFED11000, 0x1000);
+
+    // The same numbers as ports take no memory.
+    start(space);
+    fixed_tables(table, 1, &hardware, &platform);
+    amd64_device_space_reserve_acpi(space, &platform);
+    map_case(space, bs"a port's number as an address", image, 0xFED14000,
+             0x1000);
+    acpi_platform_clear(&platform);
+    amd64_device_space_reserve_acpi(space, &platform);
+    map_case(space, bs"no table", image, 0xFED10000, 0x1000);
+
+    // The small BARs above made a leaf table, so 511 entries are left.
+    own_case(space, bs"a window with no room", image, 0x100000000,
+             0x40000000);
+    map_case(space, bs"a BAR over that window", image, 0x100200000, 0x1000);
+    map_case(space, bs"a BAR beside it", image, 0x140000000, 0x1000);
+}
+
+// A description that dropped a controller or a window closes the space: the
+// dropped one's range is not known.
+fn dropped_case(space: &mut Amd64DeviceSpace,
+                image: borrow [u8; MAP_BYTES..], name: []const u8,
+                controllers: usize, windows: usize) {
+    memory_map(image);
+    start(space);
+    let mut hardware: BootHardware;
+    boot_hardware_clear(&hardware);
+    for i: usize in 0..<controllers {
+        boot_hardware_add_line_controller(&hardware, i as u32,
+                                          0xFEC00000, 0);
+    }
+    for i: usize in 0..<windows {
+        match boot_hardware_add_pci_window(&hardware, 0xE0000000, i as u16,
+                                           0, 0) {
+            BootPciWindowAddResult::Added => {}
+            BootPciWindowAddResult::Overlaps => { uart_puts(bs"overlap\n"); }
+        }
+    }
+    let mut platform: AcpiPlatform;
+    acpi_platform_clear(&platform);
+    amd64_device_space_close_if_dropped(space, &hardware, &platform);
+    map_case(space, name, image, 0x81010000, 0x1000);
+}
+
+// A reservation that does not fit closes the space.
+fn closed_case(space: &mut Amd64DeviceSpace,
+               image: borrow [u8; MAP_BYTES..]) {
+    memory_map(image);
+    start(space);
+    for i: usize in 0..<AMD64_DEVICE_RESERVED {
+        amd64_device_space_reserve(space, 0x200000000 + (i as u64) * 0x1000,
+                                   0x1000, Amd64Reserved::Kernel);
+    }
+    map_case(space, bs"after too many reservations", image, 0x81010000, 0x1000);
+}
+
+fn ecam_case(window: &Amd64EcamWindow, name: []const u8, base: u64,
+             segment: u16, bus: {0..<256 as usize},
+             device: {0..<32 as usize}, function: {0..<8 as usize},
+             register: {0..<1024 as usize}) {
+    uart_put_text(name);
+    uart_puts(bs": ");
+    match amd64_ecam_offset(window, base, segment, bus, device, function,
+                            register) {
+        Amd64EcamOffset::Absent => { uart_puts(bs"absent"); }
+        Amd64EcamOffset::At(offset) => { print_hex(offset as u64); }
+    }
+    uart_puts(bs"\n");
+}
+
+fn ecam_range_case(name: []const u8, base: u64, first_bus: u8, last_bus: u8) {
+    uart_put_text(name);
+    uart_puts(bs": ");
+    let mut window: BootPciWindow = { base, 0, first_bus, last_bus };
+    match amd64_ecam_range(&window) {
+        Amd64EcamRange::Bad => { uart_puts(bs"bad"); }
+        Amd64EcamRange::Buses(range) => {
+            print_hex(range.start);
+            uart_puts(bs" bytes ");
+            print_hex(range.bytes);
+        }
+    }
+    uart_puts(bs"\n");
+}
+
+fn ecam_cases() {
+    ecam_range_case(bs"a whole segment", 0xE0000000, 0, 255);
+    ecam_range_case(bs"buses 64 to 65", 0xE0000000, 64, 65);
+    ecam_range_case(bs"last bus before the first", 0xE0000000, 2, 1);
+    ecam_range_case(bs"a base inside a bus", 0xE0000800, 0, 1);
+    ecam_range_case(bs"a base past the physical addresses",
+                    0xFFFFFFFFFFF00000, 0, 255);
+    let mut first: BootPciWindow = { 0xE0000000, 0, 0, 255 };
+    let mut second: BootPciWindow = { 0xC0000000, 1, 64, 65 };
+    let mut a: Amd64EcamWindow;
+    amd64_ecam_window(&first, 0, &a);
+    let mut b: Amd64EcamWindow;
+    amd64_ecam_window(&second, 0x10000000, &b);
+    ecam_case(&a, bs"00:00.0 register 0", 0xE0000000, 0, 0, 0, 0, 0);
+    ecam_case(&a, bs"00:1f.3 register 4", 0xE0000000, 0, 0, 31, 3, 4);
+    ecam_case(&a, bs"ff:1f.7 register 1023", 0xE0000000, 0, 255, 31, 7, 1023);
+    ecam_case(&b, bs"segment 1 bus 65", 0xC0000000, 1, 65, 2, 1, 1);
+    ecam_case(&b, bs"segment 1 bus 63", 0xC0000000, 1, 63, 0, 0, 0);
+    ecam_case(&b, bs"segment 1 bus 66", 0xC0000000, 1, 66, 0, 0, 0);
+    ecam_case(&a, bs"another base", 0xF0000000, 0, 0, 0, 0, 0);
+    ecam_case(&a, bs"another segment", 0xE0000000, 2, 0, 0, 0, 0);
+}
+
+fn device_cases() {
+    let mut storage: [u8; MAP_BYTES];
+    for i: usize in 0..<MAP_BYTES { storage[i] = 0; }
+    let image: [u8; MAP_BYTES..] = storage as [u8; MAP_BYTES..];
+    let mut space: Amd64DeviceSpace;
+    zero_fill(&space);
+    mapping_cases(&space, image);
+    fixed_cases(&space, image);
+    dropped_case(&space, image, bs"every controller and window kept", 8, 8);
+    dropped_case(&space, image, bs"a controller dropped", 9, 0);
+    dropped_case(&space, image, bs"a window dropped", 0, 9);
+    iommu_cases(&space, image);
+    fill_cases(&space, image);
+    closed_case(&space, image);
+    ecam_cases();
+}
+
 fn app_main() {
     let mut hardware: BootHardware;
     boot_hardware_clear(&hardware);
@@ -1082,5 +1689,7 @@ fn app_main() {
     hardware_fill(&hardware, 0);
     sweep(&hardware, &functions, &device);
     print_faults();
+    uart_puts(bs"-- amd64 device space\n");
+    device_cases();
     uart_puts(bs"done\n");
 }

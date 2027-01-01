@@ -1,0 +1,69 @@
+// The retained event behind interrupt_wait and interrupt_notify on AMD64
+// (GitHub issue #2700; docs/EVENT_WAIT_PORTING.md 3). The compiler turns each
+// call of the two builtins into a call of arch_event_wait or
+// arch_event_notify; it finds them by name.
+// arm64 has a one-bit event register that SEV and every exception return set
+// and WFE consumes. x86-64 has none, so `amd64_event_pending` is one: set by a
+// notify and by every trap return, cleared by a wait.
+//
+// ORDER. No wake is lost while no NMI arrives between sti and hlt
+// (kernel/models/EventWait.tla, variants hltfixed and hltsplit):
+//   notify: pending = 1
+//   wait:   cli; unless pending is 1: sti; hlt, then cli; pending = 0; sti
+// - An interrupt before the cli set `pending` when its trap returned, so the
+//   wait does not halt.
+// - An interrupt after the cli stays pending. sti_hlt is one instruction
+//   pair, and the CPU takes no maskable interrupt between them: it is taken
+//   once the CPU has halted, and ends the halt. No source can write the pair
+//   as two steps: there is no `hlt` alone.
+// - The clear comes before the caller's next look at its predicate.
+//
+// A wait needs interrupts unmasked: hlt does not end for a pending interrupt
+// while IF is clear, so the wait sets IF, which would break a masked caller's
+// section. requires_irq_unmasked refuses such a call. This differs from
+// riscv32, where a wait may be called masked (the park loops).
+//
+// Current limitations (2026-12-31). Keep this list current as call sites
+// change.
+// - NO NMI BETWEEN STI AND HLT. The SDM says only that an NMI MAY be held off
+//   there. On a CPU that does not hold it off, the NMI's iretq ends the
+//   shadow of sti, a pending interrupt is taken before the hlt, and the CPU
+//   halts with `amd64_event_pending` set. The one NMI handler of the boot
+//   image halts the machine, and the periodic tick bounds the loss. The model
+//   has no NMI.
+// - ONE CPU. The design's sleeping mask, its two fences and the interrupt
+//   sent to a halted CPU are not built: AMD64 starts no second CPU (#2674).
+//   With a second CPU, a notify would not reach a wait halted there before
+//   that CPU's next interrupt.
+// - The mask that requires_irq_unmasked knows is one that the source shows: a
+//   guard, cli_irq, an interrupt or exception root. A function that an entry
+//   sequence enters masked has to say so itself.
+// - No driver waits yet. The boot image's check (boot/event_check.tkb), run
+//   under QEMU's TCG only, is the one caller.
+
+use "kernel/lib/atomic_word.tkb";
+use "kernel/lib/execution_model.tkb";
+
+private let mut amd64_event_pending: AtomicWord;
+
+fn arch_event_notify() {
+    atomic_word_store(&amd64_event_pending, 1);
+}
+
+// May return early; the caller looks at its predicate again.
+fn arch_event_wait() !{may_block, requires_irq_unmasked} {
+    static_assert(KERNEL_PREEMPTIBLE == 0,
+                  "one event word per CPU: a task switched in between a waiter's look at its predicate and its wait could consume the event");
+    cli_irq();
+    if (atomic_word_load(&amd64_event_pending) == 0) {
+        sti_hlt();
+        cli_irq();
+    }
+    atomic_word_store(&amd64_event_pending, 0);
+    sti_irq();
+}
+
+// Every trap return, as arm64's ERET does (boot/fault.tkb).
+inline fn amd64_event_trap_return() {
+    atomic_word_store(&amd64_event_pending, 1);
+}

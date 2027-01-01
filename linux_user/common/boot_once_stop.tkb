@@ -1,0 +1,8 @@
+// kernel/lib/boot_once.tkb declares its stop without a body (GitHub issue
+// #2209), so a program that holds that file implements it. This one is for
+// the programs that have no stop of their own. It is a file of its own
+// because most of them read no cell, and a function that nothing reaches is
+// an error in a program's checked file.
+use "linux_user/common_linux/uart.tkb";
+
+fn boot_once_unwritten_stop() { linux_exit(92); }

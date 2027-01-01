@@ -1,0 +1,208 @@
+// The MMU operations of AMD64 that name no type of kernel/mm (GitHub issue
+// #2803), under the names of kernel/arch/arm64/mm/mmu.tkb, which kernel/mm
+// declares (kernel/mm/address_space.tkb). The operations that name one are
+// mm/mmu_space.tkb's. Every access to a live table is mm/table.tkb's: nothing
+// here holds a raw pointer.
+//
+// No PCID (maintainer decision D3, 2026-12-28): the address space numbers of
+// kernel/mm are bookkeeping, a load of CR3 drops every translation of a user
+// window, and a number is never put into CR3.
+//
+// Page table isolation comes later (decision D4). A root that is activated
+// here is loaded by kernel code and stays loaded in the kernel; nothing here
+// says what an entry path finds mapped.
+//
+// Current limitations (2026-12-30). Keep this list current as call sites
+// change.
+// - No kernel links this yet: test/amd64_entry_image runs it.
+// - One CPU: no flush reaches another (GitHub issue #2703).
+// - mmu_tlb_invalidate_asid reloads CR3, which keeps global translations. No
+//   user leaf is global; mmu_tlb_invalidate_all drops the global ones too.
+// - QEMU drops every translation on a load of CR3, so no QEMU run shows the
+//   difference between the two.
+
+use"kernel/lib/phys_addr.tkb";
+use "kernel/arch/@/mm/table.tkb";
+use "kernel/arch/@/mm/user_pte.tkb";
+use "kernel/arch/@/mm/user_root.tkb";
+
+// A root's run: the top table, the page directory pointer table and the branch
+// table (mm/user_root.tkb).
+const MMU_ROOT_PAGE_COUNT: usize = 3;
+const USER_LEAF_TABLE_COUNT: usize = 512;
+const USER_LEAF_ENTRY_COUNT: usize = 512;
+const USER_SPACE_PAGE_COUNT: usize = 262144;
+
+// The width kernel/mm/asid.tkb hands numbers out in: a PCID's.
+private const AMD64_ASID_BITS: usize = 12;
+private const AMD64_CR3_FRAME: usize = 0x000FFFFFFFFFF000;
+
+must_use variant MmuPteReprotectResult { Absent; Reprotected; }
+
+inline fn mmu_root_branch_table_of(root_physical: PhysAddr) -> PhysAddr {
+    static_assert(MMU_ROOT_PAGE_COUNT == AMD64_USER_ROOT_PAGES &&
+                  USER_LEAF_TABLE_COUNT * USER_LEAF_ENTRY_COUNT ==
+                  USER_SPACE_PAGE_COUNT,
+                  "a root is its run and its window is its branch table");
+    return ((root_physical as usize) + (MMU_ROOT_PAGE_COUNT - 1) * 4096)
+        as PhysAddr;
+}
+
+// The top table a CR3 value names.
+inline fn mmu_root_table_of(root_value: usize) -> PhysAddr {
+    return (root_value & AMD64_CR3_FRAME) as PhysAddr;
+}
+
+fn mmu_asid_bits() -> usize {
+    return AMD64_ASID_BITS;
+}
+
+// Unsafe: the caller shows that `root_physical` is the root of a live table
+// that maps the kernel as every root does, and that `asid` is its number.
+unsafe fn mmu_activate_root(root_physical: PhysAddr, asid: usize) {
+    // The caller's condition, passed on.
+    unsafe { amd64_root_load(root_physical); }
+}
+
+// Unsafe: as mmu_activate_root. Paging is on since the boot path, so this is
+// the same load.
+unsafe fn kernel_mmu_activate(root_physical: PhysAddr, asid: usize) {
+    // The caller's condition, passed on.
+    unsafe { amd64_root_load(root_physical); }
+}
+
+// The kernel's leaves are global, and this drops their translations too, as
+// `tlbi vmalle1` does on arm64.
+fn mmu_tlb_invalidate_all() {
+    amd64_flush_global();
+}
+
+// Without PCID a number has no translations of its own.
+fn mmu_tlb_invalidate_asid(asid: usize) {
+    amd64_flush_all();
+}
+
+// Unsafe: the caller shows that `leaf_physical` is a live leaf table.
+unsafe fn mmu_pte_read(leaf_physical: PhysAddr,
+        index: {0..<USER_LEAF_ENTRY_COUNT as usize}) -> usize {
+    // The caller's condition, passed on.
+    let mut table: Amd64LeafTable = unsafe { amd64_leaf_table_at(leaf_physical) };
+    return amd64_leaf_read(table, index);
+}
+
+private fn amd64_mmu_leaf_change(table: Amd64LeafTable,
+        index: {0..<USER_LEAF_ENTRY_COUNT as usize}, value: usize,
+        va: usize @ page) {
+    match amd64_leaf_set(table, index, amd64_user_leaf(value), va) {
+        Amd64LeafChange::Clean => {}
+        Amd64LeafChange::Stale(stale) => { amd64_flush_page(stale, va); }
+    }
+}
+
+// What mmu_pte_update does to the tables: `value` becomes the entry that maps
+// `va`, and the old translation is gone when this returns.
+//
+// Unsafe: the caller shows that `leaf_physical` is a live leaf table which
+// nobody else writes now, that its entry `index` maps `va`, and that `value`
+// is right for that entry.
+unsafe fn mmu_pte_write(leaf_physical: PhysAddr,
+        index: {0..<USER_LEAF_ENTRY_COUNT as usize}, value: usize, va: usize)
+        !{changes_witness_CowMappingLoan} {
+    // The caller's condition, passed on.
+    let mut table: Amd64LeafTable = unsafe { amd64_leaf_table_at(leaf_physical) };
+    amd64_mmu_leaf_change(table, index, value, va);
+}
+
+// The completed flush is the lifetime boundary: the page may be released once
+// this returns.
+//
+// Unsafe: the caller shows that `leaf_physical` is a live leaf table which
+// nobody else writes now, and that its entry `index` maps `va`.
+unsafe fn mmu_pte_clear(leaf_physical: PhysAddr,
+        index: {0..<USER_LEAF_ENTRY_COUNT as usize}, asid: usize, va: usize)
+        !{changes_witness_CowMappingLoan} {
+    // The caller's condition, passed on.
+    let mut table: Amd64LeafTable = unsafe { amd64_leaf_table_at(leaf_physical) };
+    amd64_mmu_leaf_change(table, index, 0, va);
+}
+
+// Change attributes without supplying another physical frame. The word is
+// composed again, since an entry that is not present holds its frame inverted.
+//
+// Unsafe: as mmu_pte_clear, and `flags` are the attributes of a leaf.
+unsafe fn mmu_pte_reprotect(leaf_physical: PhysAddr,
+        index: {0..<USER_LEAF_ENTRY_COUNT as usize}, flags: usize,
+        asid: usize, va: usize)
+        -> MmuPteReprotectResult !{changes_witness_CowMappingLoan} {
+    // The caller's condition, passed on.
+    let mut table: Amd64LeafTable = unsafe { amd64_leaf_table_at(leaf_physical) };
+    let old: usize = amd64_leaf_read(table, index);
+    if (old == 0) { return MmuPteReprotectResult::Absent; }
+    amd64_mmu_leaf_change(table, index,
+        user_pte_compose(user_pte_physical(old), flags), va);
+    return MmuPteReprotectResult::Reprotected;
+}
+
+// Unsafe: the caller shows that `leaf_physical` is a live leaf table whose
+// entries are all clear on every CPU, or whose root no CPU uses.
+unsafe fn mmu_clear_user_table(leaf_physical: PhysAddr)
+        !{changes_witness_CowMappingLoan} {
+    // The caller's condition, passed on.
+    let mut table: Amd64LeafTable = unsafe { amd64_leaf_table_at(leaf_physical) };
+    // The caller's condition.
+    unsafe { amd64_leaf_table_reset(table); }
+}
+
+// The leaf table that a branch holds, PhysAddr::None for none.
+//
+// Unsafe: the caller shows that `branch_physical` is the live branch table of a
+// root.
+unsafe fn mmu_user_leaf_physical(branch_physical: PhysAddr,
+        branch: {0..<USER_LEAF_TABLE_COUNT as usize}) -> PhysAddr {
+    // The caller's condition, passed on.
+    let mut table: Amd64BranchTable =
+        unsafe { amd64_branch_table_at(branch_physical) };
+    match amd64_branch_leaf(table, branch) {
+        Amd64BranchEntry::Absent => { return PhysAddr::None; }
+        Amd64BranchEntry::Leaf(leaf) => {
+            return amd64_leaf_table_physical(leaf);
+        }
+    }
+}
+
+private fn amd64_mmu_table_change(change: Amd64TableChange) {
+    match change {
+        Amd64TableChange::Clean => {}
+        Amd64TableChange::Stale(stale) => { amd64_flush_tables(stale); }
+    }
+}
+
+// What mmu_user_leaf_install does to the tables.
+//
+// Unsafe: the caller shows that `branch_physical` is the live branch table of a
+// root, that the branch is empty, that `leaf_physical` holds only user leaves,
+// and that it keeps that page until the branch is removed.
+unsafe fn mmu_user_leaf_link(branch_physical: PhysAddr,
+        branch: {0..<USER_LEAF_TABLE_COUNT as usize},
+        leaf_physical: PhysAddr) {
+    // The caller's condition, passed on.
+    let mut table: Amd64BranchTable =
+        unsafe { amd64_branch_table_at(branch_physical) };
+    // The caller's condition, passed on.
+    let mut leaf: Amd64LeafTable = unsafe { amd64_leaf_table_at(leaf_physical) };
+    amd64_mmu_table_change(amd64_branch_link(table, branch, leaf));
+}
+
+// The CPU may hold the branch in its cache of upper entries, so this flushes,
+// and the leaf table may be reused once it returns.
+//
+// Unsafe: the caller shows that `branch_physical` is the live branch table of a
+// root.
+unsafe fn mmu_user_leaf_remove(branch_physical: PhysAddr,
+        branch: {0..<USER_LEAF_TABLE_COUNT as usize})
+        !{changes_witness_CowMappingLoan} {
+    // The caller's condition, passed on.
+    let mut table: Amd64BranchTable =
+        unsafe { amd64_branch_table_at(branch_physical) };
+    amd64_mmu_table_change(amd64_branch_unlink(table, branch));
+}
