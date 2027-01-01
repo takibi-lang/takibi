@@ -12,8 +12,8 @@
 //   serves yet. Its number is SYSCALL_X86_64_ABSENT, so a caller that ignores
 //   the case answers ENOSYS.
 // - arch_prctl, utime and futimesat answer ENOSYS, as do the calls that wait
-//   for one arm64 lacks too (link, symlink, chown, lchown, mknod,
-//   epoll_create, epoll_wait, inotify_init, signalfd, eventfd) and getdents,
+//   for one arm64 lacks too (chown, lchown, mknod, epoll_create,
+//   epoll_wait, inotify_init, signalfd, eventfd) and getdents,
 //   ustat, sysfs, modify_ldt, iopl, ioperm, uretprobe and uprobe.
 // - A handler that is added for arm64 is served on x86-64 by the table without
 //   anyone looking at its layouts or flag values: x86-64 has a 12-byte
@@ -169,8 +169,12 @@ fn syscall_x86_64_translate(number: usize, arg0: usize, arg1: usize, arg2: usize
             return syscall_x86_64_named(257, cwd, arg0,
                 SYSCALL_X86_64_CREAT_FLAGS, arg1, 0, 0, call);
         }
+        // link -> linkat
+        86 => { return syscall_x86_64_named(265, cwd, arg0, cwd, arg1, 0, 0, call); }
         // unlink -> unlinkat
         87 => { return syscall_x86_64_named(263, cwd, arg0, 0, 0, 0, 0, call); }
+        // symlink -> symlinkat
+        88 => { return syscall_x86_64_named(266, arg0, cwd, arg1, 0, 0, 0, call); }
         // readlink -> readlinkat
         89 => { return syscall_x86_64_named(267, cwd, arg0, arg1, arg2, 0, 0, call); }
         // chmod -> fchmodat

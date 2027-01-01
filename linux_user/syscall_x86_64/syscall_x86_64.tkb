@@ -210,6 +210,8 @@ fn app_main() {
     expect(bs"mkdir: ", becomes(83, 34, cwd, 11, 22, 0));
     expect(bs"rmdir: ", becomes(84, 35, cwd, 11, 0x200, 0));
     expect(bs"unlink: ", becomes(87, 35, cwd, 11, 0, 0));
+    expect(bs"link: ", becomes(86, 37, cwd, 11, cwd, 22));
+    expect(bs"symlink: ", becomes(88, 36, 11, cwd, 22, 0));
     expect(bs"readlink: ", becomes(89, 78, cwd, 11, 22, 33));
     expect(bs"chmod: ", becomes(90, 53, cwd, 11, 22, 0));
     // clone(flags, stack, ptid, tls, ctid)

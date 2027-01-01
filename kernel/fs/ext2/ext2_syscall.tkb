@@ -135,8 +135,8 @@ fn ext2_syscall_mkdir(mount: borrow &Ext2Mount,
     return answer;
 }
 
-// Unsupported is a symlink or a file reaching an indirect block, which the
-// ext2 layer does not release; EPERM is Linux's word for a filesystem that
+// Unsupported is a file that is none of regular, symlink and directory, which
+// the ext2 layer does not release; EPERM is Linux's word for a filesystem that
 // does not allow the unlink.
 fn ext2_syscall_unlink_errno(result: Ext2UnlinkNameResult) -> usize {
     let answer: usize = match result {

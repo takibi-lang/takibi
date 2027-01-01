@@ -118,7 +118,7 @@ The current RPi5 kernel includes:
 - a bounded ext2 implementation with direct, single-indirect, and
   double-indirect regular-file reads, nested path lookup, file creation and
   removal in any directory, nested directory creation and removal, directory
-  growth by a block, allocation bitmaps, and fast symlinks;
+  growth by a block, allocation bitmaps, and symlinks and hard links;
 - RP1 PCIe, xHCI/USB Mass Storage, Cadence GEM Ethernet, ARP, IPv4, ICMP, and
   a bounded TCP slice with in-order stream reconstruction, short reads,
   partial writes, duplicate/out-of-order acknowledgement, and timed SYN/ACK,
@@ -326,7 +326,7 @@ every number up to `RLIMIT_NOFILE`, 1021 calls for one program.
 
 `readlinkat` accepts the absolute path `/proc/self/exe` and returns the
 executable path selected by the last successful `execve`. It also reads
-an ext2 fast symlink without following its final component. It returns at
+an ext2 symlink without following its final component. It returns at
 most the caller's buffer size in bytes, without a terminating NUL. A
 forked child inherits the path. The result is a snapshot taken at exec,
 so a later filesystem rename or unlink does not update it.
@@ -2053,7 +2053,7 @@ run, not a specification.
   becoming a race. See GitHub issue #453.
 - **Filesystem.** Ext2 with any number of block groups (#536), nested path
   lookup, file creation and removal in any directory, allocation bitmaps, and
-  fast symlinks. The mount checks the whole group descriptor table: each
+  symlinks and hard links. The mount checks the whole group descriptor table: each
   group's bitmaps and inode table must lie inside the group. An inode or a
   block is reached through the descriptor of the group that owns it, read
   through the block cache each time. A new block or inode is the first free
@@ -2107,13 +2107,14 @@ run, not a specification.
   removed once it holds only `.` and `..`; a non-empty one is refused and its
   owner handed back. `..` in a path resolves through each directory's own
   `..` entry. Userspace reaches it through `mkdirat` and `unlinkat`, which
-  is BusyBox `mkdir`, `rmdir` and `rm`; `unlinkat` releases a regular file's
-  direct blocks and refuses a symlink or a file reaching an indirect block.
-  Path lookup follows fast symlinks in middle and final components, absolute
+  is BusyBox `mkdir`, `rmdir` and `rm`; `unlinkat` releases the blocks
+  of a file or a symlink with its last name. `symlinkat` and `linkat` (#2628)
+  make the two kinds of link; a target of 60 bytes or more is in a block of
+  its own, as Linux's ext2 keeps it.
+  Path lookup follows symlinks in middle and final components, absolute
   or relative, up to Linux's 40 links; a loop is `ELOOP`, a dangling link
   `ENOENT`, and `O_NOFOLLOW`/`AT_SYMLINK_NOFOLLOW`/`readlinkat` act on the
-  link itself. Symlinks remain fast symlinks (targets over 60 bytes are
-  not read).
+  link itself.
   Every QEMU runner that gives the guest a writable disk runs
   `scripts/ext2_postcheck.py` over it once QEMU has stopped (#1033): the
   host's `e2fsck -fn`, the superblock and group-descriptor free counts

@@ -50,6 +50,9 @@ Modes:
   groups            a filesystem of four block groups (#536): claims pass from
                     one to the next, and a rejected write in an operation
                     that touches two leaves both right
+  links             symlinks with a target in the inode and in a block, and
+                    hard links: made, renamed over and removed, also when a
+                    write is rejected (#2628, #2629)
   holes             writes past end of file leave holes, as on Linux (#1087)
   readcost          a sequential read copies the inode once and each pointer
                     block a bounded number of times (#2521), and a read after
@@ -206,6 +209,11 @@ def size_of(path):
     return os.path.getsize(path) if os.path.exists(path) else 0
 
 
+def symlink_target(length):
+    """ext2_host.tkb's symlink_byte, LENGTH of them."""
+    return "".join(chr(0x61 + i % 26) for i in range(length))
+
+
 def write_need(path, offset, length, written):
     """The blocks the kernel claims for the failing write(2) of a pwrite:
     since #1086 only the blocks that write changes (ext2_block_replaced:
@@ -251,7 +259,7 @@ def linux_apply(tree, op, kernel=None, injected=False):
         # the counts after the operation are the ones its failing write(2)
         # met: that write was rolled back, the earlier ones were kept
         blocks, inodes = kernel["free"]
-        creates = name in ("mkdir", "trunc", "write", "pwrite", "seekwrite", "overwrite") and \
+        creates = name in ("mkdir", "symlink", "trunc", "write", "pwrite", "seekwrite", "overwrite") and \
             not os.path.lexists(path(words[1]))
         need = ENOSPC_SLACK
         if name in ("pwrite", "seekwrite") and opened:
@@ -272,6 +280,10 @@ def linux_apply(tree, op, kernel=None, injected=False):
             os.unlink(path(words[1]))
         elif name == "rename":
             os.rename(path(words[1]), path(words[2]))
+        elif name == "link":
+            os.link(path(words[1]), path(words[2]), follow_symlinks=False)
+        elif name == "symlink":
+            os.symlink(symlink_target(int(words[2])), path(words[1]))
         elif name in ("trunc", "write"):
             fd = os.open(path(words[1]), os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o644)
             try:
@@ -409,6 +421,10 @@ def compare_run(pristine, lines, work, exe=EXE, fault=None):
     oracle = os.path.join(work, "oracle.img")
     oracle_image(tree, pristine, oracle)
     problems += image_differences(kernel, oracle)
+    if any(line.startswith("symlink ") for line in lines):
+        ours, linux = symlink_targets(kernel), symlink_targets(oracle)
+        if ours != linux:
+            problems.append(f"targets {ours}, on Linux {linux}")
     return problems, results
 
 
@@ -1121,6 +1137,91 @@ def run_holes():
                 "Linux's bytes and i_blocks (#1087)", cases=len(lines))
 
 
+LINKS_SETUP = [f"write {ROOT}/a hello", f"pwrite {ROOT}/big 0 20000 3", f"mkdir {ROOT}/d",
+               f"symlink {ROOT}/short 59", f"symlink {ROOT}/long 60", f"link {ROOT}/a {ROOT}/d/a"]
+LINKS_OPS = (
+    f"symlink {ROOT}/s 1", f"symlink {ROOT}/d/s 59", f"symlink {ROOT}/s 60",
+    f"symlink {ROOT}/d/s 1023", f"link {ROOT}/a {ROOT}/b", f"link {ROOT}/big {ROOT}/d/b",
+    f"link {ROOT}/short {ROOT}/d/b", f"link {ROOT}/long {ROOT}/b", f"unlink {ROOT}/short",
+    f"unlink {ROOT}/long", f"unlink {ROOT}/a", f"rename {ROOT}/short {ROOT}/d/t",
+    f"rename {ROOT}/long {ROOT}/big", f"rename {ROOT}/big {ROOT}/long",
+    f"rename {ROOT}/a {ROOT}/short", f"rename {ROOT}/a {ROOT}/d/a")
+LINKS_REFUSED = (
+    (f"symlink {ROOT}/a 3", "EEXIST"), (f"symlink {ROOT}/d 3", "EEXIST"),
+    (f"symlink {ROOT}/no/s 3", "ENOENT"), (f"link {ROOT}/no {ROOT}/b", "ENOENT"),
+    (f"link {ROOT}/a {ROOT}/short", "EEXIST"), (f"link {ROOT}/d {ROOT}/b", "EPERM"),
+    (f"link {ROOT}/a {ROOT}/big/b", "ENOTDIR"), (f"rename {ROOT}/long {ROOT}/d", "EISDIR"))
+
+
+def symlink_targets(image):
+    """{path: target} of every symlink under ROOT, as debugfs reads them."""
+    found = {}
+    for directory, entries in ext2_eq.walk(image, "/" + ROOT).items():
+        for name, (_inode, mode, size) in entries.items():
+            if stat.S_ISLNK(mode):
+                path = f"{directory}/{name}"
+                out, _err = ext2_eq.debugfs(image, [f"stat {path}"])
+                fast = re.search(r'^Fast link dest: "(.*)"$', out, re.M)
+                if fast:
+                    found[path] = fast.group(1)
+                else:
+                    with tempfile.NamedTemporaryFile() as block:
+                        ext2_eq.debugfs(image, [f"dump {path} {block.name}"])
+                        found[path] = block.read().decode("ascii", "replace")[:size]
+    return found
+
+
+def run_links():
+    """GitHub issues #2628 and #2629. compare_run has e2fsck and the tree of
+    host Linux, link counts, sectors and targets included. Each operation that succeeds runs again with every write rejected."""
+    checked = 0
+    with tempfile.TemporaryDirectory(prefix="ext2_host_links.") as work:
+        pristine = os.path.join(work, "pristine.img")
+        make_image(pristine)
+        for op in LINKS_OPS:
+            problems, results = compare_run(pristine, LINKS_SETUP + [op], work)
+            if results[-1]["errno"] != "0":
+                problems.append(f"answered {results[-1]['errno']}")
+            found, wrong = fail_each_write(pristine, LINKS_SETUP + [op], work)
+            checked += found
+            problems += wrong
+            if problems:
+                raise HostError(f"links (#2628), `{op}`: " + "; ".join(problems[:4]))
+        lines = LINKS_SETUP + [op for op, _errno in LINKS_REFUSED]
+        problems, results = compare_run(pristine, lines, work)
+        for (op, wanted), result in zip(LINKS_REFUSED, results[len(LINKS_SETUP):]):
+            if result["errno"] != wanted:
+                problems.append(f"`{op}` answered {result['errno']}, not {wanted}")
+        # A block of extended attributes is in i_blocks too, and the target is
+        # in the inode all the same.
+        named = os.path.join(work, "named.img")
+        shutil.copyfile(pristine, named)
+        ext2_eq.debugfs(named, ["symlink /named .", "set_inode_field /named file_acl 60",
+                                "set_inode_field /named blocks 2"], write=True)
+        _more, results = compare_run(named, ["mkdir named/made", "rmdir made"], work)
+        if [result["errno"] for result in results] != ["0", "0"]:
+            problems.append(f"a symlink with attributes answered {results}")
+        full = os.path.join(work, "full.img")
+        shutil.copyfile(pristine, full)
+        with tempfile.NamedTemporaryFile() as text:
+            ext2_eq.debugfs(full, [f"write {text.name} /many", "sif /many links_count 32000"], write=True)
+        _more, results = compare_run(full, ["link many more"], work)
+        if [result["errno"] for result in results] != ["EMLINK"]:
+            problems.append(f"a 32001st link answered {results}")
+        # Everything given back: what is left is what the setup's files had.
+        again = LINKS_SETUP + [f"unlink {ROOT}/{name}" for name in
+                               ("short", "long", "d/a", "a", "big")] + [f"rmdir {ROOT}/d"]
+        more, results = compare_run(pristine, [f"mkdir {ROOT}/e"] + again, work)
+        problems += more
+        if results[-1]["free"] != results[0]["free"]:
+            problems.append(f"{results[-1]['free']} free at the end, {results[0]['free']} before")
+        if problems:
+            raise HostError("links (#2628): " + "; ".join(problems[:4]))
+    report_pass("ext2-host links", f"{len(LINKS_OPS)} operations on symlinks and hard links leave "
+                f"host Linux's tree, and the old one when one of {checked} writes is rejected "
+                "(#2628)", faults=checked)
+
+
 WALL_CLOCK_EPOCH = 1700000000   # kernel/lib/wall_clock.tkb fallback epoch
 TIMES_SPACING = 0.012           # past the tick host Linux stamps files with
 TIMES_OPS = (
@@ -1402,6 +1503,7 @@ def main(argv):
     sub.add_parser("self-test")
     sub.add_parser("nearfull")
     sub.add_parser("fullgroup")
+    sub.add_parser("links")
     sub.add_parser("holes")
     sub.add_parser("readcost")
     p = sub.add_parser("groups")
@@ -1417,6 +1519,8 @@ def main(argv):
             run_nearfull()
         elif args.mode == "fullgroup":
             run_fullgroup()
+        elif args.mode == "links":
+            run_links()
         elif args.mode == "holes":
             run_holes()
         elif args.mode == "readcost":

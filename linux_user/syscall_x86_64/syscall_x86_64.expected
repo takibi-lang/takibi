@@ -16,6 +16,8 @@ rename: PASS
 mkdir: PASS
 rmdir: PASS
 unlink: PASS
+link: PASS
+symlink: PASS
 readlink: PASS
 chmod: PASS
 fork: PASS
