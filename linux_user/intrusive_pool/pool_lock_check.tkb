@@ -54,6 +54,8 @@
 // corrupted chains -- and keeping the suite free of trap sites under
 // the trap-site rejection.
 
+use "linux_user/common/boot_once_stop.tkb";
+
 use "kernel/lib/atomic_word.tkb";
 
 // Enough for far more pools than any exerciser creates; a pool beyond it

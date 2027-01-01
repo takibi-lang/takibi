@@ -1,0 +1,9 @@
+// The log of the generated virtio-net driver copy in the native programs that
+// run it (virtio_net_tx, virtio_net_reply, virtio_pci): its one line, that a
+// transmit was never confirmed, is counted and not printed. The copy imports
+// this file (scripts/build_virtio_net_native_fixture.py).
+
+use "kernel/lib/atomic_word.tkb";
+
+let mut timeout_logs: AtomicWord;
+fn kernel_boot_log(message: []const u8) { atomic_word_fetch_add(&timeout_logs, 1); }

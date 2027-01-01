@@ -55,7 +55,9 @@ fn kernel_boot_prologue(phase: borrow BootPhase[boot]) !{logs} {
 // run unprotected. Silent on success.
 fn kernel_pan_require(core: usize) !{logs} {
     if (user_access_pan_enable() != 0) { return; }
-    kernel_boot_log(bs"pan: FEAT_PAN absent (ID_AA64MMFR1_EL1.PAN == 0) core=");
+    kernel_boot_log(bs"pan: ");
+    kernel_boot_log(user_access_pan_absent_name());
+    kernel_boot_log(bs" core=");
     uart_put_udec(core);
     kernel_boot_log(bs"; halting\n");
     while (true) { }
@@ -89,7 +91,9 @@ fn kernel_cache_geometry_require(core: usize) !{logs} {
     uart_put_udec(DMA_CACHE_LINE);
     kernel_boot_log(bs" core=");
     uart_put_udec(core);
-    kernel_boot_log(bs" ctr_el0=");
+    kernel_boot_log(bs" ");
+    kernel_boot_log(cache_geometry_type_name());
+    kernel_boot_log(bs"=");
     uart_put_hex(ctr);
     kernel_boot_log(bs"; halting\n");
     while (true) { }

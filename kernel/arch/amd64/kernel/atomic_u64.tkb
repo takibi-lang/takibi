@@ -1,0 +1,3 @@
+// AtomicU64 and AtomicU64Cell (GitHub issues #1585, #2803) on AMD64, whose
+// usize is 64 bits: the one-word representation that AArch64 takes too.
+use "kernel/lib/atomic_u64_word.tkb";

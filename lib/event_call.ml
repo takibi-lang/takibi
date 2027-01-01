@@ -1,6 +1,7 @@
 (* interrupt_wait and interrupt_notify on riscv32 (GitHub issue #85, D15 and
-   D61). RISC-V has no retained event, so the two are the kernel's
-   arch_event_wait and arch_event_notify there. This pass turns each builtin
+   D61) and on an AMD64 kernel target (#2700). Neither RISC-V nor x86-64 has a
+   retained event, so the two are the kernel's arch_event_wait and
+   arch_event_notify there. This pass turns each builtin
    call into a call of that function, before type inference, so that the type
    checker, the effect closure, the call graph, the common IR and codegen all
    see an ordinary call. In particular the function's own effects count
@@ -11,8 +12,8 @@
    names the function and its file. On every other target the program is
    returned as it is.
 
-   Names. The rewritten call must mean the program's function, so on riscv32
-   nothing inside a function may have that function's name: a parameter, a
+   Names. The rewritten call must mean the program's function, so on these
+   targets nothing inside a function may have that function's name: a parameter, a
    local, a loop variable or a payload is refused where it is bound (a global
    of that name is a duplicate definition). A value named like the builtin is
    not this pass's to judge: the rewritten call keeps its position, [sites]
@@ -25,7 +26,8 @@ let builtins = ["interrupt_wait"; "interrupt_notify"]
 (* The function must stand in for the builtin wherever that may be called: no
    parameters, no result, visible from every file. interrupt_wait blocks, so
    its function has to say so; the builtin's own row in the effect summary is
-   no longer consulted for the rewritten call. *)
+   no longer consulted for the rewritten call. Where the wait unmasks
+   interrupts (AMD64), the function also has to refuse a masked caller. *)
 let check_shape builtin (f : func) =
   let refuse what =
     raise (Types.TypeError (f.def_loc, Printf.sprintf
@@ -35,9 +37,13 @@ let check_shape builtin (f : func) =
    | None | Some TypeVoid -> ()
    | Some _ -> refuse "return nothing");
   if f.is_private then refuse "not be private";
-  if builtin = "interrupt_wait"
-     && not (List.mem "may_block" (Option.value f.effects ~default:[])) then
-    refuse "declare !{may_block}"
+  let declares effect_ =
+    List.mem effect_ (Option.value f.effects ~default:[]) in
+  if builtin = "interrupt_wait" && not (declares "may_block") then
+    refuse "declare !{may_block}";
+  if builtin = "interrupt_wait" && Target_info.interrupt_wait_sets_irq ()
+     && not (declares "requires_irq_unmasked") then
+    refuse "declare !{requires_irq_unmasked}: the wait unmasks interrupts"
 
 let sites : (Lexing.position, string) Hashtbl.t = Hashtbl.create 8
 

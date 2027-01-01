@@ -139,7 +139,7 @@ def collect(args):
     aggregate_running = 0
     aggregate_idle = 0
     cpu_fields = (
-        "wall_cycles", "el0_cycles", "el1_cycles", "irq_cycles",
+        "wall_cycles", "user_cycles", "kernel_cycles", "irq_cycles",
         "idle_cycles", "context_switches", "blocks", "wakeups",
         "syscalls", "block_read_bytes", "block_write_bytes",
         "network_rx_bytes", "network_tx_bytes")
@@ -150,7 +150,7 @@ def collect(args):
         if values["wall_cycles"] != integer(end, "elapsed_cycles"):
             raise ValueError(
                 f"CPU {expected_cpu} wall cycles do not equal interval cycles")
-        classified = (values["el0_cycles"] + values["el1_cycles"] +
+        classified = (values["user_cycles"] + values["kernel_cycles"] +
                       values["irq_cycles"] + values["idle_cycles"])
         if classified != values["wall_cycles"]:
             # GitHub issue #1119: say which way and by how much. An excess
@@ -160,7 +160,7 @@ def collect(args):
                 f"CPU {expected_cpu} classified cycles do not equal wall cycles"
                 f" (classified={classified} wall={values['wall_cycles']}"
                 f" difference={classified - values['wall_cycles']:+d})")
-        running = (values["el0_cycles"] + values["el1_cycles"] +
+        running = (values["user_cycles"] + values["kernel_cycles"] +
                    values["irq_cycles"])
         aggregate_running += running
         aggregate_idle += values["idle_cycles"]
@@ -172,7 +172,7 @@ def collect(args):
     else:
         dominant_state = "balanced"
     artifact = {
-        "schema": "takibi.kernel.workload/v2",
+        "schema": "takibi.kernel.workload/v3",
         "workload": args.name,
         "environment": {
             "target": args.target,
@@ -504,7 +504,8 @@ def git_commit():
 def load_artifact(path):
     artifact = json.loads(Path(path).read_text(encoding="ascii"))
     if artifact.get("schema") not in (
-            "takibi.kernel.workload/v1", "takibi.kernel.workload/v2"):
+            "takibi.kernel.workload/v1", "takibi.kernel.workload/v2",
+            "takibi.kernel.workload/v3"):
         raise ValueError(f"unsupported artifact schema in {path}")
     cycles = artifact["interval"]["elapsed_cycles"]
     frequency = artifact["interval"]["counter_frequency_hz"]

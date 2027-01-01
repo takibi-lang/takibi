@@ -1,44 +1,34 @@
-// What the AMD64 boot image does with a trap: report it on COM1 and halt
-// (GitHub issue #2671). Every vector comes here through the generated
-// exception entry.
+// What the AMD64 boot image does with a trap (GitHub issue #2671). Every
+// vector comes here through the generated exception entry. The timer's tick
+// is counted and returned from, a spurious interrupt is returned from
+// (#2699), and anything else is reported on COM1 and halts.
 //
-// Current limitations (2026-12-27). Keep this list current as call sites
+// Current limitations (2026-12-31). Keep this list current as call sites
 // change.
-// - Never run.
-// - Every trap is fatal, a breakpoint too, and ring 3 is not set up.
+// - Run under QEMU only: a page fault, an NMI, a double fault and the timer.
+//   No spurious interrupt has been taken.
+// - Every other trap is fatal, a breakpoint too, and ring 3 is not set up.
 // - The report takes no lock, and a fault inside it reports again on the
 //   same stack.
 // - A non-maskable interrupt and a machine check come here too, although
 //   the dispatch declares `exception`: the compiler does not check the
-//   `nmi` rules for them, and `nmi` would refuse the cli_irq of the halt.
+//   `nmi` rules for them. The halt is a kernel_stop function, which the mask
+//   rule of `nmi` leaves out; whether the dispatch passes the `nmi` rules
+//   has not been tried (GitHub issue #2830).
 
 use "kernel/arch/@/kernel/com1.tkb";
 use "kernel/arch/@/kernel/descriptors.tkb";
+use "kernel/arch/@/kernel/event_wait.tkb";
+use "kernel/arch/@/kernel/halt.tkb";
+use "kernel/arch/@/kernel/timer.tkb";
 use "kernel/printk/number.tkb";
-
-struct packed Amd64TrapFrame {
-    rax: usize; rbx: usize; rcx: usize; rdx: usize; rsi: usize; rdi: usize;
-    rbp: usize; r8: usize; r9: usize; r10: usize; r11: usize; r12: usize;
-    r13: usize; r14: usize; r15: usize; vector: usize; error_code: usize;
-    rip: usize; cs: usize; rflags: usize; rsp: usize; ss: usize;
-}
-
-fn amd64_halt() !{noreturn} {
-    while (true) {
-        cli_irq();
-        hlt();
-    }
-}
 
 fn amd64_print_word(name: []const u8, value: usize) {
     com1_print(name);
     uart_put_hex_digits(value);
 }
 
-fn amd64_trap_dispatch(frame_sp: usize) -> usize !{exception, noreturn} {
-    // The entry passes the address of the frame it has just saved.
-    let frame: &Amd64TrapFrame =
-        unsafe { (frame_sp as *Amd64TrapFrame) as &Amd64TrapFrame };
+private fn amd64_trap_fatal(frame: &Amd64TrapFrame) !{noreturn} {
     com1_print(bs"takibi amd64: trap, vector ");
     uart_put_udec(frame.vector);
     amd64_print_word(bs" error ", frame.error_code);
@@ -50,6 +40,23 @@ fn amd64_trap_dispatch(frame_sp: usize) -> usize !{exception, noreturn} {
     }
     com1_print(bs"\r\ntakibi amd64: halted\r\n");
     amd64_halt();
+}
+
+// Runs with IF clear: every gate is an interrupt gate. `exception` refuses a
+// wait anywhere below, which would set IF inside a handler.
+fn amd64_trap_dispatch(frame_sp: usize) -> usize !{exception} {
+    // The entry passes the address of the frame it has just saved.
+    let frame: &Amd64TrapFrame =
+        unsafe { (frame_sp as *Amd64TrapFrame) as &Amd64TrapFrame };
+    if (frame.vector == AMD64_VECTOR_TIMER) {
+        amd64_timer_interrupt();
+    } else if (frame.vector != AMD64_VECTOR_SPURIOUS) {
+        amd64_trap_fatal(frame);
+    }
+    // Last, and the one way back: whoever waits must look again at what this
+    // trap changed.
+    amd64_event_trap_return();
+    return frame_sp;
 }
 
 exception_entry amd64_trap_entry {

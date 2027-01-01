@@ -167,6 +167,13 @@ def main():
                g.parse_table(table(lock_definition), "lock-control"),
                g.parse_use_rows(table(lock_definition), "lock-control"), "lock-control")) == 2)
 
+    # GitHub issue #2785: the plant in the AMD64 boot image's table.
+    boot = table(row("kernel/arch/amd64/boot/main.tkb", "t", "region", "region"))
+    expect("the AMD64 plant is refused",
+           g.amd64_control([("a", base), ("b", boot)]) == (1, []))
+    expect("inputs without the AMD64 boot image fail its control",
+           g.amd64_control([("a", base)])[1] != [])
+
     root = pathlib.Path(__file__).resolve().parent.parent
     compiler = re.search(r"^let format_version = (\d+)$",
                          (root / "lib/global_protection.ml").read_text(encoding="utf-8"), re.M)

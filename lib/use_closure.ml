@@ -178,7 +178,8 @@ let file_references (items : toplevel list) : (string * string) list =
     | VectorTableDef (entries, _) -> List.iter (fun (_, n) -> note n "value") entries
     | ExceptionEntryDef (_, fields, _) | ExceptionRestoreDef (_, fields, _) ->
         List.iter (fun (key, n) ->
-          note n (if key = "frame" then "type" else "value")) fields
+          note n (if key = "frame" || key = "syscall_cpu" then "type"
+                  else "value")) fields
     | ProtocolDef p ->
         let types = static_params S.empty p.proto_params in
         let (_, region_ty, _) = p.proto_region in

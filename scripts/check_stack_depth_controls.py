@@ -85,14 +85,14 @@ def main():
     CASES.note()
     depth, path = deepest(measured, amd64)
     assert (depth, path) == (2240, ("meta_chain", "meta_middle", "meta_large")), (depth, path)
-    CASES.note()
-    found = problems("amd64/main.o", depth, path, measured)
-    assert found and "exceeds its budget" in found[0], found
-    # The row itself: its limit passes, one byte more is refused.
+    # The row itself: its limit passes, one byte more is refused. The depths
+    # come from the row, so a changed row keeps both cases meaning the same.
     CASES.note()
     limit = sum(BUDGET["amd64/main.o"])
     assert not problems("amd64/main.o", limit, path, measured)
-    assert problems("amd64/main.o", limit + 1, path, measured)
+    CASES.note()
+    found = problems("amd64/main.o", limit + 1, path, measured)
+    assert found and "exceeds its budget" in found[0], found
     CASES.note()
     try:
         parse_symbols("symbol\tdefinition\tcallees\nmain\ta@a.tkb:1\t-\nmain\tb@a.tkb:2\t-\n")

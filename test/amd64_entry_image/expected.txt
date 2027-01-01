@@ -1,7 +1,47 @@
 amd64 entry: boot
+amd64 entry: leaves
+amd64 entry: user tables
 trap vector=3 error=0 cs=8
 trap vector=13 error=256 cs=8
-trap vector=128 error=0 cs=35
-trap vector=128 error=0 cs=35
-trap vector=13 error=0 cs=35
+trap vector=1 error=0 cs=8
+trap vector=128 error=0 cs=51
+trap vector=1 error=0 cs=8
+trap vector=128 error=0 cs=51
+trap vector=1 error=0 cs=8
+trap vector=13 error=256 cs=8
+trap vector=13 error=0 cs=51
+trap vector=1 error=0 cs=8
+amd64 entry: syscall 123
+amd64 entry: syscall 8738
+amd64 entry: syscall 158
+trap vector=1 error=0 cs=8
+amd64 entry: syscall 1000
+amd64 entry: syscall 158
+amd64 entry: syscall 1001
+trap vector=2 error=0 cs=8
+trap vector=2 error=0 cs=8
+trap vector=18 error=0 cs=8
+trap vector=18 error=0 cs=8
+trap vector=1 error=0 cs=8
+trap vector=1 error=0 cs=8
+trap vector=2 error=0 cs=8
+trap vector=3 error=0 cs=8
+trap vector=2 error=10288 cs=8
+trap vector=2 error=0 cs=8
+trap vector=1 error=0 cs=8
+trap vector=2 error=10288 cs=8
+trap vector=1 error=0 cs=8
+trap vector=6 error=0 cs=8
+amd64 entry: stack in use, second vector 1
+trap vector=1 error=0 cs=8
+trap vector=2 error=0 cs=8
+trap vector=6 error=0 cs=8
+amd64 entry: stack in use, second vector 1
+trap vector=18 error=0 cs=8
+trap vector=6 error=0 cs=8
+amd64 entry: stack in use, second vector 18
+trap vector=128 error=0 cs=51
+trap vector=14 error=7 cs=51
+trap vector=14 error=5 cs=51
+amd64 entry: user window
 amd64 entry: PASS

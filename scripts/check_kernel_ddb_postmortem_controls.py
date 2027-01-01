@@ -36,6 +36,7 @@ one request and one reply, with no capture budget anywhere near it.
 """
 
 import importlib.util
+import io
 import json
 import pathlib
 import re
@@ -44,6 +45,7 @@ import sys
 import tempfile
 import threading
 
+import qmp_wire
 from pass_line import CaseCount, report_pass
 
 REPO_ROOT = pathlib.Path(__file__).resolve().parent.parent
@@ -788,6 +790,13 @@ def check_qmp_wire(driver) -> list[str]:
     problem = driver.send_serial_break(free_port(), driver.QMP_CHARDEV, 1.0)
     if "unreachable" not in problem:
         failures.append(f"an unreachable monitor was not named: {problem!r}")
+
+    # #51: `info tlb` of the AMD64 boot lane is one reply line of 88 KiB, and
+    # the helper took its first 64 KiB for no reply.
+    listing = "x" * 200000
+    stream = io.BytesIO(json.dumps({"return": listing}).encode() + b"\r\n")
+    if qmp_wire.qmp_reply(stream).get("return") != listing:
+        failures.append("a reply longer than one read was not read whole")
     return failures
 
 

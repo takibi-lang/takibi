@@ -1,0 +1,233 @@
+// The local APIC timer as the kernel's tick, and the clock (GitHub issue
+// #2699). The boot path measures the TSC and the APIC timer against the PIT,
+// starts a periodic tick of 1/64 s, and picks the clock: the TSC where it is
+// invariant, the count of ticks where it is not (clock_math.tkb).
+//
+// Written from the Intel 64 and IA-32 Architectures Software Developer's
+// Manual, volume 3A: "Local APIC", "APIC Timer" and "Local Vector Table".
+//
+// The registers are reached through an IoHandle, so the only trusted step is
+// the window that the platform hands to amd64_lapic_attach.
+//
+// Current limitations (2026-12-28). Keep this list current as call sites
+// change.
+// - Run under QEMU's TCG and OVMF only (`make amd64-boot-qemu`), which
+//   states no invariant TSC: the TSC as the clock has run only once, by hand
+//   on 2026-12-28, with that judgement planted true.
+// - The boot CPU only. The registers are the xAPIC's; a CPU left in x2APIC
+//   mode is refused by the boot.
+// - One measurement at boot; nothing watches a counter afterwards.
+// - The tick only counts: no scheduler and no deadline. The one-shot is for
+//   the boot image's event check.
+// - Code with interrupts masked sees the tick count stand still, so a wait
+//   on a bounded time there needs the TSC, not amd64_clock_ns.
+
+use "kernel/lib/atomic_word.tkb";
+use "kernel/lib/boot_once.tkb";
+use "kernel/lib/execution_model.tkb";
+use "kernel/arch/@/kernel/clock_math.tkb";
+use "kernel/arch/@/kernel/pit.tkb";
+
+const AMD64_VECTOR_TIMER: usize = 0xEC;
+const AMD64_VECTOR_SPURIOUS: usize = 0xFF;
+// The page of registers that IA32_APIC_BASE names.
+const AMD64_LAPIC_BYTES: usize = 4096;
+
+private const AMD64_LAPIC_SOFTWARE_ENABLE: u32 = 0x100;
+private const AMD64_LVT_MASKED: u32 = 0x10000;
+private const AMD64_LVT_PERIODIC: u32 = 0x20000;
+// The divide register's encoding of "by 16".
+private const AMD64_LAPIC_DIVIDE_16: u32 = 0x3;
+private const AMD64_LAPIC_SAMPLES: usize = 3;
+// TSC cycles after which a PIT that has not ended its 50 ms is given up:
+// 1 s at 16 GHz, more on every slower CPU.
+private const AMD64_PIT_GIVE_UP: u64 = 16000000000;
+
+io struct Amd64LocalApicRegs {
+    task_priority: u32 at 0x80;
+    end_of_interrupt: u32 at 0xB0;
+    spurious: u32 at 0xF0;
+    // The interrupt request register, vectors 224 to 255.
+    irr7: u32 at 0x270;
+    lvt_timer: u32 at 0x320;
+    lvt_lint0: u32 at 0x350;
+    initial_count: u32 at 0x380;
+    current_count: u32 at 0x390;
+    divide: u32 at 0x3E0;
+}
+
+private let mut amd64_lapic: IoHandle(Amd64LocalApicRegs);
+private let mut amd64_ticks: AtomicWord;
+private let mut amd64_tsc_hz: AtomicWord;
+private let mut amd64_tsc_at_start: AtomicWord;
+private let mut amd64_clock_is_tsc: AtomicWord;
+// The APIC timer's count for one tick.
+private let mut amd64_tick_count: AtomicWord;
+
+// The rates that the PIT window gave.
+struct Amd64TimerRates {
+    tsc_hz: {1000000..<16000000000 as u64};
+    apic_hz: {1000000..<16000000000 as u64};
+}
+
+must_use variant Amd64TimerMeasure {
+    // The PIT did not count its window.
+    NoReference;
+    // A counter's rate is outside Amd64Rate's bounds.
+    Unusable;
+    Rates(Amd64TimerRates);
+}
+
+struct Amd64Window {
+    tsc: u64;
+    apic: u64;
+}
+
+must_use variant Amd64WindowResult {
+    NoReference;
+    Window(Amd64Window);
+}
+
+// `bytes` is the page of IA32_APIC_BASE, mapped uncached. Software-enables
+// the APIC, lets every priority through, and masks the timer and LINT0, by
+// which the old PIC would reach the CPU.
+fn amd64_lapic_attach(phase: borrow BootPhase[boot], bytes: sink RegionBytes)
+        -> IoAttach {
+    let RegionBytes::Assumed(window) = bytes else {};
+    match io_handle_attach(&amd64_lapic, window) {
+        IoAttach::TooSmall => { return IoAttach::TooSmall; }
+        IoAttach::Attached => {}
+    }
+    amd64_lapic.lvt_lint0 = AMD64_LVT_MASKED;
+    amd64_lapic.lvt_timer = AMD64_LVT_MASKED | (AMD64_VECTOR_TIMER as u32);
+    amd64_lapic.initial_count = 0;
+    amd64_lapic.task_priority = 0;
+    amd64_lapic.spurious =
+        AMD64_LAPIC_SOFTWARE_ENABLE | (AMD64_VECTOR_SPURIOUS as u32);
+    return IoAttach::Attached;
+}
+
+// What the TSC and the APIC timer advance while the PIT counts its window.
+// Everything that can delay a read, a stolen CPU above all, lengthens the
+// window and never shortens it: the reads before the start stand before it,
+// and the reads after the end after it.
+private fn amd64_timer_window() -> Amd64WindowResult {
+    amd64_lapic.divide = AMD64_LAPIC_DIVIDE_16;
+    amd64_pit_arm();
+    let tsc_start: u64 = rdtsc() as u64;
+    amd64_lapic.initial_count = 0xFFFFFFFF;
+    amd64_pit_start();
+    // Still high here: no PIT, and the port reads ones.
+    if (amd64_pit_done()) { return Amd64WindowResult::NoReference; }
+    while ((rdtsc() as u64) - tsc_start < AMD64_PIT_GIVE_UP) {
+        if (amd64_pit_done()) {
+            let apic_left: u32 = amd64_lapic.current_count;
+            let tsc_end: u64 = rdtsc() as u64;
+            let mut window: Amd64Window =
+                { tsc_end - tsc_start, (0xFFFFFFFF - apic_left) as u64 };
+            return Amd64WindowResult::Window(window);
+        }
+    }
+    return Amd64WindowResult::NoReference;
+}
+
+// The shortest of three windows gives each rate. Interrupts are masked.
+fn amd64_timer_measure() -> Amd64TimerMeasure {
+    let mut tsc: u64 = 0xFFFFFFFFFFFFFFFF;
+    let mut apic: u64 = 0xFFFFFFFFFFFFFFFF;
+    for sample: usize in 0..<AMD64_LAPIC_SAMPLES {
+        match amd64_timer_window() {
+            Amd64WindowResult::NoReference => {
+                return Amd64TimerMeasure::NoReference;
+            }
+            Amd64WindowResult::Window(window) => {
+                if (window.tsc < tsc) { tsc = window.tsc; }
+                if (window.apic < apic) { apic = window.apic; }
+            }
+        }
+    }
+    amd64_lapic.initial_count = 0;
+    match amd64_rate_from_window(tsc) {
+        Amd64Rate::Unusable => { return Amd64TimerMeasure::Unusable; }
+        Amd64Rate::Hertz(tsc_hz) => {
+            match amd64_rate_from_window(apic) {
+                Amd64Rate::Unusable => { return Amd64TimerMeasure::Unusable; }
+                Amd64Rate::Hertz(apic_hz) => {
+                    let mut rates: Amd64TimerRates = { tsc_hz, apic_hz };
+                    return Amd64TimerMeasure::Rates(rates);
+                }
+            }
+        }
+    }
+}
+
+// Start the clock at zero and the periodic tick. Interrupts are masked; the
+// first tick arrives once the caller lets them in.
+fn amd64_timer_start(rates: Amd64TimerRates, source: Amd64ClockSource) {
+    atomic_word_store(&amd64_ticks, 0);
+    atomic_word_store(&amd64_tsc_hz, rates.tsc_hz as usize);
+    atomic_word_store(&amd64_tsc_at_start, rdtsc());
+    match source {
+        Amd64ClockSource::Tsc => {
+            atomic_word_store(&amd64_clock_is_tsc, 1);
+        }
+        Amd64ClockSource::Ticks => {
+            atomic_word_store(&amd64_clock_is_tsc, 0);
+        }
+    }
+    amd64_lapic.lvt_timer =
+        AMD64_LVT_PERIODIC | (AMD64_VECTOR_TIMER as u32);
+    let count: u32 = amd64_timer_tick_count(rates.apic_hz);
+    atomic_word_store(&amd64_tick_count, count as usize);
+    amd64_lapic.initial_count = count;
+}
+
+// One tick interrupt `periods` ticks of time from now, and no other, for a
+// wait that must end. amd64_timer_start has run.
+fn amd64_timer_once(periods: {1..<65 as usize}) {
+    amd64_lapic.lvt_timer = AMD64_VECTOR_TIMER as u32;
+    let count: usize = atomic_word_load(&amd64_tick_count);
+    amd64_lapic.initial_count = (count * periods) as u32;
+}
+
+// Whether the APIC holds the tick's interrupt and the CPU has not taken it.
+// current_count reaches zero before that, at least under QEMU.
+fn amd64_timer_pending() -> bool {
+    static_assert(AMD64_VECTOR_TIMER >= 224, "irr7 holds vectors 224 to 255");
+    let bit: u32 = 1 << (((AMD64_VECTOR_TIMER - 224) as u32) & 31);
+    return (amd64_lapic.irr7 & bit) != 0;
+}
+
+// No further tick. One already pending is still delivered.
+fn amd64_timer_stop() {
+    amd64_lapic.lvt_timer = AMD64_LVT_MASKED | (AMD64_VECTOR_TIMER as u32);
+    amd64_lapic.initial_count = 0;
+}
+
+// The handler of AMD64_VECTOR_TIMER. A spurious vector takes no end of
+// interrupt and has no handler.
+fn amd64_timer_interrupt() {
+    static_assert(KERNEL_PREEMPTIBLE == 0,
+                  "no task is switched on a tick: this handler only counts");
+    let before: usize = atomic_word_fetch_add(&amd64_ticks, 1);
+    amd64_lapic.end_of_interrupt = 0;
+}
+
+fn amd64_timer_ticks() -> u64 {
+    return atomic_word_load(&amd64_ticks) as u64;
+}
+
+// Nanoseconds of TSC since amd64_timer_start, whichever the clock is.
+fn amd64_tsc_ns() -> u64 {
+    let hz: usize = atomic_word_load(&amd64_tsc_hz);
+    // Zero before amd64_timer_start.
+    if (hz < 1000000 || hz >= 16000000000) { return 0; }
+    let start: usize = atomic_word_load(&amd64_tsc_at_start);
+    return amd64_ns_from_cycles((rdtsc() - start) as u64, hz as u64);
+}
+
+// Nanoseconds since amd64_timer_start: the kernel's clock.
+fn amd64_clock_ns() -> u64 {
+    if (atomic_word_load(&amd64_clock_is_tsc) != 0) { return amd64_tsc_ns(); }
+    return amd64_timer_ticks() * AMD64_TICK_NS;
+}

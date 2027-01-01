@@ -192,7 +192,9 @@ check_model SswiReason Safety 8 \
 # GitHub issue #85: interrupt_wait/interrupt_notify on riscv32, with a store
 # buffer per hart. Each control lacks one part of the sequence. The noclear
 # and nopublish violations are 20 steps deep, TLC's to find; Apalache's short
-# run of those shows only that they run.
+# run of those shows only that they run. GitHub issue #2700: the AMD64 form,
+# which halts by `sti; hlt`; hltsplit makes them two steps. Its violation is
+# 12 steps deep and took Apalache 102 s, so TLC finds it.
 check_model EventWait Safety 6 \
     fixed:CInitFixed:pass:ok \
     nofence:CInitNoFence:NoLostWake:violated:10 \
@@ -200,7 +202,9 @@ check_model EventWait Safety 6 \
     latemask:CInitLateMask:NoLostWake:violated:11 \
     noclear:CInitNoClear:NoLostWake:ok:4 \
     nopublish:CInitNoPublish:NoLostWake:ok:4 \
-    setsie:CInitSetSie:SieKept:violated:10
+    setsie:CInitSetSie:SieKept:violated:10 \
+    hltfixed:CInitHltFixed:pass:ok:4 \
+    hltsplit:CInitHltSplit:NoLostWake:ok:4
 
 # GitHub issue #2321: a wake sends an idle core that waits an interrupt. Each
 # control lacks one part, and a core then waits beside a Ready process.

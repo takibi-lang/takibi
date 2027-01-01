@@ -15,11 +15,13 @@
 // - The capability walk takes at most one step for each of the 48 places a
 //   capability can start at. A list that loops is longer and is refused.
 //
-// Current limitations (2026-12-27). Keep this list current as call sites
+// Current limitations (2026-12-28). Keep this list current as call sites
 // change.
-// - No kernel target compiles this file yet, and no platform implements the
-//   two accesses (the x86 boot path is GitHub issue #2671). linux_user/pci
-//   and linux_user/virtio_pci are the callers, with fake devices.
+// - One kernel compiles this file: the AMD64 boot image, which scans and
+//   reports (kernel/arch/amd64/boot/pci_report.tkb). No driver takes a
+//   function there. linux_user/pci and linux_user/virtio_pci are the other
+//   callers, with fake devices.
+// - The windows come from ACPI only; no Device Tree platform fills them.
 // - Nothing here takes a lock. BAR sizing turns a function's decoding off, so
 //   no other core or handler may use that function meanwhile.
 // - Addresses are taken as firmware assigned them. Nothing assigns a BAR,

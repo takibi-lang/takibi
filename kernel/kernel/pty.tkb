@@ -55,7 +55,7 @@ private fn pty_page_new() -> usize !{allocates} {
     match page_alloc(PageOwnerTag::ByteRing) {
         PageAllocResult::OutOfMemory => { return 0; }
         PageAllocResult::Allocated(owner) => {
-            let physical: usize = page_physical_address(owner);
+            let physical: usize = page_physical_address(owner) as usize;
             page_owner_transfer(owner);
             return physical;
         }
@@ -64,7 +64,10 @@ private fn pty_page_new() -> usize !{allocates} {
 
 private fn pty_page_free(page: usize) {
     // pty_page_new took it, and the terminal that named it is ending.
-    if (page != 0) { unsafe { page_run_transferred_release_physical(page, 1); } }
+    if (page != 0) {
+        let frame: PhysAddr = page as PhysAddr;
+        unsafe { page_run_transferred_release_physical(frame, 1); }
+    }
 }
 
 private fn pty_bytes(page: usize) -> [u8; KERNEL_UART_RX_CAPACITY..] {

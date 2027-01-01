@@ -48,13 +48,23 @@ WEAKENINGS = [
 ]
 
 
+# Both neutral files reach kernel/lib/boot_once.tkb, which declares its stop
+# without a body. No file compiled here implements it, and the rule would
+# report that before anything else.
+BOOT_ONCE_STOP = "fn boot_once_unwritten_stop() {}\n"
+
+
 def compile_arch(takibi, arch, cwd=None):
     flags, extra, _ = ARCHES[arch]
-    proc = subprocess.run(
-        [takibi] + extra + NEUTRAL + flags
-        + ["--arch-dir", arch, "--regions", "--internal-no-object",
-           "--internal-report-phase", "--internal-allow-unused"],
-        capture_output=True, text=True, cwd=cwd)
+    with tempfile.TemporaryDirectory(prefix="arch-interface-") as tmp:
+        stop = os.path.join(tmp, "stop.tkb")
+        with open(stop, "w") as f:
+            f.write(BOOT_ONCE_STOP)
+        proc = subprocess.run(
+            [takibi] + extra + NEUTRAL + [stop] + flags
+            + ["--arch-dir", arch, "--regions", "--internal-no-object",
+               "--internal-report-phase", "--internal-allow-unused"],
+            capture_output=True, text=True, cwd=cwd)
     return proc.returncode, proc.stdout + "\n" + proc.stderr
 
 

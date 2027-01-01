@@ -1,0 +1,438 @@
+// The typed table and level layer of the AMD64 tables that change while a CPU
+// may use them (GitHub issues #2828 and #2803): the user tables, the root of a
+// process and the leaves of the process stack window. mm/mmu.tkb,
+// mm/mmu_space.tkb and mm/stack_slot.tkb reach a table, CR3 and the TLB
+// through this file alone.
+//
+// Written from the Intel 64 and IA-32 Architectures Software Developer's
+// Manual, volume 3A, "4-Level Paging" and "Caching Translation Information".
+// invlpg and the CR3 reload are assembly leaves (tlb.S).
+//
+// What the types refuse (each has a control in
+// scripts/buildcheck_amd64_compile.py):
+// - A table handle written out by hand. A handle comes from a physical address
+//   in an `unsafe fn`, or from an entry of the table above.
+// - One level for another: a branch table (the page directory of a user
+//   window) takes only a leaf table below it, and only a leaf table takes a
+//   leaf.
+// - A leaf word written without amd64_user_leaf, which is why no leaf of this
+//   layer is writable and executable, or global.
+// - A change of a present entry whose caller does not flush: it answers a
+//   linear view, which only the flush here ends. For a leaf the view names the
+//   page, and only the flush of that page takes it.
+// - A leaf of the stack window other than a page of kernel data or nothing:
+//   never executable, never for ring 3, and no address outside the window.
+//   Its write and the flush of its page are one operation.
+//
+// Current limitations (2026-12-30). Keep this list current as call sites
+// change.
+// - The boot image publishes the kernel's top table and runs under one root
+//   built from it. No kernel changes a user table or the stack window yet:
+//   test/amd64_entry_image runs those.
+// - One CPU: a flush is of the CPU that asks. There is no shootdown (GitHub
+//   issue #2703).
+// - No handle of a top table or a page directory pointer table, and no kernel
+//   leaf outside the stack window. The other kernel mappings are the boot
+//   path's (mm/page_table.tkb) and do not change.
+// - A kernel data leaf may name any frame, the image's text among them: nothing
+//   here knows which those are (#2806 sealed the direct map alone). Nothing
+//   checks who writes a slot's entry either.
+// - Trusted: no top entry of the kernel's tables is added after the first root
+//   is built. That root holds a copy of the kernel's half as it was.
+// - Nothing says that a table stays one while a handle of it or an entry that
+//   names it is there (kernel/mm owns the pages), or that two handles of one
+//   table are not used at once.
+// - The page that a leaf change names is the number its caller gave. Nothing
+//   checks that the entry maps that page.
+// - Trusted: the direct map holds every table page, writable.
+// - Trusted: the published root is read by a plain load (GitHub issue #2911).
+//   The boot CPU stores it before it builds a root, and another CPU may read
+//   it only if it started after that store.
+
+use "kernel/lib/atomic_word.tkb";
+use "kernel/lib/phys_addr.tkb";
+use "kernel/arch/@/kernel/syscall.tkb";
+use "kernel/arch/@/mm/phys_map.tkb";
+use "kernel/arch/@/mm/user_root.tkb";
+
+// The leaf tables that cover the stack window (mm/phys_map.tkb), 2 MiB each.
+const AMD64_STACK_WINDOW_TABLES: usize = 256;
+
+private const AMD64_ENTRY_PRESENT: usize = 0x1;
+private const AMD64_ENTRY_WRITABLE: usize = 0x2;
+private const AMD64_ENTRY_GLOBAL: usize = 0x100;
+private const AMD64_ENTRY_FRAME: usize = 0x000FFFFFFFFFF000;
+private const AMD64_ENTRY_NO_EXECUTE: usize = 0x8000000000000000;
+// Above a kernel leaf: present, writable, accessed, not for ring 3.
+private const AMD64_KERNEL_TABLE_BITS: usize = 0x23;
+// A page of kernel data: present, writable, accessed, dirty, global and never
+// executed, as Linux's kernel data pages.
+private const AMD64_KERNEL_DATA_BITS: usize = 0x8000000000000163;
+private const AMD64_CR4_GLOBAL_PAGES: usize = 0x80;
+
+// The physical address of the kernel's top table, 0 until it is published.
+private let mut amd64_kernel_root: AtomicWord;
+
+// The published root, by a plain load. Code that runs before kernel/mm turns
+// translation on (`!{mmu_off}`) reaches this through mmu_init_root, and it may
+// use no atomic, on AMD64 as on every target (GitHub issue #2911).
+private fn amd64_kernel_root_load() -> usize {
+    // The word of the cell above. Nothing writes it while it is read: the one
+    // store is before every read.
+    return unsafe { *((&amd64_kernel_root) as *usize) };
+}
+
+// One invlpg.
+extern fn amd64_invlpg(address: usize);
+// CR3 written with what it holds: every translation that is not global goes,
+// and with it every cached upper entry of the current tables.
+extern fn amd64_tlb_flush_local();
+
+// A live page directory of a user window: kernel/mm's branch table.
+struct Amd64BranchTable { private at: usize; }
+// A live leaf table.
+struct Amd64LeafTable { private at: usize; }
+// A leaf word that may go into a user window.
+struct Amd64UserLeaf { private word: usize; }
+
+// The translation of one page may be the old one.
+private linear view Amd64Stale[page: usize];
+// A table that was below may still be walked.
+private linear view Amd64StaleTables;
+
+must_use variant Amd64LeafChange[page: usize] {
+    // The old entry was not present, so nothing of it is cached, or the entry
+    // is what it was.
+    Clean;
+    Stale(Amd64Stale[page]);
+}
+
+must_use variant Amd64TableChange {
+    Clean;
+    Stale(Amd64StaleTables);
+}
+
+must_use variant Amd64BranchEntry {
+    Absent;
+    Leaf(Amd64LeafTable);
+}
+
+// Unsafe: the caller shows that `physical` is a page directory of a user
+// window that stays one while the handle is used.
+unsafe fn amd64_branch_table_at(physical: PhysAddr) -> Amd64BranchTable {
+    let mut table: Amd64BranchTable = { phys_to_kernel(physical) };
+    return table;
+}
+
+// Unsafe: the caller shows that `physical` is a page that holds only user
+// leaves, and stays a leaf table while the handle is used.
+unsafe fn amd64_leaf_table_at(physical: PhysAddr) -> Amd64LeafTable {
+    let mut table: Amd64LeafTable = { phys_to_kernel(physical) };
+    return table;
+}
+
+fn amd64_leaf_table_physical(table: Amd64LeafTable) -> PhysAddr {
+    return kernel_to_phys(table.at);
+}
+
+// Unsafe: the caller shows that `at` is where a table page is in the direct
+// map.
+private unsafe fn amd64_entry_load(at: usize, index: {0..<512 as usize}) -> usize {
+    // The caller's condition.
+    return unsafe { *((at + index * 8) as *usize) };
+}
+
+// Unsafe: as amd64_entry_load, and `value` is right for that entry.
+private unsafe fn amd64_entry_store(at: usize, index: {0..<512 as usize},
+                                    value: usize) {
+    // The caller's condition.
+    unsafe { *((at + index * 8) as *usize) = value; }
+}
+
+fn amd64_leaf_read(table: Amd64LeafTable, index: {0..<512 as usize}) -> usize {
+    // A handle names a table page.
+    return unsafe { amd64_entry_load(table.at, index) };
+}
+
+// The leaf for `word`, kernel/mm's form of it (user_pte.tkb): a present one
+// that can be written cannot be executed, as SCTLR_EL1.WXN holds on arm64, and
+// is not global, which would keep it past the load of another root. An entry
+// that is not present grants nothing and keeps its bits; bit 8 is PROT_NONE
+// there.
+fn amd64_user_leaf(word: usize) -> Amd64UserLeaf {
+    let mut bits: usize = word;
+    if ((word & AMD64_ENTRY_PRESENT) != 0) {
+        bits = bits & ~(AMD64_ENTRY_GLOBAL as usize);
+        if ((word & AMD64_ENTRY_WRITABLE) != 0) {
+            bits = bits | AMD64_ENTRY_NO_EXECUTE;
+        }
+    }
+    let mut leaf: Amd64UserLeaf = { bits };
+    return leaf;
+}
+
+// Write `leaf` as entry `index`, which maps `page`, and say whether the old
+// translation of that page may be cached.
+fn amd64_leaf_set(table: Amd64LeafTable, index: {0..<512 as usize},
+                  leaf: Amd64UserLeaf, page: usize @ va)
+        -> Amd64LeafChange[va] {
+    let old: usize = amd64_leaf_read(table, index);
+    if (old == leaf.word) { return Amd64LeafChange::Clean; }
+    // A handle names a table page, and `leaf` is a user leaf.
+    unsafe { amd64_entry_store(table.at, index, leaf.word); }
+    if ((old & AMD64_ENTRY_PRESENT) == 0) { return Amd64LeafChange::Clean; }
+    return Amd64LeafChange::Stale(view Amd64Stale[va]);
+}
+
+fn amd64_flush_page(stale: sink Amd64Stale[va], page: usize @ va) {
+    // Dropping a translation is safe for every address.
+    unsafe { amd64_invlpg(page); }
+}
+
+// The leaf table below entry `index`.
+fn amd64_branch_leaf(table: Amd64BranchTable, index: {0..<512 as usize})
+        -> Amd64BranchEntry {
+    // A handle names a table page.
+    let entry: usize = unsafe { amd64_entry_load(table.at, index) };
+    let physical: u64 = amd64_user_table_physical(entry as u64);
+    if (physical == 0) { return Amd64BranchEntry::Absent; }
+    let mut leaf: Amd64LeafTable = {
+        phys_to_kernel((physical as usize) as PhysAddr) };
+    return Amd64BranchEntry::Leaf(leaf);
+}
+
+private fn amd64_branch_store(table: Amd64BranchTable,
+                              index: {0..<512 as usize}, value: usize)
+        -> Amd64TableChange {
+    // A handle names a table page.
+    let old: usize = unsafe { amd64_entry_load(table.at, index) };
+    if (old == value) { return Amd64TableChange::Clean; }
+    // The same page; the two callers give a link to a leaf table or nothing.
+    unsafe { amd64_entry_store(table.at, index, value); }
+    if ((old & AMD64_ENTRY_PRESENT) == 0) { return Amd64TableChange::Clean; }
+    return Amd64TableChange::Stale(view Amd64StaleTables);
+}
+
+fn amd64_branch_link(table: Amd64BranchTable, index: {0..<512 as usize},
+                     leaf: Amd64LeafTable) -> Amd64TableChange {
+    let physical: usize = kernel_to_phys(leaf.at) as usize;
+    return amd64_branch_store(table, index,
+        amd64_user_table_entry(physical as u64) as usize);
+}
+
+fn amd64_branch_unlink(table: Amd64BranchTable, index: {0..<512 as usize})
+        -> Amd64TableChange {
+    return amd64_branch_store(table, index, 0);
+}
+
+fn amd64_flush_all() {
+    // Dropping translations is safe.
+    unsafe { amd64_tlb_flush_local(); }
+}
+
+fn amd64_flush_tables(stale: sink Amd64StaleTables) {
+    amd64_flush_all();
+}
+
+// Every entry empty, with no flush.
+//
+// Unsafe: the caller shows that no translation through the table is cached: all
+// its entries are clear and flushed, or no CPU uses a root that reaches it.
+unsafe fn amd64_leaf_table_reset(table: Amd64LeafTable) {
+    for i: usize in 0..<512 {
+        // A handle names a table page.
+        unsafe { amd64_entry_store(table.at, i, 0); }
+    }
+}
+
+// Every translation of this CPU goes, the global ones too, which a load of CR3
+// keeps: a write of CR4 with another PGE bit drops them (SDM 4.10.4.1).
+fn amd64_flush_global() {
+    let cr4: usize = read_cr4();
+    // The value that was there, after one that differs in PGE alone.
+    unsafe {
+        write_cr4(cr4 ^ AMD64_CR4_GLOBAL_PAGES);
+        write_cr4(cr4);
+    }
+}
+
+// Unsafe: the caller shows that `root` is the top table of the kernel's own
+// tables, that they and the tables below them stay for the life of the kernel
+// and lie in the direct map, and that the kernel's half of that table has
+// every entry it will ever have: a process root copies it.
+unsafe fn amd64_kernel_root_publish(root: PhysAddr) {
+    atomic_word_store(&amd64_kernel_root, root as usize);
+}
+
+must_use variant Amd64RootBuild {
+    Built;
+    // No amd64_kernel_root_publish yet.
+    NoKernelRoot;
+    // The window is not on 1 GiB or not wholly in the lower half.
+    BadWindow;
+    // An entry of the kernel's half would let ring 3 in.
+    UserInKernelHalf;
+}
+
+// The run of a process's root (mm/user_root.tkb) in the three pages at
+// `physical`, as amd64_user_root_init makes it, with the kernel's half read
+// from the published top table: the top table, the page directory pointer
+// table and the branch table of `window`, which is empty.
+//
+// Unsafe: the caller shows that the AMD64_USER_ROOT_PAGES pages at `physical`
+// are RAM that nothing else names and that no CPU uses.
+unsafe fn amd64_root_build(physical: PhysAddr, window: usize)
+        -> Amd64RootBuild {
+    static_assert(AMD64_USER_ROOT_PAGES == 3,
+                  "a root is the three pages that are written here");
+    let kernel: usize = amd64_kernel_root_load();
+    if (kernel == 0) { return Amd64RootBuild::NoKernelRoot; }
+    if ((window & ((AMD64_USER_WINDOW_BYTES as usize) - 1)) != 0 ||
+        window > AMD64_USER_END - (AMD64_USER_WINDOW_BYTES as usize)) {
+        return Amd64RootBuild::BadWindow;
+    }
+    let from: usize = phys_to_kernel(kernel as PhysAddr);
+    for i: usize in 256..<512 {
+        // The published top table.
+        let entry: usize = unsafe { amd64_entry_load(from, i) };
+        if ((entry & 0x5) == 0x5) { return Amd64RootBuild::UserInKernelHalf; }
+    }
+    let at: usize = physical as usize;
+    let top: usize = phys_to_kernel(physical);
+    let pointers: usize = top + 4096;
+    let branch: usize = top + 8192;
+    for i: usize in 0..<512 {
+        // The caller's pages.
+        unsafe {
+            amd64_entry_store(top, i, 0);
+            amd64_entry_store(pointers, i, 0);
+            amd64_entry_store(branch, i, 0);
+        }
+    }
+    for i: usize in 256..<512 {
+        // The kernel's half, into the caller's top table.
+        unsafe { amd64_entry_store(top, i, amd64_entry_load(from, i)); }
+    }
+    // The window is in the lower half, so its top entry is below 256.
+    unsafe {
+        amd64_entry_store(top, (window >> 39) % 256,
+            amd64_user_table_entry((at + 4096) as u64) as usize);
+        amd64_entry_store(pointers, (window >> 30) % 512,
+            amd64_user_table_entry((at + 8192) as u64) as usize);
+    }
+    return Amd64RootBuild::Built;
+}
+
+// The table that a present entry names, in the direct map; 0 for none and for
+// a large page.
+private fn amd64_table_below(entry: usize) -> usize {
+    let physical: u64 = amd64_user_table_physical(entry as u64);
+    if (physical == 0) { return 0; }
+    return phys_to_kernel((physical as usize) as PhysAddr);
+}
+
+// The page directory of the stack window in the kernel's tables, 0 for none.
+private fn amd64_window_directory() -> usize {
+    static_assert(AMD64_STACK_WINDOW_BASE % 0x40000000 == 0 &&
+                  AMD64_STACK_WINDOW_BYTES ==
+                      AMD64_STACK_WINDOW_TABLES * 0x200000 &&
+                  AMD64_STACK_WINDOW_BYTES <= 0x40000000 &&
+                  AMD64_DIRECT_MAP_BASE + AMD64_DIRECT_MAP_BYTES ==
+                      AMD64_STACK_WINDOW_BASE,
+                  "one directory holds the window, past the direct map");
+    let root: usize = amd64_kernel_root_load();
+    if (root == 0) { return 0; }
+    // The published top table, and below it a table that an entry names.
+    let pointers: usize = amd64_table_below(unsafe {
+        amd64_entry_load(phys_to_kernel(root as PhysAddr),
+                         (AMD64_STACK_WINDOW_BASE >> 39) % 512) });
+    if (pointers == 0) { return 0; }
+    return amd64_table_below(unsafe {
+        amd64_entry_load(pointers, (AMD64_STACK_WINDOW_BASE >> 30) % 512) });
+}
+
+// The leaf table of the window that maps `va`; 0 when `va` is outside the
+// window or no table is linked there.
+private fn amd64_window_table(va: usize) -> usize {
+    if (va < AMD64_STACK_WINDOW_BASE ||
+        va - AMD64_STACK_WINDOW_BASE >= AMD64_STACK_WINDOW_BYTES) {
+        return 0;
+    }
+    let directory: usize = amd64_window_directory();
+    if (directory == 0) { return 0; }
+    // The window's page directory.
+    return amd64_table_below(unsafe {
+        amd64_entry_load(directory, (va >> 21) % 512) });
+}
+
+// Link the page at `leaf` as leaf table `index` of the window. False when the
+// kernel's tables have no page directory for the window, or the entry is
+// taken. The entry was not present, so nothing of it is cached.
+//
+// Unsafe: the caller shows that `leaf` is a page of zeros that nothing else
+// names, and that it stays for the life of the kernel.
+unsafe fn amd64_window_link(index: {0..<AMD64_STACK_WINDOW_TABLES as usize},
+                            leaf: PhysAddr) -> bool {
+    let directory: usize = amd64_window_directory();
+    if (directory == 0) { return false; }
+    // The window's page directory.
+    if (unsafe { amd64_entry_load(directory, index) } != 0) { return false; }
+    // Its empty entry, and the caller's page below it.
+    unsafe {
+        amd64_entry_store(directory, index,
+            ((leaf as usize) & AMD64_ENTRY_FRAME) | AMD64_KERNEL_TABLE_BITS);
+    }
+    return true;
+}
+
+// A leaf word of the window: a page of kernel data, or nothing.
+struct Amd64KernelLeaf { private word: usize; }
+
+fn amd64_kernel_data_leaf(physical: PhysAddr) -> Amd64KernelLeaf {
+    let mut leaf: Amd64KernelLeaf = {
+        ((physical as usize) & AMD64_ENTRY_FRAME) | AMD64_KERNEL_DATA_BITS };
+    return leaf;
+}
+
+fn amd64_kernel_no_leaf() -> Amd64KernelLeaf {
+    let mut leaf: Amd64KernelLeaf = { 0 };
+    return leaf;
+}
+
+fn amd64_kernel_leaf_word(leaf: Amd64KernelLeaf) -> usize { return leaf.word; }
+
+// Whether a leaf table maps `va` in the window.
+fn amd64_window_linked(va: usize) -> bool { return amd64_window_table(va) != 0; }
+
+// The window's entry for the page of `va`; 0 when there is none.
+fn amd64_window_read(va: usize) -> usize {
+    let table: usize = amd64_window_table(va);
+    if (table == 0) { return 0; }
+    // A leaf table of the window.
+    return unsafe { amd64_entry_load(table, (va >> 12) % 512) };
+}
+
+// Write `leaf` as the window's entry for the page of `va` and drop the old
+// translation of that page, which being global would pass a load of CR3.
+// False when no leaf table maps `va`.
+fn amd64_window_set(va: usize, leaf: Amd64KernelLeaf) -> bool {
+    let table: usize = amd64_window_table(va);
+    if (table == 0) { return false; }
+    // A leaf table of the window.
+    let old: usize = unsafe { amd64_entry_load(table, (va >> 12) % 512) };
+    if (old == leaf.word) { return true; }
+    // The same entry; a kernel data leaf or nothing.
+    unsafe { amd64_entry_store(table, (va >> 12) % 512, leaf.word); }
+    if ((old & AMD64_ENTRY_PRESENT) != 0) {
+        // Dropping a translation is safe for every address.
+        unsafe { amd64_invlpg(va); }
+    }
+    return true;
+}
+
+// Unsafe: the caller shows that `root` is the top table of a live root that
+// maps the running code, its data and its stack as the current one does.
+unsafe fn amd64_root_load(root: PhysAddr) {
+    // The caller's condition. No PCID, so the low twelve bits stay clear.
+    unsafe { write_cr3((root as usize) & AMD64_ENTRY_FRAME); }
+}

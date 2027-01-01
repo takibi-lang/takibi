@@ -167,7 +167,8 @@ let row = function
         order = Free "the slots stand in any order" }
   | Exception_entry ->
       { name = "`exception_entry`"; twice = Rule "each key once, and one body for the name";
-        fits = Rule "`stack_guard_shift` is a bit of an address";
+        fits = Rule "`stack_guard_shift` is a bit of an address, and `user_cs` and `user_ss` \
+                     are selectors of ring 3";
         each = Rule "each target has the signature of its key, and keys that need or \
                      exclude each other are checked together";
         request = no_witness; inside = no_type;

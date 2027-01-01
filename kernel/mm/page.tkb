@@ -53,6 +53,7 @@ use "kernel/lib/freelist.tkb";
 use "kernel/lib/execution_model.tkb";
 use "kernel/lib/locked_cell.tkb";
 use "kernel/lib/occupancy.tkb";
+use "kernel/arch/@/mm/phys_map.tkb";
 use "kernel/arch/@/mm/stack_slot.tkb";
 use "kernel/lib/boot_facts.tkb";
 use "kernel/mm/memory_map.tkb";
@@ -69,6 +70,12 @@ const BOOTSTRAP_PAGE_COUNT: usize = 2048;
 
 extern symbol usable_ram_start;
 extern symbol kernel_image_start;
+
+// Where the bootstrap pages start in physical memory. This file's records are
+// physical addresses, as numbers; the linker's symbol is the kernel's address.
+private inline fn page_ram_start() -> usize {
+    return kernel_to_phys(usable_ram_start) as usize;
+}
 
 // DDB's kernel-virtual reader is intentionally limited to the identity-
 // mapped ordinary-memory span owned by this image and its page allocator.
@@ -117,11 +124,13 @@ private fn page_ddb_kernel_address_readable_with(pool: borrow &mut BootPagePool,
             usable_ram_start + PAGE_SIZE * BOOTSTRAP_PAGE_COUNT;
         return address < bootstrap_end && count <= bootstrap_end - address;
     }
-    let first: PageIndexResult = page_index_for_physical(pool, metas, extents, address);
+    let first: PageIndexResult = page_index_for_physical(pool, metas, extents,
+        kernel_to_phys(address) as usize);
     match first {
         PageIndexResult::NotManaged => { return false; }
         PageIndexResult::Found(first_index) => {
-            let last: PageIndexResult = page_index_for_physical(pool, metas, extents, end - 1);
+            let last: PageIndexResult = page_index_for_physical(pool, metas, extents,
+                kernel_to_phys(end - 1) as usize);
             match last {
                 PageIndexResult::NotManaged => { return false; }
                 PageIndexResult::Found(last_index) => {
@@ -139,14 +148,13 @@ private fn page_ddb_kernel_address_readable_with(pool: borrow &mut BootPagePool,
     }
 }
 
-// Physical inspection has the same ordinary-RAM boundary. The current kernel
-// maps this span identically, but keeping the physical predicate separate
-// prevents the debugger interface from treating that mapping choice as the
-// meaning of an `xp` address.
+// Physical inspection has the same ordinary-RAM boundary, through the
+// kernel's map of the page: an `xp` address does not mean the mapping.
 fn page_ddb_physical_address_readable(
-        stopped: borrow MachineStopped[&kernel_world_stop], address: usize, count: usize)
-        -> bool {
-    return page_ddb_identity_address_readable(stopped, address, count);
+        stopped: borrow MachineStopped[&kernel_world_stop], address: PhysAddr,
+        count: usize) -> bool {
+    return page_ddb_identity_address_readable(stopped, phys_to_kernel(address),
+                                              count);
 }
 
 // GitHub issue #353: per-page storage whose MEANING belongs to whoever
@@ -539,9 +547,9 @@ private fn page_frames_take(frames: borrow PageFrameStore[fbc, fbo, fbn, fsc, fs
         pool: borrow &mut BootPagePool, extents: borrow region(PageExtent)[eb, en],
         physical: usize, count: usize @ m) -> PageFrameTake[m] {
     if (pool.runtime_applied == false) {
-        if (physical < usable_ram_start) { return PageFrameTake::Out; }
+        if (physical < page_ram_start()) { return PageFrameTake::Out; }
         return page_frames_take_from(frames.boot,
-                                     (physical - usable_ram_start) / PAGE_SIZE, count);
+                                     (physical - page_ram_start()) / PAGE_SIZE, count);
     }
     match page_extent_of(pool, extents, physical) {
         PageIndexResult::NotManaged => { return PageFrameTake::Out; }
@@ -610,7 +618,8 @@ private unsafe fn page_frames_reclaim(frames: borrow PageFrameStore[fbc, fbo, fb
         physical: usize, count: usize) -> bool {
     // The caller's condition; page_extent_frames_give refuses pages whose
     // permission is in place.
-    match unsafe { memory_map_frames(physical, count) } {
+    let first: PhysAddr = physical as PhysAddr;
+    match unsafe { memory_map_frames(first, count) } {
         RegionTyped(PageFrame)::Misaligned(bytes) => {
             region_release(bytes);
             return false;
@@ -623,7 +632,7 @@ private unsafe fn page_frames_reclaim(frames: borrow PageFrameStore[fbc, fbo, fb
 
 private fn page_region_aligned_start(region: BootMemoryRange) -> usize {
     let mut start: usize = region.base;
-    if (start < usable_ram_start) { start = usable_ram_start; }
+    if (start < page_ram_start()) { start = page_ram_start(); }
     if (start % PAGE_SIZE != 0) {
         let padding: usize = PAGE_SIZE - start % PAGE_SIZE;
         if (start > ~(0 as usize) - padding) {
@@ -641,10 +650,10 @@ private fn page_region_aligned_end(region: BootMemoryRange) -> usize {
 
 private fn page_index_for_physical(pool: borrow &mut BootPagePool, metas: borrow region(PageMeta)[mb, mn], extents: borrow region(PageExtent)[eb, en], physical: usize) -> PageIndexResult {
     if (pool.runtime_applied == false) {
-        if (physical < usable_ram_start) {
+        if (physical < page_ram_start()) {
             return PageIndexResult::NotManaged;
         }
-        let offset: usize = physical - usable_ram_start;
+        let offset: usize = physical - page_ram_start();
         let index: usize = offset / PAGE_SIZE;
         if (index < BOOTSTRAP_PAGE_COUNT) {
             return PageIndexResult::Found(index);
@@ -670,7 +679,7 @@ private fn page_physical_for_index(pool: borrow &mut BootPagePool, metas: borrow
     if (pool.runtime_applied == false) {
         if (wanted < BOOTSTRAP_PAGE_COUNT) {
             return PagePhysicalResult::Found(
-                usable_ram_start + wanted * PAGE_SIZE);
+                page_ram_start() + wanted * PAGE_SIZE);
         }
         return PagePhysicalResult::NotManaged;
     }
@@ -833,8 +842,8 @@ private fn page_run_owner_abandon(owner: sink PageRunOwner[run]) {
     region_release(owner.frames);
 }
 
-fn page_run_physical_address(owner: borrow PageRunOwner[run]) -> usize {
-    return owner.physical;
+fn page_run_physical_address(owner: borrow PageRunOwner[run]) -> PhysAddr {
+    return owner.physical as PhysAddr;
 }
 
 // The bytes of the run's page `index`. An index past the run is a broken
@@ -1156,8 +1165,8 @@ private fn page_run_scan(frames: borrow PageFrameStore[fbc, fbo, fbn, fsc, fso, 
     let mut spans: usize = 1;
     if (pool.runtime_applied) { spans = pool.runtime_extent_count; }
     for span: usize in 0..<spans {
-        let mut start: usize = usable_ram_start;
-        let mut end: usize = usable_ram_start + BOOTSTRAP_PAGE_COUNT * PAGE_SIZE;
+        let mut start: usize = page_ram_start();
+        let mut end: usize = page_ram_start() + BOOTSTRAP_PAGE_COUNT * PAGE_SIZE;
         let mut first: usize = 0;
         if (pool.runtime_applied) {
             let extent: &mut PageExtent = page_extent_at(extents, span);
@@ -1324,7 +1333,7 @@ private fn page_run_free_locked(frames: borrow PageFrameStore[fbc, fbo, fbn, fsc
 // back from page_run_into_region. Nothing is left to show: a region that
 // covers no whole managed page gives nothing back.
 fn page_run_release_region(bytes: sink region(u8)[c, n]) {
-    let physical: usize = region_bytes_address(bytes);
+    let physical: PhysAddr = kernel_to_phys(region_bytes_address(bytes));
     let count: usize = region_count(bytes) / PAGE_SIZE;
     region_release(bytes);
     // The region was the permission to these pages, and it is gone.
@@ -1342,7 +1351,8 @@ fn page_run_release_region(bytes: sink region(u8)[c, n]) {
 //
 // Unsafe: the caller shows that it holds the run's pages, all `count` of them, and
 // uses none of them after this.
-unsafe fn page_run_transferred_release_physical(physical: usize, count: usize) {
+unsafe fn page_run_transferred_release_physical(frame: PhysAddr, count: usize) {
+    let physical: usize = frame as usize;
     if (physical % PAGE_SIZE != 0) {
         return;
     }
@@ -1474,7 +1484,8 @@ private fn page_allocator_init_frames(g: borrow LockedCellUnlocked[&boot_page_po
         RegionOf(u8)::Gone => { kernel_invariant_stop(); return; }
     };
     // The bootstrap pages, once, before anything takes one.
-    match unsafe { memory_map_frames(usable_ram_start, BOOTSTRAP_PAGE_COUNT) } {
+    let bootstrap: PhysAddr = kernel_to_phys(usable_ram_start);
+    match unsafe { memory_map_frames(bootstrap, BOOTSTRAP_PAGE_COUNT) } {
         RegionTyped(PageFrame)::Misaligned(bytes) => {
             region_release(bytes);
             region_release(tags);
@@ -1531,7 +1542,7 @@ private fn page_allocator_init_with(pool: borrow &mut BootPagePool,
         page_meta_at(metas, i).map_refcount = 0;
         page_meta_at(metas, i).next_free = (i + 1) as u32;
         page_meta_at(metas, i).physical =
-            usable_ram_start + i * PAGE_SIZE;
+            page_ram_start() + i * PAGE_SIZE;
     }
     pool.runtime_page_count = 0;
     pool.runtime_extent_count = 0;
@@ -1567,8 +1578,9 @@ unsafe fn page_allocator_apply_memory(memory: borrow &BootMemoryMap)
     }
     // The one place RAM becomes the allocator's own metadata. The plan chose
     // the range inside RAM and clear of everything in use.
+    let base: PhysAddr = plan.base as PhysAddr;
     let RegionBytes::Assumed(bytes) =
-        unsafe { memory_map_metadata_bytes(plan.base, plan.span) } else {};
+        unsafe { memory_map_metadata_bytes(base, plan.span) } else {};
     let RegionSplit(u8)::Split(meta_split) = region_split(bytes, plan.metadata_bytes) else {
         RegionSplit(u8)::TooShort(whole) => {
             region_release(whole);
@@ -1671,7 +1683,8 @@ unsafe fn page_allocator_apply_memory(memory: borrow &BootMemoryMap)
     // extent's places now, or out with an owner that gives it back there
     // by address. The store's bootstrap array becomes an empty one. No page is
     // named here.
-    match unsafe { memory_map_frames(usable_ram_start, 0) } {
+    let none: PhysAddr = kernel_to_phys(usable_ram_start);
+    match unsafe { memory_map_frames(none, 0) } {
         RegionTyped(PageFrame)::Misaligned(no_bytes) => {
             region_release(no_bytes);
             places_keep(slots);
@@ -1822,7 +1835,7 @@ private fn page_allocator_plan_metadata(boot: borrow region(PageMeta)[mb, mn],
                     for i: usize in 0..<BOOTSTRAP_PAGE_COUNT {
                         if (page_meta_at(boot, i).occupied) {
                             let address: usize =
-                                usable_ram_start + i * PAGE_SIZE;
+                                page_ram_start() + i * PAGE_SIZE;
                             if (address >= candidate && address < end) {
                                 overlaps_bootstrap = true;
                             }
@@ -1920,7 +1933,7 @@ private fn page_allocator_fill_metadata(pool: borrow &mut BootPagePool,
     for i: usize in 0..<BOOTSTRAP_PAGE_COUNT {
         if (page_meta_at(boot, i).occupied) {
             bootstrap_remaining = bootstrap_remaining + 1;
-            let physical: usize = usable_ram_start + i * PAGE_SIZE;
+            let physical: usize = page_ram_start() + i * PAGE_SIZE;
             match page_index_for_physical(pool, metas, extents, physical) {
                 PageIndexResult::NotManaged => {
                     return false;
@@ -2007,7 +2020,8 @@ private fn page_extent_frames_install(metas: borrow region(PageMeta)[mb, mn],
         start: usize, pages: usize, first_index: usize,
         tags: sink region(u8)[tb, tn]) -> bool {
     // One extent's pages, once, when its places are built.
-    match unsafe { memory_map_frames(start, pages) } {
+    let first: PhysAddr = start as PhysAddr;
+    match unsafe { memory_map_frames(first, pages) } {
         RegionTyped(PageFrame)::Misaligned(bytes) => {
             region_release(bytes);
             region_release(tags);
@@ -2204,7 +2218,7 @@ fn page_run_probe() -> bool {
         PageRunAllocResult::OutOfMemory => { return false; }
         PageRunAllocResult::Allocated(owner) => { owner }
     };
-    let base: usize = page_run_physical_address(run);
+    let base: usize = phys_to_kernel(page_run_physical_address(run));
     // Aligned to the whole run, which is what makes a masked membership
     // test possible, and contiguous by construction of the scan.
     let aligned: bool = base % (count * PAGE_SIZE) == 0;
@@ -2244,7 +2258,7 @@ fn page_run_probe() -> bool {
     match probe_a {
         PageAllocResult::OutOfMemory => {}
         PageAllocResult::Allocated(owner) => {
-            let at: usize = page_physical_address(owner);
+            let at: usize = phys_to_kernel(page_physical_address(owner));
             if (at >= base && at < base + count * PAGE_SIZE) { overlap = true; }
             // A single page carries its own caller's tag, not the run's.
             if (page_owner_tag_at(at) != PageOwnerTag::UserPage) {
@@ -2260,7 +2274,7 @@ fn page_run_probe() -> bool {
     match probe_b {
         PageAllocResult::OutOfMemory => {}
         PageAllocResult::Allocated(owner) => {
-            let at: usize = page_physical_address(owner);
+            let at: usize = phys_to_kernel(page_physical_address(owner));
             if (at >= base && at < base + count * PAGE_SIZE) { overlap = true; }
             singles = singles + 1;
             page_free(owner);
@@ -2294,7 +2308,8 @@ fn page_run_probe() -> bool {
     match page_alloc_contiguous(count, PageOwnerTag::KernelStack) {
         PageRunAllocResult::OutOfMemory => {}
         PageRunAllocResult::Allocated(again) => {
-            reusable = page_run_physical_address(again) % (count * PAGE_SIZE) == 0;
+            reusable = phys_to_kernel(page_run_physical_address(again)) %
+                (count * PAGE_SIZE) == 0;
             page_run_free(again);
         }
     }
@@ -2436,7 +2451,7 @@ private fn page_alloc_locked(frames: borrow PageFrameStore[fbc, fbo, fbn, fsc, f
                     page_meta_at(metas, index).occupied = true;
                     page_meta_at(metas, index).owner = owner;
                     page_meta_at(metas, index).map_refcount = 0;
-                    let physical: usize = usable_ram_start + index * PAGE_SIZE;
+                    let physical: usize = page_ram_start() + index * PAGE_SIZE;
                     return page_owner_from_places(frames, pool, extents, index,
                                                   physical, generation);
                 }
@@ -2639,8 +2654,8 @@ private fn page_free_locked(frames: borrow PageFrameStore[fbc, fbo, fbn, fsc, fs
     page_freelist_push(pool, metas, extents, index, generation);
 }
 
-fn page_physical_address(owner: borrow PageOwner[page]) -> usize {
-    return owner.physical;
+fn page_physical_address(owner: borrow PageOwner[page]) -> PhysAddr {
+    return owner.physical as PhysAddr;
 }
 
 const KERNEL_STACK_BACKING_PAGES: usize = 7;
@@ -2767,11 +2782,11 @@ fn page_stack_backing_free(backing: sink StackBacking[anchor]) {
     page_free(first);
 }
 
-fn page_stack_backing_anchor(backing: borrow StackBacking[anchor]) -> usize {
+fn page_stack_backing_anchor(backing: borrow StackBacking[anchor]) -> PhysAddr {
     return page_physical_address(backing.first);
 }
 
-struct StackBackingAddresses { pages: [usize; KERNEL_STACK_BACKING_PAGES]; }
+struct StackBackingAddresses { pages: [PhysAddr; KERNEL_STACK_BACKING_PAGES]; }
 
 fn page_stack_backing_addresses(backing: borrow StackBacking[anchor]) -> StackBackingAddresses {
     let mut addresses: StackBackingAddresses = {{
@@ -2805,7 +2820,8 @@ private fn page_physical_managed(pool: borrow &mut BootPagePool,
 // Whether `physical` is in a page this allocator hands out. A device frame
 // must not be: its leaf holds no reference, so its page could be given to
 // another owner while a process still reaches it (GitHub issue #1563).
-fn page_physical_is_managed(physical: usize) -> bool {
+fn page_physical_is_managed(frame: PhysAddr) -> bool {
+    let physical: usize = frame as usize;
     let guard = locked_cell_take(&boot_page_pool_cell);
     let pool = memory_map_pool_record(guard);
     let managed: bool = match place_borrow(guard, page_meta_store.metas) {
@@ -2829,7 +2845,7 @@ fn page_physical_is_managed(physical: usize) -> bool {
 fn page_copy_cow_mapping(source: borrow CowMappingLoan[slot, backing, table, index, pte],
                          descriptor: usize @ pte, destination: borrow PageOwner[page])
         -> bool {
-    let source_physical: usize = user_pte_physical(descriptor);
+    let source_physical: usize = user_pte_physical(descriptor) as usize;
     if (source_physical % PAGE_SIZE != 0) {
         return false;
     }
@@ -3019,7 +3035,8 @@ inline fn page_mapping_install_retained(retained: sink RetainedUserMapping[frame
 inline fn page_mapping_cancel_retained(physical: usize @ frame,
         retained: sink RetainedUserMapping[frame]) !{changes_witness_CowMappingLoan} {
     // The reference that `retained` stands for, never used by a mapping.
-    unsafe { page_mapping_release_physical(physical); }
+    let frame_address: PhysAddr = physical as PhysAddr;
+    unsafe { page_mapping_release_physical(frame_address); }
 }
 
 // GitHub issue #295 boundary test, reworked by issue #406. It used to
@@ -3060,7 +3077,7 @@ fn page_mapping_ref_ceiling_probe() -> bool {
             return false;
         }
         PageAllocResult::Allocated(owner) => {
-            let physical: usize = page_physical_address(owner);
+            let physical: usize = page_physical_address(owner) as usize;
             let index: usize = owner.index;
 
             // At the bound: refused, and the count is not touched.
@@ -3074,7 +3091,7 @@ fn page_mapping_ref_ceiling_probe() -> bool {
                 PageMappingRetainCount::Retained => {}
             }
             if (ceiling_ok == false ||
-                    page_mapping_refcount_physical(physical) != bound) {
+                    page_mapping_refcount_physical(physical as PhysAddr) != bound) {
                 page_free(owner);
                 address_space_probe_root_release(floor_root);
                 return false;
@@ -3089,7 +3106,7 @@ fn page_mapping_ref_ceiling_probe() -> bool {
                 PageMappingRetainCount::RefCeilingReached => {}
             }
             if (below_ceiling_ok == false ||
-                    page_mapping_refcount_physical(physical) != bound) {
+                    page_mapping_refcount_physical(physical as PhysAddr) != bound) {
                 page_free(owner);
                 address_space_probe_root_release(floor_root);
                 return false;
@@ -3150,7 +3167,8 @@ inline fn page_mapping_refcount_cow(
     return page_mapping_refcount_physical(user_pte_physical(descriptor));
 }
 
-fn page_mapping_refcount_physical(physical: usize) -> usize {
+fn page_mapping_refcount_physical(frame: PhysAddr) -> usize {
+    let physical: usize = frame as usize;
     let guard = locked_cell_take(&boot_page_pool_cell);
     let pool = memory_map_pool_record(guard);
     let result: usize = match place_borrow(guard, page_meta_store.metas) {
@@ -3184,7 +3202,8 @@ private fn page_mapping_refcount_physical_locked(
 
 // Unsafe: the caller shows that a mapping of this page has just gone, and gives
 // back the reference of that mapping once.
-unsafe fn page_mapping_release_physical(physical: usize) !{changes_witness_CowMappingLoan} {
+unsafe fn page_mapping_release_physical(frame: PhysAddr) !{changes_witness_CowMappingLoan} {
+    let physical: usize = frame as usize;
     if (physical % PAGE_SIZE != 0) {
         return;
     }
@@ -3258,7 +3277,8 @@ private unsafe fn page_transferred_release_locked(frames: borrow PageFrameStore[
 }
 
 // Unsafe: the caller shows that it holds this page and does not use it after this.
-unsafe fn page_transferred_release_physical(physical: usize) !{changes_witness_CowMappingLoan} {
+unsafe fn page_transferred_release_physical(frame: PhysAddr) !{changes_witness_CowMappingLoan} {
+    let physical: usize = frame as usize;
     if (physical % PAGE_SIZE != 0) {
         return;
     }
@@ -3314,7 +3334,8 @@ private fn page_owner_tag_at(address: usize) -> PageOwnerTag {
 
 private fn page_owner_tag_at_locked(pool: borrow &mut BootPagePool, metas: borrow region(PageMeta)[mb, mn], extents: borrow region(PageExtent)[eb, en],
                                     address: usize) -> PageOwnerTag {
-    match page_index_for_physical(pool, metas, extents, address) {
+    match page_index_for_physical(pool, metas, extents,
+                                  kernel_to_phys(address) as usize) {
         PageIndexResult::NotManaged => { return PageOwnerTag::Unowned; }
         PageIndexResult::Found(index) => {
             let meta: &mut PageMeta = page_meta_at(metas, index);
@@ -3416,7 +3437,8 @@ private fn page_owner_description_locked(pool: borrow &mut BootPagePool, metas: 
         return bs"in the kernel image or a linker-provided stack, below usable_ram_start\0";
     }
     let mut index: usize = 0;
-    match page_index_for_physical(pool, metas, extents, address) {
+    match page_index_for_physical(pool, metas, extents,
+                                  kernel_to_phys(address) as usize) {
         PageIndexResult::NotManaged => {
             return bs"outside this allocator's pages entirely\0";
         }

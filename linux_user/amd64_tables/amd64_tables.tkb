@@ -1,6 +1,13 @@
 // GitHub issue #2671: the AMD64 page tables, GDT, TSS, IDT and control
 // register values of kernel/arch/amd64, built in memory and read back. No CPU
-// loads them here.
+// loads them here. GitHub issue #2699: the arithmetic of the timer and clock
+// (clock_math.tkb) too; no counter is read here, the boot path does that
+// (`make amd64-boot-qemu`). Its counter advances are over the PIT's window of
+// 59659 counts at 1193182 Hz, 50 ms.
+//
+// GitHub issue #2803: the user page entries, the decoding of a program's page
+// fault and the tables of one process (kernel/arch/amd64/mm) too, built in
+// memory and read back.
 //
 // The reader below is written from the Intel SDM, volume 3A, apart from the
 // code under test: it walks the four levels as the CPU does, and takes the
@@ -9,11 +16,26 @@
 // Expected output (linux_user/amd64_tables/amd64_tables.expected):
 //   the mappings of a small image, what each address then reaches, and a
 //   count over every leaf; then the refused mappings; then the descriptor
-//   tables; then the control registers.
+//   tables; then the control registers; then which CPUID answers state an
+//   invariant TSC and the clock each gives, the rates of counter advances,
+//   counter values as nanoseconds, and the timer's count for one tick; then
+//   the register values for `syscall` (#2710) and what arch_prctl asks; then
+//   the words of user pages and what each decodes to; the kind of each page
+//   fault; a process's tables, what they translate and the refused ones; and
+//   the kernel mappings that a sealed top table refuses; then the direct map
+//   of a range with one sealed page, which must not be writable there
+//   (GitHub issue #2806), and what the direct map refuses.
 
+use "kernel/arch/@/kernel/clock_math.tkb";
 use "kernel/arch/@/kernel/cpu_control.tkb";
 use "kernel/arch/@/kernel/descriptors.tkb";
+use "kernel/arch/@/kernel/syscall.tkb";
 use "kernel/arch/@/mm/page_table.tkb";
+use "kernel/arch/@/mm/phys_map.tkb";
+use "kernel/arch/@/mm/user_fault.tkb";
+use "kernel/arch/@/mm/user_pte.tkb";
+use "kernel/arch/@/mm/user_root.tkb";
+use "kernel/arch/@/mm/user_sigreturn.tkb";
 use "linux_user/common/print.tkb";
 use "linux_user/common_linux/print.tkb";
 use "linux_user/common_linux/uart.tkb";
@@ -51,6 +73,9 @@ fn print_map(name: []const u8, result: Amd64MapResult) {
         Amd64MapResult::AlreadyMapped => { uart_puts(bs"already mapped"); }
         Amd64MapResult::OutOfTables => { uart_puts(bs"out of tables"); }
         Amd64MapResult::ForeignTable => { uart_puts(bs"foreign table"); }
+        Amd64MapResult::KernelHalfSealed => {
+            uart_puts(bs"kernel half sealed");
+        }
     }
     newline();
 }
@@ -84,9 +109,22 @@ fn translate(tables: &Amd64PageTables, address: u64) {
         if ((entry & 4) == 0) { user = false; }
         if ((entry >> 63) != 0) { no_execute = true; }
         table = entry & 0x000FFFFFFFFFF000;
+        // A page directory entry that maps 2 MiB itself.
+        if (level == 2 && (entry & 0x80) != 0) {
+            uart_puts(bs"2 MiB page ");
+            print_leaf(table + (address & 0x1FFFFF), entry, writable,
+                       no_execute, user);
+            return;
+        }
         if (level < 3) { shift = shift - 9; }
     }
-    print_hex64(table + (address & 0xFFF));
+    print_leaf(table + (address & 0xFFF), entry, writable, no_execute, user);
+}
+
+// The end of a translation: what the walk allows and the leaf's own bits.
+fn print_leaf(frame: u64, entry: u64, writable: bool, no_execute: bool,
+              user: bool) {
+    print_hex64(frame);
     uart_puts(bs" r");
     if (writable) { uart_puts(bs"w"); } else { uart_puts(bs"-"); }
     if (no_execute) { uart_puts(bs"-"); } else { uart_puts(bs"x"); }
@@ -112,7 +150,16 @@ fn count_under(tables: &Amd64PageTables, third: u64, count: &mut LeafCount) {
             let second: u64 = e3 & 0x000FFFFFFFFFF000;
             for b: usize in 0..<512 {
                 let e2: u64 = entry_at(tables, second, b);
-                if ((e2 & 1) != 0) {
+                if ((e2 & 1) != 0 && (e2 & 0x80) != 0) {
+                    count.leaves = count.leaves + 1;
+                    if ((e2 & 2) != 0 && (e2 >> 63) == 0) {
+                        count.written_and_executed =
+                            count.written_and_executed + 1;
+                    }
+                    if ((e2 & e3 & 4) != 0) {
+                        count.reachable_by_ring3 = count.reachable_by_ring3 + 1;
+                    }
+                } else if ((e2 & 1) != 0) {
                     let first: u64 = e2 & 0x000FFFFFFFFFF000;
                     for c: usize in 0..<512 {
                         let leaf: u64 = entry_at(tables, first, c);
@@ -248,6 +295,7 @@ fn exhaustion(tables: &mut Amd64PageTables) {
                 newline();
             }
             Amd64MapResult::ForeignTable => {}
+            Amd64MapResult::KernelHalfSealed => {}
         }
     }
     uart_puts(bs"mapped ");
@@ -263,13 +311,55 @@ fn exhaustion(tables: &mut Amd64PageTables) {
         0x1000, Amd64PageKind::KernelData));
 }
 
+// ---- the direct map ----
+
+// RAM from 0x3FF000 to 0x801000, with one page at 0x400000 that stands for
+// the image's text (GitHub issue #2806): 4 KiB pages at both ends and in the
+// 2 MiB block of the sealed page, one 2 MiB page between.
+fn direct_cases(tables: &mut Amd64PageTables) {
+    let base: u64 = AMD64_DIRECT_MAP_BASE as u64;
+    amd64_pt_init(tables, POOL_PHYSICAL);
+    print_map(bs"direct map", amd64_pt_map_direct(tables, 0x3FF000, 0x402000,
+                                                0x400000, 0x401000));
+    translate(tables, base + 0x3FE000);
+    translate(tables, base + 0x3FF008);
+    translate(tables, base + 0x400008);
+    translate(tables, base + 0x401000);
+    translate(tables, base + 0x5FF000);
+    translate(tables, base + 0x612345);
+    translate(tables, base + 0x7FFFF8);
+    translate(tables, base + 0x800000);
+    translate(tables, base + 0x801000);
+    count_leaves(tables);
+    print_map(bs"over a 2 MiB page", amd64_pt_map_direct(tables, 0x600000,
+                                                       0x1000, 0, 0));
+    print_map(bs"2 MiB over a table", amd64_pt_map_direct(tables, 0x400000,
+                                                        0x200000, 0, 0));
+    print_map(bs"direct odd", amd64_pt_map_direct(tables, 0x900800, 0x1000,
+                                                0, 0));
+    print_map(bs"direct empty", amd64_pt_map_direct(tables, 0x900000, 0, 0, 0));
+    print_map(bs"past the direct map", amd64_pt_map_direct(tables,
+        (AMD64_DIRECT_MAP_BYTES as u64) - 0x1000, 0x2000, 0, 0));
+    // The tables above the process stack window, with no leaf: two more
+    // pages of the pool, and nothing mapped.
+    print_map(bs"window", amd64_pt_reserve_window(tables, 0xFFFFC90000000000));
+    print_map(bs"window again",
+              amd64_pt_reserve_window(tables, 0xFFFFC90000000000));
+    translate(tables, 0xFFFFC90000000000);
+    count_leaves(tables);
+    print_map(bs"window in the low half",
+              amd64_pt_reserve_window(tables, 0x40000000));
+    print_map(bs"window off 2 MiB",
+              amd64_pt_reserve_window(tables, 0xFFFFC90000001000));
+}
+
 // ---- descriptor tables ----
 
 const TSS_ADDRESS: u64 = 0xFFFFFFFF80ABCDE8;
 
 fn print_segment(name: []const u8, gdt: &Amd64Gdt, selector: u16) {
     let index: usize = (selector as usize) / 8;
-    if (index >= 7) { return; }
+    if (index >= AMD64_GDT_WORDS) { return; }
     let word: u64 = gdt.words[index];
     uart_puts(name);
     uart_puts(bs" selector ");
@@ -285,7 +375,7 @@ fn print_segment(name: []const u8, gdt: &Amd64Gdt, selector: u16) {
 }
 
 fn gdt_case(gdt: &Amd64Gdt) {
-    for i: usize in 0..<7 {
+    for i: usize in 0..<AMD64_GDT_WORDS {
         uart_puts(bs"gdt ");
         uart_print(i);
         uart_puts(bs" ");
@@ -296,8 +386,10 @@ fn gdt_case(gdt: &Amd64Gdt) {
     print_segment(bs"kernel data", gdt, AMD64_KERNEL_SS);
     print_segment(bs"user data", gdt, AMD64_USER_SS);
     print_segment(bs"user code", gdt, AMD64_USER_CS);
-    let low: u64 = gdt.words[(AMD64_TSS_SELECTOR as usize) / 8 % 7];
-    let high: u64 = gdt.words[((AMD64_TSS_SELECTOR as usize) / 8 + 1) % 7];
+    let low: u64 =
+        gdt.words[(AMD64_TSS_SELECTOR as usize) / 8 % AMD64_GDT_WORDS];
+    let high: u64 =
+        gdt.words[((AMD64_TSS_SELECTOR as usize) / 8 + 1) % AMD64_GDT_WORDS];
     let base: u64 = ((low >> 16) & 0xFFFFFF) | ((low >> 56) << 24) |
         (high << 32);
     uart_puts(bs"tss descriptor base ");
@@ -320,6 +412,8 @@ fn tss_case(tss: &Amd64Tss) {
     print_hex64(tss.ist2);
     uart_puts(bs" ist3 ");
     print_hex64(tss.ist3);
+    uart_puts(bs" ist4 ");
+    print_hex64(tss.ist4);
     uart_puts(bs" io map at ");
     uart_print(tss.io_map_base as usize);
     uart_puts(bs" of ");
@@ -348,10 +442,12 @@ fn print_gate(idt: &Amd64Idt, vector: {0..<256 as usize}) {
 
 fn idt_case(idt: &Amd64Idt) {
     print_gate(idt, 0);
+    print_gate(idt, AMD64_VECTOR_DEBUG);
     print_gate(idt, AMD64_VECTOR_NMI);
     print_gate(idt, AMD64_VECTOR_BREAKPOINT);
     print_gate(idt, AMD64_VECTOR_DOUBLE_FAULT);
     print_gate(idt, AMD64_VECTOR_PAGE_FAULT);
+    print_gate(idt, AMD64_VECTOR_MACHINE_CHECK);
     print_gate(idt, 255);
     let mut as_stated: usize = 0;
     let mut with_stack: usize = 0;
@@ -387,8 +483,8 @@ fn features_case(name: []const u8, basic: usize, leaf7: usize, extended: usize,
     uart_puts(bs" smap ");
     uart_print(features.smap);
     uart_puts(bs" cr4 ");
-    // PAE off and PGE on, as a firmware might leave them.
-    print_hex64(amd64_cr4_for_kernel(0x80, &features) as u64);
+    // PAE off, PGE and FSGSBASE on, as a firmware might leave them.
+    print_hex64(amd64_cr4_for_kernel(0x10080, &features) as u64);
     newline();
 }
 
@@ -407,6 +503,493 @@ fn control_case() {
     newline();
 }
 
+fn print_cpu(name: []const u8, extended_highest: usize, power_edx: usize) {
+    let invariant: bool = amd64_invariant_tsc(extended_highest, power_edx);
+    uart_put_text(name);
+    if (invariant) {
+        uart_puts(bs": invariant, clock ");
+    } else {
+        uart_puts(bs": not invariant, clock ");
+    }
+    match amd64_clock_source(invariant) {
+        Amd64ClockSource::Tsc => { uart_puts(bs"TSC\r\n"); }
+        Amd64ClockSource::Ticks => { uart_puts(bs"ticks\r\n"); }
+    }
+}
+
+fn print_rate(name: []const u8, delta: u64) {
+    uart_put_text(name);
+    match amd64_rate_from_window(delta) {
+        Amd64Rate::Unusable => { uart_puts(bs": unusable\r\n"); }
+        Amd64Rate::Hertz(hz) => {
+            uart_puts(bs": ");
+            uart_print(hz as u64);
+            uart_puts(bs" Hz, tick count ");
+            uart_println(amd64_timer_tick_count(hz));
+        }
+    }
+}
+
+fn print_ns(cycles: u64, hz: {1000000..<16000000000 as u64}) {
+    uart_print(cycles);
+    uart_puts(bs" at ");
+    uart_print(hz as u64);
+    uart_puts(bs" Hz: ");
+    uart_print(amd64_ns_from_cycles(cycles, hz));
+    uart_puts(bs" ns\r\n");
+}
+
+fn clock_cases() {
+    print_cpu(bs"leaf stated, bit 8 set", 0x80000008, 0x100);
+    print_cpu(bs"leaf stated, bit 8 clear", 0x80000008, 0xFFFFFEFF);
+    print_cpu(bs"leaf 0x80000007 is the highest", 0x80000007, 0x100);
+    print_cpu(bs"leaf past the highest", 0x80000006, 0x100);
+
+    print_rate(bs"nothing counted", 0);
+    print_rate(bs"below 1 MHz", 49999);
+    print_rate(bs"1 MHz", 50000);
+    print_rate(bs"62.5 MHz", 3125000);
+    print_rate(bs"3 GHz", 150000000);
+    print_rate(bs"16 GHz less a little", 799990000);
+    print_rate(bs"16 GHz", 800010000);
+    print_rate(bs"2^40 counts", 0x10000000000);
+    print_rate(bs"the largest count", 0xFFFFFFFFFFFFFFFF);
+
+    print_ns(0, 3000000000);
+    print_ns(2999999999, 3000000000);
+    print_ns(3000000000, 3000000000);
+    // Past 2^64 / 10^9 cycles, where cycles times 10^9 would not fit.
+    print_ns(300000000000000001, 3000000000);
+    print_ns(15999999998, 15999999999);
+    uart_puts(bs"a tick is ");
+    uart_print(AMD64_TICK_NS);
+    uart_puts(bs" ns, and ");
+    uart_print(AMD64_TICK_HZ * AMD64_TICK_NS);
+    uart_puts(bs" ns for 64\r\n");
+}
+
+fn print_prctl(code: usize, address: usize) {
+    uart_puts(bs"arch_prctl ");
+    print_hex64(code as u64);
+    uart_puts(bs" ");
+    print_hex64(address as u64);
+    uart_puts(bs": ");
+    match amd64_arch_prctl(code, address) {
+        Amd64ArchPrctl::SetFs(base) => {
+            uart_puts(bs"set fs ");
+            print_hex64(base as u64);
+        }
+        Amd64ArchPrctl::SetGs(base) => {
+            uart_puts(bs"set gs ");
+            print_hex64(base as u64);
+        }
+        Amd64ArchPrctl::GetFs(at) => {
+            uart_puts(bs"get fs into ");
+            print_hex64(at as u64);
+        }
+        Amd64ArchPrctl::GetGs(at) => {
+            uart_puts(bs"get gs into ");
+            print_hex64(at as u64);
+        }
+        Amd64ArchPrctl::NotPermitted => { uart_puts(bs"not permitted"); }
+        Amd64ArchPrctl::Invalid => { uart_puts(bs"invalid"); }
+    }
+    newline();
+}
+
+// GitHub issue #2710. The selectors that `syscall` and `sysret` would take
+// from STAR are compared with the GDT that amd64_gdt_fill builds.
+fn system_call_cases() {
+    let star: usize = amd64_star_value();
+    let syscall_cs: usize = (star >> 32) & 0xffff;
+    let sysret_base: usize = star >> 48;
+    uart_puts(bs"star ");
+    print_hex64(star as u64);
+    newline();
+    uart_puts(bs"syscall cs ");
+    uart_print(syscall_cs);
+    uart_puts(bs" ss ");
+    uart_print(syscall_cs + 8);
+    uart_puts(bs", sysret cs ");
+    uart_print(sysret_base + 16);
+    uart_puts(bs" ss ");
+    uart_print(sysret_base + 8);
+    newline();
+    // CF, PF, AF, ZF, SF, TF, IF, DF, OF, IOPL (two bits), NT, RF, AC, ID.
+    let bits: usize = 0x1 | 0x4 | 0x10 | 0x40 | 0x80 | 0x100 | 0x200 |
+        0x400 | 0x800 | 0x3000 | 0x4000 | 0x10000 | 0x40000 | 0x200000;
+    uart_puts(bs"flag mask ");
+    print_hex64(AMD64_SYSCALL_FLAG_MASK as u64);
+    uart_puts(bs" of the flags ");
+    print_hex64(bits as u64);
+    newline();
+    uart_puts(bs"efer ");
+    print_hex64(amd64_efer_for_syscall(0xd00) as u64);
+    newline();
+    print_prctl(0x1002, 0x7fffffffe000);
+    print_prctl(0x1002, 0x00007FFFFFFFF000);
+    print_prctl(0x1002, 0xFFFFFFFF80000000);
+    print_prctl(0x1001, 0x1000);
+    print_prctl(0x1001, 0x800000000000);
+    print_prctl(0x1003, 0x2000);
+    print_prctl(0x1004, 0x3000);
+    // The code is an int: the upper half of the register is not part of it.
+    print_prctl(0x100001002, 0x4000);
+    print_prctl(0x1005, 0);
+    print_prctl(0, 0);
+}
+
+// ---- user page entries (GitHub issue #2803) ----
+
+const USER_FRAME: usize = 0x5432000;
+
+fn print_protection(protection: UserPteProtection) {
+    if (protection == UserPteProtection::RwXn) { uart_puts(bs"rw"); }
+    if (protection == UserPteProtection::Rx) { uart_puts(bs"rx"); }
+    if (protection == UserPteProtection::R) { uart_puts(bs"r"); }
+    if (protection == UserPteProtection::Invalid) { uart_puts(bs"invalid"); }
+}
+
+fn print_user_pte(name: []const u8, pte: usize) {
+    uart_put_text(name);
+    uart_puts(bs": ");
+    print_hex64(pte as u64);
+    uart_puts(bs" ");
+    print_protection(user_pte_protection(pte));
+    uart_puts(bs" frame ");
+    print_hex64((user_pte_physical(pte) as usize) as u64);
+    if (user_pte_is_cow(pte)) { uart_puts(bs" cow"); }
+    if (user_pte_is_shared(pte)) { uart_puts(bs" shared"); }
+    if (user_pte_is_device(pte)) { uart_puts(bs" device"); }
+    newline();
+}
+
+fn user_pte_cases() {
+    let rx: usize = user_pte_compose(USER_FRAME as PhysAddr,
+        user_protection_pte_flags(UserProtection::Rx));
+    let r: usize = user_pte_compose(USER_FRAME as PhysAddr,
+        user_protection_pte_flags(UserProtection::R));
+    let rw: usize = user_pte_compose(USER_FRAME as PhysAddr,
+        user_protection_pte_flags(UserProtection::RwXn));
+    let none: usize = user_pte_compose(USER_FRAME as PhysAddr, user_pte_none_flags());
+    print_user_pte(bs"text", rx);
+    print_user_pte(bs"rodata", r);
+    print_user_pte(bs"data", rw);
+    print_user_pte(bs"none", none);
+    print_user_pte(bs"copy on write", user_pte_make_cow(rw));
+    print_user_pte(bs"shared", user_pte_make_shared(rw));
+    // mprotect: the frame of one entry with the attributes of another kind.
+    print_user_pte(bs"none made writable",
+        user_pte_compose(user_pte_physical(none),
+                         user_protection_pte_flags(UserProtection::RwXn)));
+    print_user_pte(bs"writable made none",
+        user_pte_compose(user_pte_physical(rw), user_pte_none_flags()));
+    // What the CPU may set or clear is not part of the protection.
+    print_user_pte(bs"accessed and dirty clear",
+                   rw & ~(0x60 as usize));
+    print_user_pte(bs"read-only and dirty", r | 0x40);
+    print_user_pte(bs"empty", 0);
+    print_user_pte(bs"a frame of no bits", user_pte_compose(PhysAddr::None,
+        user_pte_none_flags()));
+    print_user_pte(bs"a frame not on a page", user_pte_compose((USER_FRAME + 8) as PhysAddr,
+        user_protection_pte_flags(UserProtection::R)));
+    // Entries that no function here makes.
+    print_user_pte(bs"supervisor", rw & ~(0x4 as usize));
+    print_user_pte(bs"writable and executed", rx | 0x2);
+    print_user_pte(bs"write through", rw | 0x8);
+    print_user_pte(bs"uncached", rw | 0x10);
+    print_user_pte(bs"large", rw | 0x80);
+    print_user_pte(bs"global", rw | 0x100);
+    print_user_pte(bs"protection key", rw | 0x0800000000000000);
+    // The direct map that no kernel builds yet (GitHub issue #2803): the
+    // kernel address of a frame, and the frame of that address.
+    let kernel: usize = phys_to_kernel(USER_FRAME as PhysAddr);
+    uart_puts(bs"direct map: ");
+    print_hex64(kernel as u64);
+    uart_puts(bs" frame ");
+    print_hex64((kernel_to_phys(kernel) as usize) as u64);
+    newline();
+    match user_device_pte_flags(true) {
+        UserDevicePteFlags::NoMemoryType => {
+            uart_puts(bs"device: no memory type\r\n");
+        }
+        UserDevicePteFlags::Flags(flags) => {
+            uart_puts(bs"device: ");
+            print_hex64(flags as u64);
+            newline();
+        }
+    }
+    match user_sigreturn_leaf() {
+        UserSigreturnLeaf::Restorer => {
+            uart_puts(bs"signal return: the program's restorer\r\n");
+        }
+        UserSigreturnLeaf::Page(leaf) => {
+            uart_puts(bs"signal return: a page\r\n");
+        }
+    }
+}
+
+// ---- page faults ----
+
+fn fault_kind_name(kind: UserFaultKind) -> []const u8 {
+    if (kind == UserFaultKind::MissingLeaf) { return bs"missing leaf"; }
+    if (kind == UserFaultKind::MissingBranch) { return bs"missing branch"; }
+    if (kind == UserFaultKind::WriteProtect) { return bs"write protect"; }
+    return bs"other";
+}
+
+fn print_fault(vector: usize, error: usize, leaf_table: bool) {
+    uart_puts(bs"fault vector ");
+    uart_print(vector);
+    uart_puts(bs" error ");
+    print_hex_digits(error as u64, 4);
+    if (leaf_table) { uart_puts(bs" leaf table there: "); }
+    else { uart_puts(bs" no leaf table: "); }
+    uart_put_text(fault_kind_name(user_fault_kind_of_syndrome(
+        amd64_user_fault_syndrome(vector, error, leaf_table))));
+    newline();
+}
+
+fn fault_cases() {
+    // A read, a write and a fetch of a page that is not mapped.
+    print_fault(14, 0x04, true);
+    print_fault(14, 0x04, false);
+    print_fault(14, 0x06, true);
+    print_fault(14, 0x06, false);
+    print_fault(14, 0x14, true);
+    // A write and a read that the entry refuses.
+    print_fault(14, 0x07, true);
+    print_fault(14, 0x05, true);
+    // From ring 0, a reserved bit, a protection key, a shadow stack.
+    print_fault(14, 0x03, true);
+    print_fault(14, 0x0F, true);
+    print_fault(14, 0x27, true);
+    print_fault(14, 0x46, true);
+    // An SGX fault, and not a page fault at all.
+    print_fault(14, 0x8004, true);
+    print_fault(13, 0x04, true);
+    // Every combination of the seven low bits, with each answer of the walk.
+    let mut leaf: usize = 0;
+    let mut branch: usize = 0;
+    let mut protect: usize = 0;
+    let mut other: usize = 0;
+    for error: usize in 0..<128 {
+        for there: usize in 0..<2 {
+            let kind: UserFaultKind = user_fault_kind_of_syndrome(
+                amd64_user_fault_syndrome(14, error, there == 1));
+            if (kind == UserFaultKind::MissingLeaf) { leaf = leaf + 1; }
+            if (kind == UserFaultKind::MissingBranch) { branch = branch + 1; }
+            if (kind == UserFaultKind::WriteProtect) { protect = protect + 1; }
+            if (kind == UserFaultKind::Other) { other = other + 1; }
+        }
+    }
+    uart_puts(bs"of 256 page faults: missing leaf ");
+    uart_print(leaf);
+    uart_puts(bs", missing branch ");
+    uart_print(branch);
+    uart_puts(bs", write protect ");
+    uart_print(protect);
+    uart_puts(bs", other ");
+    uart_print(other);
+    newline();
+}
+
+// ---- the tables of one process ----
+
+const ROOT_PHYSICAL: u64 = 0x300000;
+const LEAF_PHYSICAL: u64 = 0x400000;
+
+struct UserLeafTable { words: [u64; 512]; }
+
+fn process_entry(root: &Amd64UserRoot, leaf: &UserLeafTable,
+                 tables: &Amd64PageTables, table_physical: u64,
+                 slot: {0..<512 as usize}) -> u64 {
+    if (table_physical == ROOT_PHYSICAL) { return root.top[slot]; }
+    if (table_physical == ROOT_PHYSICAL + 4096) { return root.pointers[slot]; }
+    if (table_physical == ROOT_PHYSICAL + 8192) { return root.branch[slot]; }
+    if (table_physical == LEAF_PHYSICAL) { return leaf.words[slot]; }
+    return entry_at(tables, table_physical, slot);
+}
+
+fn translate_process(root: &Amd64UserRoot, leaf: &UserLeafTable,
+                     tables: &Amd64PageTables, address: u64) {
+    print_hex64(address);
+    uart_puts(bs" -> ");
+    let mut table: u64 = ROOT_PHYSICAL;
+    let mut writable: bool = true;
+    let mut user: bool = true;
+    let mut no_execute: bool = false;
+    let mut shift: u64 = 39;
+    let mut entry: u64 = 0;
+    for level: usize in 0..<4 {
+        entry = process_entry(root, leaf, tables, table,
+                              ((address >> (shift & 63)) as usize) % 512);
+        if ((entry & 1) == 0) {
+            uart_puts(bs"unmapped");
+            newline();
+            return;
+        }
+        if ((entry & 2) == 0) { writable = false; }
+        if ((entry & 4) == 0) { user = false; }
+        if ((entry >> 63) != 0) { no_execute = true; }
+        table = entry & 0x000FFFFFFFFFF000;
+        if (level < 3) { shift = shift - 9; }
+    }
+    print_leaf(table + (address & 0xFFF), entry, writable, no_execute, user);
+}
+
+fn print_root(name: []const u8, result: Amd64UserRootResult) {
+    uart_put_text(name);
+    match result {
+        Amd64UserRootResult::Built => { uart_puts(bs": built\r\n"); }
+        Amd64UserRootResult::Unaligned => { uart_puts(bs": unaligned\r\n"); }
+        Amd64UserRootResult::OutsideUser => {
+            uart_puts(bs": outside the user half\r\n");
+        }
+        Amd64UserRootResult::BadPhysical => {
+            uart_puts(bs": bad physical address\r\n");
+        }
+        Amd64UserRootResult::UserInKernelHalf => {
+            uart_puts(bs": ring 3 in the kernel half\r\n");
+        }
+    }
+}
+
+// Every word a present entry to nowhere.
+fn poison_root(root: borrow uninit &mut Amd64UserRoot) {
+    zero_fill(root);
+    for i: usize in 0..<512 {
+        root.top[i] = POISON;
+        root.pointers[i] = POISON;
+        root.branch[i] = POISON;
+    }
+}
+
+// The entries of the window's own path, and how many others are not 0.
+fn print_window_entries(root: &Amd64UserRoot, window: u64) {
+    let top: usize = ((window >> 39) as usize) % 512;
+    let pointer: usize = ((window >> 30) as usize) % 512;
+    uart_puts(bs"top ");
+    uart_print(top);
+    uart_puts(bs" ");
+    print_hex64(root.top[top]);
+    uart_puts(bs", pointer ");
+    uart_print(pointer);
+    uart_puts(bs" ");
+    print_hex64(root.pointers[pointer]);
+    let mut others: usize = 0;
+    for i: usize in 0..<512 {
+        if (i < 256 && i != top && root.top[i] != 0) { others = others + 1; }
+        if (i != pointer && root.pointers[i] != 0) { others = others + 1; }
+        if (root.branch[i] != 0) { others = others + 1; }
+    }
+    uart_puts(bs", others ");
+    uart_print(others);
+    newline();
+}
+
+// The kernel's tables of image_cases' kind, and the process over them.
+fn process_cases(tables: &mut Amd64PageTables) {
+    amd64_pt_init(tables, POOL_PHYSICAL);
+    print_map(bs"kernel text", amd64_pt_map(tables, IMAGE_VA + 0x1000,
+        IMAGE_PA, 0x1000, Amd64PageKind::KernelText));
+    print_map(bs"kernel data", amd64_pt_map(tables, IMAGE_VA + 0x4000,
+        IMAGE_PA + 0x3000, 0x1000, Amd64PageKind::KernelData));
+    let mut root: Amd64UserRoot;
+    let mut leaf: UserLeafTable;
+    zero_fill(&leaf);
+
+    // Refused, each with the root and the kernel's tables as they were.
+    poison_root(&root);
+    print_root(bs"run not on a page", amd64_user_root_init(&root,
+        ROOT_PHYSICAL + 8, 0, tables));
+    print_root(bs"window not on 1 GiB", amd64_user_root_init(&root,
+        ROOT_PHYSICAL, 0x200000, tables));
+    print_root(bs"window in the kernel half", amd64_user_root_init(&root,
+        ROOT_PHYSICAL, 0xFFFF800000000000, tables));
+    print_root(bs"window at the end of the user half", amd64_user_root_init(
+        &root, ROOT_PHYSICAL, 0x00007FFFC0000000, tables));
+    print_root(bs"run past 52 bits", amd64_user_root_init(&root,
+        0xFFFFFFFFFE000, 0, tables));
+    let kernel_entry: u64 = tables.words[511];
+    tables.words[511] = kernel_entry | 4;
+    print_root(bs"a top entry of the kernel for ring 3", amd64_user_root_init(
+        &root, ROOT_PHYSICAL, 0, tables));
+    tables.words[511] = kernel_entry;
+    let mut written: usize = 0;
+    // A build writes every word, so a few of each page show one.
+    for i: usize in 0..<8 {
+        if (root.top[i] != POISON) { written = written + 1; }
+        if (root.pointers[i] != POISON) { written = written + 1; }
+        if (root.branch[i] != POISON) { written = written + 1; }
+    }
+    uart_puts(bs"words written by the refusals ");
+    uart_print(written);
+    newline();
+    print_map(bs"new top entry before any process",
+        amd64_pt_map(tables, 0xFFFF900000000000, IMAGE_PA, 0x1000,
+                     Amd64PageKind::KernelData));
+
+    // The highest run and the highest window that are accepted.
+    print_root(bs"run below 52 bits", amd64_user_root_init(&root,
+        0xFFFFFFFFFD000, 0, tables));
+    print_root(bs"highest window", amd64_user_root_init(&root, ROOT_PHYSICAL,
+        0x00007FFF80000000, tables));
+    print_window_entries(&root, 0x00007FFF80000000);
+
+    // A lower-half entry of the kernel's table is not a process's.
+    tables.words[1] = 0x9000000 | 3;
+    poison_root(&root);
+    print_root(bs"process", amd64_user_root_init(&root, ROOT_PHYSICAL, 0,
+                                                 tables));
+    tables.words[1] = 0;
+    print_window_entries(&root, 0);
+    let mut kernel_differs: usize = 0;
+    for i: usize in 256..<512 {
+        if (root.top[i] != tables.words[i]) {
+            kernel_differs = kernel_differs + 1;
+        }
+    }
+    uart_puts(bs"kernel entries that differ ");
+    uart_print(kernel_differs);
+    newline();
+
+    // A static program's text at 0x400000, its data and a PROT_NONE page.
+    root.branch[2] = amd64_user_table_entry(LEAF_PHYSICAL);
+    leaf.words[0] = user_pte_compose(USER_FRAME as PhysAddr,
+        user_protection_pte_flags(UserProtection::Rx)) as u64;
+    leaf.words[1] = user_pte_compose((USER_FRAME + 0x1000) as PhysAddr,
+        user_protection_pte_flags(UserProtection::RwXn)) as u64;
+    leaf.words[2] = user_pte_compose((USER_FRAME + 0x2000) as PhysAddr,
+        user_pte_none_flags()) as u64;
+    translate_process(&root, &leaf, tables, 0x400010);
+    translate_process(&root, &leaf, tables, 0x401000);
+    translate_process(&root, &leaf, tables, 0x402000);
+    translate_process(&root, &leaf, tables, 0x200000);
+    translate_process(&root, &leaf, tables, 0);
+    translate_process(&root, &leaf, tables, IMAGE_VA + 0x1000);
+    translate_process(&root, &leaf, tables, IMAGE_VA + 0x4000);
+    uart_puts(bs"leaf table of the branch ");
+    print_hex64(amd64_user_table_physical(root.branch[2]));
+    uart_puts(bs", of an empty one ");
+    print_hex64(amd64_user_table_physical(root.branch[3]));
+    uart_puts(bs", of a large page ");
+    print_hex64(amd64_user_table_physical(root.branch[2] | 0x80));
+    newline();
+
+    // The top table is sealed now.
+    print_map(bs"under an entry the process has", amd64_pt_map(tables,
+        IMAGE_VA + 0x8000, IMAGE_PA + 0x8000, 0x1000,
+        Amd64PageKind::KernelData));
+    translate_process(&root, &leaf, tables, IMAGE_VA + 0x8000);
+    print_map(bs"new top entry after a process", amd64_pt_map(tables,
+        0xFFFFA00000000000, IMAGE_PA, 0x1000, Amd64PageKind::KernelData));
+    translate_process(&root, &leaf, tables, 0xFFFFA00000000000);
+    amd64_pt_init(tables, POOL_PHYSICAL);
+    print_map(bs"new top entry after init", amd64_pt_map(tables,
+        0xFFFFA00000000000, IMAGE_PA, 0x1000, Amd64PageKind::KernelData));
+}
+
 fn app_main() {
     let mut tables: Amd64PageTables;
     // Every word of the pool is POISON, so that a page which the code forgot
@@ -421,6 +1004,7 @@ fn app_main() {
     let p32: usize = slice_copy(tables.words[16384..<32768], tables.words[0..<16384]);
     tables.physical = 0;
     tables.used = 0;
+    tables.kernel_half_sealed = false;
     amd64_pt_init(&tables, POOL_PHYSICAL);
     image_cases(&tables);
     refused_cases(&tables);
@@ -431,7 +1015,8 @@ fn app_main() {
     gdt_case(&gdt);
     let mut tss: Amd64Tss;
     amd64_tss_fill(&tss, 0xFFFFFFFF80100000, 0xFFFFFFFF80104000,
-                   0xFFFFFFFF80108000);
+                   0xFFFFFFFF80108000, 0xFFFFFFFF8010C000,
+                   0xFFFFFFFF80110000);
     tss_case(&tss);
     let mut idt: Amd64Idt;
     amd64_idt_fill(&idt, STUBS);
@@ -444,5 +1029,11 @@ fn app_main() {
     print_hex64(pointer.base);
     newline();
     control_case();
+    clock_cases();
+    system_call_cases();
+    user_pte_cases();
+    fault_cases();
+    process_cases(&tables);
+    direct_cases(&tables);
     uart_puts(bs"done\r\n");
 }

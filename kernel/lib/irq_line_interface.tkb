@@ -1,0 +1,32 @@
+// The operations that neutral code performs on a device's interrupt line
+// (irq_line_id.tkb has the types), stated once for every architecture (GitHub
+// issues #2788, #2209). A neutral file that calls one of them uses this file,
+// which brings the architecture's irq_line.tkb, and the compiler refuses an
+// architecture that lacks one of these operations or states another signature
+// for it (SPEC.md, "Declarations Without a Body").
+//
+// An operation is declared when neutral code calls it:
+// - irq_line_route_any is declared by its one caller, uart_irq_affinity.tkb,
+//   because AMD64 does not have it.
+// - irq_line_disable is not declared: only AMD64 has it, and no neutral code
+//   calls it.
+//
+// Current limitations (2026-12-28):
+// - A neutral file that uses irq_line.tkb itself can call an operation that
+//   is not declared here; nothing reports it.
+// - The declarations hold signatures. What an operation does with the
+//   controller is not compared between architectures.
+
+use "kernel/arch/@/kernel/irq_line.tkb";
+use "kernel/arch/@/kernel/irq_line_id.tkb";
+
+// Let the line raise its interrupt.
+fn irq_line_enable(line: IrqLine);
+// Drop an interrupt that is pending on the line, where the controller can.
+fn irq_line_clear_pending(line: IrqLine);
+// Every interrupt of the line goes to CPU `core`.
+fn irq_line_route(line: IrqLine, core: usize);
+
+// A line kept for a later route.
+fn irq_line_cell_store(cell: &mut IrqLineCell, line: IrqLine);
+fn irq_line_cell_load(cell: &IrqLineCell) -> IrqLine;

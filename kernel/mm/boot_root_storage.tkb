@@ -23,15 +23,15 @@ use "kernel/arch/@/mm/mmu.tkb";
 // The secondary only needs the primary's physical L1 and reserved boot
 // ASID. Publish these two words separately from runtime backing metadata.
 struct no_copy SecondaryBootstrapHandoff {
-    private l1_physical: usize;
+    private l1_physical: PhysAddr;
     private asid: usize;
 }
 
 // Readable, because readers get a copy; the record itself is private.
 struct BootRootBacking {
     live: bool;
-    l1_physical: usize;
-    branch_table_physical: usize;
+    l1_physical: PhysAddr;
+    branch_table_physical: PhysAddr;
     asid: usize;
     asid_generation: usize;
 }
@@ -52,7 +52,7 @@ extern fn kernel_boot_publish_secondary_root(handoff: borrow *SecondaryBootstrap
 //
 // Unsafe: the caller shows that these are the tables of root 0, filled, and that
 // its number belongs to it.
-unsafe fn boot_root_activate(l1_physical: usize, branch_table_physical: usize,
+unsafe fn boot_root_activate(l1_physical: PhysAddr, branch_table_physical: PhysAddr,
                       asid: usize, asid_generation: usize) !{mmu_off} {
     unsafe {
         address_space_backing_root0.secondary.l1_physical = l1_physical;

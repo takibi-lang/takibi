@@ -1,0 +1,102 @@
+// What an AMD64 kernel writes so that `syscall` reaches its entry, and what
+// `arch_prctl` asks of it (GitHub issue #2710). These functions compute
+// values only: the caller writes the registers and declares the entry, an
+// `exception_entry` with a `syscall_cpu` (SPEC.md).
+//
+// Written from the Intel 64 and IA-32 Architectures Software Developer's
+// Manual: volume 2B, "SYSCALL" and "SYSRET"; volume 4, "IA32_STAR",
+// "IA32_LSTAR" and "IA32_FMASK". The flag mask and arch_prctl follow Linux
+// (arch/x86/kernel/cpu/common.c, syscall_init; arch/x86/kernel/process_64.c,
+// do_arch_prctl_64).
+//
+// Current limitations (2026-12-28). Keep this list current as call sites
+// change.
+// - No kernel calls this yet: linux_user/amd64_tables and the test image
+//   test/amd64_entry_image (`make amd64-entry-qemu`) are the callers.
+// - There is no system call dispatcher, no number table and no user memory on
+//   AMD64, so arch_prctl is decoded here and served by nobody.
+// - The return is iretq (the generated restore). The base of sysret in STAR
+//   is set, and no code executes sysretq.
+// - One slot for each CPU: the scheduler must write kernel_rsp and the TSS's
+//   RSP0 together at a task switch, and keep the user_rsp of a task that
+//   gives up the CPU inside a call (the frame already holds it).
+
+use "kernel/arch/@/kernel/descriptors.tkb";
+
+// What the entry reaches through GS: the kernel's GS base points at one of
+// these while the CPU is in ring 3.
+struct packed Amd64SyscallSlot {
+    kernel_rsp: usize;
+    user_rsp: usize;
+}
+
+// The vector that the frame of a system call holds; the compiler writes it
+// (SPEC.md, the system call entry). The CPU's vectors are 0 to 255.
+const AMD64_SYSCALL_VECTOR: usize = 256;
+
+// EFER.SCE: `syscall` and `sysret` are #UD without it.
+private const AMD64_EFER_SCE: usize = 0x1;
+
+// IA32_FMASK: the bits of RFLAGS that `syscall` clears, Linux's set: CF, PF,
+// AF, ZF, SF, TF, IF, DF, OF, IOPL, NT, RF, AC and ID. IF keeps an interrupt
+// off the program's stack, DF is what compiled code takes to be clear, AC
+// opens user pages under SMAP, and TF would trap in ring 0.
+const AMD64_SYSCALL_FLAG_MASK: usize = 0x257FD5;
+
+fn amd64_efer_for_syscall(efer: usize) -> usize {
+    return efer | AMD64_EFER_SCE;
+}
+
+// IA32_STAR. Bits 47:32 are the CS that `syscall` loads, and SS is 8 above
+// it. Bits 63:48 are the base of `sysret`: SS is 8 above it and the 64-bit CS
+// 16 above it.
+fn amd64_star_value() -> usize {
+    static_assert(AMD64_KERNEL_SS == AMD64_KERNEL_CS + 8 &&
+                  AMD64_USER_CS == AMD64_USER_SS + 8,
+                  "syscall and sysret take the selectors from the GDT's order");
+    let sysret_base: usize = (AMD64_USER_SS as usize) - 8;
+    return (sysret_base << 48) | ((AMD64_KERNEL_CS as usize) << 32);
+}
+
+// The lowest address that a program may not use: the last page of the lower
+// half stays unmapped, so that the return address of a `syscall` there is
+// canonical (Linux's TASK_SIZE_MAX).
+const AMD64_USER_END: usize = 0x00007FFFFFFFF000;
+
+private const AMD64_ARCH_SET_GS: usize = 0x1001;
+private const AMD64_ARCH_SET_FS: usize = 0x1002;
+private const AMD64_ARCH_GET_FS: usize = 0x1003;
+private const AMD64_ARCH_GET_GS: usize = 0x1004;
+
+must_use variant Amd64ArchPrctl {
+    // The new base of the program's FS or GS.
+    SetFs(usize);
+    SetGs(usize);
+    // Where the program wants the base written.
+    GetFs(usize);
+    GetGs(usize);
+    // -EPERM: a base outside the program's addresses.
+    NotPermitted;
+    // -EINVAL.
+    Invalid;
+}
+
+// What `arch_prctl(code, address)` asks. Linux takes the code as an int.
+fn amd64_arch_prctl(code: usize, address: usize) -> Amd64ArchPrctl {
+    let option: usize = code & 0xFFFFFFFF;
+    if (option == AMD64_ARCH_SET_FS) {
+        if (address >= AMD64_USER_END) {
+            return Amd64ArchPrctl::NotPermitted;
+        }
+        return Amd64ArchPrctl::SetFs(address);
+    }
+    if (option == AMD64_ARCH_SET_GS) {
+        if (address >= AMD64_USER_END) {
+            return Amd64ArchPrctl::NotPermitted;
+        }
+        return Amd64ArchPrctl::SetGs(address);
+    }
+    if (option == AMD64_ARCH_GET_FS) { return Amd64ArchPrctl::GetFs(address); }
+    if (option == AMD64_ARCH_GET_GS) { return Amd64ArchPrctl::GetGs(address); }
+    return Amd64ArchPrctl::Invalid;
+}
