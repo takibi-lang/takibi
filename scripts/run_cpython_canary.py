@@ -3,20 +3,21 @@
 """Run CPython on the QEMU kernel once and say what it still lacks (GitHub issue #2367).
 
 `make cpython-canary-qemu` boots the production kernel on the image of
-scripts/cpython_canary_image.py, types the two L1 commands of #1711 and the
-checks of kernel/tests/cpython/checks.py into its shell, and ends with a
-verdict:
+scripts/cpython_canary_image.py, types the two L1 commands of #1711, the
+checks of kernel/tests/cpython/checks.py and L2's app script into its shell,
+and ends with a verdict:
 
     python3 -B -c 'print(42)'
     python3 -B -m pip --version
     python3 -B /canary/checks.py
+    python3 -B /canary/app.py
 
 A command passes when it exits 0 and prints what it should. Passing or not,
 the report names every syscall number the kernel does not implement and every
 EINVAL and ENOSYS it answered.
 
-`--gate` is the same run without those lists, for kernelcheck-dma-qemu, so
-every land and CI run has it. Without QEMU's log the commands take about a
+`--gate` is the same run without those lists and without the app script, for
+kernelcheck-dma-qemu, so every land and CI run has it. Without QEMU's log the commands take about a
 quarter of the time.
 
 Where the answers come from. The numbers without an implementation come from
@@ -53,7 +54,7 @@ import subprocess
 import sys
 import time
 
-from cpython_canary_image import CHECKS_PATH
+from cpython_canary_image import APP_PATH, CHECKS_PATH
 import qemu_syscall_log
 import run_kernel_churn as churn
 from lease_wait import timed_out_waiting
@@ -73,6 +74,9 @@ L1_COMMANDS = (
 )
 COMMANDS = L1_COMMANDS + (
     ("checks", ["python3", "-B", f"/{CHECKS_PATH}"], r"checks: ([0-9]+) of \1 ok"),
+)
+L2_COMMANDS = (
+    ("app", ["python3", "-B", f"/{APP_PATH}"], r"app: 10 of 10 runs, and the wheel imports"),
 )
 LAST_CALLS = 12
 
@@ -483,7 +487,7 @@ def main():
         parser.error("every limit must be positive")
     commands = ([Command(f"run{index}", shlex.split(line))
                  for index, line in enumerate(args.run, 1)] or
-                [Command(*command) for command in COMMANDS])
+                [Command(*command) for command in COMMANDS + (() if args.gate else L2_COMMANDS)])
     if not all(command.argv and command.line.isascii() for command in commands):
         parser.error("--run takes an ASCII command")
 
