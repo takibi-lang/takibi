@@ -18,7 +18,8 @@
 // IOMMU gives a device physical addresses, and here they are the same number.
 //
 // Expected output (linux_user/virtio_pci/virtio_pci.expected), in order:
-//   functions that attach refuses, one line each
+//   functions that attach refuses, one line each, with the structure and the
+//   check that refused it (GitHub issue #2870)
 //   the attach, the driver's requests and what the device saw
 //   a device that misbehaves after the attach
 //   the network function attached with an interrupt message, its queues
@@ -992,14 +993,64 @@ fn read_function(hardware: &BootHardware, functions: &mut PciFunctions,
     return FakeRead::Gone;
 }
 
+fn print_part(part: VirtioPciPart) {
+    match part {
+        VirtioPciPart::Common => { uart_puts(bs"common"); }
+        VirtioPciPart::Notify => { uart_puts(bs"notify"); }
+        VirtioPciPart::Isr => { uart_puts(bs"ISR"); }
+        VirtioPciPart::Config => { uart_puts(bs"configuration"); }
+    }
+}
+
+fn print_check(check: VirtioPciCheck) {
+    match check {
+        VirtioPciCheck::NoCapability => { uart_puts(bs"no capability"); }
+        VirtioPciCheck::CapabilityPlace => {
+            uart_puts(bs"capability place");
+        }
+        VirtioPciCheck::CapabilityLength => {
+            uart_puts(bs"capability length");
+        }
+        VirtioPciCheck::BarNumber => { uart_puts(bs"BAR number"); }
+        VirtioPciCheck::BarNotMemory => { uart_puts(bs"BAR not memory"); }
+        VirtioPciCheck::OutsideBar => { uart_puts(bs"outside its BAR"); }
+        VirtioPciCheck::BarWraps => { uart_puts(bs"BAR wraps"); }
+        VirtioPciCheck::Misaligned => { uart_puts(bs"misaligned"); }
+        VirtioPciCheck::TooShort => { uart_puts(bs"too short"); }
+    }
+}
+
 fn print_attach(result: VirtioPciAttach) {
     match result {
         VirtioPciAttach::Attached => { uart_puts(bs"attached\n"); }
         VirtioPciAttach::Other => { uart_puts(bs"other\n"); }
         VirtioPciAttach::Taken => { uart_puts(bs"taken\n"); }
-        VirtioPciAttach::Unusable => { uart_puts(bs"unusable\n"); }
-        VirtioPciAttach::Refused => { uart_puts(bs"refused\n"); }
-        VirtioPciAttach::NoMessage => { uart_puts(bs"no message\n"); }
+        VirtioPciAttach::Unusable(mut refusal) => {
+            uart_puts(bs"unusable, ");
+            print_part(refusal.part);
+            uart_puts(bs": ");
+            print_check(refusal.check);
+            uart_puts(bs"\n");
+        }
+        VirtioPciAttach::Refused(part) => {
+            uart_puts(bs"not mapped, ");
+            print_part(part);
+            uart_puts(bs"\n");
+        }
+        VirtioPciAttach::NoMessage(check) => {
+            uart_puts(bs"no message, ");
+            match check {
+                VirtioPciMessageCheck::Missing => {
+                    uart_puts(bs"no MSI-X\n");
+                }
+                VirtioPciMessageCheck::Broken => {
+                    uart_puts(bs"broken table\n");
+                }
+                VirtioPciMessageCheck::NotMapped => {
+                    uart_puts(bs"table not mapped\n");
+                }
+            }
+        }
     }
 }
 
@@ -1075,10 +1126,9 @@ fn refusals(phase: borrow BootPhase[boot], hardware: &BootHardware,
     attach_case(bs"capability past the last place", phase, hardware, functions,
                 device, 4, VirtioDevice::Block);
     fake_blk();
-    // The only usable notify capability, at 0xF0: its multiplier would be
-    // past the first 256 bytes.
-    fake_set(BLK, 20, 0x09 | (0xF0 << 8) | (20 << 16) | (2 << 24), 0);
-    fake_set(BLK, 21, 6, 0);
+    // The only notify capability is at 0xF0: its multiplier would be past the
+    // first 256 bytes.
+    fake_capability(BLK, 16, 0xF0, 16, 1, 4, 0, 0x38);
     fake_set(BLK, 60, 0x09 | (0x70 << 8) | (20 << 16) | (2 << 24), 0);
     fake_set(BLK, 61, 4, 0);
     fake_set(BLK, 62, FAKE_NOTIFY as u32, 0);
@@ -1110,6 +1160,37 @@ fn refusals(phase: borrow BootPhase[boot], hardware: &BootHardware,
     fake_set(BLK, 9, 0x50, 0xFFFFFFFF);
     attach_case(bs"BAR the platform does not map", phase, hardware, functions,
                 device, 4, VirtioDevice::Block);
+    fake_blk();
+    // Two notify capabilities, refused for a reserved BAR and then for its
+    // place: the first check is the one named.
+    fake_set(BLK, 20, 0x09 | (0xF0 << 8) | (20 << 16) | (2 << 24), 0);
+    fake_set(BLK, 21, 6, 0);
+    fake_set(BLK, 60, 0x09 | (0x70 << 8) | (20 << 16) | (2 << 24), 0);
+    fake_set(BLK, 61, 4, 0);
+    attach_case(bs"two refused notify capabilities", phase, hardware,
+                functions, device, 4, VirtioDevice::Block);
+    fake_blk();
+    // The BAR ends at the top of the address space.
+    fake_set(BLK, 8, 0xFFFFC004, 0xFFFFC000);
+    fake_set(BLK, 9, 0xFFFFFFFF, 0xFFFFFFFF);
+    attach_case(bs"BAR past the address space", phase, hardware, functions,
+                device, 4, VirtioDevice::Block);
+    // A second BAR that the platform does not map, for one structure each.
+    fake_blk();
+    fake_set(BLK, 4, 0x40000000, 0xFFFFC000);
+    fake_set(BLK, 21, 0, 0);
+    attach_case(bs"notify the platform does not map", phase, hardware,
+                functions, device, 4, VirtioDevice::Block);
+    fake_blk();
+    fake_set(BLK, 4, 0x40000000, 0xFFFFC000);
+    fake_set(BLK, 29, 0, 0);
+    attach_case(bs"ISR the platform does not map", phase, hardware, functions,
+                device, 4, VirtioDevice::Block);
+    fake_blk();
+    fake_set(BLK, 4, 0x40000000, 0xFFFFC000);
+    fake_set(BLK, 33, 0, 0);
+    attach_case(bs"configuration the platform does not map", phase, hardware,
+                functions, device, 4, VirtioDevice::Block);
     fake_blk();
     fake_set(BLK, 0, 0x10431AF4, 0);
     attach_case(bs"another virtio device", phase, hardware, functions, device,
@@ -1205,7 +1286,7 @@ fn sweep(hardware: &BootHardware, functions: &mut PciFunctions,
                     let mut function: PciFunction =
                         pci_device_function(device);
                     match virtio_pci_layout(&function, device, 8) {
-                        VirtioPciLayoutResult::Incomplete => {}
+                        VirtioPciLayoutResult::Incomplete(_) => {}
                         VirtioPciLayoutResult::Complete(mut layout) => {
                             complete = complete + 1;
                             outside = outside + outside_bars(device, &layout);
@@ -1256,7 +1337,7 @@ fn doorbells(hardware: &BootHardware, functions: &mut PciFunctions,
         FakeRead::Read => {
             let mut function: PciFunction = pci_device_function(device);
             match virtio_pci_layout(&function, device, 8) {
-                VirtioPciLayoutResult::Incomplete => {
+                VirtioPciLayoutResult::Incomplete(_) => {
                     uart_puts(bs"FAIL: incomplete\n");
                 }
                 VirtioPciLayoutResult::Complete(mut layout) => {
@@ -1471,6 +1552,11 @@ fn network(phase: borrow BootPhase[boot], hardware: &BootHardware,
     fake_net();
     fake_set(NET, 37, 0x1000 | 1, 0);
     message_case(bs"network, table past its BAR", phase, hardware, functions,
+                 device);
+    fake_net();
+    // BAR 1, which holds the table, where the platform maps nothing.
+    fake_set(NET, 5, 0x20000000, 0xFFFFF000);
+    message_case(bs"network, table not mapped", phase, hardware, functions,
                  device);
     yes(bs"present: ", virtio_transport_present(VirtioDevice::Net));
     fake_net();
