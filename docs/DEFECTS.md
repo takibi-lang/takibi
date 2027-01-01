@@ -21,7 +21,7 @@ Each row records where it came from. The periods are not equally complete:
 
 | provenance | rows | dates | meaning |
 | --- | --- | --- | --- |
-| `audit` | 3310 | 2026-10-12 .. 2027-01-01 | a row of a session audit's defect table (complete from 2026-10-11) |
+| `audit` | 3311 | 2026-10-12 .. 2027-01-01 | a row of a session audit's defect table (complete from 2026-10-11) |
 | `issue+commit` | 485 | 2026-08-27 .. 2026-12-27 | reconstructed from a closed issue's Found-by and its closing commit only |
 | `intermittent` | 13 | 2026-09-29 .. 2026-12-09 | a live row of docs/KNOWN_INTERMITTENTS.md (cause not yet known) |
 | `wont-compile` | 11 | 2026-07-04 .. 2026-12-10 | a defect class of docs/wont-compile, enforced by the compiler |
@@ -79,7 +79,7 @@ every total and trend below leaves them out.
 
 | class | counted rows |
 | --- | --- |
-| compiler | 672 |
+| compiler | 673 |
 | kernel | 848 |
 | linux_user | 27 |
 | model | 56 |
@@ -101,7 +101,7 @@ every total and trend below leaves them out.
 | test | 919 |
 | qemu | 77 |
 | hardware | 69 |
-| review | 1857 |
+| review | 1858 |
 | design | 11 |
 
 ### Prevention rung
@@ -112,7 +112,7 @@ every total and trend below leaves them out.
 | compiler lint | 34 |
 | model check | 74 |
 | build check | 892 |
-| test | 799 |
+| test | 800 |
 | none | 690 |
 
 ## Trends by month (counted rows)
@@ -127,7 +127,7 @@ every total and trend below leaves them out.
 | 2026-10 | 147 | 323 | 7 | 23 | 254 | 226 | 48 | 5 | 5 | 0 | 0 | 1038 |
 | 2026-11 | 89 | 165 | 10 | 20 | 127 | 138 | 26 | 0 | 20 | 0 | 0 | 595 |
 | 2026-12 | 419 | 296 | 9 | 13 | 194 | 326 | 39 | 6 | 11 | 0 | 0 | 1313 |
-| 2027-01 | 0 | 3 | 0 | 0 | 0 | 1 | 0 | 0 | 0 | 0 | 0 | 4 |
+| 2027-01 | 1 | 3 | 0 | 0 | 0 | 1 | 0 | 0 | 0 | 0 | 0 | 5 |
 
 ### Found by
 
@@ -139,7 +139,7 @@ every total and trend below leaves them out.
 | 2026-10 | 31 | 11 | 7 | 367 | 31 | 26 | 560 | 5 | 1038 |
 | 2026-11 | 31 | 3 | 2 | 225 | 2 | 0 | 332 | 0 | 595 |
 | 2026-12 | 16 | 24 | 2 | 305 | 32 | 31 | 902 | 1 | 1313 |
-| 2027-01 | 0 | 1 | 0 | 1 | 0 | 2 | 0 | 0 | 4 |
+| 2027-01 | 0 | 1 | 0 | 1 | 0 | 2 | 1 | 0 | 5 |
 
 ### Prevention rung
 
@@ -151,7 +151,7 @@ every total and trend below leaves them out.
 | 2026-10 | 157 | 7 | 33 | 355 | 280 | 206 | 1038 |
 | 2026-11 | 91 | 2 | 18 | 173 | 84 | 227 | 595 |
 | 2026-12 | 309 | 22 | 17 | 340 | 419 | 206 | 1313 |
-| 2027-01 | 0 | 1 | 0 | 2 | 1 | 0 | 4 |
+| 2027-01 | 0 | 1 | 0 | 2 | 2 | 0 | 5 |
 
 ## Root cause (rows written from 2026-12-11)
 
@@ -1396,3 +1396,4 @@ every total and trend below leaves them out.
 | D7408 | 2027-01-01 | worker-slip | renamed a function that reads the current of this CPU without updating the two review registries that name it | build check | #2939 |
 | D7409 | 2027-01-01 | worker-slip | ran a QEMU lane runner outside make for repeat boots, so it had no session port block and two runs refused a busy port | none | #2939 |
 | D7410 | 2027-01-01 | worker-slip | continued a rebase with a ledger row that cited the hash from before the rebase | build check | #2939 |
+| D7411 | 2027-01-01 | compiler | borrow summaries of functions that call each other were computed with two rounds, so a caller missed an access or a returned place two calls away against that order, and a conflicting program was accepted | test | #2958 |
