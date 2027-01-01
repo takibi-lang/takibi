@@ -8273,6 +8273,19 @@ private fn syscall_wait4_resume(frame: MaybeFrame, value: usize,
                                   current_authority);
 }
 
+// Is `upid` a child this wait may name: a live one, or the one reaped last?
+// GitHub issue #2936: this question is the one use wait4 has for the last
+// reaped pid. The pid a wait answers with comes from the reap itself; one
+// read back afterwards can be another child's (#633), so
+// scripts/allowed_callers.tsv lets no other function here read it.
+private fn syscall_wait4_known_child(
+        current_authority: borrow ProcessCurrent[process, ProcessState::Running],
+        upid: usize) -> bool {
+    return kernel_process_current_has_child_pid(upid) ||
+        (upid != 0 &&
+         upid == kernel_process_last_reaped_pid(current_authority));
+}
+
 // wait4 and waitid, for the child `upid` or any (~0) and wait4's options word.
 // The answer goes to `address`: a status word or, by_info, a siginfo_t. With
 // `keeps` the child is not reaped.
@@ -8293,10 +8306,7 @@ private fn syscall_wait_child(frame: MaybeFrame,
     // wait4(pid) for any of them but the newest would have been
     // -EINVAL.
     let selecting: bool = upid != ~(0 as usize);
-    let known_child: bool =
-        kernel_process_current_has_child_pid(upid) ||
-        (upid != 0 &&
-         upid == kernel_process_last_reaped_pid(current_authority));
+    let known_child: bool = syscall_wait4_known_child(current_authority, upid);
     // GitHub issue #248: no longer rejects a child-status caller here
     // (kernel_process_is_child() used to gate this to the tree root
     // only) -- kernel_process_current_has_child_pid()/_last_reaped_pid()
