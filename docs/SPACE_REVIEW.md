@@ -4611,3 +4611,14 @@ workload was run, no image was booted for measurement, riscv32 image sizes and
 the time of a fork were not measured.
 
 Assessment: adopted. No storage or allocation behavior changes.
+
+## 2027-01-01 #2596, #2831, #2564: borrow rules over the #2135 slices on d77df69de (linked images)
+
+Measured with `scripts/space_delta.py` against `0343b68db`, the #2135 slices.
+`kernel.elf` and production text grow by 32 bytes on QEMU and on RPi5. Data,
+BSS and `usable_ram_start` do not change, and no data or read-only symbol
+changes size. The production image bytes differ from the base's. No workload
+was run, no image was booted for measurement, and riscv32 image sizes were not
+measured.
+
+Assessment: adopted. No storage or allocation behavior changes.
