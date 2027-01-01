@@ -1,0 +1,20 @@
+# Why no test depends on a rejection site (scripts/rejection_sites.py, #2866).
+# Columns, tab separated: file, function, fragment of the site's text (or
+# what=NAME, or text=TEXT for the whole text), reason. `*` fits any file or function. A site that a test depends
+# on is reported as such whether or not a row here fits it.
+*	*	BUG:	internal assertion: an earlier pass guarantees it, no program reaches it
+*	*	internal:	internal assertion: an earlier pass guarantees it, no program reaches it
+*	*	internal error	internal assertion: an earlier pass guarantees it, no program reaches it
+*	*	what=failwith	contract of an OCaml function, not a verdict about a program
+*	*	what=invalid_arg	contract of an OCaml function, not a verdict about a program
+lib/ir_interp.ml	*		refusal of the --ir-run interpreter (bin/main.ml), not a compile verdict
+lib/type_inf.ml	infer_expr_unrecorded	stopped_store requires the borrowed complete MachineStopped authority	the parameter check has already proved the type of the borrowed stop
+lib/type_inf.ml	infer_expr_unrecorded	stopped_store requires real per_cpu global storage	the per_cpu global declaration check refuses the other shapes first
+lib/type_inf.ml	infer_expr_unrecorded	stopped_store requires a mutable global binding	the per_cpu global declaration check refuses an immutable binding first
+lib/type_inf.ml	infer_expr_unrecorded	stopped_store destination must be an inline scalar field	a root match follows only field and index steps down to a global element
+lib/type_inf.ml	infer_expr_unrecorded	src_loc(): line	needs a source file larger than the packed line field
+lib/type_inf.ml	record_unsafe_authority	!active_audit_function	not a report: the pair is an entry of the unsafe audit table
+lib/type_inf.ml	record_raw_reference_mint	!active_audit_function	not a report: the pair is an entry of the unsafe audit table
+lib/type_inf.ml	infer_expr_unrecorded	text= range of 	another refusal with the same message follows, so a test of the message cannot tell whether this one is there
+lib/type_inf.ml	validate_owned_by	text=bad g idx.loc	another refusal with the same message follows, so a test of the message cannot tell whether this one is there (one column later)
+lib/type_inf.ml	validate_owned_by	text=bad g loc	another refusal with the same message follows, so a test of the message cannot tell whether this one is there
