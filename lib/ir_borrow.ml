@@ -2342,6 +2342,63 @@ let callees (f : func) = List.concat_map (fun b -> List.filter_map (fun (i : ins
       Some key
   | _ -> None) b.instrs) f.blocks
 
+(* ---- Recursion ---------------------------------------------------------- *)
+
+(* The functions of each cycle of the call graph, callees' cycles first
+   (Tarjan). A function that is in no cycle is alone in its list. *)
+let call_cycles p (program : Ir.program) =
+  let number = Hashtbl.create 1024 and low = Hashtbl.create 1024
+  and on_stack = Hashtbl.create 64 and stack = ref [] and next = ref 0
+  and cycles = ref [] in
+  let lower key n = Hashtbl.replace low key (min n (Hashtbl.find low key)) in
+  let rec visit (f : func) =
+    let n = !next in
+    incr next;
+    Hashtbl.replace number f.key n; Hashtbl.replace low f.key n;
+    Hashtbl.replace on_stack f.key (); stack := f :: !stack;
+    List.iter (fun key -> match Hashtbl.find_opt p.functions key with
+      | None -> ()
+      | Some g -> match Hashtbl.find_opt number key with
+        | None -> visit g; lower f.key (Hashtbl.find low key)
+        | Some m -> if Hashtbl.mem on_stack key then lower f.key m) (callees f);
+    if Hashtbl.find low f.key = n then begin
+      let rec pop cycle = match !stack with
+        | [] -> cycle
+        | g :: rest ->
+            stack := rest; Hashtbl.remove on_stack g.key;
+            if g.key = f.key then g :: cycle else pop (g :: cycle) in
+      cycles := pop [] :: !cycles
+    end in
+  List.iter (fun (f : func) -> if not (Hashtbl.mem number f.key) then visit f)
+    program.functions;
+  List.rev !cycles
+
+(* The rounds of a cycle after which what is new in a summary is coarsened. *)
+let widen_after = 8
+
+(* A place with no number or local in it. Only a parameter's position stays.
+   The places of this shape are finitely many: the globals and parameters, the
+   field and case names of the program, and at most [max_steps] steps. *)
+let coarsen place =
+  { (map_symbols (function Argument n -> Argument n | _ -> Any) place) with exact = false }
+
+(* What a function of a cycle is known to do after one more look at it: what
+   it was known to do and what this look found. The returned places are the
+   exception before the widening, where unknown can become a list again. *)
+let grow ~widen (old : summary) (now : summary) =
+  let union coarse had found =
+    let found = if not widen then found
+      else List.map (fun x -> if List.mem x had then x else coarse x) found in
+    List.sort_uniq compare (found @ had) in
+  { touches = union (fun (place, written) -> (coarsen place, written)) old.touches now.touches;
+    returns = (match old.returns, now.returns with
+      | Some had, Some found -> Some (union coarsen had found)
+      (* Unknown: the signature decides, and after the widening it stays so. *)
+      | Some _, None -> None
+      | None, found -> if widen then None else Option.map (List.sort_uniq compare) found);
+    keeps = union Fun.id old.keeps now.keeps;
+    ends = union Fun.id old.ends now.ends }
+
 (* Without a value that owns something, no authority ends and no guard
    depends on one. *)
 let may_hold_owner (f : func) =
@@ -2398,14 +2455,6 @@ let of_guard_field x = Text_search.contains x.text "guarded("
 
 let findings ~changes (program : Ir.program) =
   let p = program_of ~changes program in
-  (* Callees first. The second round is for recursion. *)
-  let seen = Hashtbl.create 1024 and order = ref [] in
-  let rec visit key = match Hashtbl.find_opt p.functions key with
-    | Some f when not (Hashtbl.mem seen key) ->
-        Hashtbl.replace seen key (); List.iter visit (callees f); order := f :: !order
-    | _ -> () in
-  List.iter (fun (f : func) -> visit f.key) program.functions;
-  let order = List.rev !order in
   let guard_types = guard_types program in
   let found = Hashtbl.create 256 in
   let better x old = x.certain && not old.certain
@@ -2418,25 +2467,40 @@ let findings ~changes (program : Ir.program) =
     match Hashtbl.find_opt found key with
     | Some old when not (better x old) -> ()
     | _ -> Hashtbl.replace found key x in
-  let judge (f : func) report =
+  let look (f : func) report =
     let ended = ref [] in
     if may_hold_owner f && may_follow p f then
       follow_guards p f ~guard_types ~ends:(fun at -> ended := at :: !ended) ~report;
-    Hashtbl.replace p.summaries f.key
-      (analyse p f ~ended:!ended ~report) in
-  (* Callees come first, so one look at a function is enough, unless a call
-     of it leads to a function whose summary was not there yet. *)
-  let final = Hashtbl.create 1024 in
-  let again = List.filter (fun (f : func) -> f.blocks <> [] && begin
-    let known = List.for_all (fun key -> Hashtbl.mem final key
-      || match Hashtbl.find_opt p.functions key with
-         | Some (g : func) -> g.blocks = [] | None -> true) (callees f) in
-    let rows = ref [] in
-    judge f (if known then Some (fun x -> rows := x :: !rows) else None);
-    if known then begin
-      Hashtbl.replace final f.key (); List.iter note (List.rev !rows) end;
-    not known end) order in
-  List.iter (fun f -> judge f (Some note)) again;
+    analyse p f ~ended:!ended ~report in
+  let judge (f : func) =
+    Hashtbl.replace p.summaries f.key (look f (Some note)) in
+  (* A call is seen through its callee's summary, so callees come first. In a
+     cycle no order does that. Its functions are looked at, without reporting,
+     until no summary changes, and reported then.
+
+     This ends. After [widen_after] rounds a summary only grows ([grow]), every
+     place that is added has no number or local in it, and there are finitely
+     many of those; the parameter pairs and record kinds are finitely many
+     anyway. So only finitely many rounds can change anything. *)
+  let settle cycle =
+    let rec round n =
+      let changed = List.fold_left (fun changed (f : func) ->
+        let found = look f None in
+        let old = Hashtbl.find_opt p.summaries f.key in
+        let grown = grow ~widen:(n > widen_after)
+            (Option.value old ~default:{ touches = []; keeps = []; ends = [];
+                                         returns = Option.map (fun _ -> []) found.returns })
+            found in
+        Hashtbl.replace p.summaries f.key grown;
+        changed || old <> Some grown) false cycle in
+      if changed then round (n + 1) in
+    round 1;
+    List.iter (fun (f : func) -> ignore (look f (Some note))) cycle in
+  List.iter (fun cycle ->
+    match List.filter (fun (f : func) -> f.blocks <> []) cycle with
+    | [] -> ()
+    | [f] when not (List.mem f.key (callees f)) -> judge f
+    | cycle -> settle cycle) (call_cycles p program);
   List.sort compare (Hashtbl.fold (fun _ x acc -> x :: acc) found [])
 
 (* What refuses a program (docs/BORROW_LIST.md, "What is refused"); the other

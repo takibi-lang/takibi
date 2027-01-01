@@ -123,7 +123,8 @@ pointer in `unsafe`, which the compiler does not check (GitHub issue #2135):
 - A borrow is live until its last use (B3). A borrow made from it counts.
 - A call is seen through a summary of its callee: the globals and the insides
   of authorities it uses, and the places its result refers to. The signature
-  decides which argument a result is tied to.
+  decides which argument a result is tied to. Functions that call each other
+  are summarized until no summary changes (#2958).
 - A raw pointer made from a place, `&x` as a `*T` or an array used as a
   pointer, is a borrow of that place (#2414): shared when the place is a cell
   or was reached through a shared borrow, exclusive otherwise. `&buf[0]` lends

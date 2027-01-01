@@ -47665,7 +47665,45 @@ let guards_clause_tests =
     (text ^ " { private f: usize; }") in
   let no_address = "its address would outlive the guard" in
   let not_held = "guarded_ref guard does not hold 'c.la', the lock that guards 'Two2509.x'" in
-  [
+  (* GitHub issue #2958: three functions that call each other, with two calls
+     against the order in which they are looked at. Only [z] reaches the field,
+     so [x] is known to reach it only when the summaries are iterated. *)
+  let writes =
+    [ "fn z(g: borrow GA2509[i], c: &Two2509 @ i, n: usize) {
+         guarded_ref(g, c.x).b = 1; if (n > 0) { y(g, c, n - 1); } }";
+      "fn y(g: borrow GA2509[i], c: &Two2509 @ i, n: usize) {
+         if (n > 0) { x(g, c, n - 1); z(g, c, n - 1); } }";
+      "fn x(g: borrow GA2509[i], c: &Two2509 @ i, n: usize) { if (n > 0) { y(g, c, n - 1); } }" ] in
+  let returns =
+    [ "fn z(g: borrow GA2509[i], c: &Two2509 @ i, n: usize) -> &mut Rec2509 @ i {
+         if (n == 0) { return &guarded_ref(g, c.x); } return y(g, c, n - 1); }";
+      "fn y(g: borrow GA2509[i], c: &Two2509 @ i, n: usize) -> &mut Rec2509 @ i {
+         if (n == 0) { return x(g, c, n); } return z(g, c, n - 1); }";
+      "fn x(g: borrow GA2509[i], c: &Two2509 @ i, n: usize) -> &mut Rec2509 @ i { return y(g, c, n); }" ] in
+  (* These programs use no global, so the shared one is left out of them. *)
+  let local_base =
+    String.split_on_char '\n' guards_base
+    |> List.filter (fun line -> not (List.mem (String.trim line)
+         [ "let mut w2509: Two2509;"; "let mut v2509: Two2509;" ]))
+    |> String.concat "\n" in
+  let cycle name message functions text =
+    List.map (fun (order, functions) ->
+      Alcotest.test_case (Printf.sprintf "#2958: %s, %s" name order) `Quick
+        (expect_type_error message
+           (local_base ^ String.concat "\n" functions ^ "\n" ^ text)))
+      [ "the reaching function first", functions;
+        "the reaching function last", List.rev functions ] in
+  cycle "a write further round a cycle" "is written by this call while the exclusive borrow" writes
+    "fn f(c: &Two2509 @ i) -> usize { let g = ta2509(c); let a = part2509(g, c);
+       x(g, c, 5); let m = a.b; ga2509(c, g); return m; }"
+  @ cycle "a place returned further round a cycle" "is written here while the exclusive borrow" returns
+    "fn f(c: &Two2509 @ i) -> usize { let g = ta2509(c); let a = x(g, c, 5);
+       guarded_ref(g, c.x).b = 1; let m = a.b; ga2509(c, g); return m; }"
+  @ [
+    Alcotest.test_case "#2958: a cycle that writes, called when the borrow has ended" `Quick
+      (expect_codegen_ok (local_base ^ String.concat "\n" writes
+         ^ "\nfn f(c: &Two2509 @ i) -> usize { let g = ta2509(c); let a = part2509(g, c);
+              let m = a.b; x(g, c, 5); ga2509(c, g); return m; }"));
     ok "each guard opens what its lock guards"
       "fn f(c: &Two2509 @ i) -> usize { let g = ta2509(c); let h = tb2509(c);
          guarded_ref(h, c.y) = 3; let r = part2509(g, c); r.a = guarded_ref(h, c.y);
@@ -52898,6 +52936,13 @@ let ir_borrow_tests =
     refused "F5: a callee's callee keeps a pointer to a local" "retaining parameter"
       ["F5 outlives its place, certain"]
       (row "fn f() { let mut r: Row; zero_fill(&r); pass_on(&r); }");
+    refused "#2958: a pointer is kept further round a cycle" "retaining parameter"
+      ["F5 outlives its place, certain"]
+      ("struct Row { bytes: [u8; 2]; } extern fn unknown(row: &mut Row);
+            fn kz(row: &mut Row, n: usize) { if (n > 0) { ky(row, n - 1); } else { unsafe { unknown(row); } } }
+            fn ky(row: &mut Row, n: usize) { if (n > 0) { kx(row, n - 1); } else { kz(row, n); } }
+            fn kx(row: &mut Row, n: usize) { if (n > 0) { ky(row, n - 1); } }
+            fn f() { let mut r: Row; zero_fill(&r); kx(&r, 3); }");
     refused "F5: an extern can keep a pointer to a local" "retaining parameter"
       ["F5 outlives its place, certain"]
       (row "fn f() { let mut r: Row; zero_fill(&r); unsafe { unknown(&r); } }");
