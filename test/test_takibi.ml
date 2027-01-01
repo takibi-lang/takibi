@@ -57044,6 +57044,7 @@ type rejection_pass =
   | Inferred            (* type inference and the checks on the common IR *)
   | For_target of string
   | With_regions        (* with the region built-ins *)
+  | In_policy_file      (* the program is an execution-model policy file *)
   | In_protocol of string (* this text of the device protocol is replaced *)
   | After_file of string (* a second file; this one is declared first *)
 let rejection_cases_by_pass = [
@@ -58576,6 +58577,88 @@ fn f(s0: borrow uninit []u8) { if (s0.len > 1152921504606846000) { let s1 = s0[1
    {tkb|fn op_a();
 fn op_b();
 |tkb});
+  ("region_backing: takes the name of a region backing global",
+   With_regions,
+   "takes the name of a region backing global",
+   {tkb|region let mut pages: [u8; 16];
+fn f() { let r = region_of(1); }
+|tkb});
+  ("region_backing: is a region backing global",
+   With_regions,
+   "is a region backing global",
+   {tkb|region let mut pages: [u8; 16];
+fn f(pages: usize) {}
+|tkb});
+  ("region_backing: is a region backing global (2)",
+   With_regions,
+   "is a region backing global",
+   {tkb|region let mut pages: [u8; 16];
+fn f() {}
+vector_table { 0 => pages; }
+|tkb});
+  ("monomorphize: is reserved for the built-in region",
+   With_regions,
+   "is reserved for the built-in region",
+   {tkb|fn f() { let x = __region_claim(1); }
+|tkb});
+  ("publish_record: has no fields",
+   Inferred,
+   "has no fields",
+   {tkb|struct publish R {}
+fn f() {}
+|tkb});
+  ("monomorphize: needs an explicit type",
+   Inferred,
+   "needs an explicit type",
+   {tkb|fn g(T: type, x) {}
+fn f() {}
+|tkb});
+  ("monomorphize: is already defined as a generic function",
+   Inferred,
+   "is already defined as a generic function",
+   {tkb|fn id(T: type, x: T) -> T { return x; }
+fn id(T: type, x: T) -> T { return x; }
+|tkb});
+  ("monomorphize: needs an explicit",
+   Inferred,
+   "needs an explicit",
+   {tkb|generic struct B(T: type, N: usize) { a: [T; N]; }
+fn g(b: &B(u8, N), N) {}
+|tkb});
+  ("monomorphize: cannot infer generic value parameter",
+   Inferred,
+   "cannot infer generic value parameter",
+   {tkb|generic struct B(T: type, N: usize) { a: [T; N]; }
+fn g(x: usize) -> &B(u8, N) { return g(x); }
+fn f(x: usize) { let y = g(x); }
+|tkb});
+  ("execution_model_policy: 'constant' takes exactly one name",
+   In_policy_file,
+   "'constant' takes exactly one name",
+   {tkb|constant
+|tkb});
+  ("execution_model_policy: 'exempt' needs a path",
+   In_policy_file,
+   "'exempt' needs a path",
+   {tkb|constant A
+exempt
+|tkb});
+  ("execution_model_policy: names no constant",
+   In_policy_file,
+   "names no constant",
+   {tkb|# nothing
+|tkb});
+  ("generic_variant: needs the array as a bare variable",
+   With_regions,
+   "needs the array as a bare variable",
+   {tkb|struct Node { key: usize; }
+linear struct Ext[c: addr, c__off: usize, n: usize] { private nodes: places(Node)[c, n]; }
+fn f(x: borrow Ext[c, o, n], i: usize @ k) where k < n {
+    {
+        match place_borrow(x.nodes[i]) { Place::Empty => {} Place::Full(e) => { region_at(e, 0).key = 5; } }
+    }
+}
+|tkb});
 ]
 
 let rejection_tests_by_pass =
@@ -58588,6 +58671,14 @@ let rejection_tests_by_pass =
           Fun.protect ~finally:Target_info.reset
             (expect_type_error fragment src)
       | With_regions -> expect_region_error fragment src ()
+      | In_policy_file ->
+          let path = Filename.temp_file "takibi-2988" ".policy" in
+          Out_channel.with_open_bin path (fun out -> output_string out src);
+          let errors = Fun.protect ~finally:(fun () -> Sys.remove path)
+              (fun () -> Execution_model_policy.check ~policy_file:path
+                  ~compiled_files:[] []) in
+          Alcotest.(check bool) fragment true
+            (List.exists (fun (_, m) -> contains_substring m fragment) errors)
       | In_protocol sub ->
           expect_device_error ~in_proto:true ~sub ~by:src fragment ()
       | After_file first ->
