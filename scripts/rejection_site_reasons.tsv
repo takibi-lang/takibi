@@ -72,3 +72,14 @@ lib/type_inf.ml	infer_program_once	internal: undefined 	the declaration pass abo
 lib/type_inf.ml	infer_expr_unrecorded	: '	a name in the set of borrowed stop authorities is that parameter (a local of the same name removes it), so its type is the authority
 lib/type_inf.ml	infer_program_once	authority-derived guard returns require a directly tracked authority binding	the walk of the same call refuses an untracked authority argument first (authority-derived returns require directly tracked authority bindings)
 lib/type_inf.ml	infer_program_once	assignment to a linear/affine indexed-owner field is only supported	a tracked field is a stored linear owner, and type inference refuses to store a linear value into a struct field first
+lib/ir_lower.ml	place_of	owned_by global '	the checker refuses an owned_by global used as a whole first
+lib/ir_lower.ml	place_of	per-CPU storage '	the checker refuses per-CPU storage without a Cpu index first
+lib/ir_lower.ml	field_of	guarded_by field '	the checker refuses a guarded_by field reached without its guard first
+lib/ir_lower.ml	value	embed_file	the checker allows embed_file only as a top-level initializer, which is lowered as data and not as an expression
+lib/ir_lower.ml	const_value	constant '	the checker folds every constant it accepts, so a constant has a value here
+lib/ir_lower.ml	cast	built-in '	a call's result is not a place, and the checker refuses to view one as a slice first (an array result, an array field of a result, a reference result)
+lib/ir_lower.ml	builtin	built-in '	every built-in that the checker accepts is lowered by an arm above or has an Instr_spec; this reports a compiler gap, not an error of the program
+lib/ir_check.ml	*	has no common IR: 	reports a gap of the lowering (ir_lower's unsupported); the checker refuses first every program that would reach one
+lib/init_flow.ml	check	text=' is 	a view has no length only for a place that is neither an array nor a slice parameter; every program tried reads such a place as a whole first and is refused there; kept as the fail-closed branch
+lib/init_separation.ml	*	global initializer cannot discharge inferred separation for '	a global initializer calls only functions whose body is `return {...};` on constant parts, which carry no separation condition, and a function value is refused as a value first
+lib/init_flow.ml	check	scratch initialization needs a local selector or constant index	reached only by a scratch global without owned_by, which the global protection rule refuses (an owned one is indexed only as s[t.index]), and the suite takes no new program with an unprotected global

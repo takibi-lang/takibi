@@ -58433,6 +58433,149 @@ fn post(s: borrow Rx_Posted[b, o, 64, r]) {
     let mut span: DmaDeviceSpan = Rx_Posted_span(unsafe { s });
     let address = unsafe { dma_span_address(span) };
 }|tkb});
+  ("init_flow: init(...) names a parameter, `p[lo..<hi]`, or a scratch slot",
+   Inferred,
+   "init(...) names a parameter, `p[lo..<hi]`, or a scratch slot `G[s.index].f`",
+   {tkb|fn f(p: borrow uninit [u8; 2..]) ensures init(1) { p[0] = 1; }
+|tkb});
+  ("init_flow: initialization projection needs a matching tracked owner parameter",
+   With_regions,
+   "initialization projection needs a matching tracked owner parameter",
+   {tkb|struct Pipe1513 { buffer: [u8; 64]; }
+private let mut pool1513: RegionPool(Pipe1513);
+fn publish1513(g: borrow RegionPoolGuard(Pipe1513)[b],
+               slot: sink RegionSlot(Pipe1513)[b, k]) -> RegionHandle(Pipe1513)
+        requires init_fields(region_slot_record(slot)) {
+    return region_give(g, slot);
+}
+fn drop1513(g: borrow RegionPoolGuard(Pipe1513)[b], slot: sink RegionSlot(Pipe1513)[b, k]) {
+    region_free(g, slot);
+}
+fn f(n: usize) requires init_fields(region_slot_record(n)) {}
+|tkb});
+  ("init_flow: owner storage projections require a plain ensures init clause",
+   With_regions,
+   "owner storage projections require a plain ensures init clause",
+   put_back_746 ^ {tkb|fn publish746(o: sink Owner746[page])
+        requires init(bytes746(o)[0..<64]) {
+    region_release(o.frame);
+}
+fn fill(o: borrow Owner746[page]) -> bool ensures match result { _ => init(bytes746(o)[0..<1]) } { return true; }
+|tkb});
+  ("init_flow: slot field projections are supported in plain requires init_fields",
+   With_regions,
+   "slot field projections are supported in plain requires init_fields clauses",
+   {tkb|struct Pipe1513 { buffer: [u8; 64]; }
+private let mut pool1513: RegionPool(Pipe1513);
+fn publish1513(g: borrow RegionPoolGuard(Pipe1513)[b],
+               slot: sink RegionSlot(Pipe1513)[b, k]) -> RegionHandle(Pipe1513)
+        requires init_fields(region_slot_record(slot)) {
+    return region_give(g, slot);
+}
+fn drop1513(g: borrow RegionPoolGuard(Pipe1513)[b], slot: sink RegionSlot(Pipe1513)[b, k]) {
+    region_free(g, slot);
+}
+fn f(slot: borrow RegionSlot(Pipe1513)[b, k]) ensures init_fields(region_slot_record(slot)) {}
+|tkb});
+  ("init_flow: init_links needs an inline usize array and a usize head field",
+   Inferred,
+   "init_links needs an inline usize array and a usize head field",
+   {tkb|struct Links { next: [u8; 3]; head: usize; }
+fn empty(p: borrow uninit &mut Links) ensures init_links(p.next, p.head) { p.head = 3; }
+|tkb});
+  ("init_flow: init_links needs an unconditional contract on two fields of one output",
+   Inferred,
+   "init_links needs an unconditional contract on two fields of one output parameter",
+   {tkb|struct Links { next: [usize; 3]; head: usize; }
+fn empty(p: borrow uninit &mut Links, q: borrow uninit &mut Links) ensures init_links(p.next, q.head) { p.head = 3; q.head = 3; }
+|tkb});
+  ("init_flow: `ensures match result` needs a variant result type",
+   Inferred,
+   "`ensures match result` needs a variant result type",
+   {tkb|fn f(p: borrow uninit [u8; 2..]) -> bool ensures match result { _ => init(p[0..<1]) } { p[0] = 1; return true; }
+|tkb});
+  ("init_flow: has no payload to bind",
+   Inferred,
+   "has no payload to bind",
+   {tkb|variant R { Ready; Busy; }
+fn f(p: borrow uninit [u8; 2..]) -> R ensures match result { R::Ready(n) => init(p[0..<1]), _ => true } { p[0] = 1; return R::Ready; }
+|tkb});
+  ("init_flow: cannot show the initialized owner prefix at construction",
+   With_regions,
+   "cannot show the initialized owner prefix at construction",
+   put_back_746 ^ {tkb|linear struct Packet746[page: usize] {
+    private owner: Owner746[page];
+    private length: usize;
+} requires init(bytes746(owner)[0..<length])
+fn packet746(owner: sink Owner746[page], count: {0..<64 as usize}) -> Packet746[page] {
+    let bytes = bytes746(owner);
+    zero_fill(bytes[0..<count]);
+    let mut packet: Packet746[page] = { owner, count / 2 };
+    return packet;
+}
+|tkb});
+  ("init_flow: publication cannot establish the current owner",
+   With_regions,
+   "publication cannot establish the current owner",
+   {tkb|
+struct Pipe1513 { buffer: [u8; 64]; }
+private let mut pool1513: RegionPool(Pipe1513);
+fn publish1513(g: borrow RegionPoolGuard(Pipe1513)[b],
+               slot: sink RegionSlot(Pipe1513)[b, k]) -> RegionHandle(Pipe1513)
+        requires init_fields(region_slot_record(slot)) {
+    return region_give(g, slot);
+}
+fn check1513() {
+    let g = region_pool_lock(&pool1513);
+    match region_alloc(g) {
+        RegionPoolAlloc(Pipe1513)::Full => { region_pool_unlock(g); return; }
+        RegionPoolAlloc(Pipe1513)::Exhausted => { region_pool_unlock(g); return; }
+        RegionPoolAlloc(Pipe1513)::Allocated(slot) => {
+
+    region_slot_zero(slot);
+    let mut h: RegionHandle(Pipe1513) = region_give(g, unsafe { slot });
+
+
+            region_pool_unlock(g);
+        }
+    }
+}
+
+fn release1513(handle: RegionHandle(Pipe1513)) {
+    let g = region_pool_lock(&pool1513);
+    match region_take(g, handle) {
+        RegionTake(Pipe1513)::Stale => {}
+        RegionTake(Pipe1513)::Taken(slot) => { region_free(g, slot); }
+    }
+    region_pool_unlock(g);
+}
+|tkb});
+  ("init_flow: init_links storage identity is not expressible at this boundary",
+   Inferred,
+   "init_links storage identity is not expressible at this boundary",
+   {tkb|struct Links { next: [usize; 3]; head: usize; }
+fn accept(p: borrow uninit *Links) requires init_links(p.next, p.head) {}
+fn f() { let mut t: [Links; 2]; unsafe { accept(t as *Links); } }
+|tkb});
+  ("init_flow: init_links storage identity is not expressible at this boundary (2)",
+   Inferred,
+   "init_links storage identity is not expressible at this boundary",
+   {tkb|struct Links { next: [usize; 3]; head: usize; }
+fn empty(p: borrow uninit *Links) ensures init_links(p.next, p.head) { unsafe { p.head = 3; } }
+fn f() { let mut t: [Links; 2]; unsafe { empty(t as *Links); } }
+|tkb});
+  ("init_flow: an initialization interval bound leaves the checker",
+   For_target "aarch64-none-elf",
+   "an initialization interval bound leaves the checker",
+   {tkb|fn g(q: borrow uninit []u8) requires init(q[0..<1]) {}
+fn f(s0: borrow uninit []u8) { if (s0.len > 1152921504606846000) { let s1 = s0[1152921504606846000..<s0.len]; if (s1.len > 1152921504606846000) { let s2 = s1[1152921504606846000..<s1.len]; if (s2.len > 1152921504606846000) { let s3 = s2[1152921504606846000..<s2.len]; if (s3.len > 1152921504606846000) { let s4 = s3[1152921504606846000..<s3.len]; if (s4.len > 1152921504606846000) { let s5 = s4[1152921504606846000..<s4.len]; if (s5.len > 1152921504606846000) {  g(s5); }}}}} } }
+|tkb});
+  ("interface_decl: is declared here, but nothing in the program implements it",
+   Inferred,
+   "is declared here, but nothing in the program implements it",
+   {tkb|fn op_a();
+fn op_b();
+|tkb});
 ]
 
 let rejection_tests_by_pass =
