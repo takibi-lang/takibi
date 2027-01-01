@@ -59063,9 +59063,17 @@ let requires_part_tests =
   let links = "struct Links { next: [usize; 3]; head: usize; }\n" in
   let head = links ^ "fn accept(p: borrow uninit &mut Links) -> usize requires init(p.head) { return p.head; }\n" in
   let slice = "fn accept(p: borrow uninit []u8) -> u8 requires init(p) { if (p.len > 0) { return p[0]; } return 0; }\n" in
+  let case name = Alcotest.test_case ("requires init of a part: " ^ name) `Quick in
   let refused name src =
-    Alcotest.test_case ("requires init of a part: " ^ name) `Quick
-      (expect_type_error "required initialized by 'accept'" src) in
+    case name (expect_type_error "required initialized by 'accept'" src) in
+  let unread name place src =
+    case name (expect_type_error (place ^ " is viewed as memory here") src) in
+  let unpadded name src =
+    case name (expect_type_error "has padding, and the argument names no place" src) in
+  let accepted name src = case name (fun () -> ignore (infer src)) in
+  let padded_struct =
+    "struct Padded { a: u8; b: u32; }\n\
+     fn accept(p: borrow uninit &mut Padded) -> u8 requires init(p) { return p.a; }\n" in
   [ refused "an element of an array of records"
       (head ^ "fn f() -> usize { let mut t: [Links; 2]; return accept(&t[0]); }");
     refused "an element of an array field"
@@ -59084,6 +59092,38 @@ let requires_part_tests =
        fn f() -> u8 { let mut x: u32; return accept(&x as *u8); }";
     Alcotest.test_case "requires init of a part: an element that was written" `Quick (fun () ->
       ignore (infer (head ^ "fn f() -> usize { let mut t: [Links; 2]; zero_fill(&t); return accept(&t[0]); }")));
+    (* GitHub issue #2991: an argument that names no place is an ordinary
+       read, so the elements it views must be initialized. *)
+    unread "a sub-slice of an alias with bounds that are not linear" "'t'"
+      (slice ^ "fn f(n: {0..<2 as usize}) -> u8 { let mut t: [u8; 16]; let s = t[0..<16]; return accept(s[n * n..<n * n + 2]); }");
+    unread "a sub-slice of an alias of a field" "'t.d'"
+      (slice ^ "struct B { d: [u8; 16]; }\n\
+                fn f(n: {0..<2 as usize}) -> u8 { let mut t: B; let s = t.d[0..<16]; return accept(s[n * n..<n * n + 2]); }");
+    unread "a sub-slice of an alias of an output parameter" "'o'"
+      (slice ^ "fn f(o: borrow uninit []u8, n: {0..<2 as usize}) -> u8 ensures init(o) {\n\
+                  let mut r: u8 = 0 as u8; let s = o;\n\
+                  if (s.len >= 4) { r = accept(s[n * n..<n * n + 2]); }\n\
+                  zero_fill(o); return r; }");
+    unread "a cast of an alias to a pointer" "'t'"
+      "fn accept(p: borrow uninit *u8) -> u8 requires init(p) { return unsafe { *p }; }\n\
+       fn f() -> u8 { let mut t: [u32; 4]; let s = t[0..<4]; return accept(s as *u8); }";
+    unpadded "padding behind a reference"
+      (padded_struct ^ "fn f(r: &mut Padded) -> u8 { return accept(r); }");
+    unpadded "padding behind a reference held in a local"
+      (padded_struct ^ "fn f() -> u8 { let mut x: Padded; x.a = 1 as u8; x.b = 2 as u32; let r: &mut Padded = &x; return accept(r); }");
+    unpadded "padding of a field behind a reference"
+      (padded_struct ^ "struct Holds { inner: Padded; }\n\
+                        fn take(p: borrow uninit &mut Holds) -> u8 requires init(p.inner) { return p.inner.a; }\n\
+                        fn f(r: &mut Holds) -> u8 { return take(r); }");
+    accepted "a reference to a struct without padding"
+      "struct Dense { a: u32; b: u32; }\n\
+       fn accept(p: borrow uninit &mut Dense) -> u32 requires init(p) { return p.a; }\n\
+       fn f(r: &mut Dense) -> u32 { return accept(r); }";
+    accepted "the fields of a padded struct behind a reference"
+      (padded_struct ^ "fn fields(p: borrow uninit &mut Padded) -> u8 requires init_fields(p) { return p.a; }\n\
+                        fn f(r: &mut Padded) -> u8 { return fields(r); }");
+    accepted "an alias that was written"
+      (slice ^ "fn f(n: {0..<2 as usize}) -> u8 { let mut t: [u8; 16]; zero_fill(&t); let s = t[0..<16]; return accept(s[n * n..<n * n + 2]); }");
   ]
 
 (* The refusals of the kernel's caller rules (GitHub issue #2988). [rules]
