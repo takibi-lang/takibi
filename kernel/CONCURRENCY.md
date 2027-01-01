@@ -32,7 +32,7 @@ state in this kernel is safe *because of* them:
   mutation waits for every CPU's counted readers, including a child
   execve's until its exec prepare has read the image.
   With an ordinary syscall frame, `mkdirat`, `unlinkat`, `renameat`,
-  `symlinkat`, `linkat`,
+  `symlinkat`, `linkat`, `setxattr`, `removexattr`,
   `truncate`, `ftruncate` and `openat` with `O_CREAT` or `O_TRUNC`
   park on a busy mutation lock or active readers, then recheck on the
   same continuation. They acquire syscall scratch after the readers drain.

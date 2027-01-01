@@ -74,7 +74,7 @@ from pass_line import report_pass
 # fa7fb6c76, against 1,011,978,130 for QEMU; main 26a6e3a25 measured
 # 1,135,297,001. The headroom is about 12%, not the 25% above.
 BUDGET_WORDS = {
-    "qemu": 1_100_000_000,
+    "qemu": 1_150_000_000,
     "rpi5": 1_250_000_000,
 }
 

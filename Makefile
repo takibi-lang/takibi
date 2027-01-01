@@ -630,6 +630,7 @@ KERNEL_UNUSED_CHECKED := \
 	kernel/fs/elf64.tkb \
 	kernel/fs/elf_plan.tkb \
 	kernel/fs/ext2/ext2.tkb \
+	kernel/fs/ext2/attributes.tkb \
 	kernel/fs/ext2/file_map.tkb \
 	kernel/fs/ext2/mutation_lock.tkb \
 	kernel/fs/ext2/ext2_syscall.tkb \
@@ -1359,6 +1360,7 @@ linuxcheck: linuxbuild compiler-fuzz
 	@python3 scripts/ext2_host.py fullgroup
 	@python3 scripts/ext2_host.py grown
 	@python3 scripts/ext2_host.py links
+	@python3 scripts/ext2_host.py attributes
 	@python3 scripts/ext2_host.py holes
 	@python3 scripts/ext2_host.py readcost
 	@python3 scripts/ext2_host.py groups
