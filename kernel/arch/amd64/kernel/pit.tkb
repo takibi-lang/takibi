@@ -1,0 +1,32 @@
+// Channel 2 of the PIT as the reference that the TSC and the local APIC
+// timer are measured against (GitHub issue #2699).
+//
+// Written from the Intel 8254 data sheet (mode 0, "interrupt on terminal
+// count") and the PC's port 0x61: bit 0 gates channel 2, bit 1 connects it
+// to the speaker, bit 5 reads its output. In mode 0 the output is low from
+// the write of the control word until the count ends.
+//
+// Current limitations (2026-12-28). Keep this list current as call sites
+// change.
+// - Run on QEMU's PIT only. A machine whose PIT is clock-gated gives no
+//   window, which the boot refuses; no other reference is tried.
+// - One caller: the boot CPU, before any other use of channel 2.
+
+use "kernel/arch/@/kernel/clock_math.tkb";
+
+// Gate on, speaker off, mode 0, and the low byte of the window's count. The
+// counter starts when amd64_pit_start writes the high byte.
+fn amd64_pit_arm() {
+    outb_pit_port_b((inb_pit_port_b() & 0xFC) | 1);
+    // Channel 2, low byte then high byte, mode 0, binary.
+    outb_pit_control(0xB0);
+    outb_pit_channel2((AMD64_PIT_WINDOW_COUNTS & 0xFF) as usize);
+}
+
+fn amd64_pit_start() {
+    outb_pit_channel2((AMD64_PIT_WINDOW_COUNTS >> 8) as usize);
+}
+
+fn amd64_pit_done() -> bool {
+    return (inb_pit_port_b() & 0x20) != 0;
+}

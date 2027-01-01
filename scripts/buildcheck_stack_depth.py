@@ -48,7 +48,9 @@ from pass_line import report_pass
 # as stale. Every pass prints what is left.
 # The AMD64 boot image: measured 2026-12-28 (#2786), amd64_boot_main down to
 # the page table code. It has one CPU and one image, not yet a debug one.
-# The maintainer decided the row, 288 B plus the 256 B margin, on 2026-12-28.
+# The maintainer decided the row, 288 B plus the 256 B margin, on 2026-12-28,
+# and 3216 B plus the margin the same day: the boot memory map and hardware
+# facts are locals of amd64_boot_main until they move to static storage.
 MARGIN = 256
 DEBUG_MARGIN = 512
 BUDGET = {
@@ -56,7 +58,7 @@ BUDGET = {
     "qemu/main.debug.o": (8704, DEBUG_MARGIN),
     "rpi5/main.o": (6912, MARGIN),
     "rpi5/main.debug.o": (8720, DEBUG_MARGIN),
-    "amd64/main.o": (288, MARGIN),
+    "amd64/main.o": (3216, MARGIN),
 }
 
 

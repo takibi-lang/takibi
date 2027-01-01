@@ -1,0 +1,71 @@
+// AMD64 decoding of a user's page fault into the architecture-neutral
+// UserFaultKind that kernel/mm/process_image.tkb consumes (GitHub issue
+// #2803), the same function as kernel/arch/arm64/mm/user_fault.tkb.
+//
+// Written from the Intel 64 and IA-32 Architectures Software Developer's
+// Manual, volume 3A, "Page-Fault Exceptions".
+//
+// The error code does not say which table was missing, as on riscv: the
+// trap path walks the tables and adds the answer. So the "syndrome" of this
+// architecture is one word of the vector, the error code and that answer.
+//
+// Current limitations (2026-12-28). Keep this list current as call sites
+// change.
+// - Nothing builds the word yet: no AMD64 kernel takes a fault from a
+//   program. linux_user/amd64_tables is the caller.
+// - That the walk's answer is of the faulting address and of the current
+//   root is the caller's.
+// - Only a read or a write of data decodes to a handled kind. An instruction
+//   fetch is Other, as arm64's instruction abort is.
+
+use "kernel/mm/user_fault_kind.tkb";
+
+private const AMD64_FAULT_VECTOR_PAGE: usize = 14;
+private const AMD64_FAULT_PRESENT: usize = 0x1;
+private const AMD64_FAULT_WRITE: usize = 0x2;
+private const AMD64_FAULT_USER: usize = 0x4;
+private const AMD64_FAULT_ERROR_MASK: usize = 0xFFFFFFFF;
+private const AMD64_FAULT_VECTOR_SHIFT: usize = 32;
+private const AMD64_FAULT_VECTOR_MASK: usize = 0x1FF;
+// The walk's answer: the leaf table of the address is installed. Above the
+// vector's field.
+private const AMD64_FAULT_LEAF_TABLE_PRESENT: usize = 0x20000000000;
+
+// The word the AMD64 trap path passes as the syndrome. The error code of an
+// exception has 32 bits.
+inline fn amd64_user_fault_syndrome(vector: usize, error_code: usize,
+                                    leaf_table_present: bool) -> usize {
+    static_assert(AMD64_FAULT_LEAF_TABLE_PRESENT >
+                  ((AMD64_FAULT_VECTOR_MASK << AMD64_FAULT_VECTOR_SHIFT) |
+                   AMD64_FAULT_ERROR_MASK),
+                  "the walk's answer is a bit of its own");
+    let mut word: usize = (error_code & AMD64_FAULT_ERROR_MASK) |
+        ((vector & AMD64_FAULT_VECTOR_MASK) << AMD64_FAULT_VECTOR_SHIFT);
+    if (leaf_table_present) { word = word | AMD64_FAULT_LEAF_TABLE_PRESENT; }
+    return word;
+}
+
+// A fault of ring 3 with no bit of the error code but "present", "write" and
+// "user": not a reserved bit, a fetch, a protection key or a shadow stack.
+inline fn user_fault_kind_of_syndrome(syndrome: usize) -> UserFaultKind {
+    if (((syndrome >> AMD64_FAULT_VECTOR_SHIFT) & AMD64_FAULT_VECTOR_MASK)
+            != AMD64_FAULT_VECTOR_PAGE) {
+        return UserFaultKind::Other;
+    }
+    let error: usize = syndrome & AMD64_FAULT_ERROR_MASK;
+    if ((error & AMD64_FAULT_USER) == 0 ||
+        (error & ~(AMD64_FAULT_PRESENT | AMD64_FAULT_WRITE |
+                   AMD64_FAULT_USER)) != 0) {
+        return UserFaultKind::Other;
+    }
+    if ((error & AMD64_FAULT_PRESENT) == 0) {
+        if ((syndrome & AMD64_FAULT_LEAF_TABLE_PRESENT) == 0) {
+            return UserFaultKind::MissingBranch;
+        }
+        return UserFaultKind::MissingLeaf;
+    }
+    if ((error & AMD64_FAULT_WRITE) != 0) {
+        return UserFaultKind::WriteProtect;
+    }
+    return UserFaultKind::Other;
+}

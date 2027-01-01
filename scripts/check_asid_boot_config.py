@@ -74,8 +74,8 @@ BOOT_CONSTRUCTION = '''private fn address_space_initialize_boot_root()
             return AddressSpaceAllocateResult::OutOfMemory;
         }
         PageRunAllocResult::Allocated(run) => {
-            let l1_physical: usize = page_run_physical_address(run);
-            let branch_table_physical: usize = mmu_root_branch_table_of(l1_physical);
+            let l1_physical: PhysAddr = page_run_physical_address(run);
+            let branch_table_physical: PhysAddr = mmu_root_branch_table_of(l1_physical);
             let (numeric_asid, generation) = asid_assign_boot();
             mmu_init_kernel_identity_tables();
             mmu_init_root(run);
@@ -91,13 +91,13 @@ BOOT_CONSTRUCTION = '''private fn address_space_initialize_boot_root()
 ROOT_STORAGE = '''
 use "kernel/arch/@/mm/mmu.tkb";
 struct no_copy SecondaryBootstrapHandoff {
-    private l1_physical: usize;
+    private l1_physical: PhysAddr;
     private asid: usize;
 }
 struct BootRootBacking {
     live: bool;
-    l1_physical: usize;
-    branch_table_physical: usize;
+    l1_physical: PhysAddr;
+    branch_table_physical: PhysAddr;
     asid: usize;
     asid_generation: usize;
 }
@@ -107,7 +107,7 @@ struct no_copy BootRootStorage {
 }
 private let mut address_space_backing_root0: BootRootStorage align(16);
 extern fn kernel_boot_publish_secondary_root(handoff: borrow *SecondaryBootstrapHandoff);
-unsafe fn boot_root_activate(l1_physical: usize, branch_table_physical: usize,
+unsafe fn boot_root_activate(l1_physical: PhysAddr, branch_table_physical: PhysAddr,
                       asid: usize, asid_generation: usize) !{mmu_off} {
     unsafe {
         address_space_backing_root0.secondary.l1_physical = l1_physical;

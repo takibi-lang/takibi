@@ -1,0 +1,77 @@
+// The arithmetic of the AMD64 timer and clock (GitHub issue #2699): whether
+// the TSC is invariant, which clock that gives, the rate of a counter from a
+// window of the PIT, and counter values as nanoseconds. No function here
+// touches a register, so linux_user/amd64_clock drives them.
+//
+// Written from the Intel 64 and IA-32 Architectures Software Developer's
+// Manual, volume 2A, "CPUID" (leaf 0x80000007, EDX bit 8: invariant TSC) and
+// volume 3B, "Invariant TSC"; and the Intel 8254 data sheet (the PIT counts
+// at 1193182 Hz in a PC).
+//
+// An invariant TSC runs at one rate in every power state, so it is the clock
+// where the CPU states one. Where it does not, the clock is the count of
+// timer ticks: the kernel does what Linux does and goes on with another
+// clock (DECISIONS.md 2026-12-10, "Linux first").
+//
+// Current limitations (2026-12-31). Keep this list current as call sites
+// change.
+// - A tick count stands for the clock only while no tick is lost, and its
+//   resolution is one tick. Linux prefers the HPET or the ACPI PM timer;
+//   neither is read: the boot reads ACPI tables, and no clock is taken from
+//   them.
+// - The TSC's rate is measured, never taken from CPUID leaf 0x15 or 0x16.
+// - The kernel's tick is 1/64 s, as on arm64.
+
+const AMD64_PIT_HZ: u64 = 1193182;
+// 50 ms of PIT counts; the PIT's counter has 16 bits.
+const AMD64_PIT_WINDOW_COUNTS: u64 = 59659;
+const AMD64_TICK_HZ: u64 = 64;
+const AMD64_TICK_NS: u64 = 15625000;
+const AMD64_NS_PER_SECOND: u64 = 1000000000;
+
+variant Amd64ClockSource {
+    Tsc;
+    Ticks;
+}
+
+// A counter's rate. A rate outside these bounds is no counter of a PC, and
+// the bounds keep the products below in 64 bits.
+must_use variant Amd64Rate {
+    Unusable;
+    Hertz({1000000..<16000000000 as u64});
+}
+
+// EAX of CPUID leaf 0x80000000 and EDX of leaf 0x80000007. A leaf past the
+// highest one states no feature.
+fn amd64_invariant_tsc(extended_highest: usize, power_edx: usize) -> bool {
+    return extended_highest >= 0x80000007 && (power_edx & 0x100) != 0;
+}
+
+fn amd64_clock_source(invariant_tsc: bool) -> Amd64ClockSource {
+    if (invariant_tsc) { return Amd64ClockSource::Tsc; }
+    return Amd64ClockSource::Ticks;
+}
+
+// The rate of a counter that advanced by `delta` while the PIT counted
+// AMD64_PIT_WINDOW_COUNTS.
+fn amd64_rate_from_window(delta: u64) -> Amd64Rate {
+    // Past 2^40 in 50 ms is no counter, and would overflow the product.
+    if (delta >= 0x10000000000) { return Amd64Rate::Unusable; }
+    let hz: u64 = delta * AMD64_PIT_HZ / AMD64_PIT_WINDOW_COUNTS;
+    if (hz < 1000000 || hz >= 16000000000) { return Amd64Rate::Unusable; }
+    return Amd64Rate::Hertz(hz);
+}
+
+// `cycles` of a counter at `hz`, as nanoseconds. Split so that the product
+// stays in 64 bits: the remainder is below hz.
+fn amd64_ns_from_cycles(cycles: u64, hz: {1000000..<16000000000 as u64})
+        -> u64 {
+    let seconds: u64 = cycles / hz;
+    let rest: u64 = cycles % hz;
+    return seconds * AMD64_NS_PER_SECOND + rest * AMD64_NS_PER_SECOND / hz;
+}
+
+// The local APIC timer's initial count for one tick, for a timer at `hz`.
+fn amd64_timer_tick_count(hz: {1000000..<16000000000 as u64}) -> u32 {
+    return (hz / AMD64_TICK_HZ) as u32;
+}

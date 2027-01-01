@@ -130,7 +130,7 @@ Every declaration form answers the same six questions. The table is `lib/declara
 ## `exception_entry`
 
 - Twice, rule: each key once, and one body for the name.
-- Fits, rule: `stack_guard_shift` is a bit of an address.
+- Fits, rule: `stack_guard_shift` is a bit of an address, and `user_cs` and `user_ss` are selectors of ring 3.
 - Each word, rule: each target has the signature of its key, and keys that need or exclude each other are checked together.
 - Order, free: the keys and the fields of the frame stand in any order.
 - Not asked: Request (only a protocol state ends on a witness); Inside (it holds no type of a value).

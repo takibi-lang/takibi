@@ -9,6 +9,7 @@ a BAR the function lacks: unusable
 the upper half of a BAR: unusable
 capability too short: unusable
 capability past the last place: unusable
+notify multiplier past the last place: unusable
 notify without a multiplier: unusable
 notify at an odd address: unusable
 notify of one byte: unusable
@@ -20,6 +21,7 @@ another vendor: other
 a block device as the network: other
 block, a bad structure first: attached
 block again: taken
+block of the modern id: taken
 present: yes
 capacity in sectors: 8
 command: 0x00100406 features: 0x00000000 0x00000001 status: 15
@@ -116,8 +118,36 @@ a core with no APIC, core 4: 0x00000000 0x00010030
 a route to core 1 met another: 0x03000000 0x00000030
 operations left to run: 0
 destinations moved while unmasked: 0
+the I/O APIC was reached: yes
+I/O APIC accesses with interrupts unmasked: 0
+stray 0 wrong width 0 bad queue 0
+found: yes
+features: 0x00000020 0x00000001 status: 15
+receive queue size: 8
+transmit queue vector: 0
+the line after net_init: 0xfee03000 0x00000041 0xfffffffe
+frames received as sent: 20
+interrupts the driver took: 20
+frames sent as given: 20
+receive used: 20
+receive offered: 28
+transmit used: 20
+transmit offered: 20
+notify offset of the last: 2
+transmit timeouts: 0
+transmit waits: 0
+log lines: 0
+MAC: 0x00000052 0x00000054 0x00000000 0x00000012 0x00000034 0x00000056
 stray 0 wrong width 0 bad queue 0
 sweep: cases 576 usable 439 outside a BAR 0
+configuration bytes mapped: 8
+notify bytes mapped: 65536
+doorbell 0: at 0
+doorbell 15: at 61440
+doorbell 16, in the stated structure: outside
+doorbell 65535: outside
+writes past the mapped notify: 0
+stray 0 wrong width 0 bad queue 0
 status of a gone device: 255
 its queue entries: 0
 reset: no

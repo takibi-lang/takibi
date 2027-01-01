@@ -23,6 +23,7 @@
 // - A page is known by its address, so what takes it out of a list must give it
 //   back (unified_files_drop). Nothing checks that it does.
 use "kernel/arch/@/kernel/cpu_stop_extern.tkb";
+use "kernel/lib/phys_addr.tkb";
 use "kernel/mm/memory_map.tkb";
 use "kernel/mm/page.tkb";
 
@@ -61,7 +62,7 @@ fn unix_page_new(passed: bool) -> usize !{allocates} {
     match page_alloc(PageOwnerTag::ByteRing) {
         PageAllocResult::OutOfMemory => { return 0; }
         PageAllocResult::Allocated(owner) => {
-            let physical: usize = page_physical_address(owner);
+            let physical: usize = page_physical_address(owner) as usize;
             page_owner_transfer(owner);
             let words = unix_page_words(physical);
             for index: usize in 0..<UNIX_PAGE_FILES { words[index] = 0; }
@@ -235,5 +236,6 @@ fn unix_page_next(page: usize) -> usize {
 
 fn unix_page_free(page: usize) {
     // unix_page_new took it, and no list has it any more.
-    unsafe { page_run_transferred_release_physical(page, 1); }
+    let frame: PhysAddr = page as PhysAddr;
+    unsafe { page_run_transferred_release_physical(frame, 1); }
 }

@@ -13,7 +13,9 @@ boot image (#2671) in KERNEL_AMD64_COMPILE_FLAGS. This check refuses:
   through a KERNEL_*_FLAGS variable defined from one;
 - such an invocation for x86_64, once its KERNEL_* variables are expanded,
   without --confine-raw-authority or --require-execution-model (reviewed
-  decision on #637, 2026-12-27: the AMD64 boot image is built with both);
+  decision on #637, 2026-12-27: the AMD64 boot image is built with both), or
+  without --kernel-allowed-callers (GitHub issue #2673: it is the compile
+  that holds the platform's device accesses to device_mmio.tkb);
 - such an invocation that spells one of the shared flags itself, which is
   how a second, drifting copy starts;
 - a script the Makefile runs with $(KERNELBUILD_CHECK_ARGS) (it compiles
@@ -30,7 +32,12 @@ boot image (#2671) in KERNEL_AMD64_COMPILE_FLAGS. This check refuses:
   of its own, or whose rule does not depend on $(KERNEL_RAW_DEREF_DEPS).
   Without the line a new raw dereference passes; without the prerequisite
   an up-to-date object hides a change of the budget. The EL0 programs' one
-  recipe is check_el0_raw_deref_audit.py's.
+  recipe is check_el0_raw_deref_audit.py's;
+- GitHub issue #2778: a check that a recipe runs on what an arm64 kernel
+  compile wrote and that docs/BUILD_CHECKS.md, "The AMD64 boot image", does
+  not name. That section says of each one whether it reads the AMD64 facts,
+  or why not. This compares names only: not that the reason is still true,
+  and not a check that a script runs from inside another script.
 
 EXEMPT_DEFINES names each invocation that compiles for a kernel target
 but is not a kernel compile, and why.
@@ -49,7 +56,8 @@ PLATFORM_VARS = ("$(KERNEL_QEMU_COMPILE_FLAGS)", "$(KERNEL_RPI5_COMPILE_FLAGS)",
                  "$(KERNEL_AMD64_COMPILE_FLAGS)")
 # What an x86_64 kernel compile must carry, after its variables are expanded.
 AMD64_TARGET_RE = re.compile(r"--target[\s=]+x86_64")
-AMD64_REQUIRED = ("--confine-raw-authority", "--require-execution-model")
+AMD64_REQUIRED = ("--confine-raw-authority", "--require-execution-model",
+                  "--kernel-allowed-callers")
 SHARED_FLAGS = ("--target", "--cpu", "--regions", "--device-semantics-file",
                 "$(KERNEL_DEVICE_SEMANTICS)")
 OPT_OUTS = ("--allow-trap", "--no-frame-pointers", "--no-function-sections",
@@ -83,6 +91,12 @@ KERNEL_MARK = re.compile(r"\$\((QEMU|RPI5)_TARGET\)|\$\(KERNEL_\w+_(TKB|SRCS)\)"
                          r"|\$<|(^|[\s/])kernel/\S+\.tkb")
 SCRIPT_FORBIDDEN = ('"--regions"', "'--regions'",
                     "--device-semantics-file", "aarch64-none-elf")
+# What the arm64 kernel compiles write, as the Makefile names it (#2778).
+ARM64_OUTPUTS = ("$(KERNEL_QEMU_MAIN_O)", "$(KERNEL_RPI5_MAIN_O)",
+                 "$(KERNEL_QEMU_ELF)", "$(KERNEL_RPI5_ELF)")
+CHECK_SCRIPT_RE = re.compile(
+    r"scripts/((?:buildcheck_|check_|measure_trusted_base)\w*\.(?:py|sh))")
+AMD64_SECTION = "## The AMD64 boot image"
 
 
 def logical_lines(text):
@@ -233,6 +247,52 @@ def ratchet_problems(lines, shared):
     return problems, owing
 
 
+def arm64_checks(lines):
+    """{script: first Makefile line} of each check that a recipe runs on an
+    arm64 kernel's output: the line reaches one, through any variable, or
+    the rule builds one."""
+    variables = {}
+    for _, line in lines:
+        m = re.match(r"([A-Za-z]\w*)\s*[:?]?=(.*)", line)
+        if m:
+            variables[m.group(1)] = m.group(2)
+
+    def reached(text):
+        for _ in range(8):
+            text = re.sub(r"\$\((\w+)\)",
+                          lambda m: m.group(0) if m.group(0) in ARM64_OUTPUTS
+                          else variables.get(m.group(1), m.group(0)), text)
+        return text
+
+    found = {}
+    for header, recipe in rules(lines):
+        builds = any(out in header.split(":")[0] for out in ARM64_OUTPUTS)
+        for number, line in recipe:
+            text = reached(line)
+            if builds or any(out in text for out in ARM64_OUTPUTS):
+                for name in CHECK_SCRIPT_RE.findall(text):
+                    found.setdefault(name, number)
+    return found
+
+
+def amd64_record_problems(makefile, doc):
+    """The problems, and how many checks the section has to name."""
+    owing = arm64_checks(logical_lines(makefile))
+    if not owing:
+        return ["Makefile: no recipe runs a check on an arm64 kernel's output, "
+                "so the AMD64 record rule examined nothing"], 0
+    start = doc.find(f"\n{AMD64_SECTION}\n")
+    if start < 0:
+        return [f"docs/BUILD_CHECKS.md: no section \"{AMD64_SECTION}\""], 0
+    end = doc.find("\n## ", start + 1 + len(AMD64_SECTION))
+    section = doc[start:end if end >= 0 else len(doc)]
+    return [f"Makefile:{number}: {name} judges an arm64 kernel and "
+            f"docs/BUILD_CHECKS.md, \"{AMD64_SECTION[3:]}\", does not say "
+            "whether it reads the AMD64 boot image"
+            for name, number in sorted(owing.items())
+            if not re.search(r"(?<![\w])" + re.escape(name), section)], len(owing)
+
+
 def opt_out_problems(where, line):
     found = [f for f in OPT_OUTS if re.search(re.escape(f) + r"(?=[\s'\",]|$)", line)]
     if not found:
@@ -284,6 +344,9 @@ def main():
     names = kernel_scripts(makefile)
     scripts = {n: (ROOT / n).read_text(encoding="ascii") for n in names}
     problems, examined = problems_in(makefile, scripts)
+    doc = (ROOT / "docs" / "BUILD_CHECKS.md").read_text(encoding="ascii")
+    found, recorded = amd64_record_problems(makefile, doc)
+    problems += found
     for problem in problems:
         print(f"ERROR\tkernel-compile-flags: {problem}")
     if problems:
@@ -291,8 +354,9 @@ def main():
         return 1
     report_pass("kernel-compile-flags",
                 f"{examined} Makefile kernel compile invocations and "
-                f"{len(scripts)} kernel-compiling scripts take KERNEL_COMPILE_FLAGS",
-                invocations=examined, scripts=len(scripts))
+                f"{len(scripts)} kernel-compiling scripts take KERNEL_COMPILE_FLAGS; "
+                f"{recorded} arm64 kernel checks have an AMD64 record",
+                invocations=examined, scripts=len(scripts), recorded=recorded)
     return 0
 
 

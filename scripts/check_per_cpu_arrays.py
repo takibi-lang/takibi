@@ -88,6 +88,7 @@ LISTED = {
     ("kernel/printk/log_ring_trace.tkb", "log_ring_trace_cpus"): (CROSS, "the log ring trace dump"),
     # Own-CPU only, left an ordinary array by decision or for now.
     ("kernel/printk/log.tkb", "kernel_log_peer_probe_emitted"): (PENDING, "log.tkb waits for #613"),
+    ("kernel/arch/amd64/boot/cpu.tkb", "amd64_cpu_blocks"): (PENDING, "each CPU reaches its own block through its GS base, which the system call entry uses; nothing indexes the array by cpu_id() (#2803)"),
 }
 
 DECL = re.compile(

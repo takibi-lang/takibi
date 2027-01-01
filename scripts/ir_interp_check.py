@@ -22,6 +22,7 @@ import sys
 # What the interpreter cannot run, and the text of its refusal.
 REFUSED = {
     "amd64_exception_frame": "external function 'harness_install'",
+    "amd64_signal_frame": "external function 'h_capture'",
     "byte_slice": "limit of instructions",  # about 4,000,000,000 of them
     "fdt": "limit of instructions",         # runs with --long
     "generic_variant": "a published record",
@@ -50,8 +51,9 @@ LONG = {"fdt": 10_000_000_000}
 LIMIT = 200_000_000
 SHORT = 1_000_000  # for a program listed above as too long
 # Left out of --quick.
-EXPENSIVE = {"acpi", "block_cache", "intrusive_pool", "lz4", "pci", "pool_container",
-             "pool_space_replay", "riscv_fdt", "tcp_pool_shape", "u64_div", "uart_rx_ring"}
+EXPENSIVE = {"acpi", "amd64_tables", "block_cache", "intrusive_pool", "lz4", "pci",
+             "pool_container", "pool_space_replay", "riscv_fdt", "tcp_pool_shape", "u64_div",
+             "uart_rx_ring"}
 QUICK_LIMIT = 1_000_000  # below half a second of CPU time
 TOO_LONG = """{name} runs more than {limit} instructions in the interpreter, the limit
   of `make linuxcheck` for one program. Make its loops shorter if that tests as

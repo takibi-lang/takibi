@@ -6,9 +6,12 @@ AMD64 has no interrupt_notify lowering. The fixture never calls this handler;
 clock and device-written RAM are controlled by the native support file. Every
 submission, completion, timeout and queue-disable statement stays verbatim.
 
-The import of the interrupt line's operations becomes an import of
-linux_user/virtio_net_tx/irq_line_stub.tkb, which declares the ones the driver
-calls; they do nothing.
+The import of the interrupt line's operations becomes one of the counted log,
+linux_user/virtio_net_tx/boot_log.tkb. Each program that takes the copy brings
+the line operations. The MMIO fixtures' support file imports
+linux_user/virtio_net_tx/irq_line_stub.tkb, whose operations do nothing, and
+linux_user/virtio_pci, which runs the copy over virtio-pci, has AMD64's
+irq_line.tkb and its message-signalled line.
 
 The imports of KERNEL_IMPORTS are dropped too: they reach AArch64 kernel
 files, and the native support file declares the few names that the driver has
@@ -86,8 +89,8 @@ def main():
             raise SystemExit(f"virtio-net native fixture: expected exactly one import of {name}") from None
     try:
         source = layout_replace_once(
-            source, 'use "kernel/arch/@/kernel/irq_line.tkb";\n',
-            'use "linux_user/virtio_net_tx/irq_line_stub.tkb";\n')
+            source, 'use "kernel/lib/irq_line_interface.tkb";\n',
+            'use "linux_user/virtio_net_tx/boot_log.tkb";\n')
     except AnchorCountError:
         raise SystemExit("virtio-net native fixture: expected exactly one interrupt line import") from None
     source = note_avail(source)

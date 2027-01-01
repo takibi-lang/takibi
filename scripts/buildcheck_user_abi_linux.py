@@ -19,10 +19,13 @@ Compared:
 - AARCH64_NR_<NAME> with __NR_<name> of arm64's asm/unistd.h.
 - the SIGFRAME_<NAME> constants of kernel/arch/arm64 (SIGNAL_FRAME): the
   offsets of arm64's struct ucontext, sigcontext and fpsimd_context behind a
-  siginfo, and the values that go with them.
-- a `struct LinuxStat` of kernel/arch: every field needs a static_assert of
-  its offset, and each offset and the size are compared with struct stat. The
-  compiler holds the struct to the assertions.
+  siginfo, and the values that go with them. Those of kernel/arch/amd64
+  (AMD64_SIGNAL_FRAME): x86-64's struct ucontext between the restorer and the
+  siginfo, the area of struct _xstate above them, and the RFLAGS bits.
+- the structs of kernel/arch that RECORDS names (LinuxStat, and amd64's
+  records of a signal frame): every field needs a static_assert of its offset,
+  and each offset and the size are compared with Linux's struct. The compiler
+  holds the struct to the assertions.
 - the per-ABI layout functions of kernel/lib/user_abi*.tkb and struct
   LinuxStatx, as linux_user/user_abi_linux prints them.
 
@@ -38,12 +41,16 @@ change; a limitation that goes stale is worse than none.
 - The host's gcc (x86-64) lays out arm64's records; that AArch64 gives the same
   layout for them is trusted. So is the frame's part that no uapi header says
   (arch/arm64/kernel/signal.c): siginfo first and the ucontext after it, and
-  the FPSIMD record first in sigcontext's __reserved.
+  the FPSIMD record first in sigcontext's __reserved. Of amd64's frame
+  (arch/x86/include/asm/sigframe.h and signal.c): the restorer, the ucontext
+  and the siginfo in that order, where the area lies from the frame, the bits
+  that rt_sigreturn takes and those that a handler starts without.
+  linux_user/amd64_signal_frame holds these against the running kernel.
 - Not seen at all: a value or an offset written as a number inside an
   expression or a call (most writers of kernel/kernel/syscall.tkb but stat and
   statx; the register counts of the signal frame), a constant whose name is
-  neither LINUX_ nor a macro (nor SIGFRAME_ for arm64), and the riscv32 call
-  numbers.
+  neither LINUX_ nor a macro (nor SIGFRAME_ for arm64 and amd64), and the
+  riscv32 call numbers.
 - That a constant is used where Linux means that name is not checked.
 
 Usage: buildcheck_user_abi_linux.py [--arm64-include DIR] <user_abi_linux.exe>
@@ -102,6 +109,8 @@ HEADERS = (
 GENERIC_HEADERS = ("asm/stat.h", "asm/unistd.h")
 # arm64's signal frame; asm/ptrace.h gives the PSTATE bits.
 ARM64_HEADERS = ("asm/sigcontext.h", "asm/ucontext.h", "asm/ptrace.h")
+# x86-64's, the host's own.
+AMD64_HEADERS = ("asm/sigcontext.h", "asm/ucontext.h", "asm/processor-flags.h")
 
 # A kernel name that the headers spell otherwise, as a C expression.
 CLONE_THREAD_SHARES = ("CLONE_VM | CLONE_FS | CLONE_FILES | CLONE_SIGHAND | "
@@ -226,6 +235,44 @@ SIGNAL_FRAME = {
         "PSR_N_BIT | PSR_Z_BIT | PSR_C_BIT | PSR_V_BIT",
 }
 
+# A SIGFRAME_ constant of kernel/arch/amd64 -> what x86-64's headers say. The
+# frame is struct rt_sigframe of arch/x86/include/asm/sigframe.h, which is no
+# uapi struct: the restorer, a ucontext and a siginfo; the XSAVE area is above
+# them (arch/x86/kernel/signal.c, get_sigframe).
+_X86_UC = "sizeof(void *)"
+_X86_MCONTEXT = f"{_X86_UC} + __builtin_offsetof(struct ucontext, uc_mcontext)"
+_X86_INFO = f"{_X86_UC} + sizeof(struct ucontext)"
+_X86_RETURN = f"{_X86_INFO} + sizeof(siginfo_t)"
+# rsp is 8 modulo 16 below the 64-byte aligned area.
+_X86_FPSTATE = f"((({_X86_RETURN}) + 15) & ~15) + 8"
+
+
+def _x86_uc(field):
+    return f"{_X86_UC} + __builtin_offsetof(struct ucontext, {field})"
+
+
+def _eflags(*names):
+    return " | ".join(f"X86_EFLAGS_{name}" for name in names)
+
+
+AMD64_SIGNAL_FRAME = {
+    "SIGFRAME_UCONTEXT": _X86_UC,
+    "SIGFRAME_UC_FLAGS": _x86_uc("uc_flags"),
+    "SIGFRAME_UC_LINK": _x86_uc("uc_link"),
+    "SIGFRAME_UC_STACK": _x86_uc("uc_stack"),
+    "SIGFRAME_UC_MCONTEXT": _X86_MCONTEXT,
+    "SIGFRAME_UC_SIGMASK": _x86_uc("uc_sigmask"),
+    "SIGFRAME_SIGINFO": _X86_INFO,
+    "SIGFRAME_RETURN_SIZE": _X86_RETURN,
+    "SIGFRAME_FPSTATE": _X86_FPSTATE,
+    "SIGFRAME_SIZE":
+        f"{_X86_FPSTATE} + sizeof(struct _xstate) + FP_XSTATE_MAGIC2_SIZE",
+    # Linux's FIX_EFLAGS, and what handle_signal clears.
+    "SIGFRAME_EFLAGS_USER_BITS":
+        _eflags("AC", "OF", "DF", "TF", "SF", "ZF", "AF", "PF", "CF", "RF"),
+    "SIGFRAME_EFLAGS_HANDLER_CLEARS": _eflags("DF", "RF", "TF"),
+}
+
 # Names that an architecture does not have; neutral code uses them only for
 # another one.
 ABSENT = {"riscv32": ("SA_RESTORER",)}
@@ -240,6 +287,35 @@ STAT_FIELDS = {
     "modified_nsec": "st_mtime_nsec", "changed": "st_ctime",
     "changed_nsec": "st_ctime_nsec", "unused4": "__unused4",
     "unused5": "__unused5",
+}
+
+
+def same_names(*names):
+    return {name: name for name in names}
+
+
+# A struct of kernel/arch -> (Linux's struct, its field -> that struct's). A
+# size that the kernel asserts is that of Linux's.
+RECORDS = {
+    "LinuxStat": ("struct stat", STAT_FIELDS),
+    "Amd64Sigcontext": ("struct sigcontext", same_names(
+        "r8", "r9", "r10", "r11", "r12", "r13", "r14", "r15", "rdi", "rsi",
+        "rbp", "rbx", "rdx", "rax", "rcx", "rsp", "rip", "eflags", "cs", "gs",
+        "fs", "ss", "err", "trapno", "oldmask", "cr2", "fpstate",
+        "reserved1")),
+    "Amd64FpSwBytes": ("struct _fpx_sw_bytes", same_names(
+        "magic1", "extended_size", "xfeatures", "xstate_size", "padding")),
+    "Amd64XsaveArea": ("struct _xstate", {
+        "fcw": "fpstate.cwd", "fsw": "fpstate.swd", "ftw": "fpstate.twd",
+        "fop": "fpstate.fop", "fip": "fpstate.rip", "fdp": "fpstate.rdp",
+        "mxcsr": "fpstate.mxcsr", "mxcsr_mask": "fpstate.mxcsr_mask",
+        "st": "fpstate.st_space", "xmm": "fpstate.xmm_space",
+        "reserved": "fpstate.reserved2", "sw": "fpstate.sw_reserved",
+        "xstate_bv": "xstate_hdr.xfeatures",
+        "xcomp_bv": "xstate_hdr.reserved1[0]",
+        "reserved_16": "xstate_hdr.reserved1[1]",
+        "reserved_24": "xstate_hdr.reserved2", "ymm_high": "ymmh",
+    }),
 }
 
 
@@ -312,11 +388,10 @@ CONST_RE = re.compile(r"^[ \t]*(?:private\s+)?(?:const|let)\s+([A-Z][A-Z0-9_]*)\
                       r"\s*([^=;]+?)\s*=\s*([^;{]+);", re.M)
 LITERAL_RE = re.compile(r"(0[xX][0-9A-Fa-f]+|\d+)\Z")
 NEGATED_RE = re.compile(r"0\s*-\s*(0[xX][0-9A-Fa-f]+|\d+)\Z")
-STRUCT_RE = re.compile(r"\bstruct\b[^{;]*?\bLinuxStat\b[^{;]*\{([^}]*)\}")
 FIELD_RE = re.compile(r"(\w+)\s*:")
-SIZE_ASSERT_RE = re.compile(r"static_assert\(sizeof\(LinuxStat\)\s*==\s*(\d+)")
-OFFSET_ASSERT_RE = re.compile(
-    r"static_assert\(offsetof\(LinuxStat,\s*(\w+)\)\s*==\s*(\d+)")
+# A condition of a static_assert; its message is a string, which code_only
+# blanks, so no `;` is inside.
+STATIC_ASSERT_RE = re.compile(r"\bstatic_assert\s*\(([^;]*)\);")
 
 
 class Entry:
@@ -365,6 +440,12 @@ def constant_entries(sources, macros, errnos):
                 expression, views = f"__NR_{constant[11:].lower()}", ("arm64",)
             elif constant in EXPRESSION:
                 expression = EXPRESSION[constant]
+            elif (constant.startswith("SIGFRAME_")
+                  and name.startswith("kernel/arch/amd64/")):
+                if constant not in AMD64_SIGNAL_FRAME:
+                    raise SystemExit(f"FAIL user-abi-linux: {where}: no expression "
+                                     "for it (AMD64_SIGNAL_FRAME); name it there")
+                expression = AMD64_SIGNAL_FRAME[constant]
             elif constant in NOT_IN_UAPI or constant in NOT_LINUX:
                 continue
             elif (constant.startswith("SIGFRAME_")
@@ -400,33 +481,38 @@ def constant_entries(sources, macros, errnos):
     return entries, skipped, names
 
 
-def stat_entries(sources):
+def record_entries(sources):
     entries = []
     for name, text in sources.items():
         code = code_of(text)
-        record = STRUCT_RE.search(code)
-        if not record:
-            continue
-        view = views_of(name)[0]
-        fields = FIELD_RE.findall(record.group(1))
-        # static_assert's message is a string, which code_only blanks.
-        offsets = dict(OFFSET_ASSERT_RE.findall(code))
-        size = SIZE_ASSERT_RE.search(code)
-        unasserted = [field for field in fields if field not in offsets]
-        if unasserted or not size:
-            raise SystemExit(f"FAIL user-abi-linux: {name}: struct LinuxStat needs a "
-                             "static_assert of its size and of each field's "
-                             f"offset; without one: {', '.join(unasserted) or 'size'}")
-        entries.append(Entry(view, "sizeof(struct stat)", int(size.group(1)), 64,
-                             f"{name}: sizeof(LinuxStat) == {size.group(1)}"))
-        for field in fields:
-            if field not in STAT_FIELDS:
-                raise SystemExit(f"FAIL user-abi-linux: {name}: struct LinuxStat's "
-                                 f"{field} has no field of struct stat (STAT_FIELDS)")
-            entries.append(Entry(view, offset("struct stat", STAT_FIELDS[field]),
-                                 int(offsets[field]), 64,
-                                 f"{name}: offsetof(LinuxStat, {field}) == "
-                                 f"{offsets[field]}"))
+        asserted = " ".join(STATIC_ASSERT_RE.findall(code))
+        for record, (linux, mapping) in RECORDS.items():
+            found = re.search(rf"\bstruct\b[^{{;]*?\b{record}\b[^{{;]*\{{([^}}]*)\}}",
+                              code)
+            if not found:
+                continue
+            view = views_of(name)[0]
+            fields = FIELD_RE.findall(found.group(1))
+            offsets = dict(re.findall(
+                rf"offsetof\({record},\s*(\w+)\)\s*==\s*(\d+)", asserted))
+            size = re.search(rf"sizeof\({record}\)\s*==\s*(\d+)", asserted)
+            unasserted = [field for field in fields if field not in offsets]
+            if unasserted or not size:
+                raise SystemExit(f"FAIL user-abi-linux: {name}: struct {record} "
+                                 "needs a static_assert of its size and of each "
+                                 "field's offset; without one: "
+                                 f"{', '.join(unasserted) or 'size'}")
+            entries.append(Entry(view, f"sizeof({linux})", int(size.group(1)), 64,
+                                 f"{name}: sizeof({record}) == {size.group(1)}"))
+            for field in fields:
+                if field not in mapping:
+                    raise SystemExit(f"FAIL user-abi-linux: {name}: struct "
+                                     f"{record}'s {field} has no field of {linux} "
+                                     "(RECORDS)")
+                entries.append(Entry(view, offset(linux, mapping[field]),
+                                     int(offsets[field]), 64,
+                                     f"{name}: offsetof({record}, {field}) == "
+                                     f"{offsets[field]}"))
     return entries
 
 
@@ -487,6 +573,7 @@ class Headers:
         asm = VIEWS[view][1]
         headers = HEADERS + (GENERIC_HEADERS if asm != "host" else ())
         headers += ARM64_HEADERS if asm == "arm64" else ()
+        headers += AMD64_HEADERS if asm == "host" else ()
         lines = [f"#include <{header}>" for header in headers]
         lines.append(f"#define HAS_RESTORER {0 if view == 'riscv32' else 1}")
         return lines
@@ -540,7 +627,7 @@ class Headers:
 def all_entries(sources, rows, macros, errnos):
     constants, skipped, names = constant_entries(
         {n: t for n, t in sources.items() if n.startswith("kernel/")}, macros, errnos)
-    records = stat_entries(
+    records = record_entries(
         {n: t for n, t in sources.items() if n.startswith("kernel/arch/")})
     layouts = layout_entries(rows, sources)
     return constants, records, layouts, skipped, names
@@ -548,6 +635,9 @@ def all_entries(sources, rows, macros, errnos):
 
 ARM64 = "kernel/arch/arm64/kernel/"
 SIGNAL_FRAME_FILE = ARM64 + "signal_frame.tkb"
+AMD64 = "kernel/arch/amd64/kernel/"
+AMD64_SIGNAL_FRAME_FILE = AMD64 + "signal_frame.tkb"
+AMD64_VECTOR_STATE_FILE = AMD64 + "vector_state.tkb"
 
 # (what is planted, file or None for the printed rows, old text, new text)
 CONTROLS = (
@@ -579,6 +669,24 @@ CONTROLS = (
     ("asm-generic's MINSIGSTKSZ for arm64", SIGNAL_FRAME_FILE,
      "const LINUX_MINSIGSTKSZ: usize = 5120;",
      "const LINUX_MINSIGSTKSZ: usize = 2048;"),
+    ("arm64's MINSIGSTKSZ for amd64", AMD64_SIGNAL_FRAME_FILE,
+     "const LINUX_MINSIGSTKSZ: usize = 2048;",
+     "const LINUX_MINSIGSTKSZ: usize = 5120;"),
+    ("a wrong uc_flags bit of amd64", AMD64_SIGNAL_FRAME_FILE,
+     "const LINUX_UC_STRICT_RESTORE_SS: u64 = 0x4;",
+     "const LINUX_UC_STRICT_RESTORE_SS: u64 = 0x8;"),
+    ("a wrong second magic word of amd64", AMD64_SIGNAL_FRAME_FILE,
+     "const FP_XSTATE_MAGIC2: u32 = 0x46505845;",
+     "const FP_XSTATE_MAGIC2: u32 = 0x46505853;"),
+    ("a wrong sigcontext offset of amd64", AMD64_SIGNAL_FRAME_FILE,
+     "offsetof(Amd64Sigcontext, rdi) == 64",
+     "offsetof(Amd64Sigcontext, rdi) == 72"),
+    ("a wrong XSAVE header offset of amd64", AMD64_VECTOR_STATE_FILE,
+     "offsetof(Amd64XsaveArea, xcomp_bv) == 520",
+     "offsetof(Amd64XsaveArea, xcomp_bv) == 528"),
+    ("a wrong software byte offset of amd64", AMD64_VECTOR_STATE_FILE,
+     "offsetof(Amd64FpSwBytes, xstate_size) == 16",
+     "offsetof(Amd64FpSwBytes, xstate_size) == 20"),
     ("a wrong SA_RESTORER", ARM64 + "user_payload.tkb",
      "const SA_RESTORER: usize = 0x04000000;",
      "const SA_RESTORER: usize = 0x08000000;"),
@@ -586,18 +694,21 @@ CONTROLS = (
 
 
 def signal_frame_controls(sources):
-    """One planted error for each SIGNAL_FRAME constant: its value plus 1, which
-    no offset of the layout is. A row whose constant the frame no longer has
-    gets a control without its text."""
-    declared = {match.group(1): match.group(0) for match in
-                CONST_RE.finditer(code_of(sources[SIGNAL_FRAME_FILE]))}
-    for constant in SIGNAL_FRAME:
-        line = declared.get(constant, f"const {constant} is not declared;")
-        head, _, value = line.rstrip(";").rpartition("=")
-        literal = LITERAL_RE.match(value.strip())
-        wrong = f"{head}= {int(literal.group(1), 0) + 1};" if literal else line
-        yield (f"a wrong {constant}", SIGNAL_FRAME_FILE, line.strip(),
-               wrong.strip())
+    """One planted error for each SIGNAL_FRAME and AMD64_SIGNAL_FRAME constant:
+    its value plus 1, which no offset of a layout is. A row whose constant the
+    frame no longer has gets a control without its text."""
+    for file, table in ((SIGNAL_FRAME_FILE, SIGNAL_FRAME),
+                        (AMD64_SIGNAL_FRAME_FILE, AMD64_SIGNAL_FRAME)):
+        declared = {match.group(1): match.group(0) for match in
+                    CONST_RE.finditer(code_of(sources[file]))}
+        for constant in table:
+            line = declared.get(constant, f"const {constant} is not declared;")
+            head, _, value = line.rstrip(";").rpartition("=")
+            literal = LITERAL_RE.match(value.strip())
+            wrong = (f"{head}= {int(literal.group(1), 0) + 1};" if literal
+                     else line)
+            yield (f"a wrong {constant} of {file.split('/')[2]}", file,
+                   line.strip(), wrong.strip())
 
 
 def missing_header_controls(scratch):
@@ -687,7 +798,7 @@ def main() -> int:
             print(f"FAIL user-abi-linux: {failure}", file=sys.stderr)
         return 1
     report_pass("user-abi-linux",
-                f"{len(names)} constants, {len(records)} struct stat numbers and "
+                f"{len(names)} constants, {len(records)} record numbers and "
                 f"{len(rows)} layout rows are Linux's by the installed headers; "
                 f"{len(controls)} planted errors and missing arm64 headers refused",
                 constants=len(names), records=len(records), layouts=len(layouts),

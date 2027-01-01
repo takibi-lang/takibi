@@ -1,0 +1,77 @@
+// The memory-mapped PCI configuration windows of AMD64 (GitHub issue #2701):
+// which windows that ACPI's MCFG table states are mapped, and where in the
+// device space (mm/device_space.tkb) a function's register is. A function has
+// 4 KiB, a bus 1 MiB.
+//
+// Current limitations (2026-12-28). Keep this list current as call sites
+// change.
+// - A function is matched to its window by the window's base, segment and bus
+//   range. Trusted: the offset given to amd64_ecam_add is where the buses of
+//   that window are mapped.
+
+use "kernel/lib/boot_hardware.tkb";
+
+struct Amd64EcamWindow {
+    base: u64;
+    segment: u16;
+    first_bus: u8;
+    last_bus: u8;
+    // Where bus `first_bus` is, from the start of the device space.
+    offset: usize;
+}
+
+// The physical address of a window's first bus, and the bytes of its buses.
+struct Amd64EcamBuses {
+    start: u64;
+    bytes: u64;
+}
+
+must_use variant Amd64EcamRange {
+    // No buses, or addresses that a window cannot have.
+    Bad;
+    Buses(Amd64EcamBuses);
+}
+
+must_use variant Amd64EcamOffset {
+    Absent;
+    At(usize);
+}
+
+// Where the window's buses are in physical memory.
+fn amd64_ecam_range(window: &BootPciWindow) -> Amd64EcamRange {
+    if (window.last_bus < window.first_bus ||
+        window.base >= 0x10000000000000 || (window.base & 0xFFFFF) != 0) {
+        return Amd64EcamRange::Bad;
+    }
+    let buses: u64 = ((window.last_bus as u64) - (window.first_bus as u64)) + 1;
+    let mut range: Amd64EcamBuses = {
+        window.base + ((window.first_bus as u64) << 20), buses << 20
+    };
+    return Amd64EcamRange::Buses(range);
+}
+
+// `window` with its buses mapped at `offset` of the device space.
+fn amd64_ecam_window(window: &BootPciWindow, offset: usize,
+                     out: borrow uninit &mut Amd64EcamWindow)
+        ensures init_fields(out) {
+    out.base = window.base;
+    out.segment = window.segment;
+    out.first_bus = window.first_bus;
+    out.last_bus = window.last_bus;
+    out.offset = offset;
+}
+
+// Where register `register` of a function of the window at `base` is, from
+// the start of the device space, when `window` is that window.
+fn amd64_ecam_offset(window: &Amd64EcamWindow, base: u64, segment: u16,
+                     bus: {0..<256 as usize}, device: {0..<32 as usize},
+                     function: {0..<8 as usize},
+                     register: {0..<1024 as usize}) -> Amd64EcamOffset {
+    let first: usize = window.first_bus as usize;
+    if (window.base != base || window.segment != segment || bus < first ||
+        bus > (window.last_bus as usize)) {
+        return Amd64EcamOffset::Absent;
+    }
+    return Amd64EcamOffset::At(window.offset + ((bus - first) << 20) +
+        (device << 15) + (function << 12) + register * 4);
+}

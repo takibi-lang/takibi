@@ -4,8 +4,9 @@
 A file may name only top-level items declared in itself or in a file of its
 own transitive `use` closure. The compiler does not enforce that yet; it
 writes every name that leaves the closure to `--facts useclosure.tsv`
-(lib/use_closure.ml). This check reads that table from both kernels and
-compares the union with scripts/use_closure_inventory.tsv:
+(lib/use_closure.ml). This check reads that table from both kernels, the EL0
+programs and the AMD64 boot image (#2785) and compares the union with
+scripts/use_closure_inventory.tsv:
 
 - `ref FILE NAME KIND DECLARED_IN`: a pinned reference. A reference in the
   facts that is not pinned fails (add the missing `use` instead); a pinned
@@ -14,9 +15,12 @@ compares the union with scripts/use_closure_inventory.tsv:
   connected component of the use graph). Mutual use is allowed in stage 1,
   but listed, so a new or vanished cycle is a visible diff here.
 
-  buildcheck_use_closure.py QEMU.facts/useclosure.tsv RPI5.facts/useclosure.tsv
+  buildcheck_use_closure.py TABLE...   (USE_CLOSURE_TABLES, Makefile)
   buildcheck_use_closure.py --write TABLE...    rewrite the inventory
   buildcheck_use_closure.py --control           planted missing use and stale row
+  buildcheck_use_closure.py --control-amd64 TABLE...
+                                                a missing use planted in the
+                                                AMD64 boot image's table
 
 `--inventory PATH` (first argument) names another inventory: the linux_user
 programs and the riscv32 arch roots each have their own (stage 2, #1860).
@@ -34,6 +38,7 @@ from pass_line import report_pass
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 INVENTORY = ROOT / "scripts" / "use_closure_inventory.tsv"
+AMD64_BOOT = "kernel/arch/amd64/boot/"
 USES_MARK = "# uses"
 REFS_MARK = "# outside-closure"
 HEADER = """\
@@ -190,6 +195,35 @@ def control():
                 refused=refused)
 
 
+def control_amd64(tables):
+    """A missing use planted in the AMD64 boot image's facts is refused.
+
+    TABLES are the check's own inputs, so a build that no longer hands it the
+    boot image's table fails here (GitHub issue #2785).
+    """
+    import tempfile
+    boot = [t for t in tables
+            if any(f.startswith(AMD64_BOOT) for f in read_table(t)[0])]
+    if len(boot) != 1:
+        raise SystemExit(f"FAIL use-closure-control-amd64: {len(boot)} tables of "
+                         f"the AMD64 boot image among the inputs, not 1")
+    name = "use_closure_planted_name"
+    planted = pathlib.Path(tempfile.mkdtemp(prefix="use-closure-amd64-")) / "useclosure.tsv"
+    planted.write_text(
+        pathlib.Path(boot[0]).read_text() +
+        f"{AMD64_BOOT}main.tkb\t{name}\tfn\t{AMD64_BOOT}fault.tkb\n")
+    pinned = read_inventory(INVENTORY)
+    before = set(compare(observed(tables), pinned))
+    after = set(compare(observed([planted if t == boot[0] else t for t in tables]),
+                        pinned))
+    new = sorted(after - before)
+    if not (len(new) == 1 and name in new[0] and "outside its `use` closure" in new[0]):
+        raise SystemExit(f"FAIL use-closure-control-amd64: the planted name gave {new}")
+    report_pass("use-closure-control-amd64",
+                "a name planted outside the closure of the AMD64 boot image is refused",
+                refused=len(new))
+
+
 def main(argv):
     global INVENTORY
     if argv[:1] == ["--inventory"]:
@@ -197,6 +231,9 @@ def main(argv):
         argv = argv[2:]
     if argv == ["--control"]:
         control()
+        return 0
+    if argv[:1] == ["--control-amd64"] and argv[1:]:
+        control_amd64(argv[1:])
         return 0
     do_write = argv[:1] == ["--write"]
     tables = argv[1:] if do_write else argv

@@ -46,7 +46,7 @@ private fn byte_ring_page_new() -> usize !{allocates} {
     match page_alloc(PageOwnerTag::ByteRing) {
         PageAllocResult::OutOfMemory => { return 0; }
         PageAllocResult::Allocated(owner) => {
-            let physical: usize = page_physical_address(owner);
+            let physical: usize = page_physical_address(owner) as usize;
             page_owner_transfer(owner);
             return physical;
         }
@@ -58,7 +58,8 @@ private fn byte_ring_page_drop(ring: &mut ByteRing, page: usize) {
     if (ring.spare == 0) { ring.spare = page; return; }
     // page_alloc gave it and its owner was transferred to the ring, which has
     // forgotten it now; so for each page that goes back here.
-    unsafe { page_run_transferred_release_physical(page, 1); }
+    let frame: PhysAddr = page as PhysAddr;
+    unsafe { page_run_transferred_release_physical(frame, 1); }
 }
 
 // Pages for the next `wanted` bytes, which are at most byte_ring_room.
@@ -137,11 +138,17 @@ fn byte_ring_free(ring: &mut ByteRing) {
     for index: usize in 0..<BYTE_RING_PAGES {
         let page: usize = ring.pages[index];
         ring.pages[index] = 0;
-        if (page != 0) { unsafe { page_run_transferred_release_physical(page, 1); } }
+        if (page != 0) {
+            let frame: PhysAddr = page as PhysAddr;
+            unsafe { page_run_transferred_release_physical(frame, 1); }
+        }
     }
     let spare: usize = ring.spare;
     ring.spare = 0;
-    if (spare != 0) { unsafe { page_run_transferred_release_physical(spare, 1); } }
+    if (spare != 0) {
+        let frame: PhysAddr = spare as PhysAddr;
+        unsafe { page_run_transferred_release_physical(frame, 1); }
+    }
     ring.start = 0;
     ring.length = 0;
 }
