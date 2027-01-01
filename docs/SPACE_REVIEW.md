@@ -5269,3 +5269,16 @@ compiler check only. Both arm64 production images are byte-identical to the
 base's, and the text, data and BSS of `kernel.elf` are unchanged.
 
 Assessment: adopted. No storage or allocation behavior changes.
+
+## 2027-01-01 #2135 S2: the ext2 inode record fields under their pool's lock (linked images)
+
+Measured with `scripts/space_delta.py` against the parent commit. Text, data,
+BSS and `usable_ram_start` of `kernel.elf` and of the production images do not
+change, and no data or read-only symbol changes size. The production image
+bytes differ. In the QEMU object two functions change:
+`ext2_inode_reference_add` and `ext2_inode_ofd_get_with`, because the former
+now takes the pool guard in two argument registers (23 instructions for 22, 72
+for 70). No workload was run, no image was booted for measurement, and riscv32
+image sizes were not measured.
+
+Assessment: adopted. No storage or allocation behavior changes.
