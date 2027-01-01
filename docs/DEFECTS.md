@@ -21,7 +21,7 @@ Each row records where it came from. The periods are not equally complete:
 
 | provenance | rows | dates | meaning |
 | --- | --- | --- | --- |
-| `audit` | 3469 | 2026-10-12 .. 2027-01-01 | a row of a session audit's defect table (complete from 2026-10-11) |
+| `audit` | 3470 | 2026-10-12 .. 2027-01-01 | a row of a session audit's defect table (complete from 2026-10-11) |
 | `issue+commit` | 485 | 2026-08-27 .. 2026-12-27 | reconstructed from a closed issue's Found-by and its closing commit only |
 | `intermittent` | 13 | 2026-09-29 .. 2026-12-09 | a live row of docs/KNOWN_INTERMITTENTS.md (cause not yet known) |
 | `wont-compile` | 11 | 2026-07-04 .. 2026-12-10 | a defect class of docs/wont-compile, enforced by the compiler |
@@ -79,7 +79,7 @@ every total and trend below leaves them out.
 
 | class | counted rows |
 | --- | --- |
-| compiler | 685 |
+| compiler | 686 |
 | kernel | 868 |
 | linux_user | 28 |
 | model | 56 |
@@ -101,7 +101,7 @@ every total and trend below leaves them out.
 | test | 937 |
 | qemu | 77 |
 | hardware | 69 |
-| review | 1903 |
+| review | 1904 |
 | design | 11 |
 
 ### Prevention rung
@@ -112,7 +112,7 @@ every total and trend below leaves them out.
 | compiler lint | 34 |
 | model check | 74 |
 | build check | 900 |
-| test | 828 |
+| test | 829 |
 | none | 713 |
 
 ## Trends by month (counted rows)
@@ -127,7 +127,7 @@ every total and trend below leaves them out.
 | 2026-10 | 147 | 323 | 7 | 23 | 254 | 226 | 48 | 5 | 5 | 0 | 0 | 1038 |
 | 2026-11 | 89 | 165 | 10 | 20 | 127 | 138 | 26 | 0 | 20 | 0 | 0 | 595 |
 | 2026-12 | 419 | 296 | 9 | 13 | 194 | 326 | 39 | 6 | 11 | 0 | 0 | 1313 |
-| 2027-01 | 13 | 23 | 1 | 0 | 12 | 14 | 11 | 0 | 0 | 0 | 0 | 74 |
+| 2027-01 | 14 | 23 | 1 | 0 | 12 | 14 | 11 | 0 | 0 | 0 | 0 | 75 |
 
 ### Found by
 
@@ -139,7 +139,7 @@ every total and trend below leaves them out.
 | 2026-10 | 31 | 11 | 7 | 367 | 31 | 26 | 560 | 5 | 1038 |
 | 2026-11 | 31 | 3 | 2 | 225 | 2 | 0 | 332 | 0 | 595 |
 | 2026-12 | 16 | 24 | 2 | 305 | 32 | 31 | 902 | 1 | 1313 |
-| 2027-01 | 2 | 5 | 0 | 19 | 0 | 2 | 46 | 0 | 74 |
+| 2027-01 | 2 | 5 | 0 | 19 | 0 | 2 | 47 | 0 | 75 |
 
 ### Prevention rung
 
@@ -151,7 +151,7 @@ every total and trend below leaves them out.
 | 2026-10 | 157 | 7 | 33 | 355 | 280 | 206 | 1038 |
 | 2026-11 | 91 | 2 | 18 | 173 | 84 | 227 | 595 |
 | 2026-12 | 309 | 22 | 17 | 340 | 419 | 206 | 1313 |
-| 2027-01 | 10 | 1 | 0 | 10 | 30 | 23 | 74 |
+| 2027-01 | 10 | 1 | 0 | 10 | 31 | 23 | 75 |
 
 ## Root cause (rows written from 2026-12-11)
 
@@ -1555,3 +1555,4 @@ every total and trend below leaves them out.
 | D7567 | 2027-01-01 | worker-slip | a local of the virtio-pci capability check was named with a reserved word, in code committed while builds were not allowed | none | #2870 |
 | D7568 | 2027-01-01 | worker-slip | a list of files passed to git as one unquoted zsh word gave an empty diff, which was read as the files being the same on main | none | #2870 |
 | D7569 | 2027-01-01 | test | 13d42e4a1 rewrote test/dune and dropped the two stanzas of test_init_link and test_stored_prefix, so their 16 cases were not built or run for three weeks, and the stored-prefix fixtures went stale against the unsafe rule of #2158 | test | #2866 |
+| D7570 | 2027-01-01 | compiler | init_flow resolved a contract parameter to no place when the argument lay inside tracked storage that no place names (an element of an array of records, a sub-slice with bounds that are not linear, a slice of a field of an element, a pointer cast of a part), and a requires that resolved to nothing was dropped instead of shown for the enclosing leaf, so a callee read uninitialized memory in a program without unsafe | test | #2988 |

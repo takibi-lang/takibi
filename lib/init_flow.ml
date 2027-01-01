@@ -196,7 +196,12 @@ let set_links st links =
    the leaf at [vp]. *)
 type view = { vp : place; off : Init_pred.lin; len : Init_pred.lin option }
 
-type link_argument = [ `Whole of place | `View of view | `Untracked ] option
+(* What a call passes for a parameter that a contract names. [`Inside] is an
+   argument that lies in a tracked place and that no place names: an element of
+   an array of records, or a sub-slice with bounds that are not linear. The
+   place is the enclosing leaf. *)
+type link_argument =
+  [ `Whole of place | `View of view | `Inside of place | `Untracked ] option
 type link_ops = {
   assign_value : state -> string -> Ast.expr -> state;
   value_key : Ast.expr -> string option;
@@ -1596,13 +1601,19 @@ let check
              let v = match target with
                | `Param (x, path) ->
                    (match arg_view x with
+                    (* A requires whose place is not expressible here is
+                       shown for the whole enclosing leaf; an ensures gives
+                       no fact (SPEC, requires; GitHub issue #2988). *)
+                    | Some (`Inside p) ->
+                        if strengthen then Some (`Whole p) else Some `Untracked
                     | Some (`Whole p) when path <> [] ->
                         let p = { p with path = p.path @ path } in
                         (match Option.map strip (leaf_type p.root p.path) with
                          | Some (Ast.TypeArray _) ->
                              Some (`View { vp = p; off = Init_pred.const 0; len = leaf_len p })
                          | _ -> Some (`Whole p))
-                    | v when path = [] -> v
+                    | (None | Some (`Whole _ | `View _ | `Untracked)) as v
+                      when path = [] -> v
                     | Some `Untracked -> Some `Untracked
                     | _ -> None)
                | `OwnerProjection name ->
@@ -1774,7 +1785,9 @@ let check
              (match leaf_elem array, leaf_type head.root head.path with
               | Some Ast.TypeUsize, Some Ast.TypeUsize -> Some (`Tracked (array, head))
               | _ -> None)
-         | Some `Untracked -> Some `Full
+         (* The requires of such a clause also asks for the whole enclosing
+            leaf (resolve_pred), and initialized storage is traversable. *)
+         | Some (`Inside _ | `Untracked) -> Some `Full
          | _ -> None)
     | _ -> None in
   let require_link st ~arg_view pred loc = match pred with
@@ -2865,6 +2878,16 @@ let check
                | `Element (p, _), _ -> Some (`View (one_element p))
                | _, Some v -> Some (`View v)
                | `Whole (p, _), None -> Some (`Whole p)
+               | (`Partial _ | `Short _), None ->
+                   let rec enclosing (e : Ast.expr) = match e.desc with
+                     | Ast.AddrOf b | Ast.Cast (_, b) | Ast.SliceOf (b, _, _) ->
+                         enclosing b
+                     | _ [@catch_all
+                           "every other form is the place itself, if it is one"] ->
+                         place e in
+                   (match enclosing a with
+                    | Some p -> Some (`Inside { p with inside = false })
+                    | None -> Some `Untracked)
                | _ -> Some `Untracked)
           | None -> None in
         let env ~binder x kind =

@@ -57036,7 +57036,40 @@ let rejection_tests =
     rejection_cases
 (* END rejection cases *)
 
+(* A requires is shown at every call (SPEC, requires), also for an argument
+   that no place names: an element of an array of records, a sub-slice with
+   bounds that are not linear, a pointer to a part. The check was dropped for
+   each, so the callee read storage that nothing had written (GitHub issue
+   #2988). *)
+let requires_part_tests =
+  let links = "struct Links { next: [usize; 3]; head: usize; }\n" in
+  let head = links ^ "fn accept(p: borrow uninit &mut Links) -> usize requires init(p.head) { return p.head; }\n" in
+  let slice = "fn accept(p: borrow uninit []u8) -> u8 requires init(p) { if (p.len > 0) { return p[0]; } return 0; }\n" in
+  let refused name src =
+    Alcotest.test_case ("requires init of a part: " ^ name) `Quick
+      (expect_type_error "required initialized by 'accept'" src) in
+  [ refused "an element of an array of records"
+      (head ^ "fn f() -> usize { let mut t: [Links; 2]; return accept(&t[0]); }");
+    refused "an element of an array field"
+      (head ^ "struct Two { a: [Links; 2]; }\n\
+               fn f() -> usize { let mut t: Two; return accept(&t.a[1]); }");
+    refused "an element, for a linked traversal"
+      (links ^ "fn accept(p: borrow uninit &mut Links) requires init_links(p.next, p.head) {}\n\
+                fn f() { let mut t: [Links; 2]; accept(&t[0]); }");
+    refused "a sub-slice with bounds that are not linear"
+      (slice ^ "fn f(n: {0..<2 as usize}) -> u8 { let mut t: [u8; 16]; return accept(t[n * n..<n * n + 2]); }");
+    refused "a slice of a field of an element"
+      (slice ^ "struct B { d: [u8; 8]; }\n\
+                fn f(n: {0..<2 as usize}) -> u8 { let mut t: [B; 2]; return accept(t[n].d[0..<8]); }");
+    refused "a pointer to a part of a scalar"
+      "fn accept(p: borrow uninit *u8) -> u8 requires init(p) { return unsafe { *p }; }\n\
+       fn f() -> u8 { let mut x: u32; return accept(&x as *u8); }";
+    Alcotest.test_case "requires init of a part: an element that was written" `Quick (fun () ->
+      ignore (infer (head ^ "fn f() -> usize { let mut t: [Links; 2]; zero_fill(&t); return accept(&t[0]); }")));
+  ]
+
 let named_groups_unisolated = [
+  "requires-part", requires_part_tests;
   "test-files", test_file_tests;
   "rejections", rejection_tests;
   "interface-decl", interface_decl_tests;
