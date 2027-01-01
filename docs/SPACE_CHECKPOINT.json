@@ -2,11 +2,11 @@
   "date": "2027-01-01",
   "event": "incremental",
   "decision": "measured",
-  "source_sha256": "c4976cce7e72f558c983a9741d1212b91a2a54f12d8c3cdca9ae1244ae915301",
-  "workload": "The AMD64 join on main 53e0dfa20: scripts/space_delta.py over both arm64 kernel.elf and kernel-production.elf against 53e0dfa20, and llvm-size of the AMD64 boot object. No workload was run, no image was booted for measurement and riscv32 image sizes were not measured.",
+  "source_sha256": "00e1c1aaabdc8e07c193747a7613e9e56225d7ee2e5263721537fe3732a04028",
+  "workload": "The typed user leaf of GitHub issue #2828 (slice S1) on main 8f100cdc0: scripts/space_delta.py over both arm64 kernel.elf and kernel-production.elf against 8f100cdc0. No workload was run, no image was booted for measurement and riscv32 and AMD64 image sizes were not measured.",
   "evidence": [
     "docs/SPACE_REVIEW.md"
   ],
-  "assessment": "Adopted. kernel.elf text grows 236 bytes on QEMU and on RPi5, production text 172 on QEMU and 188 on RPi5; data, BSS and usable_ram_start do not change.",
+  "assessment": "Adopted. Production text grows 196 bytes on QEMU and on RPi5, and test image text 180 and 196 bytes; data, BSS and usable_ram_start are unchanged. The change is a type of one word, so it adds no storage.",
   "next_trigger": "A block device on the SoC's board (SD card or flash), smaller block caches for the riscv32 images, fewer stack runs there, a second hart, or another change that adds storage, an allocation class or a feature."
 }
