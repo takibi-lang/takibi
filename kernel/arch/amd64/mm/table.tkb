@@ -45,6 +45,9 @@
 // - The page that a leaf change names is the number its caller gave. Nothing
 //   checks that the entry maps that page.
 // - Trusted: the direct map holds every table page, writable.
+// - Trusted: the published root is read by a plain load (GitHub issue #2911).
+//   The boot CPU stores it before it builds a root, and another CPU may read
+//   it only if it started after that store.
 
 use "kernel/lib/atomic_word.tkb";
 use "kernel/lib/phys_addr.tkb";
@@ -69,6 +72,15 @@ private const AMD64_CR4_GLOBAL_PAGES: usize = 0x80;
 
 // The physical address of the kernel's top table, 0 until it is published.
 private let mut amd64_kernel_root: AtomicWord;
+
+// The published root, by a plain load. Code that runs before kernel/mm turns
+// translation on (`!{mmu_off}`) reaches this through mmu_init_root, and it may
+// use no atomic, on AMD64 as on every target (GitHub issue #2911).
+private fn amd64_kernel_root_load() -> usize {
+    // The word of the cell above. Nothing writes it while it is read: the one
+    // store is before every read.
+    return unsafe { *((&amd64_kernel_root) as *usize) };
+}
 
 // One invlpg.
 extern fn amd64_invlpg(address: usize);
@@ -273,7 +285,7 @@ unsafe fn amd64_root_build(physical: PhysAddr, window: usize)
         -> Amd64RootBuild {
     static_assert(AMD64_USER_ROOT_PAGES == 3,
                   "a root is the three pages that are written here");
-    let kernel: usize = atomic_word_load(&amd64_kernel_root);
+    let kernel: usize = amd64_kernel_root_load();
     if (kernel == 0) { return Amd64RootBuild::NoKernelRoot; }
     if ((window & ((AMD64_USER_WINDOW_BYTES as usize) - 1)) != 0 ||
         window > AMD64_USER_END - (AMD64_USER_WINDOW_BYTES as usize)) {
@@ -328,7 +340,7 @@ private fn amd64_window_directory() -> usize {
                   AMD64_DIRECT_MAP_BASE + AMD64_DIRECT_MAP_BYTES ==
                       AMD64_STACK_WINDOW_BASE,
                   "one directory holds the window, past the direct map");
-    let root: usize = atomic_word_load(&amd64_kernel_root);
+    let root: usize = amd64_kernel_root_load();
     if (root == 0) { return 0; }
     // The published top table, and below it a table that an entry names.
     let pointers: usize = amd64_table_below(unsafe {
