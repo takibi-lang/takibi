@@ -5310,3 +5310,14 @@ image was booted for measurement, the added compare-and-swaps were not timed and
 riscv32 image sizes were not measured.
 
 Assessment: adopted. No new record, pool, stack or allocation class.
+
+## 2027-01-01 #2936: wait4's known-child question in its own function (linked images)
+
+Measured with `scripts/space_delta.py` against the branch's base, `62aabda6e`.
+The text of `kernel.elf` and of `kernel-production.elf` grows by 56 bytes on
+QEMU and on RPi5. Data, BSS and `usable_ram_start` do not change, and no data or
+read-only symbol of `kernel.elf` changes size. The growth was not attributed
+function by function. No workload was run, no image was booted for measurement
+and riscv32 image sizes were not measured.
+
+Assessment: adopted. No storage or allocation behavior changes.
