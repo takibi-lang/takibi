@@ -21,7 +21,7 @@ Each row records where it came from. The periods are not equally complete:
 
 | provenance | rows | dates | meaning |
 | --- | --- | --- | --- |
-| `audit` | 3311 | 2026-10-12 .. 2027-01-01 | a row of a session audit's defect table (complete from 2026-10-11) |
+| `audit` | 3319 | 2026-10-12 .. 2027-01-01 | a row of a session audit's defect table (complete from 2026-10-11) |
 | `issue+commit` | 485 | 2026-08-27 .. 2026-12-27 | reconstructed from a closed issue's Found-by and its closing commit only |
 | `intermittent` | 13 | 2026-09-29 .. 2026-12-09 | a live row of docs/KNOWN_INTERMITTENTS.md (cause not yet known) |
 | `wont-compile` | 11 | 2026-07-04 .. 2026-12-10 | a defect class of docs/wont-compile, enforced by the compiler |
@@ -69,7 +69,7 @@ every total and trend below leaves them out.
 
 | reason | rows |
 | --- | --- |
-| class `worker-slip` (a slip in a worker's own procedure) | 495 |
+| class `worker-slip` (a slip in a worker's own procedure) | 500 |
 | class `not-a-defect` (the row records no defect) | 87 |
 | `duplicate_of` set (a later copy of an earlier row) | 173 |
 
@@ -80,11 +80,11 @@ every total and trend below leaves them out.
 | class | counted rows |
 | --- | --- |
 | compiler | 673 |
-| kernel | 848 |
+| kernel | 849 |
 | linux_user | 27 |
 | model | 56 |
 | test | 595 |
-| tooling | 701 |
+| tooling | 703 |
 | docs | 115 |
 | hardware | 14 |
 | other | 36 |
@@ -98,21 +98,21 @@ every total and trend below leaves them out.
 | type-error | 79 |
 | compiler-lint | 41 |
 | runtime-check | 11 |
-| test | 919 |
+| test | 921 |
 | qemu | 77 |
 | hardware | 69 |
-| review | 1858 |
+| review | 1859 |
 | design | 11 |
 
 ### Prevention rung
 
 | rung | counted rows |
 | --- | --- |
-| type system | 575 |
+| type system | 576 |
 | compiler lint | 34 |
 | model check | 74 |
 | build check | 892 |
-| test | 800 |
+| test | 802 |
 | none | 690 |
 
 ## Trends by month (counted rows)
@@ -127,7 +127,7 @@ every total and trend below leaves them out.
 | 2026-10 | 147 | 323 | 7 | 23 | 254 | 226 | 48 | 5 | 5 | 0 | 0 | 1038 |
 | 2026-11 | 89 | 165 | 10 | 20 | 127 | 138 | 26 | 0 | 20 | 0 | 0 | 595 |
 | 2026-12 | 419 | 296 | 9 | 13 | 194 | 326 | 39 | 6 | 11 | 0 | 0 | 1313 |
-| 2027-01 | 1 | 3 | 0 | 0 | 0 | 1 | 0 | 0 | 0 | 0 | 0 | 5 |
+| 2027-01 | 1 | 4 | 0 | 0 | 0 | 3 | 0 | 0 | 0 | 0 | 0 | 8 |
 
 ### Found by
 
@@ -139,7 +139,7 @@ every total and trend below leaves them out.
 | 2026-10 | 31 | 11 | 7 | 367 | 31 | 26 | 560 | 5 | 1038 |
 | 2026-11 | 31 | 3 | 2 | 225 | 2 | 0 | 332 | 0 | 595 |
 | 2026-12 | 16 | 24 | 2 | 305 | 32 | 31 | 902 | 1 | 1313 |
-| 2027-01 | 0 | 1 | 0 | 1 | 0 | 2 | 1 | 0 | 5 |
+| 2027-01 | 0 | 1 | 0 | 3 | 0 | 2 | 2 | 0 | 8 |
 
 ### Prevention rung
 
@@ -151,7 +151,7 @@ every total and trend below leaves them out.
 | 2026-10 | 157 | 7 | 33 | 355 | 280 | 206 | 1038 |
 | 2026-11 | 91 | 2 | 18 | 173 | 84 | 227 | 595 |
 | 2026-12 | 309 | 22 | 17 | 340 | 419 | 206 | 1313 |
-| 2027-01 | 0 | 1 | 0 | 2 | 2 | 0 | 5 |
+| 2027-01 | 1 | 1 | 0 | 2 | 4 | 0 | 8 |
 
 ## Root cause (rows written from 2026-12-11)
 
@@ -1397,3 +1397,11 @@ every total and trend below leaves them out.
 | D7409 | 2027-01-01 | worker-slip | ran a QEMU lane runner outside make for repeat boots, so it had no session port block and two runs refused a busy port | none | #2939 |
 | D7410 | 2027-01-01 | worker-slip | continued a rebase with a ledger row that cited the hash from before the rebase | build check | #2939 |
 | D7411 | 2027-01-01 | compiler | borrow summaries of functions that call each other were computed with two rounds, so a caller missed an access or a returned place two calls away against that order, and a conflicting program was accepted | test | #2958 |
+| D7412 | 2027-01-01 | worker-slip | lines appended to a .expected file of linux_user lacked the carriage return that its other lines have, and linuxcheck failed once | none | #51 |
+| D7413 | 2027-01-01 | tooling | check_process_record_bare_uses.py read an authority type named in a guarded_by clause as a value that the struct holds, so it refused the two structs that declare such a field | test | #2135 |
+| D7414 | 2027-01-01 | worker-slip | a line appended to a .expected file of linux_user lacked the carriage return that its other lines have, and linuxcheck failed once | none | #51 |
+| D7415 | 2027-01-01 | tooling | check_process_record_bare_uses.py searched the joined text of the state files once for each private accessor name, so four more names took its controls past the CPU budget of a fast-gate member | test | #51 |
+| D7416 | 2027-01-01 | kernel | four takes of a process record write nothing, so two takes in one hold gave two owners, and an owner opened the record's own fields for writing | type system | #2620,#2135 |
+| D7417 | 2027-01-01 | worker-slip | the first cut of the reservation that replaces the owner had no state index, so a new record's or a reaper's reservation gave a Running token and installed a root | type system | #2135 |
+| D7418 | 2027-01-01 | worker-slip | a proof-only linear struct with a pointer field was passed in a register, and the test-only text of both test kernels passed its ceiling | build check | #2135 |
+| D7419 | 2027-01-01 | worker-slip | slice 3 of #2135 added a run-time stop on a start of a record that is not Ready, and the unlocked phase of the schedule contention probe starts one record from several cores by design, so every boot of the test kernel stopped there | test | #2135 |
