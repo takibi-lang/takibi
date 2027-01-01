@@ -8,8 +8,8 @@ and lists what a RISC-V arch layer must provide.
 ## 1. The arm64 contract the kernel relies on
 
 Lowering today (`lib/llvm_gen.ml`): `interrupt_wait()` is `WFE`,
-`interrupt_notify()` is `SEV`; on riscv32 they are calls (2.2). Other
-targets are refused at type checking (#1557). The idle loops use `wfi()` directly
+`interrupt_notify()` is `SEV`; on riscv32 (2.2) and an AMD64 kernel target
+(3) they are calls. Other targets are refused at type checking (#1557). The idle loops use `wfi()` directly
 (`cpu_wait_for_interrupt()` on the unlanded #1551 branch).
 
 The properties callers depend on:
@@ -133,9 +133,25 @@ of 2.2, not a replacement: harts without it use 2.2 unchanged.
   arrives after the check is delivered after `hlt` starts and wakes it.
   The same software event register and Dekker sleeping mask as 2.2 give
   C1; remote notify is a fixed-vector IPI via the local APIC.
+- `hlt` does not end for a pending interrupt while IF is clear, unlike
+  `wfi`. So the wait sets IF, and a caller must not be masked:
+  `arch_event_wait` declares `requires_irq_unmasked`, which the compiler
+  demands of it (2026-12-28). riscv32 accepts a masked caller.
+- The pair is the instruction builtin `sti_hlt`, and no builtin is `hlt`
+  alone, so no source can halt after a separate `sti`.
 - `monitor/mwait` (ring 0): `monitor &event[self]; check; mwait`. A store
   to the monitored line after `monitor` wakes `mwait`, as does an
   interrupt; the argument matches Zawrs. Optional; `hlt` is the baseline.
+
+`kernel/models/EventWait.tla` checks this form as variant `hltfixed`; variant
+`hltsplit` makes `sti` and `hlt` two steps and loses a wake.
+
+`kernel/arch/amd64/kernel/event_wait.tkb` implements the one-CPU part: the
+event word, set by a notify and by every trap return. The sleeping mask, its
+fences and the IPI are for a second CPU, which AMD64 does not start yet; the
+model's "remote" runs cover them. The AMD64 boot image checks the wait
+(`make amd64-boot-qemu`), and the same target shows that each of its cases
+refuses a planted defect.
 
 ## 4. What the RISC-V arch layer must provide
 

@@ -1,39 +1,66 @@
 // The AMD64 boot image after efi_entry.S has put it in the kernel half
-// (GitHub issue #2671): leave the firmware, load the GDT, TSS and IDT, build
-// the kernel's page tables and switch to them, then make one page fault on
-// purpose. NEVER RUN: no firmware, emulator or CPU has executed any of it.
+// (GitHub issue #2671): leave the firmware, load the GDT, TSS and IDT, read
+// what the firmware left (firmware.tkb), build the kernel's page tables and
+// switch to them, publish their top table and go on under a process root
+// built from it (GitHub issue #2803), measure and start the timer and the clock (#2699), check
+// the event wait (#2700), then make one page fault on purpose.
+// `make amd64-boot-qemu` runs it under QEMU and OVMF.
 //
 // The descriptor tables go in while the first mapping is live, so that a
 // fault while the page tables change is still reported.
 //
-// Current limitations (2026-12-27). Keep this list current as call sites
+// The seven objects the CPU reads are region backings: each is claimed once,
+// filled, handed to the CPU by address, and its region is given up, so no
+// later code of the program can reach it.
+//
+// Current limitations (2026-12-30). Keep this list current as call sites
 // change.
-// - Never run. `make amd64-boot-image` builds it and no lane starts it.
+// - Run only under QEMU and OVMF, and no aggregate runs that lane.
 // - The raw sites stand here and in fault.tkb, and not yet in a small
 //   architecture layer with typed interfaces.
-// - No memory map, command line or ACPI root is read, and nothing but the
-//   image and no device is mapped.
-// - The boot CPU only, with interrupts masked from ExitBootServices on. No
-//   timer.
-// - A CPU without NX, SMEP and SMAP is refused.
+// - Nothing can change a table after it is loaded, but for the device space,
+//   whose directory the tables name (mm/device_space.tkb). A second CPU
+//   needs an owner that is kept, not released.
+// - Nothing is mapped but the image, the local APIC's page, the PCI
+//   configuration windows, the BARs that a driver asks for and the direct map
+//   of RAM, which nothing reads yet.
+// - What firmware.tkb reads stays on this stack, but for the ACPI platform
+//   record (too large for the frame): the direct map is made from the memory
+//   map, and no allocator and no driver takes anything else yet.
+// - The process root has nothing in its user window, and no program runs:
+//   kernel/mm, which makes the roots of processes, is not linked.
+// - The boot CPU only. Interrupts are masked from ExitBootServices on, but
+//   for the second in which the clock is timed and for the event check.
+// - A CPU without NX, SMEP, SMAP or an APIC is refused, and so is one whose
+//   APIC the firmware left in x2APIC mode or disabled.
+// - The timer is stopped before the deliberate fault: the image does not go
+//   on running with a tick.
 // - Until lidt, a fault goes to the firmware's handlers.
 // - The serial port alone reports: there is no console on the screen.
-// - Trusted: load_physical is where the image is, and the linker's symbols
-//   bound its sections in the order of link.ld.
+// - Trusted: load_physical is where the image is, the linker's symbols bound
+//   its sections in the order of link.ld, and the frame that amd64_lapic_frame
+//   (clock.tkb) answers holds the local APIC's registers.
 
-// --require-execution-model asks for its constants in the program; this file
-// is exempt in kernel/EXECUTION_MODEL.
+// --require-execution-model asks for its constants in the program.
 use "kernel/lib/execution_model.tkb";
 
+use "kernel/arch/@/boot/clock.tkb";
+use "kernel/arch/@/boot/devices.tkb";
+use "kernel/arch/@/boot/event_check.tkb";
 use "kernel/arch/@/boot/fault.tkb";
+use "kernel/arch/@/boot/tables.tkb";
+use "kernel/arch/@/boot/firmware.tkb";
+use "kernel/arch/@/boot/pci_report.tkb";
 use "kernel/arch/@/kernel/com1.tkb";
 use "kernel/arch/@/kernel/cpu_control.tkb";
 use "kernel/arch/@/kernel/descriptors.tkb";
-use "kernel/arch/@/mm/page_table.tkb";
+use "kernel/arch/@/kernel/timer.tkb";
+use "kernel/arch/@/mm/device_space.tkb";
+use "kernel/arch/@/mm/table.tkb";
+use "kernel/arch/@/mm/user_root.tkb";
+use "kernel/lib/phys_addr.tkb";
+use "kernel/platform/pc/mmu_layout.tkb";
 
-extern fn amd64_efi_get_memory_map(system_table: usize) -> usize;
-extern fn amd64_efi_exit_boot_services(system_table: usize,
-                                       image_handle: usize) -> usize;
 extern fn amd64_load_segments();
 
 extern symbol amd64_image_base;
@@ -51,105 +78,85 @@ extern symbol amd64_double_fault_stack_guard;
 extern symbol amd64_double_fault_stack_top;
 extern symbol amd64_trap_stubs;
 
-// The CPU reads all of these; every use is in `unsafe` for that reason.
-let mut amd64_kernel_tables: Amd64PageTables;
-let mut amd64_gdt: Amd64Gdt;
-let mut amd64_tss: Amd64Tss;
-let mut amd64_idt: Amd64Idt;
-let mut amd64_gdt_pointer: Amd64TablePointer;
-let mut amd64_idt_pointer: Amd64TablePointer;
+// The CPU reads each of these, and the page tables of tables.tkb. The claim of
+// a region says who writes it, not when the CPU reads it: that order is the
+// code's below.
+private region let mut amd64_gdt: [Amd64Gdt; 1];
+private region let mut amd64_tss: [Amd64Tss; 1];
+private region let mut amd64_idt: [Amd64Idt; 1];
+private region let mut amd64_gdt_pointer: [Amd64TablePointer; 1];
+private region let mut amd64_idt_pointer: [Amd64TablePointer; 1];
+private region let mut amd64_acpi: [AcpiPlatform; 1];
+// The process root that the boot runs under: the CPU walks it from the load
+// of CR3 on.
+private region let mut amd64_first_root: [Amd64UserRoot; 1];
 
-fn amd64_refuse(why: []const u8) !{noreturn} {
-    com1_print(bs"takibi amd64: cannot boot: ");
-    com1_print(why);
-    com1_print(bs"\r\n");
-    amd64_halt();
+fn amd64_image_layout(layout: borrow uninit &mut Amd64ImageLayout) {
+    layout.image_base = amd64_image_base;
+    layout.text_start = amd64_text_start;
+    layout.text_end = amd64_text_end;
+    layout.rodata_start = amd64_rodata_start;
+    layout.rodata_end = amd64_rodata_end;
+    layout.data_start = amd64_data_start;
+    layout.image_end = amd64_image_end;
+    layout.boot_stack_guard = amd64_boot_stack_guard;
+    layout.boot_stack_top = amd64_boot_stack_top;
+    layout.nmi_stack_guard = amd64_nmi_stack_guard;
+    layout.nmi_stack_top = amd64_nmi_stack_top;
+    layout.double_fault_stack_guard = amd64_double_fault_stack_guard;
+    layout.double_fault_stack_top = amd64_double_fault_stack_top;
+    layout.trap_stubs = amd64_trap_stubs;
 }
 
-// The firmware asks for the memory map's key, and may have changed the map
-// between the two calls: then both are made once more.
-fn amd64_leave_firmware(system_table: usize, image_handle: usize) {
-    for attempt: usize in 0..<2 {
-        // The thunks of efi_entry.S, under the first mapping, which keeps
-        // the firmware's addresses.
-        let map_status: usize =
-            unsafe { amd64_efi_get_memory_map(system_table) };
-        if (map_status != 0) { amd64_refuse(bs"GetMemoryMap failed"); }
-        let exit_status: usize = unsafe {
-            amd64_efi_exit_boot_services(system_table, image_handle)
-        };
-        if (exit_status == 0) { return; }
-    }
-    amd64_refuse(bs"ExitBootServices failed");
-}
+// The boot CPU, once, with interrupts masked. The CPU reads the tables from
+// the lgdt, ltr and lidt on.
+fn amd64_load_descriptor_tables(layout: &Amd64ImageLayout) {
+    let RegionOf(Amd64Gdt)::Taken(gdt) = region_of(amd64_gdt) else {
+        RegionOf(Amd64Gdt)::Gone => { amd64_refuse_claimed(); return; }
+    };
+    let RegionOf(Amd64Tss)::Taken(tss) = region_of(amd64_tss) else {
+        RegionOf(Amd64Tss)::Gone => { amd64_refuse_claimed(); return; }
+    };
+    let RegionOf(Amd64Idt)::Taken(idt) = region_of(amd64_idt) else {
+        RegionOf(Amd64Idt)::Gone => { amd64_refuse_claimed(); return; }
+    };
+    let RegionOf(Amd64TablePointer)::Taken(gdt_pointer) =
+        region_of(amd64_gdt_pointer)
+    else {
+        RegionOf(Amd64TablePointer)::Gone => {
+            amd64_refuse_claimed();
+            return;
+        }
+    };
+    let RegionOf(Amd64TablePointer)::Taken(idt_pointer) =
+        region_of(amd64_idt_pointer)
+    else {
+        RegionOf(Amd64TablePointer)::Gone => {
+            amd64_refuse_claimed();
+            return;
+        }
+    };
 
-fn amd64_load_descriptor_tables() {
-    // The boot CPU, once, with interrupts masked: no other use of these
-    // exists, and the CPU reads them from here on.
+    let task = amd64_describe_tss(gdt, tss, layout);
+    let segments = amd64_point_at_gdt(gdt_pointer, gdt);
+    let gates = amd64_point_at_idt(idt_pointer, idt, layout);
     unsafe {
-        amd64_tss_fill(&amd64_tss, amd64_boot_stack_top as u64,
-                       amd64_nmi_stack_top as u64,
-                       amd64_double_fault_stack_top as u64);
-        amd64_gdt_fill(&amd64_gdt, ((&amd64_tss) as usize) as u64);
-        amd64_idt_fill(&amd64_idt, amd64_trap_stubs as u64);
-        amd64_table_pointer_fill(&amd64_gdt_pointer,
-            ((&amd64_gdt) as usize) as u64,
-            (AMD64_GDT_WORDS * 8 - 1) as u16);
-        amd64_table_pointer_fill(&amd64_idt_pointer,
-            ((&amd64_idt) as usize) as u64,
-            (AMD64_IDT_GATES * 16 - 1) as u16);
-        lgdt((&amd64_gdt_pointer) as usize);
+        lgdt((region_at(gdt_pointer, 0)) as usize);
         amd64_load_segments();
         ltr(AMD64_TSS_SELECTOR as usize);
-        lidt((&amd64_idt_pointer) as usize);
+        lidt((region_at(idt_pointer, 0)) as usize);
     }
+
+    // The CPU has the tables from here on. No claim answers twice, so no
+    // code reaches them again.
+    region_release(task);
+    region_release(segments);
+    region_release(gates);
+    region_release(gdt_pointer);
+    region_release(idt_pointer);
 }
 
-// Map [start, end) of the image to where it was loaded.
-fn amd64_map_image(start: usize, end: usize, load_physical: usize,
-                   kind: Amd64PageKind) {
-    if (start == end) { return; }
-    // The boot CPU, before CR3 names these tables.
-    let result: Amd64MapResult = unsafe {
-        amd64_pt_map(&amd64_kernel_tables, start as u64,
-            (start - amd64_image_base + load_physical) as u64,
-            (end - start) as u64, kind)
-    };
-    match result {
-        Amd64MapResult::Mapped => {}
-        Amd64MapResult::Unaligned => { amd64_refuse(bs"unaligned"); }
-        Amd64MapResult::OutsideKernel => { amd64_refuse(bs"outside"); }
-        Amd64MapResult::BadPhysical => { amd64_refuse(bs"bad frame"); }
-        Amd64MapResult::AlreadyMapped => { amd64_refuse(bs"mapped twice"); }
-        Amd64MapResult::OutOfTables => { amd64_refuse(bs"out of tables"); }
-        Amd64MapResult::ForeignTable => { amd64_refuse(bs"foreign table"); }
-    }
-}
-
-// The image and nothing else: W^X, and no mapping of the guard pages.
-fn amd64_build_tables(load_physical: usize) {
-    // The boot CPU, before CR3 names these tables.
-    let tables: usize = unsafe { (&amd64_kernel_tables) as usize };
-    unsafe {
-        amd64_pt_init(&amd64_kernel_tables,
-            (tables - amd64_image_base + load_physical) as u64);
-    }
-    amd64_map_image(amd64_text_start, amd64_text_end, load_physical,
-                    Amd64PageKind::KernelText);
-    amd64_map_image(amd64_rodata_start, amd64_rodata_end, load_physical,
-                    Amd64PageKind::KernelRodata);
-    amd64_map_image(amd64_data_start, amd64_boot_stack_guard, load_physical,
-                    Amd64PageKind::KernelData);
-    amd64_map_image(amd64_boot_stack_guard + 4096, amd64_nmi_stack_guard,
-                    load_physical, Amd64PageKind::KernelData);
-    amd64_map_image(amd64_nmi_stack_guard + 4096,
-                    amd64_double_fault_stack_guard, load_physical,
-                    Amd64PageKind::KernelData);
-    amd64_map_image(amd64_double_fault_stack_guard + 4096, amd64_image_end,
-                    load_physical, Amd64PageKind::KernelData);
-}
-
-fn amd64_use_tables(features: &Amd64CpuFeatures) {
+fn amd64_use_tables(root: u64, features: &Amd64CpuFeatures) {
     // NX and write protection first: the new entries have the NX bit. Global
     // pages are off while CR3 changes, which drops the old translations.
     // SMEP and SMAP come last, when no page of ring 3 is mapped.
@@ -157,8 +164,96 @@ fn amd64_use_tables(features: &Amd64CpuFeatures) {
         wrmsr_efer(amd64_efer_for_kernel(rdmsr_efer()));
         write_cr0(amd64_cr0_for_kernel(read_cr0()));
         write_cr4(amd64_cr4_before_tables(read_cr4()));
-        write_cr3(amd64_pt_root(&amd64_kernel_tables) as usize);
+        write_cr3(root as usize);
         write_cr4(amd64_cr4_for_kernel(read_cr4(), features));
+        // The same root is the one that every process root copies the
+        // kernel's half from (mm/table.tkb): its tables are boot/tables.tkb's,
+        // which stay, their region given up, and every top entry that the
+        // kernel has is made there.
+        amd64_kernel_root_publish((root as usize) as PhysAddr);
+    }
+}
+
+// Build a process root from the published tables in `run` and go on under
+// it, at the physical address that the image's distance gives, so that the rest of the boot (the timer, the device space, the fault
+// report) shows that its kernel half maps what the kernel uses. Its window is
+// empty. CR3 keeps the root's address, so the region goes through.
+fn amd64_load_process_root(run: sink region(Amd64UserRoot)[r, 1],
+                           layout: &Amd64ImageLayout, load_physical: usize)
+        -> region(Amd64UserRoot)[r, 1] {
+    let physical: PhysAddr =
+        (((region_at(run, 0)) as usize) - layout.image_base +
+         load_physical) as PhysAddr;
+    // The pages are the region's, which nothing else names and no CPU uses
+    // yet.
+    match unsafe { amd64_root_build(physical, USER_TEXT_VA) } {
+        Amd64RootBuild::Built => {}
+        Amd64RootBuild::NoKernelRoot => { amd64_refuse(bs"no published root"); }
+        Amd64RootBuild::BadWindow => { amd64_refuse(bs"bad window"); }
+        Amd64RootBuild::UserInKernelHalf => {
+            amd64_refuse(bs"a user entry in the kernel half");
+        }
+    }
+    // The built root's kernel half is the published one, which maps this
+    // code, its data and its stack.
+    unsafe { amd64_root_load(physical); }
+    // The global translations of the old tables are dropped too, so that what
+    // runs from here on is walked in the new root.
+    amd64_flush_global();
+    // The words were written by the direct map; read at the image's address
+    // they show that the two name the same frames.
+    let built: &mut Amd64UserRoot = region_at(run, 0);
+    if (built.pointers[0] !=
+            amd64_user_table_entry((physical as usize) as u64 + 8192)) {
+        amd64_refuse(bs"the root is not at its physical address");
+    }
+    return run;
+}
+
+fn amd64_enter_process_root(layout: &Amd64ImageLayout,
+                            load_physical: usize) {
+    let RegionOf(Amd64UserRoot)::Taken(run) = region_of(amd64_first_root) else {
+        RegionOf(Amd64UserRoot)::Gone => {
+            amd64_refuse_claimed();
+            return;
+        }
+    };
+    let loaded = amd64_load_process_root(run, layout, load_physical);
+    region_release(loaded);
+    com1_print(bs"takibi amd64: running under a process root\r\n");
+}
+
+fn amd64_attach_lapic(phase: borrow BootPhase[boot]) {
+    // The page that amd64_build_tables mapped uncached at this address, and
+    // that only the timer's handle reaches.
+    let window: RegionBytes = unsafe {
+        region_bytes_assume(AMD64_LAPIC_ADDRESS, AMD64_LAPIC_BYTES)
+    };
+    match amd64_lapic_attach(phase, window) {
+        IoAttach::TooSmall => { amd64_refuse(bs"the APIC window"); }
+        IoAttach::Attached => {}
+    }
+}
+
+fn amd64_attach_devices(phase: borrow BootPhase[boot]) {
+    // The device space, which amd64_build_tables linked and where only
+    // device registers are mapped.
+    // One window for each width of access (devices.tkb).
+    let words: RegionBytes = unsafe {
+        region_bytes_assume(AMD64_DEVICE_SPACE as usize,
+                            AMD64_DEVICE_SPACE_BYTES)
+    };
+    let halves: RegionBytes = unsafe {
+        region_bytes_assume(AMD64_DEVICE_SPACE as usize,
+                            AMD64_DEVICE_SPACE_BYTES)
+    };
+    let bytes: RegionBytes = unsafe {
+        region_bytes_assume(AMD64_DEVICE_SPACE as usize,
+                            AMD64_DEVICE_SPACE_BYTES)
+    };
+    match amd64_devices_attach(phase, words, halves, bytes) {
+        IoAttach::TooSmall => { amd64_refuse(bs"the device space"); }
+        IoAttach::Attached => {}
     }
 }
 
@@ -167,10 +262,39 @@ fn amd64_boot_main(image_handle: usize, system_table: usize,
                    load_physical: usize) !{noreturn} {
     com1_init();
     com1_print(bs"takibi amd64: entered\r\n");
-    amd64_leave_firmware(system_table, image_handle);
+    match amd64_leave_firmware(system_table, image_handle) {
+        Amd64LeaveResult::Left => {}
+        Amd64LeaveResult::NoMemoryMap => {
+            amd64_refuse(bs"GetMemoryMap failed");
+        }
+        Amd64LeaveResult::StillThere => {
+            amd64_refuse(bs"ExitBootServices failed");
+        }
+    }
     cli_irq();
-    amd64_load_descriptor_tables();
+    let mut layout: Amd64ImageLayout;
+    amd64_image_layout(&layout);
+    amd64_load_descriptor_tables(&layout);
     com1_print(bs"takibi amd64: GDT, TSS and IDT loaded\r\n");
+
+    // Under the first mapping, which keeps the firmware's addresses.
+    let mut memory: BootMemoryMap;
+    boot_memory_map_clear(&memory);
+    let mut hardware: BootHardware;
+    boot_hardware_clear(&hardware);
+    let RegionOf(AcpiPlatform)::Taken(acpi) = region_of(amd64_acpi) else {
+        RegionOf(AcpiPlatform)::Gone => { amd64_refuse_claimed(); return; }
+    };
+    let platform: &mut AcpiPlatform = region_at(acpi, 0);
+    acpi_platform_clear(platform);
+    match amd64_read_firmware(system_table, load_physical,
+                              amd64_image_end - amd64_image_base, &memory,
+                              &hardware, platform) {
+        Amd64FirmwareResult::Read => {}
+        Amd64FirmwareResult::BadMemoryMap => {
+            amd64_refuse(bs"no usable memory map");
+        }
+    }
 
     let mut features: Amd64CpuFeatures =
         amd64_cpu_features(cpuid_eax(0, 0), cpuid_ebx(7, 0),
@@ -179,9 +303,43 @@ fn amd64_boot_main(image_handle: usize, system_table: usize,
     if (features.no_execute == false) { amd64_refuse(bs"no NX"); }
     if (features.smep == false) { amd64_refuse(bs"no SMEP"); }
     if (features.smap == false) { amd64_refuse(bs"no SMAP"); }
-    amd64_build_tables(load_physical);
-    amd64_use_tables(&features);
+    let mut lapic_physical: usize = 0;
+    match amd64_lapic_frame() {
+        Amd64LapicFrame::NoApic => { amd64_refuse(bs"no APIC"); }
+        Amd64LapicFrame::Disabled => {
+            amd64_refuse(bs"the APIC is disabled");
+        }
+        Amd64LapicFrame::X2apic => {
+            amd64_refuse(bs"the APIC is in x2APIC mode");
+        }
+        Amd64LapicFrame::Frame(frame) => { lapic_physical = frame; }
+    }
+    let root: u64 = amd64_make_tables(&layout, load_physical, lapic_physical,
+                                      &memory);
+    amd64_use_tables(root, &features);
     com1_print(bs"takibi amd64: kernel page tables loaded\r\n");
+    amd64_enter_process_root(&layout, load_physical);
+
+    // The one boot phase of this image, on the boot CPU alone.
+    let mut phase = boot_phase_mint();
+    amd64_attach_lapic(phase);
+    amd64_attach_devices(phase);
+    amd64_devices_open(phase, &hardware, platform, lapic_physical);
+    region_release(acpi);
+    boot_phase_end(phase);
+    amd64_report_pci_functions(&hardware);
+    match amd64_start_clock() {
+        Amd64ClockStart::NoReference => {
+            amd64_refuse(bs"the PIT does not count");
+        }
+        Amd64ClockStart::Unusable => {
+            amd64_refuse(bs"a timer's rate is impossible");
+        }
+        Amd64ClockStart::Timed => {}
+    }
+    sti_irq();
+    amd64_event_check();
+    cli_irq();
 
     // The deliberate fault: a write to the guard page of the boot stack.
     com1_print(bs"takibi amd64: writing to a guard page\r\n");

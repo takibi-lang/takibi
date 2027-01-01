@@ -1,0 +1,61 @@
+ok   the area is 64-byte aligned and rsp is 8 modulo 16
+ok   the frame lies where the placement says, below the red zone
+ok   rt_sigreturn finds it at rsp - 8
+ok   the handler gets the signal, siginfo and ucontext, and rax 0
+ok   restorer, uc_flags and uc_link
+ok   si_signo at the siginfo offset
+ok   sigcontext holds the registers as amd64_sigcontext_save writes them
+ok   eflags
+ok   cs, gs, fs and ss
+ok   fpstate
+ok   rt_sigreturn's checks take it, with rax from the frame
+ok   and every other register comes back
+ok   the software bytes and both magic words
+ok   xmm0 and MXCSR where the area says
+ok   as built: linux restores, takibi restores
+ok   every flag: linux restores, takibi restores
+ok   cs with RPL 0: linux restores, takibi restores
+ok   cs of another segment: linux ends, takibi ends
+ok   ss 0, strict: linux ends, takibi ends
+ok   ss 0, not strict: linux restores, takibi restores
+ok   ss with RPL 0: linux restores, takibi restores
+ok   gs and fs: linux restores, takibi restores
+ok   rip not canonical: linux ends, takibi ends
+ok   rsp not canonical: linux restores, takibi restores
+ok   no area: linux restores, takibi restores
+ok   a reserved MXCSR bit: linux ends, takibi ends
+ok   XSTATE_BV bit 62: linux ends, takibi ends
+ok   XCOMP_BV: linux ends, takibi ends
+ok   header byte 16: linux ends, takibi ends
+ok   XSTATE_BV without SSE: linux restores, takibi restores
+ok   xfeatures without SSE: linux restores, takibi restores
+ok   xfeatures without SSE, a reserved MXCSR bit: linux restores, takibi restores
+ok   first magic broken: linux restores, takibi restores
+ok   second magic broken: linux restores, takibi restores
+ok   xstate_size too large: linux restores, takibi restores
+ok   xstate_size 575: linux restores, takibi restores
+ok   xstate_size over extended_size: linux restores, takibi restores
+ok   legacy, a reserved MXCSR bit: linux ends, takibi ends
+ok   area 8 past 64: linux ends, takibi ends
+ok   area 16 past 64: linux ends, takibi ends
+ok   legacy area 16 past 64: linux restores, takibi restores
+ok   legacy area 8 past 64: linux ends, takibi ends
+ok   uc_flags 0: linux restores, takibi restores
+ok   the red zone, and no wrap below it
+ok   no frame below the lowest one that fits
+ok   for every alignment of the top, the frame ends below it
+ok   rt_sigreturn with rsp below 8 has no frame
+ok   the canonical halves and the hole between
+ok   a rip that iretq refuses becomes one that faults in ring 3
+ok   a handler starts with TF, DF and RF clear and Takibi's selectors
+ok   IOPL and a clear IF stay out; a canonical kernel address goes to ring 3
+ok   a refused sigcontext changes nothing
+ok   AVX state is refused where XCR0 has none
+ok   the YMM halves are asked for only where all three say so
+ok   features not asked for are initialized, and the rest of the header cleared
+ok   an MXCSR_MASK of 0 stands for 0xFFBF, which has no DAZ
+ok   with neither SSE nor AVX asked for, MXCSR is the initial one
+ok   AVX asked for where XCR0 has none asks for nothing
+ok   an AVX area is one only where XCR0 has AVX
+ok   a sealed area: the software bytes, x87 and SSE marked, the rest cleared
+failures 0

@@ -17,3 +17,4 @@ kernel/platform/qemu/device_map.tkb	0	3	virtio-mmio magic and device-id probes d
 kernel/tests/qemu/dma/virtio_blk_fixture.tkb	1	5	test-only simulated device: descriptor status, block avail and used index read and shared block/net used-entry publication; never CPU-side buffer access or an authority mint
 kernel/arch/amd64/boot/main.tkb	0	1	the AMD64 boot image writes one byte of its stack guard page, to show that the page faults (#2671; reviewed decision on #637, 2026-12-28)
 kernel/mm/memory_map.tkb	2	0	the memory mint: page bytes and a probe of a fresh run's tails (#744)
+kernel/arch/amd64/mm/table.tkb	3	0	the load and the store of an entry of a live AMD64 user table, through the direct map (#2828; maintainer decision D5 of #2803, 2026-12-28); and the plain load of the published kernel root, which a function that runs before translation is on may reach (#2911, maintainer decision 2026-12-31)

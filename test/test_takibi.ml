@@ -20927,19 +20927,44 @@ let amd64_instructions dump symbol =
              else take ((address, text) :: acc) rest) in
   take [] (skip (String.split_on_char '\n' dump))
 
+(* The vectors that can arrive in ring 0 with the program's GS base (#2761):
+   debug, NMI, double fault, and the #NP, #SS, #GP of an iretq, and machine
+   check. *)
+let amd64_gs_unknown_vectors = [1; 2; 8; 11; 12; 13; 18]
+(* GitHub issue #2819: those of them on an IST stack. *)
+let amd64_ist_vectors = [1; 2; 8; 18]
+
 (* The vectors whose stub at [symbol] + 16 * vector is wrong: it must push a
    zero where the CPU pushes no error code, push its vector, and jump to the
-   code after the last stub. The list of vectors with an error code is the
-   CPU's (Intel SDM volume 3; AMD APM volume 2 for 29 and 30). *)
+   code after the last stub -- the vectors above to bodies of their own, which
+   the stubs of vectors 11 (that of the GS base alone), 1 (that of a refused
+   second trap) and 2 (the NMI's, #2830) name, and the others to the first.
+   The list of vectors with an error code is the CPU's (Intel SDM volume 3;
+   AMD APM volume 2 for 29 and 30). *)
 let amd64_stub_faults instructions =
   let base = fst (List.hd instructions) in
   let common = base + 256 * 16 in
+  let stub_of vector =
+    let at = base + 16 * vector in
+    List.filter_map (fun (address, text) ->
+      if address >= at && address < at + 16 && text <> "int3" then
+        Some (address, text) else None) instructions in
+  let target vector =
+    let text = snd (List.hd (List.rev (stub_of vector))) in
+    match String.split_on_char ' ' text with
+    | "jmp" :: hex :: _ -> int_of_string hex
+    | _ -> Alcotest.failf "stub of vector %d ends in %s" vector text in
+  let unknown = target 11 and ist = target 1 and nmi = target 2 in
+  if List.length (List.sort_uniq compare [common; unknown; ist; nmi]) <> 4 then
+    Alcotest.fail "the stubs of vectors 1, 2 and 11 have no bodies of their own";
   List.filter (fun vector ->
     let at = base + 16 * vector in
-    let stub =
-      List.filter_map (fun (address, text) ->
-        if address >= at && address < at + 16 && text <> "int3" then
-          Some (address, text) else None) instructions in
+    let stub = stub_of vector in
+    let body =
+      if vector = 2 then nmi
+      else if List.mem vector amd64_ist_vectors then ist
+      else if List.mem vector amd64_gs_unknown_vectors then unknown
+      else common in
     let pushes =
       (if List.mem vector [8; 10; 11; 12; 13; 14; 17; 21; 29; 30] then []
        else ["pushq $0x0"])
@@ -20949,12 +20974,19 @@ let amd64_stub_faults instructions =
         first <> at
         || List.map snd stub <> pushes @ [jump]
         || not (String.starts_with
-                  ~prefix:(Printf.sprintf "jmp 0x%x " common) jump)
+                  ~prefix:(Printf.sprintf "jmp 0x%x " body) jump)
     | _ -> true) (List.init 256 Fun.id)
 
 (* Jump and call targets depend on where a function lands. *)
 let amd64_without_targets (_, text) =
   if String.starts_with ~prefix:"je " text then "je"
+  else if String.starts_with ~prefix:"js " text then "js"
+  else if String.starts_with ~prefix:"jne " text then "jne"
+  else if String.starts_with ~prefix:"jb " text then "jb"
+  else if String.starts_with ~prefix:"jae " text then "jae"
+  else if String.starts_with ~prefix:"leaq " text
+          && Takibi.Text_search.contains text "(%rip)" then "leaq (%rip), %rax"
+  else if String.starts_with ~prefix:"jmp " text then "jmp"
   else if String.starts_with ~prefix:"callq " text then "callq"
   else match String.index_opt text ':' with
     | Some i when String.ends_with ~suffix:"-0x4" text ->
@@ -20969,7 +21001,8 @@ let amd64_without_padding instructions =
        | rest -> rest in
      drop (List.rev instructions))
 
-(* The code after the stubs and the restore, as the frame's offsets say. *)
+(* The four bodies after the stubs and the restore of exception_restore, as
+   the frame's offsets say. *)
 let amd64_frame_code () =
   let offset field =
     let rec index i = function
@@ -20983,27 +21016,143 @@ let amd64_frame_code () =
   (* 22 fields are 176 bytes; 8 more keep the stack aligned after the seven
      words of the CPU and the stub. *)
   let allocation = 184 in
-  let restore =
+  let pushes =
     List.mapi (fun i word -> "pushq " ^ at (offset word + 8 * i))
       ["ss"; "rsp"; "rflags"; "cs"; "rip"]
-    @ List.map (fun r -> "movq " ^ at (offset r + 40) ^ ", %" ^ r) registers
-    @ ["testb $0x3, 0x8(%rsp)"; "je"; "swapgs"; "iretq"] in
-  let entry =
+  and loads =
+    List.map (fun r -> "movq " ^ at (offset r + 40) ^ ", %" ^ r) registers in
+  let restore =
+    pushes @ loads @ ["testb $0x3, 0x8(%rsp)"; "je"; "swapgs"; "iretq"] in
+  (* The second body returns by the cs it goes to or by %ebx, tested before
+     the loads that overwrite %ebx. *)
+  let restore_of_unknown =
+    pushes
+    @ ["movq 0x8(%rsp), %rax"; "andl $0x3, %eax"; "orl %ebx, %eax"]
+    @ loads @ ["je"; "swapgs"; "iretq"] in
+  let saves =
     ["pushq $0x2"; "popfq"; Printf.sprintf "subq $0x%x, %%rsp" allocation]
-    @ List.map (fun r -> "movq %" ^ r ^ ", " ^ at (offset r)) registers
-    @ ["testb $0x3, " ^ at (allocation + 24); "je"; "swapgs"]
-    @ List.concat (List.mapi (fun i word ->
+    @ List.map (fun r -> "movq %" ^ r ^ ", " ^ at (offset r)) registers in
+  (* GitHub issue #2820: lfence where the paths of the conditional swapgs
+     join (CVE-2019-1125), so no path goes on before the test is settled. *)
+  let by_cs =
+    ["testb $0x3, " ^ at (allocation + 24); "je"; "swapgs"; "lfence"] in
+  (* GitHub issue #2761: from ring 0, IA32_GS_BASE (0xc0000101) says whose
+     the GS base is. *)
+  let by_base_above allocation =
+    ["xorl %ebx, %ebx"; "testb $0x3, " ^ at (allocation + 24); "je";
+     "swapgs"; "jmp"; "movl $0xc0000101, %ecx # imm = 0xC0000101"; "rdmsr";
+     "testl %edx, %edx"; "js"; "swapgs"; "movl $0x1, %ebx"; "lfence"] in
+  let by_base = by_base_above allocation in
+  let body_above allocation =
+    List.concat (List.mapi (fun i word ->
         ["movq " ^ at (allocation + 8 * i) ^ ", %rax";
          "movq %rax, " ^ at (offset word)])
         ["vector"; "error_code"; "rip"; "cs"; "rflags"; "rsp"; "ss"])
     @ ["xorl %ebp, %ebp"; "movq %rsp, %rdi"; "callq";
-       "R_X86_64_PLT32 d-0x4"; "cli"; "movq %rax, %rsp"]
-    @ restore in
+       "R_X86_64_PLT32 d-0x4"; "cli"; "movq %rax, %rsp"] in
+  let body = body_above allocation in
+  let entry = saves @ by_cs @ body @ restore in
+  let entry_of_unknown = saves @ by_base @ body @ restore_of_unknown in
+  (* GitHub issue #2819: the third body, of the vectors on an IST stack, has
+     16 bytes more, of which the word above the frame marks the stack in use
+     (0x49535442, "ISTB"). From ring 0 it is tested before it is set, and a
+     marked stack raises #UD with the vector and rip in rdi and rsi, with
+     every breakpoint off (DR7 0x400). The return clears the mark through
+     %r12. *)
+  let ist_allocation = allocation + 16 in
+  let mark = 176 + 8 in
+  let ist_saves =
+    ["pushq $0x2"; "popfq";
+     Printf.sprintf "subq $0x%x, %%rsp" ist_allocation]
+    @ List.map (fun r -> "movq %" ^ r ^ ", " ^ at (offset r)) registers in
+  let test_of_mark =
+    ["testb $0x3, " ^ at (ist_allocation + 24); "jne";
+     "cmpq $0x49535442, " ^ at mark ^ " # imm = 0x49535442"; "je";
+     "movq $0x49535442, " ^ at mark ^ " # imm = 0x49535442";
+     "leaq " ^ at mark ^ ", %r12"]
+  and restore_of_ist =
+    pushes
+    @ ["movq 0x8(%rsp), %rax"; "andl $0x3, %eax"; "orl %ebx, %eax";
+       "movq $0x0, (%r12)"]
+    @ loads @ ["je"; "swapgs"; "iretq"]
+  and refusal =
+    ["movq " ^ at ist_allocation ^ ", %rdi";
+     "movq " ^ at (ist_allocation + 16) ^ ", %rsi";
+     "movl $0x400, %eax # imm = 0x400"; "movq %rax, %dr7"; "ud2";
+     "cli"; "hlt"; "jmp"] in
+  let entry_of_ist =
+    ist_saves @ by_base_above ist_allocation @ test_of_mark @ body_above ist_allocation
+    @ restore_of_ist @ refusal in
+  (* GitHub issue #2830: the fourth body, of the NMI, with the same 16 bytes.
+     An NMI that interrupted the return of another, from the reading of the
+     mark to the iretq, takes its place; one that finds the mark leaves
+     0x49535443 in it and returns at once. The words are copied into the
+     frame first, and the frame resumed is the one saved: nothing moves rsp
+     to what dispatch returned. *)
+  let marked = "$0x49535442" and latched = "$0x49535443" in
+  let imm value address =
+    Printf.sprintf "%s, %s # imm = 0x%s" value address
+      (String.sub value 3 (String.length value - 3)) in
+  let call =
+    ["xorl %ebp, %ebp"; "movq %rsp, %rdi"; "callq"; "R_X86_64_PLT32 d-0x4";
+     "cli"] in
+  let swap_by_base =
+    ["movl $0xc0000101, %ecx # imm = 0xC0000101"; "rdmsr"; "testl %edx, %edx";
+     "js"; "swapgs"; "movl $0x1, %ebx"; "lfence"] in
+  (* The mark as the stub's words see it, and as the frame and the five words
+     of the iretq do. *)
+  let at_entry = "-0x10(%rsp)" in
+  let entry_of_nmi =
+    ["pushq $0x2"; "popfq"; "testb $0x3, 0x18(%rsp)"; "jne"; "pushq %rax";
+     "leaq (%rip), %rax"; "cmpq %rax, 0x18(%rsp)"; "jb";
+     "leaq (%rip), %rax"; "cmpq %rax, 0x18(%rsp)"; "jae";
+     Printf.sprintf "subq $0x%x, %%rsp" (ist_allocation - 8); "jmp";
+     "popq %rax";
+     "cmpq " ^ imm marked at_entry; "je";
+     "cmpq " ^ imm latched at_entry; "jne";
+     "movq " ^ imm latched at_entry; "addq $0x10, %rsp"; "iretq";
+     "movq " ^ imm marked at_entry;
+     Printf.sprintf "subq $0x%x, %%rsp" ist_allocation]
+    @ List.map (fun r -> "movq %" ^ r ^ ", " ^ at (offset r)) registers
+    @ List.concat (List.mapi (fun i word ->
+        ["movq " ^ at (ist_allocation + 8 * i) ^ ", %rax";
+         "movq %rax, " ^ at (offset word)])
+        ["vector"; "error_code"; "rip"; "cs"; "rflags"; "rsp"; "ss"])
+    @ ["xorl %ebx, %ebx"; "testb $0x3, " ^ at (offset "cs"); "je"; "swapgs";
+       "jmp"]
+    @ swap_by_base
+    @ call
+    @ pushes
+    @ ["movq 0x8(%rsp), %rax"; "andl $0x3, %eax"; "orl %ebx, %eax"]
+    @ loads
+    @ ["je"; "swapgs";
+       "cmpq " ^ imm marked (at (mark + 40)); "jne";
+       "movq $0x0, " ^ at (mark + 40); "iretq";
+       "addq $0x28, %rsp";
+       "movq " ^ imm marked (at mark); "xorl %ebx, %ebx"]
+    @ swap_by_base
+    @ ["jmp"] in
   let resume =
     ["cli"; "movq %rdi, %rsp"; "movq %rsp, %rdi"; "callq";
      "R_X86_64_PLT32 hook-0x4"; "cli"]
     @ restore in
-  entry, resume
+  entry, entry_of_unknown, entry_of_ist, entry_of_nmi, resume
+
+(* GitHub issue #2710: the system call entry. The slot's fields are not in
+   the order of the SPEC's text: the offsets come from the declaration. *)
+let amd64_syscall_declarations ?(slot = "struct packed Slot")
+    ?(fields = "user_rsp: usize; kernel_rsp: usize;") ?(cs = "0x23")
+    ?(ss = "0x1b") () =
+  amd64_frame_src () ^ amd64_entry_functions
+  ^ "const UserCs: usize = " ^ cs ^ ";\nconst UserSs: usize = " ^ ss ^ ";\n"
+  ^ slot ^ " { " ^ fields ^ " }\n"
+
+let amd64_syscall_keys =
+  "syscall_cpu: Slot; user_cs: UserCs; user_ss: UserSs;"
+
+let amd64_syscall_entry ?slot ?fields ?cs ?ss ?(keys = amd64_syscall_keys) () =
+  amd64_syscall_declarations ?slot ?fields ?cs ?ss ()
+  ^ "exception_entry s { frame: AmdFrame; dispatch: d; " ^ keys ^ " }\n"
 
 (* Each instruction of a dump with its function, and None for the start of a
    function. *)
@@ -27099,7 +27248,8 @@ fn hidden_witnessed() -> usize {
        let writes (arch, asm) =
          let has = contains_substring asm in
          (* x86: cli, sti, popfq and a move into cr8. Whole words: csrw
-            stimecmp has "sti" in it. *)
+            stimecmp has "sti" in it. No row has popfq or writes cr8; the
+            two stay so that a new one needs a role. *)
          let words = String.split_on_char ' '
              (String.map (function ';' | ',' -> ' ' | c -> c) asm) in
          (has "msr" && not (has "mrs") && has "DAIF" || has "msr daif")
@@ -27109,9 +27259,9 @@ fn hidden_witnessed() -> usize {
                  || has ", %cr8")) in
        let writers = List.filter (fun spec -> List.exists writes spec.lowerings) all in
        Alcotest.(check (list string)) "the rows"
-         ["cli_irq"; "csrci_sstatus_sie"; "csrsi_sstatus_sie"; "csrw_sie";
+         ["cli_hlt"; "cli_irq"; "csrci_sstatus_sie"; "csrsi_sstatus_sie"; "csrw_sie";
           "csrw_sstatus"; "msr_daifclr_irq"; "msr_daifset_irq"; "sti_hlt";
-          "sti_irq"; "write_cr8"; "write_rflags"]
+          "sti_irq"]
          (List.sort compare (List.map (fun spec -> spec.name) writers));
        List.iter (fun spec -> Alcotest.(check bool) spec.name true
          (is_irq_mask spec.name || may_unmask spec.name)) writers);
@@ -27252,6 +27402,40 @@ fn hidden_witnessed() -> usize {
           "open2560();", "open2560 -> msr_daifclr_irq";
           "unsafe { back2560(1); }", "back2560"];
        expect_ok (program "nmi" "") ()));
+
+  (* GitHub issue #2803: a stop of the kernel may mask under an nmi root,
+     since nothing goes on after it. *)
+  Alcotest.test_case "issue #2803: a mask on the way to a kernel_stop is allowed under nmi" `Quick
+    (fun () -> with_codegen_target "x86_64-unknown-none-elf" (fun () ->
+       let base =
+         "fn halt2803() !{noreturn, kernel_stop} { while (true) { cli_hlt(); } }
+          fn stop2803() !{noreturn, kernel_stop} { cli_irq(); halt2803(); }
+          extern fn asm2803() !{noreturn, kernel_stop, masks_irq};
+          fn mask2803() { cli_irq(); }
+          fn leave2803() !{noreturn} { cli_irq(); while (true) {} }
+          fn wake2803() !{noreturn, kernel_stop} {
+            while (true) { sti_hlt(); } }
+          " in
+       let program body = base ^ "fn helper2803(c: bool) { " ^ body ^ " }
+                                  fn root2803() !{nmi} { helper2803(true); }" in
+       List.iter (fun body -> expect_ok (program body) ())
+         ["if (c) { stop2803(); }"; "if (c) { halt2803(); }";
+          "if (c) { unsafe { asm2803(); } }"];
+       (* The handler may be the stop itself. *)
+       expect_ok (base ^ "fn root2803() !{nmi, noreturn, kernel_stop} {
+                            cli_irq(); halt2803(); }") ();
+       (* A mask beside the stop is still refused, and the path names it. *)
+       expect_type_error
+         "may mask interrupts via root2803 -> helper2803 -> mask2803 -> cli_irq"
+         (program "if (c) { stop2803(); } mask2803();") ();
+       (* So is one in a function that does not return and is no stop. *)
+       expect_type_error
+         "may mask interrupts via root2803 -> helper2803 -> leave2803 -> cli_irq"
+         (program "if (c) { leave2803(); }") ();
+       (* An unmask on the way to a stop is still refused. *)
+       expect_type_error
+         "may unmask interrupts via root2803 -> helper2803 -> wake2803 -> sti_hlt"
+         (program "if (c) { wake2803(); }") ()));
 
   (* A whole write may do either; the mask is named first. *)
   Alcotest.test_case "issues #2228, #2560: the RISC-V mask instructions in an nmi root" `Quick
@@ -30083,6 +30267,29 @@ fn caller() { leaf(); let g = take(1); leaf(); put(g); leaf(); }
     (fun () ->
        expect_type_error "compiler builtin"
          "fn svc5(nr: usize, a: usize, b: usize, c: usize, d: usize, e: usize) -> usize { return 0; }" ());
+
+  Alcotest.test_case "issue #2710: syscall5 pins the Linux/x86-64 syscall registers" `Quick
+    (fun () ->
+       let source =
+         "fn codegen_issue2710(nr: usize, a: usize, b: usize, c: usize, d: usize, e: usize)
+               -> usize {
+            return unsafe { syscall5(nr, a, b, c, d, e) };
+          }" in
+       List.iter (fun triple ->
+         with_codegen_target triple (fun () ->
+           ignore (gen_codegen source);
+           let fn = match Hashtbl.find_opt Llvm_gen.functions "codegen_issue2710" with
+             | Some (_, fn) -> fn
+             | None -> Alcotest.fail "codegen_issue2710 was not emitted" in
+           let ir = Llvm.string_of_llvalue fn in
+           List.iter (fun part ->
+             Alcotest.(check bool) (triple ^ " " ^ part) true
+               (contains_substring ir part))
+             ["\"syscall\""; "={ax},{ax},{di},{si},{dx},{r10},{r8}";
+              "~{cx},~{r11}"]))
+         ["x86_64-pc-linux-gnu"; "x86_64-unknown-none-elf"];
+       with_codegen_target "aarch64-none-elf" (fun () ->
+         expect_type_error "syscall5 is an x86-64 instruction" source ()));
 
   Alcotest.test_case "issue #228: svc5 pins the real Linux/AArch64 syscall x8/x0-x4/x0 ABI"
     `Quick
@@ -33489,7 +33696,7 @@ fn check() {
          List.iter (fun key ->
            expect_type_error
              (Printf.sprintf
-                "exception_entry 'e' key '%s' has no AMD64 lowering (AMD64 takes only frame, dispatch and after_switch)"
+                "exception_entry 'e' key '%s' has no AMD64 lowering (AMD64 takes only frame, dispatch, after_switch, syscall_cpu, user_cs and user_ss)"
                 key)
              (entry ~keys:(key ^ ": d;") ()) ())
            ["before"; "tail"; "dispatch_stack"; "stack_guard_shift";
@@ -33513,6 +33720,82 @@ fn check() {
              (Printf.sprintf "exception_restore has no lowering for target '%s'" triple)
              (restore ()) ()))
          ["x86_64-pc-linux-gnu"; "x86_64-unknown-linux-gnu"]);
+
+  Alcotest.test_case "issue #2710: an AMD64 system call entry takes a slot and ring 3 selectors" `Quick
+    (fun () ->
+       with_codegen_target "x86_64-unknown-none-elf" (fun () ->
+         ignore (gen_codegen (amd64_syscall_entry ()));
+         List.iter (fun keys ->
+           expect_type_error
+             "exception_entry 's' must give all three of syscall_cpu, user_cs and user_ss, or none of them"
+             (amd64_syscall_entry ~keys ()) ())
+           ["syscall_cpu: Slot; user_cs: UserCs;";
+            "syscall_cpu: Slot; user_ss: UserSs;";
+            "user_cs: UserCs; user_ss: UserSs;"];
+         let slot_error =
+           "exception_entry 's' syscall_cpu 'Slot' must be a packed struct of the usize fields kernel_rsp and user_rsp, and no other" in
+         List.iter (fun (slot, fields) ->
+           expect_type_error slot_error
+             (amd64_syscall_entry ~slot ~fields ()) ())
+           ["struct Slot", "user_rsp: usize; kernel_rsp: usize;";
+            "struct packed Slot", "kernel_rsp: usize;";
+            "struct packed Slot",
+            "user_rsp: usize; kernel_rsp: usize; cpu: usize;";
+            "struct packed Slot", "user_rsp: usize; kernel_rsp: u32;"];
+         expect_type_error "syscall_cpu 'd' must be a packed struct"
+           (amd64_syscall_entry
+              ~keys:"syscall_cpu: d; user_cs: UserCs; user_ss: UserSs;" ()) ();
+         (* Ring 0 selectors would return there on the program's stack. *)
+         expect_type_error
+           "exception_entry 's' user_cs 'UserCs' is 8, which is not a selector of ring 3"
+           (amd64_syscall_entry ~cs:"0x8" ()) ();
+         expect_type_error
+           "exception_entry 's' user_ss 'UserSs' is 16, which is not a selector of ring 3"
+           (amd64_syscall_entry ~ss:"0x10" ()) ();
+         expect_type_error "which is not a selector of ring 3"
+           (amd64_syscall_entry ~cs:"0x10003" ()) ();
+         expect_type_error "user_cs 'd' is not a compile-time integer constant"
+           (amd64_syscall_entry
+              ~keys:"syscall_cpu: Slot; user_cs: d; user_ss: UserSs;" ()) ();
+         expect_type_error "exception_restore 'r' has unknown key 'user_cs'"
+           (amd64_syscall_declarations ()
+            ^ "exception_restore r { frame: AmdFrame; user_cs: UserCs; }") ());
+       with_codegen_target "aarch64-none-elf" (fun () ->
+         expect_type_error
+           "exception_entry 's' key 'syscall_cpu' has no AArch64 lowering"
+           (amd64_syscall_entry ()) ());
+       with_codegen_target "riscv32-unknown-none-elf" (fun () ->
+         expect_type_error
+           "exception_entry 's' key 'syscall_cpu' has no riscv32 lowering"
+           (amd64_syscall_entry ()) ()));
+
+  Alcotest.test_case "issue #2710: the AMD64 system call entry switches stacks and builds a trap's frame" `Quick
+    (fun () ->
+       amd64_object ~source:(amd64_syscall_entry ())
+         ~triple:"x86_64-unknown-none-elf" ~frame_pointers:true (fun obj ->
+           let text = amd64_dump obj in
+           let entry =
+             amd64_without_padding (amd64_instructions text "s")
+             |> List.map amd64_without_targets in
+           (* The trap entry from its flags on, without its test of the
+              interrupted cs: this entry has swapped GS already, by no
+              condition, so it has no lfence either (#2820). *)
+           let trap_body =
+             let rec without_test = function
+               | test :: _jump :: _swap :: _fence :: rest
+                 when String.starts_with ~prefix:"testb $0x3, 0x" test -> rest
+               | first :: rest -> first :: without_test rest
+               | [] -> Alcotest.fail "no test of cs in the trap entry" in
+             let entry, _, _, _, _ = amd64_frame_code () in
+             without_test entry in
+           Alcotest.(check (list string)) "the system call entry"
+             (["swapgs"; "movq %rsp, %gs:0x0"; "movq %gs:0x8, %rsp";
+               "pushq $0x1b"; "pushq %gs:0x0"; "pushq %r11"; "pushq $0x23";
+               "pushq %rcx"; "pushq %rax"; "pushq $0x100 # imm = 0x100"]
+              @ trap_body)
+             entry;
+           Alcotest.(check (list string)) "no vector register" []
+             (amd64_vector_or_x87 text)));
 
   Alcotest.test_case "issue #2698: the AMD64 object has a stub for each vector" `Quick
     (fun () ->
@@ -33541,6 +33824,18 @@ fn check() {
                (List.filteri (fun i _ -> i < List.length expected) faults)) in
          planted "no zero for vector 3" "\tpushq $0\n\tpushq $3\n"
            "\tpushq $3\n" [3];
+         planted "vector 18 goes to the body that trusts cs"
+           "\tpushq $18\n\tjmp .Le_ist_common\n"
+           "\tpushq $18\n\tjmp .Le_common\n" [18];
+         planted "vector 8 goes to the body of the NMI"
+           "\tpushq $8\n\tjmp .Le_ist_common\n"
+           "\tpushq $8\n\tjmp .Le_nmi_common\n" [8];
+         planted "vector 8 goes to the body that does not mark its stack"
+           "\tpushq $8\n\tjmp .Le_ist_common\n"
+           "\tpushq $8\n\tjmp .Le_gs_unknown_common\n" [8];
+         planted "vector 32 goes to the body that reads the GS base"
+           "\tpushq $32\n\tjmp .Le_common\n"
+           "\tpushq $32\n\tjmp .Le_gs_unknown_common\n" [32];
          planted "a zero over the error code of vector 14" "\tpushq $14\n"
            "\tpushq $0\n\tpushq $14\n" [14];
          planted "vector 200 pushes another number" "\tpushq $200\n"
@@ -33551,7 +33846,8 @@ fn check() {
 
   Alcotest.test_case "issue #2698: the AMD64 object saves and restores each frame field at its offset" `Quick
     (fun () ->
-       let entry_code, resume_code = amd64_frame_code () in
+       let entry_code, unknown_code, ist_code, nmi_code, resume_code =
+         amd64_frame_code () in
        amd64_object ~source:amd64_entry_src ~triple:"x86_64-unknown-none-elf"
          ~frame_pointers:true (fun obj ->
            let text = amd64_dump obj in
@@ -33563,7 +33859,9 @@ fn check() {
            let code instructions =
              List.map amd64_without_targets
                (amd64_without_padding instructions) in
-           Alcotest.(check (list string)) "entry" entry_code (code after_stubs);
+           Alcotest.(check (list string)) "entry"
+             (entry_code @ unknown_code @ ist_code @ nmi_code)
+             (code after_stubs);
            Alcotest.(check (list string)) "restore" resume_code
              (code (amd64_instructions text "r"))));
 
@@ -33682,19 +33980,16 @@ fn check() {
                          "outb\t%al, %dx" ] in
        let expected = [
          "read_cr0", ["movq\t%cr0, %rax"]; "write_cr0", ["movq\t%rdi, %cr0"];
-         "read_cr2", ["movq\t%cr2, %rax"]; "write_cr2", ["movq\t%rdi, %cr2"];
-         "read_cr3", ["movq\t%cr3, %rax"]; "write_cr3", ["movq\t%rdi, %cr3"];
+         "read_cr2", ["movq\t%cr2, %rax"];
+         "write_cr3", ["movq\t%rdi, %cr3"];
          "read_cr4", ["movq\t%cr4, %rax"]; "write_cr4", ["movq\t%rdi, %cr4"];
-         "read_cr8", ["movq\t%cr8, %rax"]; "write_cr8", ["movq\t%rdi, %cr8"];
          "cli_irq", ["cli"]; "sti_irq", ["sti"]; "sti_hlt", ["sti"; "hlt"];
-         "hlt", ["hlt"]; "stac", ["stac"]; "clac", ["clac"];
+         "cli_hlt", ["cli"; "hlt"];
          "read_rflags", ["pushfq"; "popq\t%rax"];
-         "write_rflags", ["pushq\t%rdi"; "popfq"];
-         "invlpg", ["invlpg\t(%rdi)"]; "lgdt", ["lgdtq\t(%rdi)"];
+         "lgdt", ["lgdtq\t(%rdi)"];
          "lidt", ["lidtq\t(%rdi)"]; "ltr", ["ltrw\t%di"];
          "rdmsr_efer", rdmsr "0xc0000080"; "wrmsr_efer", wrmsr "0xc0000080";
-         "rdmsr_pat", rdmsr "0x277"; "wrmsr_pat", wrmsr "0x277";
-         "rdmsr_apic_base", rdmsr "0x1b"; "wrmsr_apic_base", wrmsr "0x1b";
+         "rdmsr_apic_base", rdmsr "0x1b";
          "rdmsr_fs_base", rdmsr "0xc0000100";
          "wrmsr_fs_base", wrmsr "0xc0000100";
          "rdmsr_gs_base", rdmsr "0xc0000101";
@@ -33703,17 +33998,19 @@ fn check() {
          "wrmsr_kernel_gs_base", wrmsr "0xc0000102";
          "wrmsr_star", wrmsr "0xc0000081"; "wrmsr_lstar", wrmsr "0xc0000082";
          "wrmsr_sfmask", wrmsr "0xc0000084";
-         "wrmsr_tsc_deadline", wrmsr "0x6e0";
          "rdtsc", ["rdtsc"; "shlq\t$0x20, %rdx"; "orq\t%rdx, %rax"];
          "cpuid_eax", cpuid [];
          "cpuid_ebx", cpuid ["movl\t%ebx, %eax"];
-         "cpuid_ecx", cpuid ["movl\t%ecx, %eax"];
          "cpuid_edx", cpuid ["movl\t%edx, %eax"];
-         "inb_com1_data", inb "0x3f8"; "outb_com1_data", outb "0x3f8";
-         "inb_com1_ier", inb "0x3f9"; "outb_com1_ier", outb "0x3f9";
-         "inb_com1_iir", inb "0x3fa"; "outb_com1_fcr", outb "0x3fa";
+         "outb_com1_data", outb "0x3f8";
+         "outb_com1_ier", outb "0x3f9";
+         "outb_com1_fcr", outb "0x3fa";
          "outb_com1_lcr", outb "0x3fb"; "outb_com1_mcr", outb "0x3fc";
          "inb_com1_lsr", inb "0x3fd";
+         "outb_pit_control", outb "0x43";
+         "outb_pit_channel2", outb "0x42";
+         "inb_pit_port_b", inb "0x61";
+         "outb_pit_port_b", outb "0x61";
        ] in
        Alcotest.(check (list string)) "every AMD64 kernel row has an expectation"
          (List.sort compare (List.map (fun (spec : Takibi.Instr_spec.t) ->
@@ -33737,28 +34034,6 @@ fn check() {
            Alcotest.failf "%s: expected %s in:\n%s" name
              (String.concat " / " insns) dis) expected);
 
-  Alcotest.test_case "issue #2755: stac is an unsafe fn, and a linear window pairs it with clac" `Quick
-    (fun () -> with_codegen_target "x86_64-unknown-none-elf" (fun () ->
-       expect_type_error "the built-in 'stac' counts as an `unsafe fn`"
-         "fn open2755() { stac(); }" ();
-       expect_ok "fn close2755() { clac(); }" ();
-       let window =
-         "linear struct W2755[w: usize] { private open: usize; }
-          fn open2755() -> W2755[0] {
-              unsafe { stac(); }
-              let mut w: W2755[0] = { 1 };
-              return w;
-          }
-          fn close2755(w: sink W2755[0]) { clac(); }
-          " in
-       expect_ok (window ^ "fn f(c: bool) {
-                              let w: W2755[0] = open2755(); close2755(w); }") ();
-       expect_type_error "linear value 'w' is still pending at this return"
-         (window ^ "fn f(c: bool) {
-                      let w: W2755[0] = open2755();
-                      if (c) { return; }
-                      close2755(w); }") ()));
-
   Alcotest.test_case "issue #2697: other targets refuse the AMD64 kernel rows" `Quick
     (fun () ->
        (* A hosted x86-64 program is refused too: it cannot execute them. *)
@@ -33780,7 +34055,9 @@ fn check() {
        let base =
          "linear view G2697[id: usize];
           fn mask2697() !{masks_irq} { cli_irq(); }
-          fn restore2697(old: usize) !{restores_saved_irq} { unsafe { write_rflags(old); } }
+          fn restore2697(old: usize) !{restores_saved_irq} {
+              if ((old & 512) != 0) { sti_irq(); }
+          }
           fn take2697() -> G2697[1] !{irq_masking_guard} { mask2697(); return view G2697[1]; }
           fn put2697(g: sink G2697[1]) { restore2697(2); }
           fn backoff2697() !{requires_irq_unmasked} {}
@@ -33792,15 +34069,16 @@ fn check() {
        List.iter (fun (name, call) ->
          expect_type_error (Printf.sprintf "'%s' reaches %s" name name)
            (under call) ())
-         ["sti_irq", "sti_irq();"; "sti_hlt", "sti_hlt();";
-          "write_rflags", "unsafe { write_rflags(512); }"; "write_cr8", "write_cr8(0);"];
+         ["sti_irq", "sti_irq();"; "sti_hlt", "sti_hlt();"];
        expect_type_error "reaches sti_irq (on2697 -> sti_irq)"
          ("fn on2697() { sti_irq(); }" ^ under "on2697();") ();
        (* Neither masks nor unmasks. *)
-       expect_ok (under "hlt(); let c = read_cr8(); let s = read_rflags(); mask2697();") ();
+       expect_ok (under "let s = read_rflags(); mask2697();") ();
        (* Masks. *)
        expect_type_error "masked them with no guard"
          (base ^ "fn f() { cli_irq(); backoff2697(); }") ();
+       expect_type_error "masked them with no guard"
+         (base ^ "fn f() { cli_hlt(); backoff2697(); }") ();
        expect_ok (base ^ "fn f() { cli_irq(); sti_irq(); backoff2697(); }") ();
        expect_ok (base ^ "fn f() { cli_irq(); sti_hlt(); backoff2697(); }") ();
        (* Saves: a restore puts back what read_rflags found. *)
@@ -33809,11 +34087,6 @@ fn check() {
        expect_type_error "masked them with no guard"
          (base ^ "fn f() { cli_irq(); let s = read_rflags(); cli_irq();
                   restore2697(s); backoff2697(); }") ();
-       (* The read inside a write is no save. *)
-       expect_ok (base ^ "fn f() !{} { let s = read_rflags(); cli_irq();
-                          unsafe { write_rflags(read_rflags() | 1024); }
-                          restore2697(s);
-                          backoff2697(); }") ();
        (* #2472: a state from before the guard is not given back under it. *)
        expect_type_error "gives back a saved interrupt mask that no guard holds"
          (base ^ "fn f() { let s = read_rflags(); let g = take2697(); restore2697(s); put2697(g); }") ();
@@ -33826,9 +34099,9 @@ fn check() {
   Alcotest.test_case "issue #2697: AMD64 rows that change addresses are raw sites" `Quick
     (fun () -> with_codegen_target "x86_64-unknown-none-elf" (fun () ->
        Alcotest.(check (list string)) "the raw AMD64 rows"
-         ["invlpg"; "lgdt"; "lidt"; "write_cr0"; "write_cr3"; "write_cr4";
-          "wrmsr_apic_base"; "wrmsr_efer"; "wrmsr_fs_base"; "wrmsr_gs_base";
-          "wrmsr_kernel_gs_base"; "wrmsr_pat"]
+         ["lgdt"; "lidt"; "write_cr0"; "write_cr3"; "write_cr4";
+          "wrmsr_efer"; "wrmsr_fs_base"; "wrmsr_gs_base";
+          "wrmsr_kernel_gs_base"]
          (List.sort compare (List.filter (fun name ->
             List.mem name Takibi.Instr_spec.raw_site_names)
             (List.map (fun (spec : Takibi.Instr_spec.t) -> spec.name)
@@ -34028,6 +34301,46 @@ fn check() {
                Alcotest.failf "%s: expected %S in:\n%s" triple insn ir)
              ["\"wfe\""; "\"sev\""]))
          ["aarch64-none-elf"; "thumbv7em-none-eabi"]);
+
+  (* GitHub issue #2700: on an AMD64 kernel target the two builtins are calls
+     too. The wait there unmasks interrupts, so its function must refuse a
+     masked caller. No row is `hlt` alone, so no source can halt after a
+     separate `sti`. *)
+  Alcotest.test_case "issue #2700: interrupt event builtins are calls on an AMD64 kernel target" `Quick
+    (fun () ->
+       let amd64 = "x86_64-unknown-none-elf" in
+       let wait = "fn arch_event_wait() !{may_block, requires_irq_unmasked} {
+                     cli_irq(); sti_hlt(); }
+                   " in
+       let functions = wait ^ "fn arch_event_notify() {}
+         " in
+       with_codegen_target amd64 (fun () ->
+         ignore (gen_codegen
+           (functions ^ "fn f() { interrupt_wait(); interrupt_notify(); }"));
+         let text = Llvm.string_of_llvalue
+             (snd (Hashtbl.find Llvm_gen.functions "f")) in
+         Alcotest.(check (list int)) "calls" [1; 1]
+           (List.map (count_substring text)
+              ["@arch_event_wait("; "@arch_event_notify("]);
+         expect_type_error
+           ("interrupt_wait has no lowering for target '" ^ amd64 ^ "' in this \
+             program: it is a call of arch_event_wait there, which the \
+             program does not define; arch_event_wait and arch_event_notify \
+             are in kernel/arch/amd64/kernel/event_wait.tkb")
+           "fn f() { interrupt_wait(); }" ();
+         expect_type_error "must declare !{requires_irq_unmasked}"
+           "fn arch_event_wait() !{may_block} {}
+            fn f() { interrupt_wait(); }" ();
+         expect_type_error "masked them with no guard"
+           (functions ^ "fn f() { cli_irq(); interrupt_wait(); }") ();
+         expect_type_error "may block via trap -> arch_event_wait"
+           (functions ^ "fn trap() !{exception} { interrupt_wait(); }") ();
+         expect_type_error "hlt"
+           "fn f() { cli_irq(); sti_irq(); hlt(); }" ());
+       with_codegen_target "x86_64-unknown-linux-gnu" (fun () ->
+         expect_type_error
+           "needs a retained event (ARM wfe/sev), and WFI is not a substitute"
+           (functions ^ "fn f() { interrupt_wait(); }") ()));
 
   (* GitHub issue #85: on riscv32 the two builtins are calls of the program's
      arch_event_wait and arch_event_notify, wherever they stand, and the
@@ -39848,13 +40161,14 @@ let unsafe_fn_tests =
     Alcotest.test_case "an instruction with no operand is safe only when listed here" `Quick
       (fun () ->
         (* GitHub issue #2755: the row constructors make such a row safe. Each
-           of these orders, flushes, masks or waits, or closes what another row
-           opens; a new row belongs here only if it does. `stac` does not. *)
+           of these orders, flushes, masks or waits; a new row belongs here
+           only if it does, or closes what another row opens. `stac`, which
+           was a row until #2838, does neither. *)
         let listed =
           [ "msr_daifclr_irq"; "msr_daifset_irq"; "tlbi_vmalle1";
             "tlbi_vmalle1is"; "dsb_ish"; "dsb_ishst"; "isb"; "wfi"; "fence";
             "fence_i"; "sfence_vma"; "csrsi_sstatus_sie"; "csrci_sstatus_sie";
-            "cli_irq"; "sti_irq"; "sti_hlt"; "hlt"; "clac" ] in
+            "cli_irq"; "sti_irq"; "sti_hlt"; "cli_hlt" ] in
         let safe = List.filter_map (fun (spec : Takibi.Instr_spec.t) ->
           if spec.shape = Takibi.Instr_spec.Bare
              && spec.safety = Takibi.Builtin_safety.Safe
@@ -39874,11 +40188,11 @@ let unsafe_fn_tests =
           [ "csrw_satp(n)"; "csrw_stvec(n)"; "csrw_sscratch(n)"; "csrw_sepc(n)";
             "csrw_sstatus(n)" ];
           Some "x86_64-unknown-none-elf",
-          [ "write_cr0(n)"; "write_cr3(n)"; "write_cr4(n)"; "write_rflags(n)";
-            "lgdt(n)"; "lidt(n)"; "ltr(n)"; "wrmsr_efer(n)"; "wrmsr_pat(n)";
-            "wrmsr_apic_base(n)"; "wrmsr_fs_base(n)"; "wrmsr_gs_base(n)";
+          [ "write_cr0(n)"; "write_cr3(n)"; "write_cr4(n)";
+            "lgdt(n)"; "lidt(n)"; "ltr(n)"; "wrmsr_efer(n)";
+            "wrmsr_fs_base(n)"; "wrmsr_gs_base(n)";
             "wrmsr_kernel_gs_base(n)"; "wrmsr_star(n)"; "wrmsr_lstar(n)";
-            "wrmsr_sfmask(n)"; "stac()" ] ] in
+            "wrmsr_sfmask(n)"; "syscall5(n, n, n, n, n, n)" ] ] in
         List.iter (fun (target, bodies) ->
           with_codegen_target (Option.get target) (fun () ->
             List.iter (fun call ->

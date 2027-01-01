@@ -275,7 +275,9 @@ let rules = [
      imply `locks`, or anything that may mask interrupts: the save of every
      masking lock, and the RV32 writer of a 64-bit cell (GitHub issue #1937).
      Nor anything that may unmask them: an ordinary interrupt would then run on
-     top of the section that this handler interrupted (GitHub issue #2560). *)
+     top of the section that this handler interrupted (GitHub issue #2560).
+     A mask on the way to a `kernel_stop` function is not counted: nothing
+     goes on after it (GitHub issue #2803; the closure in lib/type_inf.ml). *)
   { name = "nmi"; declaration = Required; declaration_role = true;
     as_value = Body_only "restricts what the handler reaches"; propagates = false; effect_free_forbidden = false;
     excludes_declared = ["may_block"; "no_handler_lock"; "allocates"; "logs"; "locks"; "interrupt";

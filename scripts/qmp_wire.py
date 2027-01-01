@@ -12,6 +12,13 @@ import json
 import time
 
 
+# A reply is one line. `info tlb` of a guest with a direct map of 4 KiB pages
+# is larger than one read, and a line that no newline ends by this size is not
+# a reply.
+READ_BYTES = 65536
+LINE_BYTES = 64 * 1024 * 1024
+
+
 def qmp_reply(stream, request_id=None, *, connection=None,
               deadline: float | None = None) -> dict:
     """The next QMP command reply on stream, skipping asynchronous events.
@@ -28,7 +35,14 @@ def qmp_reply(stream, request_id=None, *, connection=None,
                 raise TimeoutError("QMP reply budget exhausted")
             if connection is not None:
                 connection.settimeout(max(0.001, left))
-        line = stream.readline(65536)
+        line = stream.readline(READ_BYTES)
+        while (line and not line.endswith(b"\n" if isinstance(line, bytes)
+                                         else "\n")
+               and len(line) < LINE_BYTES):
+            more = stream.readline(READ_BYTES)
+            if not more:
+                break
+            line += more
         if not line:
             return {}
         try:

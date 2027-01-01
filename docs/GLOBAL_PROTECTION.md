@@ -6,7 +6,8 @@ slice 1). The kernel recipes write it beside each `main.o` as
 `<object>.globals.tsv`, and `scripts/buildcheck_global_protection.py` runs
 once in `kernelbuild` on the QEMU and RPi5 tables and (#2418) the tables of
 every riscv32 root together: the harness kernels since 2026-12-23, the linked
-core and the bare programs since 2026-12-25. The
+core and the bare programs since 2026-12-25. The AMD64 boot image's table is
+with them since 2026-12-28 (#2785). The
 classification is the compiler's (`lib/global_protection.ml`): it reads the
 `per_cpu`, `dma_fixed`, `guarded_by` and region registries and the
 generated protocol and region-pool names, not `.tkb` text.
@@ -23,7 +24,11 @@ source-use facts for each target. Handwritten assembly, debugger
 observations and the behavior of the reviewed wrappers have separate
 premises.
 
-One production global has no class: `address_space_backing_root0`, alone in
+Two production globals have no class. One is `amd64_efi`, the AMD64 boot
+image's buffer that UEFI and its call thunks write by address
+(kernel/arch/amd64/boot/firmware.tkb, private there): the boot CPU alone reads
+it, before any task exists, and no check holds that. The other is
+`address_space_backing_root0`, alone in
 `kernel/mm/boot_root_storage.tkb` with its three accessors. The compiler takes
 it because every use is inside `unsafe`, and `unsafe` is confined to the files
 of `kernel/RAW_MINT_FILES`. The build check fixes what the `unsafe` asserts, on
@@ -35,6 +40,16 @@ initializer, no assembly names it or the secondary activation, and the
 publication is a bare return (#2418); a second hart needs a new review of this
 rule. This does not prove
 cache visibility or the physical order of CPU startup.
+
+The AMD64 boot image's page tables, GDT, TSS, IDT and two table pointers are
+`region` backings in kernel/arch/amd64/boot/ (#2785). The class says that one
+claim writes each, and that no later code of the program reaches it. It says
+nothing about the CPU, which reads them by address and keeps the address after
+`region_release`: the order of the writes before `lgdt`, `lidt` and the CR3
+write is main.tkb's and is not checked.
+main.tkb's sixth backing holds the ACPI facts that only the PC platform reads
+(`AcpiPlatform`): no CPU reads it by address, and its region is given up when
+the devices are open.
 
 ## Format, version 4
 

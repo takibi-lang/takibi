@@ -46,6 +46,15 @@ KERNEL = ROOT / "kernel"
 
 LINUX = "raspberrypi/linux bba53a117a4a5c29da892962332ff1605990e17a (rpi-6.6.y)"
 SOURCES = {
+    # GitHub issue #2701: one window of 32-bit words over 1 GiB of mapped
+    # device registers, not a block of named registers.
+    "pci-ecam": ("spec", "PCI Express Base Specification, Enhanced "
+                 "Configuration Access Mechanism: a function's registers are "
+                 "32-bit words at an offset that the caller computes; BARs "
+                 "mapped into the same window have the device's own layout"),
+    "xapic": ("spec", "Intel 64 and IA-32 Architectures Software "
+              "Developer's Manual, volume 3A, \"Local APIC\", the table "
+              "\"Local APIC Register Address Map\""),
     "gicv2": ("spec", "ARM IHI 0048B, GICv2 Architecture Specification, "
               "4.1.2 (distributor) and 4.1.3 (CPU interface) register maps"),
     "pl011": ("spec", "ARM DDI 0183, PrimeCell UART (PL011) TRM, 3.2 summary"),
@@ -117,6 +126,11 @@ SOURCES = {
 
 # struct -> {field: (offset, element count or None for a scalar, source)}
 TABLES = {
+    "Amd64LocalApicRegs": {name: (offset, None, "xapic") for name, offset in {
+        "task_priority": 0x80, "end_of_interrupt": 0xB0, "spurious": 0xF0,
+        "irr7": 0x270, "lvt_timer": 0x320, "lvt_lint0": 0x350, "initial_count": 0x380,
+        "current_count": 0x390, "divide": 0x3E0,
+    }.items()},
     "GicV2Distributor": {
         "ctlr": (0x000, None, "gicv2"),
         "typer": (0x004, None, "gicv2"),
@@ -260,6 +274,10 @@ TABLES = {
     "Rp1GpioPadsRegs": {"gpio29": (0x4008, None, "rp1-gpio"),
                         "gpio32": (0x4014, None, "rp1-gpio"),
                         "gpio45": (0x8030, None, "rp1-gpio")},
+    "Amd64DeviceRegisters": {"words": (0x0, 0x10000000, "pci-ecam")},
+    # The same space as 16-bit and 8-bit registers, for BARs alone (#2673).
+    "Amd64DeviceHalfRegisters": {"halves": (0x0, 0x20000000, "pci-ecam")},
+    "Amd64DeviceByteRegisters": {"bytes": (0x0, 0x40000000, "pci-ecam")},
 }
 
 # Checked against the xHCI specification by check_xhci_register_offsets.py.
