@@ -21,7 +21,7 @@ Each row records where it came from. The periods are not equally complete:
 
 | provenance | rows | dates | meaning |
 | --- | --- | --- | --- |
-| `audit` | 3485 | 2026-10-12 .. 2027-01-01 | a row of a session audit's defect table (complete from 2026-10-11) |
+| `audit` | 3487 | 2026-10-12 .. 2027-01-01 | a row of a session audit's defect table (complete from 2026-10-11) |
 | `issue+commit` | 485 | 2026-08-27 .. 2026-12-27 | reconstructed from a closed issue's Found-by and its closing commit only |
 | `intermittent` | 13 | 2026-09-29 .. 2026-12-09 | a live row of docs/KNOWN_INTERMITTENTS.md (cause not yet known) |
 | `wont-compile` | 11 | 2026-07-04 .. 2026-12-10 | a defect class of docs/wont-compile, enforced by the compiler |
@@ -80,10 +80,10 @@ every total and trend below leaves them out.
 | class | counted rows |
 | --- | --- |
 | compiler | 690 |
-| kernel | 869 |
+| kernel | 870 |
 | linux_user | 28 |
 | model | 56 |
-| test | 610 |
+| test | 611 |
 | tooling | 714 |
 | docs | 127 |
 | hardware | 14 |
@@ -99,7 +99,7 @@ every total and trend below leaves them out.
 | compiler-lint | 45 |
 | runtime-check | 11 |
 | test | 940 |
-| qemu | 77 |
+| qemu | 79 |
 | hardware | 69 |
 | review | 1910 |
 | design | 11 |
@@ -112,7 +112,7 @@ every total and trend below leaves them out.
 | compiler lint | 34 |
 | model check | 74 |
 | build check | 901 |
-| test | 835 |
+| test | 837 |
 | none | 714 |
 
 ## Trends by month (counted rows)
@@ -127,7 +127,7 @@ every total and trend below leaves them out.
 | 2026-10 | 147 | 323 | 7 | 23 | 254 | 226 | 48 | 5 | 5 | 0 | 0 | 1038 |
 | 2026-11 | 89 | 165 | 10 | 20 | 127 | 138 | 26 | 0 | 20 | 0 | 0 | 595 |
 | 2026-12 | 419 | 296 | 9 | 13 | 194 | 326 | 39 | 6 | 11 | 0 | 0 | 1313 |
-| 2027-01 | 18 | 24 | 1 | 0 | 15 | 14 | 12 | 0 | 0 | 0 | 0 | 84 |
+| 2027-01 | 18 | 25 | 1 | 0 | 16 | 14 | 12 | 0 | 0 | 0 | 0 | 86 |
 
 ### Found by
 
@@ -139,7 +139,7 @@ every total and trend below leaves them out.
 | 2026-10 | 31 | 11 | 7 | 367 | 31 | 26 | 560 | 5 | 1038 |
 | 2026-11 | 31 | 3 | 2 | 225 | 2 | 0 | 332 | 0 | 595 |
 | 2026-12 | 16 | 24 | 2 | 305 | 32 | 31 | 902 | 1 | 1313 |
-| 2027-01 | 2 | 5 | 0 | 22 | 0 | 2 | 53 | 0 | 84 |
+| 2027-01 | 2 | 5 | 0 | 22 | 2 | 2 | 53 | 0 | 86 |
 
 ### Prevention rung
 
@@ -151,7 +151,7 @@ every total and trend below leaves them out.
 | 2026-10 | 157 | 7 | 33 | 355 | 280 | 206 | 1038 |
 | 2026-11 | 91 | 2 | 18 | 173 | 84 | 227 | 595 |
 | 2026-12 | 309 | 22 | 17 | 340 | 419 | 206 | 1313 |
-| 2027-01 | 11 | 1 | 0 | 11 | 37 | 24 | 84 |
+| 2027-01 | 11 | 1 | 0 | 11 | 39 | 24 | 86 |
 
 ## Root cause (rows written from 2026-12-11)
 
@@ -1571,3 +1571,5 @@ every total and trend below leaves them out.
 | D7585 | 2027-01-01 | test | two drafts of the new padding cases failed their first run for another reason: a reference cannot be a return type, and a let of an address without an annotation is a raw pointer | test | #2991 |
 | D7586 | 2027-01-01 | kernel | fork compared a page's mapping count with a number of address spaces read earlier under another lock, so forks on another CPU in between made a right count look too high: EAGAIN and a false INVARIANT BREAK (pull request #2970) | type system | #2261 |
 | D7587 | 2027-01-01 | docs | the pull request moved the mapping bound and its probe and left two descriptions behind: the resource table said that one more address space makes a refused retain succeed, and the lock order note of the page allocator named an outward call that had moved away | none | #2261 |
+| D7588 | 2027-01-01 | kernel | descriptor lookups read the entry in a hold of the table and looked at the open file after it, so a dup3 that ended the old file in between made a number that was open all the time look closed: EBADF (pull request #2983) | test | #2621 |
+| D7589 | 2027-01-01 | test | the dup3 probe put the same file in the place in every round, so after the first round no file ended and a lookup beside it could not fail (pull request #2983) | test | #2621 |
