@@ -81,19 +81,7 @@ run_variant() {
             python3 "$REPO_ROOT/scripts/patch_reverted_control.py" \
                 "$base" "$elf" "$WINDOW" || return 1
             ;;
-        2181-unlocked-reverted)
-            # GitHub issue #2181: the shared armed kernel with window 2181
-            # selected and the read without the lock put back, two words.
-            local shared="$REPO_ROOT/kernel/build/qemu/kernel-race-shared-armed.elf"
-            . "$REPO_ROOT/scripts/kernel_elf_freshness.sh"
-            kernel_elf_refuse_stale "$shared" || return 1
-            elf="$ROOT/kernel-$WINDOW-reverted.elf"
-            python3 "$REPO_ROOT/scripts/patch_reverted_control.py" \
-                "$shared" "$ROOT/kernel-2181-armed.elf" race:2181 || return 1
-            python3 "$REPO_ROOT/scripts/patch_reverted_control.py" \
-                "$ROOT/kernel-2181-armed.elf" "$elf" "$WINDOW" || return 1
-            ;;
-        603-armed|609-armed|633-armed|678-armed|651-armed|1211-armed|1517-admitted-drain-armed|2181-armed)
+        603-armed|609-armed|633-armed|678-armed|651-armed|1211-armed|1517-admitted-drain-armed)
             # GitHub issue #1802 (slice 4): one armed kernel for these
             # windows; this lane selects its own.
             local shared="$REPO_ROOT/kernel/build/qemu/kernel-race-shared-armed.elf"
@@ -226,7 +214,7 @@ rm -f "$(signature_file)"
 # GitHub issues #2502, #2512: a window whose two sides did not meet says so at
 # the end of the boot; that is not the kernel surviving without its check.
 window_missed() {
-    grep -aEqs "^race-window ${WINDOW%%-unlocked}: armed hold never ran\$" \
+    grep -aEqs "^race-window $WINDOW: armed hold never ran\$" \
         "$(signature_file)"
 }
 if run_variant reverted; then

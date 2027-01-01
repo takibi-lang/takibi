@@ -1628,6 +1628,46 @@ Each of the last two loses `NoStranded`.
 | `ParentDrainReap`, `ParentExitDrained` | `kernel_process_exit_lock_drained`, `kernel_process_first_zombie_of` | a found zombie is reaped; a hold that finds none is the one the parent becomes Exited in | the reap's two holds -- irrelevant to `NoStranded`: the zombie is on no other path once found, and a second reaper is the race above | `354f2671d12e` |
 | `ParentReaped` | `kernel_process_reap_zombie` | the parent's own parent reaps it, and the hold that takes it marks the child orphaned | the wait that led there -- irrelevant to `NoStranded`: only that the parent can go away matters | `3d22a6bffa70` |
 
+## ParentLink.tla -- the parent state a process reads with no lock (#2935)
+
+A process asks with no lock whether it has a parent, or had one, while another
+CPU reaps that parent. PID 1 alone answers that it has none, and an exiting
+process that answered it took PID 1's exit (#2181). The state is one word of
+three values, and a reap moves it from Linked to Orphaned with one store.
+`ChildNeverRoot` says no child ever reads Root.
+
+Two variants: `fixed`; `split`, a reap that stores Root and then Orphaned, as
+the two words `has_parent` and `orphaned` showed a reader. It loses
+`ChildNeverRoot`.
+
+The model is small on purpose. What it adds to reading the code is the state
+table below: the build refuses a function that stores the word and is not
+listed, and a step that stores it twice.
+
+| Action | Kernel function it abstracts | What is kept | What is dropped, and why that is safe | Reviewed |
+| --- | --- | --- | --- | --- |
+| `Publish` | `kernel_process_clone_begin` | the hold that publishes a child stores Linked before it runs | the rest of clone -- irrelevant to `ChildNeverRoot`: it stores no parent state | `e2181b5223d1` |
+| `Read` | `kernel_process_is_child` | one load of the word, no lock | the current-process read before it -- irrelevant to `ChildNeverRoot`: it reads no parent state | `b46e49235511` |
+| `Orphan` | `kernel_process_orphan_children`, `kernel_process_clone_context_install` | one store of Orphaned: the reap of the parent, and a thread, which nobody waits for | the walk of the child list -- irrelevant to `ChildNeverRoot`: each record has its own word | `c195e13805fc` |
+| `Leave` | `kernel_process_reap_claim`, `kernel_process_clone_rollback` | a record that goes away stops being Linked, under the run lock; an orphan stays one | the teardown -- irrelevant to `ChildNeverRoot`: the process does not run any more | `ae815a8b5992` |
+
+The kernel state behind the model, checked against the compiled kernels
+(`docs/MODEL_STATE_CHECK.md`, #2141):
+
+| Variable | Kernel state | Changed in |
+| --- | --- | --- |
+| `link` | `ProcessFamilyFlags.parent_state` | one atomic operation |
+| `life` | none: the model's own account of the child | - |
+| `halfway` | none: only the control reap has it | - |
+| `seen` | none: the caller's own answer, and no stored word | - |
+
+| Writes with no action | Variables | Why it needs none | Reviewed |
+| --- | --- | --- | --- |
+| `process_pool_alloc_held` | `link` | irrelevant to `ChildNeverRoot`: it zeroes a new slot that nothing names yet, before `Init` of that process | `da048b612439` |
+| `scheduled_process_record_reset` | `link` | irrelevant to `ChildNeverRoot`: it resets the record of a process that does not run any more, before the record is removed | `0bd96ad15f2d` |
+| `scheduled_process_slot_remove` | `link` | irrelevant to `ChildNeverRoot`: it zeroes and frees the record of a process that does not run any more | `6c30dccc3cbc` |
+| `scheduled_process_retired_stack_take` | `link` | irrelevant to `ChildNeverRoot`: it zeroes the record that only held a listed stack (#2738), which stands for no process of the model | `a866319df330` |
+
 ## ConsoleOwner.tla -- console ownership by priority, any core (#830)
 
 The switch between the queued console and the spinning one, after the UART

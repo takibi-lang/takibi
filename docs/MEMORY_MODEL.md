@@ -670,8 +670,8 @@ It is not only a matter of form. `kernel_process_is_child` read `has_parent`
 and then `orphaned` of its own record with no lock, while
 `kernel_process_orphan_children` on another core clears the first and then sets
 the second. A reader between them saw neither, and an exiting child was then
-handled as process 1. It reads the pair under the run lock since #2181; its
-comment lists the reads of the pair that still take no lock, and why.
+handled as process 1. Since #2935 the two are one word with one load and one
+store (`ProcessParentState`), so there is no pair to read.
 
 What the rules already fix: a pin or witness gives `&T` (S2), cells are used
 through it, and `&mut` covers only what a lock or an owner protects. What is
