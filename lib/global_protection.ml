@@ -371,7 +371,11 @@ let classify (prog : toplevel list) : entry list =
     | _ -> "none"
   and composite seen n fs =
     if fs <> [] && List.for_all (fun (f, t) ->
-         Guarded_registry.lock_of n f <> None || protection seen t <> "none") fs
+         (match Guarded_registry.lock_of n f with
+          | Some (Global _ | Own_field _) -> true
+          (* No global is reached with the index of an authority. *)
+          | Some (Authorities _) | None -> false)
+         || protection seen t <> "none") fs
     then "composite" else "none"
   and named seen n =
     if n = "AtomicWord" then "atomic"

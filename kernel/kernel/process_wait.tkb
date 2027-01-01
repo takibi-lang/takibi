@@ -33,7 +33,9 @@
 // - THE CALLER SERIALIZES. Every write is made holding the process-run
 //   lock, and a reader that does not hold it sees a value that may be one
 //   step old, which the two readers that do so (the DDB and crash
-//   reports) accept.
+//   reports) accept. process.tkb's writers take the record from accessors
+//   that ask for the run guard, except exit and cancel_clone
+//   (scheduled_process_state_record_found there).
 // - ONE WOKEN CHILD. A second child exiting while the continuation is
 //   pending does not replace it: the first is the one whose wait4 result is
 //   delivered.

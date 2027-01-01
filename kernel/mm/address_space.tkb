@@ -370,11 +370,12 @@ private fn address_space_backing_pin(
 // Root 0 is exempt: its backing is a static, not a pool allocation, for
 // the MMU-off reason stated below.
 fn address_space_backing_release(owner: borrow ScheduledProcessOwner[process],
+                                 reserved: borrow ProcessReserved[process, held],
                                  root: AddressSpaceRoot)
         !{changes_witness_CowMappingLoan} {
     if (root.backing.address == 0 || root.backing.address == ADDRESS_SPACE_NONE) { return; }
     let pinned = address_space_backing_pin(&address_space_backing_pool, root);
-    scheduled_process_clear_address_space_backing(owner, root.backing);
+    scheduled_process_clear_address_space_backing(owner, reserved, root.backing);
     address_space_backing_retire_pinned(pinned);
 }
 
@@ -487,13 +488,14 @@ private fn address_space_backing_make_live(
 
 private fn address_space_backing_publish_owned(
         owner: borrow ScheduledProcessOwner[process],
+        reserved: borrow ProcessReserved[process, held],
         fresh: sink RegionSlot(AddressSpaceBacking)[&address_space_backing_pool, k])
         -> AddressSpaceBackingReady {
     let mut handle: RegionHandle(AddressSpaceBacking) = address_space_backing_make_live(fresh);
     let mut words: ProcessPoolHandleWords = {
         region_handle_address(handle), region_handle_generation(handle) };
     return address_space_backing_empty(
-        scheduled_process_set_address_space_backing_owned(owner, words));
+        scheduled_process_set_address_space_backing_owned(owner, reserved, words));
 }
 
 private fn address_space_backing_empty(root: AddressSpaceRoot) -> AddressSpaceBackingReady {
@@ -1073,9 +1075,11 @@ fn address_space_ensure_root(slot: ProcessSlot) -> AddressSpaceEnsureResult {
 }
 
 fn address_space_ensure_root_owned(
-        owner: borrow ScheduledProcessOwner[process]) -> AddressSpaceEnsureResult {
+        owner: borrow ScheduledProcessOwner[process],
+        reserved: borrow ProcessReserved[process, held]) -> AddressSpaceEnsureResult {
     let guard = process_run_lock();
-    let mut root: AddressSpaceRoot = scheduled_process_address_space_root_owned(owner);
+    let mut root: AddressSpaceRoot =
+        scheduled_process_address_space_root_owned(owner, reserved);
     process_run_unlock(guard);
     match address_space_backing_read_checked(root) {
         AddressSpaceBackingReady::Ready(evidence) => {
@@ -1085,7 +1089,8 @@ fn address_space_ensure_root_owned(
     }
     match address_space_backing_allocate() {
         AddressSpaceFreshBacking::Fresh(fresh) => {
-            return address_space_ensure_published(address_space_backing_publish_owned(owner, fresh));
+            return address_space_ensure_published(
+                address_space_backing_publish_owned(owner, reserved, fresh));
         }
         AddressSpaceFreshBacking::Unavailable => { return AddressSpaceEnsureResult::OutOfMemory; }
     }
@@ -1139,7 +1144,7 @@ private fn root_held_current(
 
 // Only entry adapters requiring a Running reservation call this constructor.
 // Reapable owners remain alive after teardown and cannot authorize an entry.
-private fn root_held_owned(owner: borrow ScheduledProcessOwner[source])
+private fn root_held_owned(reserved: borrow ProcessReserved[source, ProcessState::Running])
         -> RootHeld[source] {
     return view RootHeld[source];
 }
@@ -1230,19 +1235,21 @@ private fn address_space_activate_held(held: borrow RootHeld[source], root: Addr
 // changing it to Reapable consumes that state, before teardown is legal.
 fn address_space_prepare_activation(
         owner: borrow ScheduledProcessOwner[source],
-        running: borrow ScheduledProcessState[source, ProcessState::Running])
+        reserved: borrow ProcessReserved[source, ProcessState::Running])
         -> AddressSpaceActivationPrepareResult[source] {
-    let held = root_held_owned(owner);
-    return address_space_prepare_held(held, scheduled_process_address_space_root_owned(owner));
+    let held = root_held_owned(reserved);
+    return address_space_prepare_held(held,
+        scheduled_process_address_space_root_owned(owner, reserved));
 }
 
 fn address_space_commit_activation(
         owner: borrow ScheduledProcessOwner[source],
-        running: borrow ScheduledProcessState[source, ProcessState::Running],
+        reserved: borrow ProcessReserved[source, ProcessState::Running],
         prepared: sink AddressSpaceActivationPrepared[root, source])
         -> AddressSpaceActivationCommitResult {
-    let held = root_held_owned(owner);
-    return address_space_commit_held(held, scheduled_process_address_space_root_owned(owner), prepared);
+    let held = root_held_owned(reserved);
+    return address_space_commit_held(held,
+        scheduled_process_address_space_root_owned(owner, reserved), prepared);
 }
 
 fn address_space_prepare_current_activation(
@@ -1283,9 +1290,10 @@ fn address_space_activate_boot_root() {
 #[test_only]
 fn address_space_activate_owned_root(
         owner: borrow ScheduledProcessOwner[source],
-        reserved: borrow ScheduledProcessState[source, ProcessState::Running]) {
-    let held = root_held_owned(owner);
-    address_space_activate_held(held, scheduled_process_address_space_root_owned(owner));
+        reserved: borrow ProcessReserved[source, ProcessState::Running]) {
+    let held = root_held_owned(reserved);
+    address_space_activate_held(held,
+        scheduled_process_address_space_root_owned(owner, reserved));
 }
 
 must_use variant AddressSpacePteWriteResult {
@@ -1876,9 +1884,10 @@ fn address_space_make_writable(held: borrow AddressSpaceMapsHeld, root: AddressS
 #[test_only]
 fn address_space_resolve_owned_cow(
         owner: borrow ScheduledProcessOwner[process],
-        running: borrow ScheduledProcessState[process, ProcessState::Running],
+        reserved: borrow ProcessReserved[process, ProcessState::Running],
         index: usize) -> bool {
-    return address_space_resolve_cow(scheduled_process_address_space_root_owned(owner), index);
+    return address_space_resolve_cow(
+        scheduled_process_address_space_root_owned(owner, reserved), index);
 }
 
 #[test_only]
@@ -2396,9 +2405,10 @@ linear struct RootLeftFlushed[process: usize] {
 
 private fn address_space_leave_root(
         owner: borrow ScheduledProcessOwner[process],
+        reserved: borrow ProcessReserved[process, ProcessState::Reapable],
         reaping: borrow ScheduledProcessState[process, ProcessState::Reapable])
         -> RootLeft[process] {
-    let mut root: AddressSpaceRoot = scheduled_process_address_space_root_owned(owner);
+    let mut root: AddressSpaceRoot = scheduled_process_address_space_root_owned(owner, reserved);
     if (address_space_active_slot_here() == root.backing.address) {
         address_space_activate_boot_root();
     }
@@ -2476,9 +2486,11 @@ must_use variant OrdinaryRootTeardown[process: usize] {
 
 fn address_space_release_reapable_root(
         owner: borrow ScheduledProcessOwner[process],
+        reserved: borrow ProcessReserved[process, ProcessState::Reapable],
         reaping: sink ScheduledProcessState[process, ProcessState::Reapable])
         -> OrdinaryRootTeardown[process] {
-    let mut root: AddressSpaceRoot = scheduled_process_address_space_root_owned(owner);
+    let mut root: AddressSpaceRoot =
+        scheduled_process_address_space_root_owned(owner, reserved);
     if (root.backing.address == 0 || address_space_root_valid(root) == false) {
         return OrdinaryRootTeardown::Legacy(reaping);
     }
@@ -2491,7 +2503,7 @@ fn address_space_release_reapable_root(
             if (backing.value.live == false) {
                 return OrdinaryRootTeardown::Legacy(reaping);
             }
-            let left = address_space_leave_root(owner, reaping);
+            let left = address_space_leave_root(owner, reserved, reaping);
             scheduled_process_state_drop(reaping);
             let mut ready: OrdinaryRootReady[process] = { root, backing.value };
             return OrdinaryRootTeardown::TablesGone(
@@ -2527,16 +2539,19 @@ private inline fn address_space_end_retired_tables(retired: sink OrdinaryRootTab
 
 fn address_space_finish_reapable_root(
         owner: borrow ScheduledProcessOwner[process],
+        reserved: borrow ProcessReserved[process, ProcessState::Reapable],
         retired: sink OrdinaryRootTablesGone[process]) -> OrdinaryReapComplete[process] {
-    address_space_backing_release(owner, retired.root);
+    address_space_backing_release(owner, reserved, retired.root);
     address_space_end_retired_tables(retired);
     return view OrdinaryReapComplete[process];
 }
 
 fn address_space_finish_legacy_reap(
         owner: borrow ScheduledProcessOwner[process],
+        reserved: borrow ProcessReserved[process, ProcessState::Reapable],
         reaping: borrow ScheduledProcessState[process, ProcessState::Reapable]) {
-    address_space_backing_release(owner, scheduled_process_address_space_root_owned(owner));
+    address_space_backing_release(owner, reserved,
+        scheduled_process_address_space_root_owned(owner, reserved));
 }
 
 // Only the synthetic root acquisition uses a Running reservation without
@@ -2544,17 +2559,21 @@ fn address_space_finish_legacy_reap(
 #[test_only]
 inline fn address_space_release_uninstalled_probe_root(
         owner: borrow ScheduledProcessOwner[process],
-        running: borrow ScheduledProcessState[process, ProcessState::Running])
+        reserved: borrow ProcessReserved[process, ProcessState::Running])
         !{changes_witness_CowMappingLoan} {
-    address_space_release_root(scheduled_process_address_space_root_owned(owner));
+    address_space_release_root(
+        scheduled_process_address_space_root_owned(owner, reserved));
 }
 
 // The allocation caller still owns the unpublished process record.
 inline fn address_space_release_allocating_root(
-        owner: borrow ScheduledProcessOwner[process]) !{changes_witness_CowMappingLoan} {
-    let mut root: AddressSpaceRoot = scheduled_process_address_space_root_owned(owner);
+        owner: borrow ScheduledProcessOwner[process],
+        reserved: borrow ProcessReserved[process, ProcessState::Constructing])
+        !{changes_witness_CowMappingLoan} {
+    let mut root: AddressSpaceRoot =
+        scheduled_process_address_space_root_owned(owner, reserved);
     address_space_release_root(root);
-    address_space_backing_release(owner, root);
+    address_space_backing_release(owner, reserved, root);
 }
 
 fn address_space_release_root(root: AddressSpaceRoot) {
@@ -2707,36 +2726,36 @@ fn process_address_space_probe() -> bool {
     // the bare numbers 1 and 2, which named real roots only while any
     // index below the process ceiling was one. A root is a live process's
     // record now, so the probe allocates two processes and uses theirs.
-    let ScheduledProcessRunningTakeResult::Running(resources_a) =
+    let ScheduledProcessProbeRootResult::Reserved(resources_a) =
         scheduled_process_probe_root_acquire() else {
-        ScheduledProcessRunningTakeResult::Missing => { return false; }
+        ScheduledProcessProbeRootResult::Missing => { return false; }
     };
-    let (owner_a, running_a) = resources_a;
-    let ScheduledProcessRunningTakeResult::Running(resources_b) =
+    let (owner_a, reserved_a) = resources_a;
+    let ScheduledProcessProbeRootResult::Reserved(resources_b) =
         scheduled_process_probe_root_acquire() else {
-        ScheduledProcessRunningTakeResult::Missing => {
-            scheduled_process_probe_root_release(owner_a, running_a);
+        ScheduledProcessProbeRootResult::Missing => {
+            scheduled_process_probe_root_release(owner_a, reserved_a);
             return false;
         }
     };
-    let (owner_b, running_b) = resources_b;
-    let mut root_a_root: AddressSpaceRoot = scheduled_process_address_space_root_owned(owner_a);
-    let mut root_b_root: AddressSpaceRoot = scheduled_process_address_space_root_owned(owner_b);
+    let (owner_b, reserved_b) = resources_b;
+    let mut root_a_root: AddressSpaceRoot = scheduled_process_address_space_root_owned(owner_a, reserved_a);
+    let mut root_b_root: AddressSpaceRoot = scheduled_process_address_space_root_owned(owner_b, reserved_b);
     if (address_space_is_live(root_a_root) || address_space_is_live(root_b_root)) {
-        scheduled_process_probe_root_release(owner_b, running_b);
-        scheduled_process_probe_root_release(owner_a, running_a);
+        scheduled_process_probe_root_release(owner_b, reserved_b);
+        scheduled_process_probe_root_release(owner_a, reserved_a);
         return false;
     }
     let before: usize = page_allocator_live_count();
     let before_leaf_table_metadata: usize = process_address_space_probe_leaf_table_metadata_pages();
     let mut roots_ok: bool = true;
-    match address_space_ensure_root_owned(owner_a) {
+    match address_space_ensure_root_owned(owner_a, reserved_a) {
         AddressSpaceEnsureResult::Ok => {}
         AddressSpaceEnsureResult::InvalidRoot => { roots_ok = false; }
         AddressSpaceEnsureResult::OutOfMemory => { roots_ok = false; }
     }
     if (roots_ok) {
-        match address_space_ensure_root_owned(owner_b) {
+        match address_space_ensure_root_owned(owner_b, reserved_b) {
             AddressSpaceEnsureResult::Ok => {}
             AddressSpaceEnsureResult::InvalidRoot => { roots_ok = false; }
             AddressSpaceEnsureResult::OutOfMemory => { roots_ok = false; }
@@ -2745,8 +2764,8 @@ fn process_address_space_probe() -> bool {
     if (roots_ok == false) {
         address_space_release_root(root_b_root);
         address_space_release_root(root_a_root);
-        scheduled_process_probe_root_release(owner_b, running_b);
-        scheduled_process_probe_root_release(owner_a, running_a);
+        scheduled_process_probe_root_release(owner_b, reserved_b);
+        scheduled_process_probe_root_release(owner_a, reserved_a);
         return false;
     }
     // GitHub issue #402: a freshly created root has NO ASID -- it takes one
@@ -2758,10 +2777,10 @@ fn process_address_space_probe() -> bool {
     let unassigned_ok: bool =
         address_space_asid(root_a_root) == 0 && address_space_asid(root_b_root) == 0;
     // GitHub issue #2135: both copies of each backing handle.
-    if (process_backing_copies_agree_owned(owner_a) == false ||
-        process_backing_copies_agree_owned(owner_b) == false) { roots_ok = false; }
-    address_space_activate_owned_root(owner_a, running_a);
-    address_space_activate_owned_root(owner_b, running_b);
+    if (process_backing_copies_agree_owned(owner_a, reserved_a) == false ||
+        process_backing_copies_agree_owned(owner_b, reserved_b) == false) { roots_ok = false; }
+    address_space_activate_owned_root(owner_a, reserved_a);
+    address_space_activate_owned_root(owner_b, reserved_b);
     kernel_process_activate_root_here();
     if (address_space_active_slot_here() != restore) { roots_ok = false; }
     let backing_ok: bool =
@@ -2782,16 +2801,16 @@ fn process_address_space_probe() -> bool {
         kernel_boot_log(bs"\n");
         address_space_release_root(root_b_root);
         address_space_release_root(root_a_root);
-        scheduled_process_probe_root_release(owner_b, running_b);
-        scheduled_process_probe_root_release(owner_a, running_a);
+        scheduled_process_probe_root_release(owner_b, reserved_b);
+        scheduled_process_probe_root_release(owner_a, reserved_a);
         return false;
     }
     match page_alloc(PageOwnerTag::PageTable) {
         PageAllocResult::OutOfMemory => {
             address_space_release_root(root_b_root);
             address_space_release_root(root_a_root);
-            scheduled_process_probe_root_release(owner_b, running_b);
-            scheduled_process_probe_root_release(owner_a, running_a);
+            scheduled_process_probe_root_release(owner_b, reserved_b);
+            scheduled_process_probe_root_release(owner_a, reserved_a);
             return false;
         }
         PageAllocResult::Allocated(page1) => {
@@ -2800,8 +2819,8 @@ fn process_address_space_probe() -> bool {
                     page_free(page1);
                     address_space_release_root(root_b_root);
                     address_space_release_root(root_a_root);
-                    scheduled_process_probe_root_release(owner_b, running_b);
-                    scheduled_process_probe_root_release(owner_a, running_a);
+                    scheduled_process_probe_root_release(owner_b, reserved_b);
+                    scheduled_process_probe_root_release(owner_a, reserved_a);
                     return false;
                 }
                 PageAllocResult::Allocated(page2) => {
@@ -2811,8 +2830,8 @@ fn process_address_space_probe() -> bool {
                             page_free(page1);
                             address_space_release_root(root_b_root);
                             address_space_release_root(root_a_root);
-                            scheduled_process_probe_root_release(owner_b, running_b);
-                            scheduled_process_probe_root_release(owner_a, running_a);
+                            scheduled_process_probe_root_release(owner_b, reserved_b);
+                            scheduled_process_probe_root_release(owner_a, reserved_a);
                             return false;
                         }
                         PageAllocResult::Allocated(page3) => {
@@ -2854,18 +2873,18 @@ fn process_address_space_probe() -> bool {
                             if (mapped_ok) {
                                 let stores_ok: bool =
                                     process_address_space_probe_written(
-                                        user_probe_root_write_byte(owner_a, running_a, low_address, 11)) &&
+                                        user_probe_root_write_byte(owner_a, reserved_a, low_address, 11)) &&
                                     process_address_space_probe_written(
-                                        user_probe_root_write_byte(owner_a, running_a, high_address, 12)) &&
+                                        user_probe_root_write_byte(owner_a, reserved_a, high_address, 12)) &&
                                     process_address_space_probe_written(
-                                        user_probe_root_write_byte(owner_b, running_b, low_address, 22));
+                                        user_probe_root_write_byte(owner_b, reserved_b, low_address, 22));
                                 let (second_low_ok, second_low) =
-                                    user_probe_root_read_byte(owner_b, running_b, low_address);
+                                    user_probe_root_read_byte(owner_b, reserved_b, low_address);
                                 // Root 2 never mapped page 512: the accessor
                                 // must refuse it before any dereference, and
                                 // the table must agree.
                                 let (second_high_mapped, second_high) =
-                                    user_probe_root_read_byte(owner_b, running_b, high_address);
+                                    user_probe_root_read_byte(owner_b, reserved_b, high_address);
                                 // In root B, mapped page 511 already allocated this leaf table.
                                 // Its unwritten neighbor must still hold a zero descriptor.
                                 let second_neighbor_empty: bool =
@@ -2874,9 +2893,9 @@ fn process_address_space_probe() -> bool {
                                     second_high_mapped == false && second_high == 0 &&
                                     address_space_pte_read(root_b_root, 512) == 0;
                                 let (first_low_ok, first_low) =
-                                    user_probe_root_read_byte(owner_a, running_a, low_address);
+                                    user_probe_root_read_byte(owner_a, reserved_a, low_address);
                                 let (first_high_ok, first_high) =
-                                    user_probe_root_read_byte(owner_a, running_a, high_address);
+                                    user_probe_root_read_byte(owner_a, reserved_a, high_address);
                                 address_space_activate_boot_root();
                                 mapped_ok = stores_ok &&
                                     second_low_ok && second_low == 22 &&
@@ -2900,8 +2919,8 @@ fn process_address_space_probe() -> bool {
                                 uart_put_udec(page_allocator_live_count());
                                 kernel_boot_log(bs"\n");
                             }
-                            scheduled_process_probe_root_release(owner_b, running_b);
-                            scheduled_process_probe_root_release(owner_a, running_a);
+                            scheduled_process_probe_root_release(owner_b, reserved_b);
+                            scheduled_process_probe_root_release(owner_a, reserved_a);
                             return clean;
                         }
                     }

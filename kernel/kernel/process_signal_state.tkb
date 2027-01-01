@@ -23,11 +23,13 @@
 // signal is sent before the change or after it, as Linux's siglock orders
 // them.
 //
+// The part is `guarded_by` the run lock, so this file too reaches it only with
+// the guard, or with MachineStopped to copy from it.
+//
 // Current limitations, which nothing here enforces:
 //
-// - The compiler keeps other files away from the parts. Inside this file a
-//   function could still name `part` through a record it reached with another
-//   authority; that is checked by reading.
+// - The guard does not say which record: a function that has it can name any
+//   process. All records are under that one lock, so this is not a race.
 // - The masks repeat what the action table says. That each writer of the
 //   table writes them too is checked by reading, not by the compiler.
 use "kernel/kernel/process_run_guard.tkb";
@@ -122,7 +124,8 @@ struct ProcessRunPart {
 }
 
 struct ProcessRunCell {
-    private part: ProcessRunPart;
+    private part: ProcessRunPart
+        guarded_by(scheduled_process_run_lock);
 }
 
 // The accessors. Each takes the authority that protects the part, and the
@@ -136,7 +139,7 @@ inline fn scheduled_process_run_live_locked(
         guard: borrow ProcessRunGuard[&scheduled_process_run_lock],
         handle: ProcessHandle)
         -> &mut ProcessRunPart @ &scheduled_process_run_lock {
-    return &scheduled_process_record_live_locked(guard, handle).run.part;
+    return &guarded_ref(guard, scheduled_process_record_live_locked(guard, handle).run.part);
 }
 
 // What a decision about a signal reads of a thread. The thread's record and its
@@ -166,14 +169,14 @@ inline fn process_run_seen(guard: borrow ProcessRunGuard[&scheduled_process_run_
 // Whether the thread ends, of a record that the caller has already.
 inline fn process_run_ending(guard: borrow ProcessRunGuard[&scheduled_process_run_lock],
                              cell: borrow &ProcessRunCell) -> bool {
-    return cell.part.ending;
+    return guarded_ref(guard, cell.part).ending;
 }
 
 // The mask for the debugger: no CPU runs, so none is in a hold of the run
 // lock.
 fn process_signal_mask_stopped(stopped: borrow MachineStopped[&kernel_world_stop],
                                cell: borrow &ProcessRunCell) -> u64 {
-    return cell.part.signal_mask;
+    return stopped_read(stopped, cell.part.signal_mask);
 }
 
 fn process_signal_action(signals: borrow &ProcessSignals,

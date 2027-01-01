@@ -5,10 +5,11 @@
 // of the part takes the guard of that lock, and a record view made without
 // the lock, such as the running process's own, cannot name a field of it.
 //
+// The part is `guarded_by` the run lock, so this file too reaches it only with
+// the guard, or with MachineStopped to copy from it.
+//
 // Current limitations, which nothing here enforces:
 //
-// - Inside this file a function could still name `part` through a record it
-//   reached with another authority; that is checked by reading.
 // - The guard does not say which record: a function that has it can name any
 //   process. All records are under that one lock, so this is not a race.
 // - The reader for the debugger trusts MachineStopped: a CPU that did not
@@ -63,7 +64,8 @@ struct ProcessTimePart {
 }
 
 struct ProcessTimeCell {
-    private part: ProcessTimePart;
+    private part: ProcessTimePart
+        guarded_by(scheduled_process_run_lock);
 }
 
 // The accessor: the only function that returns the part.
@@ -72,7 +74,7 @@ inline fn scheduled_process_time_live_locked(
         guard: borrow ProcessRunGuard[&scheduled_process_run_lock],
         handle: ProcessHandle)
         -> &mut ProcessTimePart @ &scheduled_process_run_lock {
-    return &scheduled_process_record_live_locked(guard, handle).time.part;
+    return &guarded_ref(guard, scheduled_process_record_live_locked(guard, handle).time.part);
 }
 
 // For a record that the caller has already, so that it is looked up once.
@@ -82,88 +84,98 @@ inline fn scheduled_process_time_live_locked(
 inline fn process_itimer_real_due(
         guard: borrow ProcessRunGuard[&scheduled_process_run_lock],
         cell: borrow &ProcessTimeCell) -> u64 {
-    return cell.part.itimer_real_due;
+    return guarded_ref(guard, cell.part).itimer_real_due;
 }
 
 inline fn process_itimer_real_interval_ticks(
         guard: borrow ProcessRunGuard[&scheduled_process_run_lock],
         cell: borrow &ProcessTimeCell) -> u64 {
-    return cell.part.itimer_real_interval_ticks;
+    return guarded_ref(guard, cell.part).itimer_real_interval_ticks;
 }
 
 // The tick's rearm or disarm.
 inline fn process_itimer_real_set_due(
         guard: borrow ProcessRunGuard[&scheduled_process_run_lock],
-        cell: borrow &mut ProcessTimeCell, due: u64) {
-    cell.part.itimer_real_due = due;
+        cell: borrow &ProcessTimeCell, due: u64) {
+    guarded_ref(guard, cell.part).itimer_real_due = due;
 }
 
 inline fn process_cpu_time_locked(
         guard: borrow ProcessRunGuard[&scheduled_process_run_lock],
         cell: borrow &ProcessTimeCell) -> ProcessCpuTime {
-    let mut time: ProcessCpuTime = { cell.part.cpu_user_ticks, cell.part.cpu_system_ticks };
+    let mut time: ProcessCpuTime = { guarded_ref(guard, cell.part).cpu_user_ticks, guarded_ref(guard, cell.part).cpu_system_ticks };
     return time;
 }
 
 inline fn process_children_cpu_time_locked(
         guard: borrow ProcessRunGuard[&scheduled_process_run_lock],
         cell: borrow &ProcessTimeCell) -> ProcessCpuTime {
-    let mut time: ProcessCpuTime = { cell.part.cpu_children_user_ticks,
-                                     cell.part.cpu_children_system_ticks };
+    let mut time: ProcessCpuTime = { guarded_ref(guard, cell.part).cpu_children_user_ticks,
+                                     guarded_ref(guard, cell.part).cpu_children_system_ticks };
     return time;
 }
 
 // How long the thread has run until now. Whoever has the part had the guard.
 fn process_time_run_time(part: borrow &ProcessTimePart) -> u64 {
-    if (part.cpu_run_since == 0) { return part.cpu_run_time; }
+    return process_time_run_of(part.cpu_run_time, part.cpu_run_since);
+}
+
+// The same, of the two fields: a guarded part is read in place and cannot be
+// lent to a call.
+private fn process_time_run_of(total: u64, since: u64) -> u64 {
+    if (since == 0) { return total; }
     let now: u64 = counter_read();
-    if (now <= part.cpu_run_since) { return part.cpu_run_time; }
-    return part.cpu_run_time + (now - part.cpu_run_since);
+    if (now <= since) { return total; }
+    return total + (now - since);
 }
 
 // The run of a thread on a CPU begins; one that has begun goes on.
 fn process_time_clock_start(
         guard: borrow ProcessRunGuard[&scheduled_process_run_lock],
-        cell: borrow &mut ProcessTimeCell) {
-    if (cell.part.cpu_run_since == 0) { cell.part.cpu_run_since = counter_read(); }
+        cell: borrow &ProcessTimeCell) {
+    if (guarded_ref(guard, cell.part).cpu_run_since == 0) {
+        guarded_ref(guard, cell.part).cpu_run_since = counter_read();
+    }
 }
 
 fn process_time_clock_stop(
         guard: borrow ProcessRunGuard[&scheduled_process_run_lock],
-        cell: borrow &mut ProcessTimeCell) {
-    cell.part.cpu_run_time = process_time_run_time(&cell.part);
-    cell.part.cpu_run_since = 0;
+        cell: borrow &ProcessTimeCell) {
+    guarded_ref(guard, cell.part).cpu_run_time = process_time_run_of(
+        guarded_ref(guard, cell.part).cpu_run_time,
+        guarded_ref(guard, cell.part).cpu_run_since);
+    guarded_ref(guard, cell.part).cpu_run_since = 0;
 }
 
 // The part as a zeroed record has it, for a record that is removed in this
 // hold.
 fn process_time_reset(
         guard: borrow ProcessRunGuard[&scheduled_process_run_lock],
-        cell: borrow &mut ProcessTimeCell) {
-    cell.part.cpu_user_ticks = 0;
-    cell.part.cpu_system_ticks = 0;
-    cell.part.cpu_children_user_ticks = 0;
-    cell.part.cpu_children_system_ticks = 0;
-    cell.part.cpu_run_time = 0;
-    cell.part.cpu_run_since = 0;
-    cell.part.cpu_run_ended = 0;
-    cell.part.itimer_real_due = 0;
-    cell.part.itimer_real_interval_ticks = 0;
-    cell.part.itimer_real_interval_us = 0;
+        cell: borrow &ProcessTimeCell) {
+    guarded_ref(guard, cell.part).cpu_user_ticks = 0;
+    guarded_ref(guard, cell.part).cpu_system_ticks = 0;
+    guarded_ref(guard, cell.part).cpu_children_user_ticks = 0;
+    guarded_ref(guard, cell.part).cpu_children_system_ticks = 0;
+    guarded_ref(guard, cell.part).cpu_run_time = 0;
+    guarded_ref(guard, cell.part).cpu_run_since = 0;
+    guarded_ref(guard, cell.part).cpu_run_ended = 0;
+    guarded_ref(guard, cell.part).itimer_real_due = 0;
+    guarded_ref(guard, cell.part).itimer_real_interval_ticks = 0;
+    guarded_ref(guard, cell.part).itimer_real_interval_us = 0;
     let mut unarmed: ProcessItimerCpu = { 0, 0, 0 };
-    for timer: usize in 0..<CPU_TIMERS { cell.part.itimer_cpu[timer] = unarmed; }
+    for timer: usize in 0..<CPU_TIMERS { guarded_ref(guard, cell.part).itimer_cpu[timer] = unarmed; }
 }
 
 // For the debugger: no CPU runs, so none is in a hold of the run lock.
 fn process_cpu_time_stopped(stopped: borrow MachineStopped[&kernel_world_stop],
                             cell: borrow &ProcessTimeCell) -> ProcessCpuTime {
-    let mut time: ProcessCpuTime = { cell.part.cpu_user_ticks, cell.part.cpu_system_ticks };
+    let mut time: ProcessCpuTime = { stopped_read(stopped, cell.part.cpu_user_ticks), stopped_read(stopped, cell.part.cpu_system_ticks) };
     return time;
 }
 
 fn process_children_cpu_time_stopped(stopped: borrow MachineStopped[&kernel_world_stop],
                                      cell: borrow &ProcessTimeCell) -> ProcessCpuTime {
-    let mut time: ProcessCpuTime = { cell.part.cpu_children_user_ticks,
-                                     cell.part.cpu_children_system_ticks };
+    let mut time: ProcessCpuTime = { stopped_read(stopped, cell.part.cpu_children_user_ticks),
+                                     stopped_read(stopped, cell.part.cpu_children_system_ticks) };
     return time;
 }
