@@ -1,0 +1,94 @@
+// A 64-bit counter shared without a lock, for values that must not wrap
+// (GitHub issue #1585, maintainer decision D32), on an architecture whose
+// usize is 64 bits: AArch64 and AMD64 take this file as their
+// kernel/arch/<arch>/kernel/atomic_u64.tkb (GitHub issue #2803). The
+// caller-visible type and head operations are the same on every
+// architecture. Here the counter is one AtomicWord and every operation is
+// the single instruction the AtomicWord operation already is: `inline`, so
+// the code and layout are those of an AtomicWord used directly.
+//
+// A 32-bit architecture has no 64-bit atomic. It supplies the head
+// operations (load, load_since, advance) over two words, lock-free (decision
+// D35-1, kernel/models/LogRingHead.tla), and NOT atomic_u64_store: a
+// two-word store can tear under the reader, so on RV32
+// (kernel/arch/riscv/kernel/atomic_u64.tkb) a store caller is a compile
+// error (GitHub issue #1601). A value stored outright is AtomicU64Cell
+// (#1841, a sequence lock on RV32); its checked writer capability is #1921.
+// The low word advances by compare-swap,
+// and only the advance that wraps it stores hi + 1. A load reads hi, lo,
+// hi and retries when the two hi differ, or when the value is below the
+// caller's previous view (load_since). That is why the API has an advance
+// and not a general compare-swap, and a load that takes the previous view.
+//
+// Current limitations (2026-12-28). Keep this list current as call sites
+// change.
+// - The bound the type exists for is that a 64-bit count does not wrap; a
+//   caller still has to say what it counts and that one increment per event
+//   keeps it below 2^64 (kernel/printk/log.tkb's head: records written).
+// - Orderings follow the AtomicWord operations: load acquires, store
+//   releases, the advance's compare-swap is acq_rel. No relaxed or
+//   fetch-add form exists because no caller needs one.
+// - On a two-word architecture a view taken with no previous one (load,
+//   or load_since(0)) may be one low-word lap (2^32) behind while a
+//   wrapping advance has not yet stored hi. Two wraps before that store
+//   would lose one of them: the residual bound, a writer stalled for 2^32
+//   advances (LogRingHead.tla WrapOk).
+// - No AMD64 kernel links a caller yet: test/amd64_entry_image runs the
+//   operations there.
+use "kernel/lib/atomic_word.tkb";
+
+struct no_copy AtomicU64 { private word: AtomicWord; }
+
+// The outcome of a compare-swap: the value the failing access read, as
+// CasResult carries for a word.
+must_use variant CasU64 {
+    Swapped;
+    Observed(u64);
+}
+
+inline fn atomic_u64_load(cell: &AtomicU64) -> u64 {
+    return atomic_word_load(&(*cell).word) as u64;
+}
+
+// GitHub issue #1841 slice 6b (maintainer decision, option C): the counter
+// has no general store. Its one value written outright is the start value,
+// before any other CPU or reader can touch the counter.
+inline fn atomic_u64_init(cell: &AtomicU64, value: u64) {
+    atomic_word_store(&(*cell).word, value as usize);
+}
+
+// A view no older than `previous`, a view this caller took before. One
+// load here: a 64-bit load never goes backwards.
+inline fn atomic_u64_load_since(cell: &AtomicU64, previous: u64) -> u64 {
+    return atomic_word_load(&(*cell).word) as u64;
+}
+
+// expected -> expected + by, if the counter is still `expected`.
+inline fn atomic_u64_advance_acq_rel(cell: &AtomicU64, expected: u64,
+                                     by: u64) -> CasU64 {
+    match atomic_word_compare_swap_acq_rel(&(*cell).word, expected as usize,
+                                           (expected + by) as usize) {
+        CasResult::Swapped => { return CasU64::Swapped; }
+        CasResult::Observed(now) => { return CasU64::Observed(now as u64); }
+    }
+}
+
+// GitHub issue #1841 slice 6b (maintainer decision, option C): a 64-bit
+// value that is stored outright and loaded whole, for timestamps and due
+// times (the counter above only advances). Here it is one AtomicWord,
+// as AtomicU64 is: load acquires, store releases. A 32-bit architecture
+// supplies it as a sequence-locked pair (kernel/arch/riscv/kernel/
+// atomic_u64.tkb, kernel/models/AtomicU64Cell.tla).
+struct no_copy AtomicU64Cell { private word: AtomicWord; }
+
+inline fn atomic_u64_cell_load(cell: &AtomicU64Cell) -> u64 {
+    return atomic_word_load(&(*cell).word) as u64;
+}
+
+// One store here, but a sequence lock on RV32. The lock class is declared for
+// both, so that shared code which RV32 could not run is refused here too: an
+// `nmi` root may not reach a writer (GitHub issue #1937).
+inline fn atomic_u64_cell_store(cell: &AtomicU64Cell, value: u64)
+        !{acquires_lock_99_u64_cell} {
+    atomic_word_store(&(*cell).word, value as usize);
+}

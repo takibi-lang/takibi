@@ -188,7 +188,7 @@ def main(argv: list[str]) -> int:
         return 1
     report_pass("amd64-boot-image",
                 f"{argv[1]}: {len(image)} bytes, {sections} sections, a PE32+ "
-                "EFI application with the Linux setup header (not started)",
+                "EFI application with the Linux setup header (format only)",
                 sections=sections)
     return 0
 

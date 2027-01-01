@@ -1,0 +1,355 @@
+// GitHub issue #2711: Linux x86-64's signal frame, struct rt_sigframe
+// (arch/x86/include/asm/sigframe.h) -- where it goes, what is written in it,
+// and what rt_sigreturn accepts of it. From the lowest address: the restorer
+// (the handler's return address), struct ucontext at 8 with its sigcontext at
+// 48, siginfo at 312, and the XSAVE area at 456, which sigcontext.fpstate
+// points to. The handler starts with rsp at the frame, 8 modulo 16.
+//
+// The behaviour follows Linux v6.12 (arch/x86/kernel/signal.c, signal_64.c,
+// fpu/signal.c); linux_user/amd64_signal_frame compares it with the kernel of
+// the machine that runs it. Takibi's ring 3 selectors are Linux's, so a
+// program reads the same cs and ss in its frame.
+//
+// The validated-copy rule: the user stack is memory that another thread can
+// change at any time. Every function here works on the kernel's own copy of
+// what it judges: the sigcontext, the software bytes and the XSAVE area are
+// read once each, checked in the copy, and only the copy is installed.
+//
+// scripts/buildcheck_user_abi_linux.py compares each SIGFRAME_ constant and
+// each asserted offset here with the uapi headers (AMD64_SIGNAL_FRAME).
+//
+// Current limitations (2026-12-28). Keep this list current as call sites
+// change.
+// - No kernel calls this: AMD64 has no user memory, FrameRef or process yet.
+//   linux_user/amd64_signal_frame is the caller. The names that
+//   kernel/kernel/syscall.tkb takes and that need those types
+//   (signal_context_write, signal_context_read, signal_context_valid,
+//   signal_context_restore, signal_handler_arguments_set) are not here.
+// - What the caller of these must do, and nothing checks:
+//   - rt_sigreturn reads SIGFRAME_RETURN_SIZE bytes of the frame and needs a
+//     second user range for the XSAVE area, which may lie anywhere.
+//     syscall.tkb checks one range of SIGFRAME_SIZE bytes today.
+//   - Every write of a user rip, a handler's included, goes through
+//     amd64_return_rip: iretq to a non-canonical address faults in ring 0.
+//   - A signal handler starts with amd64_vector_state_init's state, and the
+//     area that XSAVE writes into starts as that state too, so that no byte
+//     of it that XSAVE skips holds kernel data.
+// - The frame is placed for the largest area, AVX's: on a CPU without AVX it
+//   lies 256 bytes lower than Linux puts it.
+// - No shadow stack, no protection keys, no 32-bit frame.
+
+use "kernel/arch/@/kernel/descriptors.tkb";
+use "kernel/arch/@/kernel/syscall.tkb";
+use "kernel/arch/@/kernel/vector_state.tkb";
+use "kernel/lib/user_abi.tkb";
+
+const SIGFRAME_UCONTEXT: usize = 8;
+const SIGFRAME_UC_FLAGS: usize = 8;
+const SIGFRAME_UC_LINK: usize = 16;
+const SIGFRAME_UC_STACK: usize = 24;
+const SIGFRAME_UC_MCONTEXT: usize = 48;
+const SIGFRAME_UC_SIGMASK: usize = 304;
+const SIGFRAME_SIGINFO: usize = 312;
+// sizeof(struct rt_sigframe): what rt_sigreturn may ask of the frame.
+const SIGFRAME_RETURN_SIZE: usize = 440;
+// The XSAVE area, 64-byte aligned, above the frame.
+const SIGFRAME_FPSTATE: usize = 456;
+// With the area of AVX and the word after it.
+const SIGFRAME_SIZE: usize = 1292;
+// x86-64's MINSIGSTKSZ (uapi asm/signal.h), the smallest alternate stack
+// accepted.
+const LINUX_MINSIGSTKSZ: usize = 2048;
+
+// uc_flags: an XSAVE area, ss is in the sigcontext, and rt_sigreturn takes it
+// as it is.
+const LINUX_UC_FP_XSTATE: u64 = 0x1;
+const LINUX_UC_SIGCONTEXT_SS: u64 = 0x2;
+const LINUX_UC_STRICT_RESTORE_SS: u64 = 0x4;
+// The words that say the area is one of XSAVE: the first in the software
+// bytes, the second right after the area.
+const FP_XSTATE_MAGIC1: u32 = 0x46505853;
+const FP_XSTATE_MAGIC2: u32 = 0x46505845;
+
+// The bits of RFLAGS that rt_sigreturn takes from the frame: CF, PF, AF, ZF,
+// SF, TF, DF, OF, RF and AC (Linux's FIX_EFLAGS). IF, IOPL and NT stay.
+const SIGFRAME_EFLAGS_USER_BITS: usize = 0x50DD5;
+// And those a handler starts without: TF, DF and RF.
+const SIGFRAME_EFLAGS_HANDLER_CLEARS: usize = 0x10500;
+
+// The x86-64 psABI's red zone.
+private const AMD64_RED_ZONE: usize = 128;
+
+// sigcontext, as it lies in the frame at SIGFRAME_UC_MCONTEXT.
+struct packed Amd64Sigcontext {
+    r8: u64; r9: u64; r10: u64; r11: u64; r12: u64; r13: u64; r14: u64;
+    r15: u64; rdi: u64; rsi: u64; rbp: u64; rbx: u64; rdx: u64; rax: u64;
+    rcx: u64; rsp: u64; rip: u64; eflags: u64;
+    cs: u16; gs: u16; fs: u16; ss: u16;
+    err: u64; trapno: u64; oldmask: u64; cr2: u64; fpstate: u64;
+    reserved1: [u64; 8];
+}
+
+// What the frame holds below uc_stack.
+struct packed Amd64SignalFrameHead {
+    restorer: u64;
+    uc_flags: u64;
+    uc_link: u64;
+}
+
+// The top of the free user stack under an interrupted rsp: the red zone below
+// it is the program's. An alternate stack has none to skip.
+inline fn signal_frame_stack_top(user_sp: usize) -> usize {
+    if (user_sp < AMD64_RED_ZONE) { return 0; }
+    return user_sp - AMD64_RED_ZONE;
+}
+
+// The frame's lowest byte, below `top`, where the handler's rsp will be: the
+// XSAVE area at the highest 64-byte aligned address that leaves it room, and
+// the frame below the area.
+inline fn signal_frame_base(top: usize) -> SignalFramePlace {
+    static_assert(SIGFRAME_SIZE ==
+                  SIGFRAME_FPSTATE + AMD64_XSAVE_AVX_BYTES + 4,
+                  "the frame ends with the word after the area");
+    // Linux rounds the frame's address down to 16 and takes 8, which below a
+    // 64-byte aligned area is always this far.
+    static_assert(SIGFRAME_FPSTATE ==
+                  ((SIGFRAME_RETURN_SIZE + 15) / 16) * 16 + 8,
+                  "rsp is 8 modulo 16 and the area is 64-byte aligned");
+    if (top < SIGFRAME_SIZE + 64) { return SignalFramePlace::Refused; }
+    let area: usize = (top - (SIGFRAME_SIZE - SIGFRAME_FPSTATE)) & ~63;
+    return SignalFramePlace::At(area - SIGFRAME_FPSTATE);
+}
+
+// The frame that an rt_sigreturn called with the rsp `user_sp` reads: the
+// handler's `ret` has taken the restorer off it. Linux asks for no alignment.
+inline fn signal_return_frame(user_sp: usize) -> SignalFramePlace {
+    if (user_sp < 8) { return SignalFramePlace::Refused; }
+    return SignalFramePlace::At(user_sp - 8);
+}
+
+// Bits 63 to 47 are equal: an address that iretq accepts.
+inline fn amd64_canonical(address: usize) -> bool {
+    let high: usize = address >> 47;
+    return high == 0 || high == 0x1FFFF;
+}
+
+// The rip to return to for `address`: itself, or, when iretq would fault on it
+// in ring 0, the first address past the program's, where nothing is mapped, so
+// that the program faults instead.
+inline fn amd64_return_rip(address: usize) -> usize {
+    if (amd64_canonical(address)) { return address; }
+    return AMD64_USER_END;
+}
+
+fn amd64_signal_frame_head(head: borrow uninit &mut Amd64SignalFrameHead,
+                           restorer: usize) {
+    static_assert(sizeof(Amd64SignalFrameHead) == 24 &&
+                  offsetof(Amd64SignalFrameHead, restorer) == 0 &&
+                  offsetof(Amd64SignalFrameHead, uc_flags) == SIGFRAME_UC_FLAGS &&
+                  offsetof(Amd64SignalFrameHead, uc_link) == SIGFRAME_UC_LINK,
+                  "the restorer and the start of the ucontext");
+    head.restorer = restorer as u64;
+    head.uc_flags = LINUX_UC_FP_XSTATE | LINUX_UC_SIGCONTEXT_SS |
+                    LINUX_UC_STRICT_RESTORE_SS;
+    head.uc_link = 0;
+}
+
+// The interrupted context as the frame records it: rax as `value`, rsp as
+// `user_sp`, everything else as `frame` holds it. `frame.vector` and
+// `frame.error_code` are not the program's (a system call keeps its number
+// there), so the caller says what the last fault was.
+fn amd64_sigcontext_save(context: borrow uninit &mut Amd64Sigcontext,
+                         frame: &Amd64TrapFrame, value: usize, user_sp: usize,
+                         fpstate: usize, mask: u64, error_code: usize,
+                         trap_number: usize, fault_address: usize) {
+    static_assert(sizeof(Amd64Sigcontext) == 256 &&
+                  offsetof(Amd64Sigcontext, r8) == 0 &&
+                  offsetof(Amd64Sigcontext, r9) == 8 &&
+                  offsetof(Amd64Sigcontext, r10) == 16 &&
+                  offsetof(Amd64Sigcontext, r11) == 24 &&
+                  offsetof(Amd64Sigcontext, r12) == 32 &&
+                  offsetof(Amd64Sigcontext, r13) == 40 &&
+                  offsetof(Amd64Sigcontext, r14) == 48 &&
+                  offsetof(Amd64Sigcontext, r15) == 56 &&
+                  offsetof(Amd64Sigcontext, rdi) == 64 &&
+                  offsetof(Amd64Sigcontext, rsi) == 72 &&
+                  offsetof(Amd64Sigcontext, rbp) == 80 &&
+                  offsetof(Amd64Sigcontext, rbx) == 88 &&
+                  offsetof(Amd64Sigcontext, rdx) == 96 &&
+                  offsetof(Amd64Sigcontext, rax) == 104 &&
+                  offsetof(Amd64Sigcontext, rcx) == 112 &&
+                  offsetof(Amd64Sigcontext, rsp) == 120 &&
+                  offsetof(Amd64Sigcontext, rip) == 128 &&
+                  offsetof(Amd64Sigcontext, eflags) == 136 &&
+                  offsetof(Amd64Sigcontext, cs) == 144 &&
+                  offsetof(Amd64Sigcontext, gs) == 146 &&
+                  offsetof(Amd64Sigcontext, fs) == 148 &&
+                  offsetof(Amd64Sigcontext, ss) == 150 &&
+                  offsetof(Amd64Sigcontext, err) == 152 &&
+                  offsetof(Amd64Sigcontext, trapno) == 160 &&
+                  offsetof(Amd64Sigcontext, oldmask) == 168 &&
+                  offsetof(Amd64Sigcontext, cr2) == 176 &&
+                  offsetof(Amd64Sigcontext, fpstate) == 184 &&
+                  offsetof(Amd64Sigcontext, reserved1) == 192,
+                  "struct sigcontext of x86-64");
+    static_assert(SIGFRAME_UC_MCONTEXT + sizeof(Amd64Sigcontext) ==
+                  SIGFRAME_UC_SIGMASK, "the mask follows the sigcontext");
+    zero_fill(context);
+    context.r8 = frame.r8 as u64;
+    context.r9 = frame.r9 as u64;
+    context.r10 = frame.r10 as u64;
+    context.r11 = frame.r11 as u64;
+    context.r12 = frame.r12 as u64;
+    context.r13 = frame.r13 as u64;
+    context.r14 = frame.r14 as u64;
+    context.r15 = frame.r15 as u64;
+    context.rdi = frame.rdi as u64;
+    context.rsi = frame.rsi as u64;
+    context.rbp = frame.rbp as u64;
+    context.rbx = frame.rbx as u64;
+    context.rdx = frame.rdx as u64;
+    context.rax = value as u64;
+    context.rcx = frame.rcx as u64;
+    context.rsp = user_sp as u64;
+    context.rip = frame.rip as u64;
+    context.eflags = frame.rflags as u64;
+    context.cs = frame.cs as u16;
+    context.ss = frame.ss as u16;
+    context.err = error_code as u64;
+    context.trapno = trap_number as u64;
+    context.oldmask = mask;
+    context.cr2 = fault_address as u64;
+    context.fpstate = fpstate as u64;
+}
+
+// Whether rt_sigreturn may install `context`. The program chose every byte of
+// it. cs and ss must name the ring 3 segments this kernel runs programs in,
+// whatever their RPL, which is forced to 3 as on Linux; an ss that does not is
+// replaced, as on Linux, only when uc_flags does not ask for it as it is. rip
+// must be one that iretq accepts.
+fn amd64_sigcontext_valid(context: &Amd64Sigcontext, uc_flags: u64) -> bool {
+    if (((context.cs as usize) | 3) != (AMD64_USER_CS as usize)) { return false; }
+    if (((context.ss as usize) | 3) != (AMD64_USER_SS as usize) &&
+        (uc_flags & LINUX_UC_STRICT_RESTORE_SS) != 0) {
+        return false;
+    }
+    return amd64_canonical(context.rip as usize);
+}
+
+// Put `context` back into `frame`, when amd64_sigcontext_valid accepts it;
+// false leaves `frame` as it was. Only SIGFRAME_EFLAGS_USER_BITS of RFLAGS
+// come from the frame, and gs, fs and oldmask are not read. The XSAVE area at
+// context.fpstate is the caller's to check.
+fn amd64_sigcontext_restore(frame: &mut Amd64TrapFrame,
+                            context: &Amd64Sigcontext, uc_flags: u64) -> bool {
+    if (amd64_sigcontext_valid(context, uc_flags) == false) { return false; }
+    frame.r8 = context.r8 as usize;
+    frame.r9 = context.r9 as usize;
+    frame.r10 = context.r10 as usize;
+    frame.r11 = context.r11 as usize;
+    frame.r12 = context.r12 as usize;
+    frame.r13 = context.r13 as usize;
+    frame.r14 = context.r14 as usize;
+    frame.r15 = context.r15 as usize;
+    frame.rdi = context.rdi as usize;
+    frame.rsi = context.rsi as usize;
+    frame.rbp = context.rbp as usize;
+    frame.rbx = context.rbx as usize;
+    frame.rdx = context.rdx as usize;
+    frame.rax = context.rax as usize;
+    frame.rcx = context.rcx as usize;
+    frame.rsp = context.rsp as usize;
+    frame.rip = context.rip as usize;
+    frame.rflags = (frame.rflags & ~SIGFRAME_EFLAGS_USER_BITS) |
+        ((context.eflags as usize) & SIGFRAME_EFLAGS_USER_BITS);
+    frame.cs = AMD64_USER_CS as usize;
+    frame.ss = AMD64_USER_SS as usize;
+    return true;
+}
+
+// The handler's arguments: the signal number in rdi, siginfo in rsi, ucontext
+// in rdx, and 0 in rax for a handler declared without a prototype, which is
+// answered for the caller to put in the result register. The restorer is in
+// the frame. The caller sets rsp to `base` and rip to the handler.
+fn amd64_signal_handler_arguments(frame: &mut Amd64TrapFrame, base: usize,
+                                  signum: usize) -> usize {
+    frame.rdi = signum;
+    frame.rsi = base + SIGFRAME_SIGINFO;
+    frame.rdx = base + SIGFRAME_UCONTEXT;
+    frame.rflags = frame.rflags & ~SIGFRAME_EFLAGS_HANDLER_CLEARS;
+    frame.cs = AMD64_USER_CS as usize;
+    frame.ss = AMD64_USER_SS as usize;
+    return 0;
+}
+
+// The XSAVE area of a frame: the area that XSAVE wrote, made the copy that the
+// program sees. The caller then copies amd64_xsave_bytes(set) bytes of it to
+// fpstate and writes FP_XSTATE_MAGIC2 after them.
+fn amd64_signal_vector_seal(area: &mut Amd64XsaveArea, set: Amd64VectorSet) {
+    let bytes: usize = amd64_xsave_bytes(set);
+    for index: usize in 0..<48 { area.reserved[index] = 0; }
+    zero_fill(&area.sw);
+    area.sw.magic1 = FP_XSTATE_MAGIC1;
+    area.sw.extended_size = (bytes + 4) as u32;
+    area.sw.xfeatures = amd64_xcr0(set);
+    area.sw.xstate_size = bytes as u32;
+    // Linux always marks x87 and SSE, so that a handler which changes only
+    // the legacy region, with no thought of the header, is obeyed.
+    area.xstate_bv = (area.xstate_bv & amd64_xcr0(set)) |
+        AMD64_XSTATE_X87 | AMD64_XSTATE_SSE;
+    area.xcomp_bv = 0;
+    area.reserved_16 = 0;
+    for index: usize in 0..<5 { area.reserved_24[index] = 0; }
+}
+
+// What rt_sigreturn reads of an XSAVE area at a nonzero sigcontext.fpstate (0
+// means amd64_vector_state_init's state). First the software bytes, at
+// fpstate + 464. When they describe an XSAVE area, the word right after it is
+// read at the offset answered here; a fault there ends the process.
+must_use variant Amd64FpMagic2 {
+    None;
+    At(usize);
+}
+
+fn amd64_signal_vector_magic2(set: Amd64VectorSet, sw: &Amd64FpSwBytes)
+        -> Amd64FpMagic2 {
+    let size: usize = sw.xstate_size as usize;
+    if (sw.magic1 != FP_XSTATE_MAGIC1 || size < AMD64_XSAVE_SSE_BYTES ||
+        size > amd64_xsave_bytes(set) || size > (sw.extended_size as usize)) {
+        return Amd64FpMagic2::None;
+    }
+    return Amd64FpMagic2::At(size);
+}
+
+// Legacy: only the first AMD64_FXSAVE_BYTES are the program's state.
+// Extended: an XSAVE area with these features of the program's. As on Linux,
+// software bytes that do not describe one make it Legacy, not an error.
+must_use variant Amd64FpRestore {
+    Refused;
+    Legacy;
+    Extended(u64);
+}
+
+// `magic2` is the word that amd64_signal_vector_magic2 located, or 0 when it
+// located none. An area that is not aligned as XRSTOR (64) or FXRSTOR (16)
+// asks is refused, as Linux's restore from the program's memory faults.
+fn amd64_signal_vector_restore_kind(fpstate: usize, sw: &Amd64FpSwBytes,
+                                    magic2: u32) -> Amd64FpRestore {
+    if (magic2 == FP_XSTATE_MAGIC2 && sw.magic1 == FP_XSTATE_MAGIC1) {
+        if ((fpstate & 63) != 0) { return Amd64FpRestore::Refused; }
+        return Amd64FpRestore::Extended(sw.xfeatures);
+    }
+    if ((fpstate & 15) != 0) { return Amd64FpRestore::Refused; }
+    return Amd64FpRestore::Legacy;
+}
+
+// Check the kernel's copy of a Legacy area and make it one that XRSTOR takes:
+// its header says x87 and SSE, and nothing else.
+fn amd64_signal_vector_check_legacy(area: &mut Amd64XsaveArea,
+                                    set: Amd64VectorSet, mask: u32) -> bool {
+    area.xstate_bv = AMD64_XSTATE_X87 | AMD64_XSTATE_SSE;
+    area.xcomp_bv = 0;
+    area.reserved_16 = 0;
+    return amd64_vector_state_check(area, set,
+        AMD64_XSTATE_X87 | AMD64_XSTATE_SSE, mask);
+}

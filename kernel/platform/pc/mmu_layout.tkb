@@ -1,0 +1,23 @@
+// GitHub issue #2803: the virtual layout of a PC platform on AMD64 (maintainer
+// decision D2 A, 2026-12-28).
+//
+//   0x0000000000000000 .. 0x0000000040000000  the user window: one page
+//                             directory, 512 leaf tables (1 GiB)
+//   0xFFFF888000000000 ..      the direct map of RAM (mm/phys_map.tkb)
+//   0xFFFFC90000000000 ..      the process stacks, 512 MiB (mm/table.tkb)
+//   0xFFFFFFFF40000000 ..      device registers (mm/device_space.tkb)
+//   0xFFFFFFFF80000000 ..      the kernel's image
+//
+// A static executable of x86-64 is linked at 0x400000, which the window holds.
+//
+// Current limitations (2026-12-30). Keep this list current as call sites
+// change.
+// - The boot image takes the window's address alone, for the process root
+//   that it runs under: no kernel maps a page in the window.
+// - One window of 1 GiB at 0. A program linked above it, or a PIE, does not
+//   fit (GitHub issue #2825 widens it).
+// - kernel/mm takes `address < USER_TEXT_VA` for an address below the window.
+//   With the window at 0 that test holds of no address.
+// - Nothing refuses a mapping of the window's first pages yet; decision D2
+//   keeps the first 64 KiB unmapped.
+const USER_TEXT_VA: usize = 0;

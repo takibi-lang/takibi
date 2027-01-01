@@ -38,27 +38,152 @@ tables past 52 bits: bad physical address
 gdt 0 0000000000000000
 gdt 1 00af9b000000ffff
 gdt 2 00cf93000000ffff
-gdt 3 00cff3000000ffff
-gdt 4 00affb000000ffff
-gdt 5 800089abcde80067
-gdt 6 00000000ffffffff
+gdt 3 0000000000000000
+gdt 4 0000000000000000
+gdt 5 00cff3000000ffff
+gdt 6 00affb000000ffff
+gdt 7 800089abcde80067
+gdt 8 00000000ffffffff
 kernel code selector 08 access 9b privilege 0 code long
 kernel data selector 10 access 93 privilege 0 data
-user data selector 1b access f3 privilege 3 data
-user code selector 23 access fb privilege 3 code long
+user data selector 2b access f3 privilege 3 data
+user code selector 33 access fb privilege 3 code long
 tss descriptor base ffffffff80abcde8 limit 103 type 9 present 1
-tss rsp0 ffffffff80100000 ist1 ffffffff80104000 ist2 ffffffff80108000 ist3 0000000000000000 io map at 104 of 104
+tss rsp0 ffffffff80100000 ist1 ffffffff80104000 ist2 ffffffff80108000 ist3 ffffffff8010c000 ist4 ffffffff80110000 io map at 104 of 104
 gate 0 offset ffffffff80007ff0 selector 08 ist 0 attributes 8e
+gate 1 offset ffffffff80008000 selector 08 ist 3 attributes 8e
 gate 2 offset ffffffff80008010 selector 08 ist 1 attributes 8e
 gate 3 offset ffffffff80008020 selector 08 ist 0 attributes 8e
 gate 8 offset ffffffff80008070 selector 08 ist 2 attributes 8e
 gate 14 offset ffffffff800080d0 selector 08 ist 0 attributes 8e
+gate 18 offset ffffffff80008110 selector 08 ist 4 attributes 8e
 gate 255 offset ffffffff80008fe0 selector 08 ist 0 attributes 8e
-gates to their stub 256, on a stack of their own 2
+gates to their stub 256, on a stack of their own 4
 idt pointer limit 4095 base ffffffff80200000
 all: nx true smep true smap true cr4 00000000003000a0
 none: nx false smep false smap false cr4 00000000000000a0
 old leaves: nx false smep false smap false cr4 00000000000000a0
 cr4 before the tables 0000000000000020
 cr0 0000000080010031 efer 0000000000000d00
+leaf stated, bit 8 set: invariant, clock TSC
+leaf stated, bit 8 clear: not invariant, clock ticks
+leaf 0x80000007 is the highest: invariant, clock TSC
+leaf past the highest: not invariant, clock ticks
+nothing counted: unusable
+below 1 MHz: unusable
+1 MHz: 1000001 Hz, tick count 15625
+62.5 MHz: 62500104 Hz, tick count 976564
+3 GHz: 3000005028 Hz, tick count 46875078
+16 GHz less a little: 15999826818 Hz, tick count 249997294
+16 GHz: unusable
+2^40 counts: unusable
+the largest count: unusable
+0 at 3000000000 Hz: 0 ns
+2999999999 at 3000000000 Hz: 999999999 ns
+3000000000 at 3000000000 Hz: 1000000000 ns
+300000000000000001 at 3000000000 Hz: 100000000000000000 ns
+15999999998 at 15999999999 Hz: 999999999 ns
+a tick is 15625000 ns, and 1000000000 ns for 64
+star 0023000800000000
+syscall cs 8 ss 16, sysret cs 51 ss 43
+flag mask 0000000000257fd5 of the flags 0000000000257fd5
+efer 0000000000000d01
+arch_prctl 0000000000001002 00007fffffffe000: set fs 00007fffffffe000
+arch_prctl 0000000000001002 00007ffffffff000: not permitted
+arch_prctl 0000000000001002 ffffffff80000000: not permitted
+arch_prctl 0000000000001001 0000000000001000: set gs 0000000000001000
+arch_prctl 0000000000001001 0000800000000000: not permitted
+arch_prctl 0000000000001003 0000000000002000: get fs into 0000000000002000
+arch_prctl 0000000000001004 0000000000003000: get gs into 0000000000003000
+arch_prctl 0000000100001002 0000000000004000: set fs 0000000000004000
+arch_prctl 0000000000001005 0000000000000000: invalid
+arch_prctl 0000000000000000 0000000000000000: invalid
+text: 0000000005432025 rx frame 0000000005432000
+rodata: 8000000005432025 r frame 0000000005432000
+data: 8000000005432067 rw frame 0000000005432000
+none: 000ffffffabcd100 invalid frame 0000000005432000
+copy on write: 8000000005432225 r frame 0000000005432000 cow
+shared: 8000000005432467 rw frame 0000000005432000 shared
+none made writable: 8000000005432067 rw frame 0000000005432000
+writable made none: 000ffffffabcd100 invalid frame 0000000005432000
+accessed and dirty clear: 8000000005432007 rw frame 0000000005432000
+read-only and dirty: 8000000005432065 r frame 0000000005432000
+empty: 0000000000000000 invalid frame 0000000000000000
+a frame of no bits: 000ffffffffff100 invalid frame 0000000000000000
+a frame not on a page: 8000000005432025 r frame 0000000005432000
+supervisor: 8000000005432063 invalid frame 0000000005432000
+writable and executed: 0000000005432027 invalid frame 0000000005432000
+write through: 800000000543206f invalid frame 0000000005432000
+uncached: 8000000005432077 invalid frame 0000000005432000
+large: 80000000054320e7 invalid frame 0000000005432000
+global: 8000000005432167 invalid frame 0000000005432000
+protection key: 8800000005432067 invalid frame 0000000005432000
+direct map: ffff888005432000 frame 0000000005432000
+device: no memory type
+signal return: the program's restorer
+fault vector 14 error 0004 leaf table there: missing leaf
+fault vector 14 error 0004 no leaf table: missing branch
+fault vector 14 error 0006 leaf table there: missing leaf
+fault vector 14 error 0006 no leaf table: missing branch
+fault vector 14 error 0014 leaf table there: other
+fault vector 14 error 0007 leaf table there: write protect
+fault vector 14 error 0005 leaf table there: other
+fault vector 14 error 0003 leaf table there: other
+fault vector 14 error 000f leaf table there: other
+fault vector 14 error 0027 leaf table there: other
+fault vector 14 error 0046 leaf table there: other
+fault vector 14 error 8004 leaf table there: other
+fault vector 13 error 0004 leaf table there: other
+of 256 page faults: missing leaf 2, missing branch 2, write protect 2, other 250
+kernel text: mapped
+kernel data: mapped
+run not on a page: unaligned
+window not on 1 GiB: unaligned
+window in the kernel half: outside the user half
+window at the end of the user half: outside the user half
+run past 52 bits: bad physical address
+a top entry of the kernel for ring 3: ring 3 in the kernel half
+words written by the refusals 0
+new top entry before any process: mapped
+run below 52 bits: built
+highest window: built
+top 255 0000000000301027, pointer 510 0000000000302027, others 0
+process: built
+top 0 0000000000301027, pointer 0 0000000000302027, others 0
+kernel entries that differ 0
+0000000000400010 -> 0000000005432010 r-x user A
+0000000000401000 -> 0000000005433000 rw- user A D
+0000000000402000 -> unmapped
+0000000000200000 -> unmapped
+0000000000000000 -> unmapped
+ffffffff80001000 -> 0000000001234000 r-x global A
+ffffffff80004000 -> 0000000001237000 rw- global A D
+leaf table of the branch 0000000000400000, of an empty one 0000000000000000, of a large page 0000000000000000
+under an entry the process has: mapped
+ffffffff80008000 -> 000000000123c000 rw- global A D
+new top entry after a process: kernel half sealed
+ffffa00000000000 -> unmapped
+new top entry after init: mapped
+direct map: mapped
+ffff8880003fe000 -> unmapped
+ffff8880003ff008 -> 00000000003ff008 rw- global A D
+ffff888000400008 -> 0000000000400008 r-- global A
+ffff888000401000 -> 0000000000401000 rw- global A D
+ffff8880005ff000 -> 00000000005ff000 rw- global A D
+ffff888000612345 -> 2 MiB page 0000000000612345 rw- global A D
+ffff8880007ffff8 -> 2 MiB page 00000000007ffff8 rw- global A D
+ffff888000800000 -> 0000000000800000 rw- global A D
+ffff888000801000 -> unmapped
+leaves 515, written and executed 0, reachable by ring 3 0, table pages 6
+over a 2 MiB page: already mapped
+2 MiB over a table: already mapped
+direct odd: unaligned
+direct empty: unaligned
+past the direct map: bad physical address
+window: mapped
+window again: mapped
+ffffc90000000000 -> unmapped
+leaves 515, written and executed 0, reachable by ring 3 0, table pages 8
+window in the low half: outside the kernel half
+window off 2 MiB: unaligned
 done

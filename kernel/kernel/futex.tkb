@@ -40,7 +40,7 @@ fn futex_key(current: borrow ProcessCurrent[process, ProcessState::Running],
         UserWordPlace::Own => {}
         UserWordPlace::Shared(physical) => {
             key.shared = true;
-            key.address = physical;
+            key.address = physical as usize;
         }
     }
     return key;

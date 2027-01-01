@@ -1,5 +1,6 @@
 use "kernel/arch/@/arch.tkb";
 use "kernel/mm/user_protection.tkb";
+use "kernel/lib/phys_addr.tkb";
 module arch;  // #1008: the arch privacy module, listed by kernel/arch/arm64/arch.tkb
 
 // GitHub issue #1562: AArch64 stage-1 encodings of the user page
@@ -100,10 +101,10 @@ inline fn user_pte_is_device(pte: usize) -> bool { return false; }
 // a frame with an attribute word. Neutral code no longer masks or ORs a
 // descriptor itself: an Sv32 PTE holds the frame number at bit 10, not the
 // address. On AArch64 the output address is the descriptor's own bits.
-inline fn user_pte_physical(pte: usize) -> usize {
-    return pte & USER_PAGE_PHYS_MASK;
+inline fn user_pte_physical(pte: usize) -> PhysAddr {
+    return (pte & USER_PAGE_PHYS_MASK) as PhysAddr;
 }
 
-inline fn user_pte_compose(physical: usize, flags: usize) -> usize {
-    return physical | (flags & ~(USER_PAGE_PHYS_MASK as usize));
+inline fn user_pte_compose(physical: PhysAddr, flags: usize) -> usize {
+    return (physical as usize) | (flags & ~(USER_PAGE_PHYS_MASK as usize));
 }

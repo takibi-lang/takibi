@@ -1,0 +1,10 @@
+// GitHub issue #2803: where a signal handler returns to on AMD64. Linux
+// x86-64 refuses to deliver a signal whose sigaction has no SA_RESTORER
+// (arch/x86/kernel/signal_64.c), so every C library gives one, and the
+// kernel keeps no page of its own for it.
+//
+// Current limitations (2026-12-28): no kernel compiles this yet;
+// linux_user/amd64_tables is the caller.
+use "kernel/mm/user_protection.tkb";
+
+inline fn user_sigreturn_leaf() -> UserSigreturnLeaf { return UserSigreturnLeaf::Restorer; }

@@ -52,6 +52,7 @@ LISTED = {
 # function, so a new call in an already reviewed file is refused rather
 # than absorbed by the file's label.
 REVIEWED_SITES = {
+    "kernel/arch/amd64/boot/cpu.tkb::cpu_id": (1, "#2803: the definition of cpu_id for AMD64, which reads the CPU's GS base; its callers are the sites this check counts"),
     "kernel/fs/ext2/mutation_lock.tkb::ext2_mutation_guard_mint_cpu": (1, "#638: the blocking and try-acquire paths sample the CPU when minting the private guard after taking the mutex. The drain transition copies it; no indexing, admission decision, or unlock reads it. A resumed waiter may run on another CPU; both release paths name the same mutex"),
     "kernel/fs/ext2/mutation_lock.tkb::ext2_mutation_take_without_readers_unchecked": (1, "#638: only the two contention control paths call this after taking the mutex. The sample initializes the same unused guard field; neither control nor release uses it to select a CPU or authority"),
     "kernel/mm/page.tkb::page_reserve_cpu": (1, "#638: the sole caller samples and publishes the issuer under the IRQ-masking page-pool Mutex. The selected slot travels in the linear PageReservation for later debit and release across migration"),
@@ -289,6 +290,9 @@ PREEMPTIBLE_ASSERT = re.compile(r"\bstatic_assert\s*\(\s*KERNEL_PREEMPTIBLE\b")
 PREEMPTIBLE_SITES = {
     "kernel/lib/execution_model.tkb": (2, 0, DEFINE, "the constant and its own static_assert; the flip sets it to 1 (#1626 S7)"),
     "kernel/fs/ext2/mutation_lock.tkb": (1, 1, ASSERT, "a mutator waiting on its own CPU's reader cannot happen while a reader runs to completion"),
+    "kernel/arch/amd64/boot/firmware.tkb": (1, 0, ASSERT, "the buffer that the firmware writes has no lock: the AMD64 boot path runs on one CPU, before any task exists"),
+    "kernel/arch/amd64/kernel/timer.tkb": (1, 0, ASSERT, "the AMD64 tick handler only counts and returns to what it interrupted: no task is switched on it"),
+    "kernel/arch/amd64/kernel/event_wait.tkb": (1, 0, ASSERT, "one event word, consumed by whoever waits on the CPU: a task switched in between a waiter's look at its predicate and its wait could take another's event; the flip decides with the riscv32 and arm64 waits"),
     "kernel/kernel/el1_preempt_scenario.tkb": (1, 2, ASSERT, "the stage 8 EL1 window is the one place a tick at EL1 switches; elsewhere a handler runs to completion"),
     "kernel/kernel/tick.tkb": (0, 1, PREMISE, "the IRQ-return consult only requests a reschedule at EL1; this is the line the flip changes"),
     "kernel/kernel/cpu_authority.tkb": (0, 1, PREMISE, "the EL1 IRQ return consults the preempt count only inside the stage 8 window"),

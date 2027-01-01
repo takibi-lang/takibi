@@ -1,0 +1,55 @@
+// The registers of one I/O APIC (GitHub issue #2787). They are reached in two
+// steps: the number of a register is written to the select word, then the
+// window word is that register. One select word serves every register, so two
+// accesses that run into each other can pair one number with the other's
+// word: whoever reaches a pair must be alone with it.
+//
+// IoApicRegisters cannot be copied, and only this file reaches its window.
+// ioapic.tkb keeps every one in its table, under the table's lock, and a
+// reference into that table ends with the lock's guard. So an access that
+// does not hold the lock does not compile.
+//
+// Current limitations (2026-12-30). Keep this list current as call sites
+// change.
+// - This file asks for no lock: the protection is where a pair is kept. A
+//   caller that keeps a pair elsewhere protects it by its own means.
+// - Trusted: nothing else asks for a controller's registers as their driver
+//   (device_mmio.tkb); a device's own request for them is refused.
+
+use "kernel/lib/device_mmio.tkb";
+
+const IOAPIC_WINDOW_BYTES: u64 = 0x20;
+const IOAPIC_SELECT: usize = 0x00;
+const IOAPIC_DATA: usize = 0x10;
+
+// A zeroed pair is closed: a read of it answers all ones and a write is not
+// made.
+struct no_copy IoApicRegisters {
+    private window: DeviceWindow;
+}
+
+// False: the platform does not map the registers, and the pair is as it was.
+fn ioapic_registers_open(registers: &mut IoApicRegisters, base: u64) -> bool {
+    match device_window_open_line_controller(base, IOAPIC_WINDOW_BYTES) {
+        DeviceWindowResult::Refused => { return false; }
+        DeviceWindowResult::Opened(mut window) => {
+            registers.window = window;
+            return true;
+        }
+    }
+}
+
+fn ioapic_register_read(registers: &mut IoApicRegisters, register: u32)
+        -> u32 {
+    device_window_write(&registers.window, IOAPIC_SELECT, register);
+    match device_window_read(&registers.window, IOAPIC_DATA) {
+        DeviceWord::Outside => { return 0xFFFFFFFF; }
+        DeviceWord::Word(value) => { return value; }
+    }
+}
+
+fn ioapic_register_write(registers: &mut IoApicRegisters, register: u32,
+                         value: u32) {
+    device_window_write(&registers.window, IOAPIC_SELECT, register);
+    device_window_write(&registers.window, IOAPIC_DATA, value);
+}

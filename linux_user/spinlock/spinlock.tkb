@@ -22,6 +22,8 @@
 //   0x00000001   blocking spin_lock takes an uncontended lock
 //   0x00000000   and unlock releases it
 
+use "linux_user/common/boot_once_stop.tkb";
+
 let mut demo_lock: AtomicWord;
 
 fn report(flag: bool) {

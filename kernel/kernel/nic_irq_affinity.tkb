@@ -29,7 +29,7 @@
 
 use "kernel/lib/atomic_word.tkb";
 use "kernel/lib/execution_model.tkb";
-use "kernel/arch/@/kernel/irq_line.tkb";
+use "kernel/lib/irq_line_interface.tkb";
 use "kernel/arch/@/kernel/secondary.tkb";
 use "kernel/arch/@/boot/cpu.tkb";
 use "kernel/printk/number.tkb";

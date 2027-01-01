@@ -1,0 +1,34 @@
+// The invariant stop and the assembly helpers arch-neutral code names, on
+// AMD64 (GitHub issue #2803; the names of
+// kernel/arch/arm64/kernel/cpu_stop_extern.tkb). The stop is Takibi here; the
+// helpers kernel/kernel/cpu_authority.tkb needs are in cpu_stop.S.
+//
+// Current limitations (2026-12-28). Keep this list current as call sites
+// change.
+// - The report is one line on COM1 with no address: no builtin reads the
+//   return address, and arm64 reports the caller's.
+// - No kernel stack of AMD64 is laid out with a preempt word, and no boot code
+//   writes a CPU's GS base, so no kernel may call the helpers yet.
+//   kernel_cpu_offset reads through %gs: call it only after cpu_id, which
+//   stops on a GS base of no block.
+// - No kernel links this yet: test/amd64_entry_image runs the helpers, and
+//   does not run the stop.
+
+use "kernel/arch/@/kernel/barrier.tkb";
+use "kernel/arch/@/kernel/com1.tkb";
+use "kernel/arch/@/kernel/halt.tkb";
+
+// This CPU's index times the per-CPU stack group stride (GS).
+extern fn kernel_cpu_offset() -> usize !{};
+// The preempt word of the stack rsp is on (#638); add returns the count
+// before the add.
+extern fn preempt_count_add(delta: usize) -> usize !{};
+extern fn preempt_count_at(sp: usize) -> usize;
+extern fn preempt_count_reset();
+
+// Safe for every caller: it masks interrupts, reports and never returns.
+fn kernel_invariant_stop() !{noreturn, kernel_stop} {
+    cli_irq();
+    com1_print(bs"takibi amd64: kernel invariant stop\r\n");
+    amd64_halt();
+}

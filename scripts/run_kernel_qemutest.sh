@@ -190,7 +190,7 @@ qemu_smp_bringup_expected() {
         fi
     done
     cpus="$(qemu_online_cpus_csv)"
-    echo "smp bringup: an EL0 process ran on cpus=$cpus"
+    echo "smp bringup: a user process ran on cpus=$cpus"
 }
 qemu_smp_bringup_expected >"$EXPECTED_VIEW_DIR/smp_bringup.expected"
 # GitHub issue #848: every online peer writes the peer log probe's lines and

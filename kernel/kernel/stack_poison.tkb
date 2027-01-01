@@ -21,6 +21,7 @@
 //   split.
 
 use "kernel/mm/page.tkb";
+use "kernel/arch/@/mm/phys_map.tkb";
 
 // Whether [offset, offset + count) lies inside the run.
 private fn stack_run_range_inside(offset: usize, count: usize) -> bool {
@@ -42,7 +43,8 @@ fn stack_run_poison_fill(run: borrow StackBacking[r], offset: usize,
             let mut last: usize = PAGE_SIZE;
             if (end < base + PAGE_SIZE) { last = end - base; }
             // Inside this page of the run, whose owner is lent.
-            unsafe { stack_poison_fill(pages.pages[i] + first, pages.pages[i] + last, poison); }
+            let page: usize = phys_to_kernel(pages.pages[i]);
+            unsafe { stack_poison_fill(page + first, page + last, poison); }
         }
     }
 }
@@ -61,7 +63,8 @@ fn stack_run_poison_depth(run: borrow StackBacking[r], offset: usize,
             let mut last: usize = PAGE_SIZE;
             if (end < base + PAGE_SIZE) { last = end - base; }
             // Inside this page of the run, whose owner is lent.
-            let depth: usize = unsafe { stack_poison_depth(pages.pages[i] + first, last - first, poison) };
+            let page: usize = phys_to_kernel(pages.pages[i]);
+            let depth: usize = unsafe { stack_poison_depth(page + first, last - first, poison) };
             if (depth != 0) { return depth + end - (base + last); }
         }
     }

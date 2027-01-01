@@ -1,0 +1,25 @@
+// An address of physical memory (GitHub issue #2803, decision D1): what a
+// page table entry, CR3 or TTBR, a device and the firmware's memory map name.
+//
+// It is a nominal number (SPEC "Enums"): it takes no arithmetic, it does not
+// become a pointer, and no number becomes one by itself. The kernel reaches
+// its memory through phys_to_kernel of the architecture's mm/phys_map.tkb,
+// and kernel_to_phys is the way back.
+//
+// Current limitations (2026-12-28). Keep this list current as call sites
+// change.
+// - `as usize` and `as PhysAddr` are open to every file. The type refuses a
+//   mix up by accident, not a cast that is written.
+// - kernel/mm/page.tkb keeps its own records as numbers; its interface takes
+//   and gives PhysAddr, except page_mapping_retain_physical and what takes the
+//   same static index (`@` takes no nominal number).
+// - kernel/drivers/dma_address.tkb gives a device the CPU's address of a span,
+//   which is its physical address only where the kernel's map is the identity.
+// - None is physical 0. Nothing checks that a platform's page allocator leaves
+//   that page out; the RAM of the arm64 and riscv platforms starts above it.
+
+enum PhysAddr: usize {
+    // No page: an empty link of a table.
+    None = 0;
+    _;
+}

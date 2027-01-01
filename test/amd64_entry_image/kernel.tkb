@@ -2,7 +2,62 @@
 // entry. It traps from ring 0 with and without an error code, goes to ring 3
 // by exception_restore, traps from there twice, and comes back to ring 0 by
 // an iretq of the last trap. swapgs is judged by the GS base in dispatch.
+//
+// GitHub issue #2710: then it sets up `syscall` and runs a second program in
+// ring 3, which calls with its flags and registers marked and with no stack,
+// and sets its FS base by arch_prctl.
+//
+// GitHub issue #2803: before the traps it runs the leaves that neutral code
+// takes from kernel/arch/amd64: the interrupt mask through the lock's
+// mutex_irq_save, the CPU index, the 64-bit counter, the process stack slots
+// and the barrier, the assembly helpers of the preempt word
+// (kernel/cpu_stop.S) and a preempt_off block of each CPU. The invariant stop is compiled and not run: it halts. So
+// is cpu_id's stop on a GS base of no block.
+//
+// It also builds the tables of one process and loads them: the user leaves of
+// kernel/arch/amd64/mm/mmu.tkb, reached through a direct map at its real base
+// (boot.S), in pages that the new tables map nowhere else. Under the same
+// root it builds another process's root from the published kernel tables, and
+// maps and unmaps a page of the process stack window.
+//
+// GitHub issue #2761: traps also arrive in ring 0 while the GS base is the
+// program's -- before the swapgs of the system call entry and of a trap from
+// ring 3, after the swapgs of a return, and by a fault of the iretq itself.
+// Instruction breakpoints (#DB) and a bad selector (#GP) put them there; each
+// handler must run with the kernel's GS base and give the program's back.
+//
+// GitHub issue #2819: after the system calls, a second trap arrives on an IST stack while a
+// handler is on it: a #DB inside the #DB handler, a #DB from the NMI handler
+// that interrupted the #DB handler, and vector 18 inside its own handler. The
+// entry must not take it over the first one: it reports #UD with the second
+// vector in rdi.
+//
+// GitHub issue #2830: a second NMI is run after the first one instead: after
+// an int3 inside the NMI handler, and at the iretq by which that handler
+// returns, where a breakpoint sends it. Each second run is printed with the
+// error code that the first one left in the frame both share.
+//
+// GitHub issue #2803: last, a third program runs in the user window of a
+// process's tables: from pages that the user leaves map, its code read-only and
+// its stack not executable. A write of its code and a read of the kernel's
+// image must be refused.
 
+use "kernel/lib/execution_model.tkb";
+use "kernel/lib/pool_lock.tkb";
+use "kernel/arch/@/boot/cpu.tkb";
+use "kernel/arch/@/kernel/atomic_u64.tkb";
+use "kernel/arch/@/kernel/com1.tkb";
+use "kernel/arch/@/kernel/cpu_stop_extern.tkb";
+use "kernel/arch/@/kernel/descriptors.tkb";
+use "kernel/arch/@/kernel/syscall.tkb";
+use "kernel/arch/@/mm/mmu.tkb";
+use "kernel/arch/@/mm/page_table.tkb";
+use "kernel/arch/@/mm/phys_map.tkb";
+use "kernel/arch/@/mm/stack_slot.tkb";
+use "kernel/arch/@/mm/table.tkb";
+use "kernel/arch/@/mm/user_pte.tkb";
+use "kernel/arch/@/mm/user_root.tkb";
+use "kernel/lib/phys_addr.tkb";
 use "kernel/printk/number.tkb";
 
 struct packed TrapFrame {
@@ -19,28 +74,98 @@ extern fn user_code_address() -> usize;
 extern fn user_stack_address() -> usize;
 extern fn kernel_done_address() -> usize;
 extern fn kernel_done_stack_address() -> usize;
+extern fn syscall_done_address() -> usize;
 extern fn first_frame_address() -> usize;
 extern fn resume_frame(frame_sp: usize) !{noreturn};
+extern fn set_breakpoint(address: usize);
+extern fn clear_breakpoint();
+extern fn send_self_nmi();
+extern fn raise_vector_18();
+extern fn reset_ist_stacks();
+extern fn find_iretq(start: usize) -> usize;
+extern fn nmi_return_iretq() -> usize;
+extern fn breakpoint_target();
+extern fn breakpoint_target_address() -> usize;
+// The program in boot.S that makes system calls, where each call returns to,
+// the word at its FS base, and the kernel stack of its traps and calls.
+extern symbol syscall_program;
+extern symbol syscall_return_1;
+extern symbol syscall_return_2;
+extern symbol user_tls;
+// The program of the user window, in boot.S.
+extern symbol user_window_program;
+extern symbol trap_stack_top;
+// link.ld: nest_next below, for the frame of a #UD.
+extern symbol nest_next_address;
+// The last 16 bytes of the boot stack's 32 KiB run (boot.S).
+extern symbol boot_preempt_word;
+// link.ld: the generated system call entry, syscall_entry below.
+extern symbol syscall_entry_address;
+extern symbol trap_entry_address;
+// boot.S: the top table CR3 names, mapped one to one.
+extern symbol pml4;
 
 const KERNEL_CS: usize = 0x08;
 const KERNEL_SS: usize = 0x10;
-const USER_CS: usize = 0x23;
-const USER_SS: usize = 0x1b;
+const USER_CS: usize = 0x33;
+const USER_SS: usize = 0x2b;
 // IF and the fixed bit 1.
 const USER_RFLAGS: usize = 0x202;
-// The two GS bases, told apart by their values.
-const KERNEL_GS: usize = 0x4000;
+// The two GS bases. The kernel's is in the kernel half, as the generated entry
+// asks (SPEC.md): the image maps its memory there a second time.
+const KERNEL_HALF: usize = 0xffff800000000000;
+const KERNEL_GS: usize = 0xffff800000004000;
 const USER_GS: usize = 0x5000;
+// The stub of int 0x80, 16 bytes each.
+const STUB_128: usize = 128 * 16;
+// A selector past the GDT, of ring 3.
+const BAD_SS: usize = 0x103;
+const VECTOR_DEBUG: usize = 1;
+const VECTOR_NMI: usize = 2;
+const VECTOR_UNDEFINED: usize = 6;
+const VECTOR_MACHINE_CHECK: usize = 18;
+// The cases of a second trap on a stack in use (#2819), in order, after one
+// run in which each handler returns before the next trap.
+const NEST_NONE: usize = 0;
+const NEST_RETURNED: usize = 1;
+const NEST_NMI: usize = 2;
+const NEST_NMI_AT_RETURN: usize = 3;
+const NEST_DEBUG: usize = 4;
+const NEST_DEBUG_BY_NMI: usize = 5;
+const NEST_MACHINE_CHECK: usize = 6;
+// What the first run of a case of two NMIs leaves in the error code of its
+// frame, which a fresh trap would push as zero.
+const NMI_FIRST_RUN: usize = 0x2830;
+// The word above an IST frame that marks its stack, and what a second NMI
+// leaves in it (SPEC.md, "exception_entry").
+const NMI_MARK_ABOVE_FRAME: usize = 184;
+const NMI_MARK_LATCHED: usize = 0x49535443;
+// What a wait for an NMI gives up after.
+const NMI_WAIT: usize = 1000000;
 const EXIT_PASS: usize = 0x10;
 const EXIT_FAIL: usize = 0x11;
 
 // How far the run has come: each trap moves it on.
 let mut step: usize = 0;
+// What the kernel's GS base is now: the marker, and then the system call slot.
+let mut kernel_gs: usize = 0;
+// Where the armed breakpoint stands, how many were met, and the iretq that
+// faults once.
+let mut break_at: usize = 0;
+let mut debug_traps: usize = 0;
+let mut faulting_iretq: usize = 0;
+let mut iretq_faults: usize = 0;
+// How far the program of the user window has come, 0 before it.
+let mut window_step: usize = 0;
+// The image's first byte (link.ld), which the identity mapping of a process's
+// tables gives ring 0 alone.
+const KERNEL_IMAGE_AT: usize = 0x100000;
 
-fn uart_putc(c: u8) {
-    while ((inb_com1_lsr() & 0x20) == 0) {}
-    outb_com1_data(c as usize);
-}
+// The case that runs, the traps its handlers have taken on the case's vector,
+// and the NMIs taken in all.
+let mut nest: usize = 0;
+let mut nest_taken: usize = 0;
+let mut nmis: usize = 0;
 
 fn uart_puts(s: *u8) {
     let mut at: *u8 = s;
@@ -75,11 +200,264 @@ fn report(frame_sp: usize) {
 // Every trap runs with the kernel's GS base, from either ring.
 fn check_gs(from_user: bool) {
     let base: usize = rdmsr_gs_base();
-    check(base == KERNEL_GS, "the GS base in a trap is not the kernel's");
+    check(base == unsafe { kernel_gs },
+          "the GS base in a trap is not the kernel's");
     if (from_user) {
         let other: usize = rdmsr_kernel_gs_base();
         check(other == USER_GS, "swapgs did not keep the user's GS base");
     }
+}
+
+fn break_on(address: usize) {
+    unsafe {
+        break_at = address;
+        set_breakpoint(address);
+    }
+}
+
+// The #DB of an armed breakpoint. In ring 0 the other GS base is the
+// program's, whether the breakpoint stood in a window or not.
+fn debug_trap(frame_sp: usize) {
+    let f: *TrapFrame = unsafe { frame_sp as *TrapFrame };
+    unsafe { clear_breakpoint(); }
+    check(unsafe { f.cs } == KERNEL_CS, "a breakpoint outside ring 0");
+    check(unsafe { f.rip } == unsafe { break_at }, "#DB at another address");
+    check_gs(true);
+    unsafe { debug_traps = debug_traps + 1; }
+}
+
+// The #GP of the iretq that returns to a bad stack selector. Its rsp names the
+// five words that the iretq reads; ss is the last.
+fn iretq_fault(frame_sp: usize) {
+    let f: *TrapFrame = unsafe { frame_sp as *TrapFrame };
+    check(unsafe { f.error_code } == (BAD_SS & ~(3 as usize)),
+          "the #GP of the iretq");
+    check_gs(true);
+    let words: usize = unsafe { f.rsp };
+    let ss_at: *usize = unsafe { (words + 32) as *usize };
+    check(unsafe { *ss_at } == BAD_SS, "not the words of the iretq");
+    unsafe { *ss_at = USER_SS; }
+    unsafe { iretq_faults = iretq_faults + 1; }
+}
+
+// The program of the user window (boot.S): its int $0x80, then its two
+// refused accesses.
+fn window_trap(frame_sp: usize) {
+    let f: *TrapFrame = unsafe { frame_sp as *TrapFrame };
+    let at: usize = unsafe { window_step };
+    let vector: usize = unsafe { f.vector };
+    let error: usize = unsafe { f.error_code };
+    check(unsafe { f.cs } == USER_CS, "a trap of the window's program");
+    check_gs(true);
+    let fault: usize = read_cr2();
+    if (at == 1) {
+        check(vector == 128 && unsafe { f.rbx } == 0x5E7,
+              "int 0x80 of the window's program");
+        check(unsafe { f.rsp } == USER_PAGE + 2 * 4096,
+              "the stack of the window's program");
+    } else if (at == 2) {
+        // Present, a write, from ring 3.
+        check(vector == 14 && error == 7 && fault == USER_PAGE,
+              "a write of a user's text was not refused");
+        // The movb of boot.S is 7 bytes long.
+        unsafe { f.rip = f.rip + 7; }
+    } else {
+        // Present, a read, from ring 3.
+        check(vector == 14 && error == 5 && fault == KERNEL_IMAGE_AT,
+              "a read of the kernel's image was not refused");
+        uart_puts("amd64 entry: user window\r\n");
+        uart_puts("amd64 entry: PASS\r\n");
+        unsafe { exit_qemu(EXIT_PASS); }
+    }
+    unsafe { window_step = at + 1; }
+}
+
+// Ring 3 in the user window of the root that check_user_tables built and left:
+// the program's bytes in a frame that a read-only executable leaf maps, and a
+// page of stack above it.
+fn enter_window_program() {
+    let text: PhysAddr = FRAME_A as PhysAddr;
+    let code: usize = phys_to_kernel(text);
+    let from: usize = user_window_program;
+    // More than the program's bytes: the rest is never run.
+    for i: usize in 0..<8 { word_put(code + i * 8, word_at(from + i * 8)); }
+    let root: PhysAddr = USER_ROOT_AT as PhysAddr;
+    let leaf: PhysAddr = SECOND_LEAF_AT as PhysAddr;
+    unsafe { mmu_activate_root(root, 1); }
+    unsafe { mmu_pte_write(leaf, 5, leaf_word(FRAME_A, UserProtection::Rx),
+                           USER_PAGE); }
+    unsafe { mmu_pte_write(leaf, 6, leaf_word(FRAME_B, UserProtection::RwXn),
+                           USER_PAGE + 4096); }
+    unsafe { window_step = 1; }
+    enter_user_at(USER_PAGE, USER_PAGE + 2 * 4096);
+}
+
+// -- GitHub issue #2819: a second trap on an IST stack that is in use -----
+
+fn second_vector(of: usize) -> usize {
+    if (of == NEST_MACHINE_CHECK) { return VECTOR_MACHINE_CHECK; }
+    return VECTOR_DEBUG;
+}
+
+// Wait for an NMI: the APIC delivers it a few instructions after the write.
+fn send_nmi_and_wait() {
+    let before: usize = unsafe { nmis };
+    unsafe { send_self_nmi(); }
+    let mut left: usize = NMI_WAIT;
+    while (unsafe { nmis } == before && left != 0) { left = left - 1; }
+    check(unsafe { nmis } != before, "no NMI from this CPU");
+}
+
+// Its frame must be what it was: a second trap taken at the top of the same
+// stack leaves its own words there.
+fn check_frame_kept(frame_sp: usize, rip: usize, rsp: usize) {
+    let f: *TrapFrame = unsafe { frame_sp as *TrapFrame };
+    check(unsafe { f.rip } == rip && unsafe { f.rsp } == rsp,
+          "a second trap overwrote the first one's frame");
+}
+
+fn nested_debug(frame_sp: usize) {
+    let f: *TrapFrame = unsafe { frame_sp as *TrapFrame };
+    let rip: usize = unsafe { f.rip };
+    let rsp: usize = unsafe { f.rsp };
+    unsafe { clear_breakpoint(); }
+    let of: usize = unsafe { nest };
+    if (of == NEST_NMI_AT_RETURN) {
+        // The NMI's handler still masks NMIs: the next one is delivered after
+        // the iretq of this #DB, before that of the handler.
+        check(rip == unsafe { break_at }, "#DB at another address");
+        unsafe { send_self_nmi(); }
+        return;
+    }
+    let taken: usize = unsafe { nest_taken };
+    unsafe { nest_taken = taken + 1; }
+    if (of == NEST_RETURNED || taken != 0) { return; }
+    if (of == NEST_DEBUG) {
+        break_on(unsafe { breakpoint_target_address() });
+        unsafe { breakpoint_target(); }
+    } else if (of == NEST_DEBUG_BY_NMI) {
+        send_nmi_and_wait();
+    } else {
+        fail("a #DB in this case");
+    }
+    check_frame_kept(frame_sp, rip, rsp);
+}
+
+// The iretq of the int3 lets the CPU deliver the next NMI inside this
+// handler. It runs nothing there: it leaves its mark and returns.
+fn nmi_inside_nmi(frame_sp: usize) {
+    let mark: *usize = unsafe { (frame_sp + NMI_MARK_ABOVE_FRAME) as *usize };
+    let before: usize = unsafe { nmis };
+    unsafe { trap_breakpoint(); }
+    unsafe { send_self_nmi(); }
+    let mut left: usize = NMI_WAIT;
+    while (unsafe { *mark } != NMI_MARK_LATCHED && left != 0) {
+        left = left - 1;
+    }
+    check(unsafe { *mark } == NMI_MARK_LATCHED, "no NMI inside the handler");
+    check(unsafe { nmis } == before, "a second NMI ran inside the first");
+}
+
+// Two runs of the handler for one NMI and the one that arrives during it.
+fn two_nmis() {
+    let before: usize = unsafe { nmis };
+    send_nmi_and_wait();
+    check(unsafe { nmis } == before + 2, "the second NMI did not run");
+}
+
+fn nested_nmi(frame_sp: usize) {
+    let f: *TrapFrame = unsafe { frame_sp as *TrapFrame };
+    let rip: usize = unsafe { f.rip };
+    let rsp: usize = unsafe { f.rsp };
+    unsafe { nmis = nmis + 1; }
+    let of: usize = unsafe { nest };
+    if (of == NEST_DEBUG_BY_NMI) {
+        break_on(unsafe { breakpoint_target_address() });
+        unsafe { breakpoint_target(); }
+    } else if (of == NEST_NMI || of == NEST_NMI_AT_RETURN) {
+        let taken: usize = unsafe { nest_taken };
+        unsafe { nest_taken = taken + 1; }
+        if (taken != 0) {
+            check(unsafe { f.error_code } == NMI_FIRST_RUN,
+                  "the second NMI has not the first one's frame");
+            return;
+        }
+        unsafe { f.error_code = NMI_FIRST_RUN; }
+        if (of == NEST_NMI) {
+            nmi_inside_nmi(frame_sp);
+        } else {
+            break_on(unsafe { nmi_return_iretq() });
+        }
+    } else {
+        check(of == NEST_RETURNED, "an NMI in this case");
+    }
+    check_frame_kept(frame_sp, rip, rsp);
+}
+
+fn nested_machine_check(frame_sp: usize) {
+    let f: *TrapFrame = unsafe { frame_sp as *TrapFrame };
+    let rip: usize = unsafe { f.rip };
+    let rsp: usize = unsafe { f.rsp };
+    let taken: usize = unsafe { nest_taken };
+    unsafe { nest_taken = taken + 1; }
+    if (unsafe { nest } == NEST_RETURNED || taken != 0) { return; }
+    unsafe { raise_vector_18(); }
+    check_frame_kept(frame_sp, rip, rsp);
+}
+
+// The #UD by which the entry refuses a second trap. The case's handlers are
+// left for good: the frame goes on with the next case, on the boot stack.
+fn stack_in_use(frame_sp: usize) {
+    let f: *TrapFrame = unsafe { frame_sp as *TrapFrame };
+    let second: usize = unsafe { f.rdi };
+    check(second == second_vector(unsafe { nest }),
+          "#UD for another second vector");
+    uart_puts("amd64 entry: stack in use, second vector ");
+    uart_put_udec(second);
+    uart_puts("\r\n");
+    unsafe { clear_breakpoint(); }
+    let rip: usize = nest_next_address;
+    let rsp: usize = unsafe { kernel_done_stack_address() };
+    unsafe {
+        f.rip = rip;
+        f.rsp = rsp;
+        f.rflags = 2;
+    }
+}
+
+// Reached by syscall_done, then by the iretq of each #UD above.
+fn nest_next() {
+    unsafe { reset_ist_stacks(); }
+    let of: usize = unsafe { nest } + 1;
+    unsafe {
+        nest = of;
+        nest_taken = 0;
+    }
+    if (of == NEST_RETURNED) {
+        // Twice on each stack, and each handler returns: none is refused.
+        send_nmi_and_wait();
+        send_nmi_and_wait();
+        unsafe { raise_vector_18(); }
+        unsafe { raise_vector_18(); }
+        break_on(unsafe { breakpoint_target_address() });
+        unsafe { breakpoint_target(); }
+        break_on(unsafe { breakpoint_target_address() });
+        unsafe { breakpoint_target(); }
+        nest_next();
+    } else if (of == NEST_NMI || of == NEST_NMI_AT_RETURN) {
+        two_nmis();
+        nest_next();
+    } else if (of == NEST_DEBUG || of == NEST_DEBUG_BY_NMI) {
+        break_on(unsafe { breakpoint_target_address() });
+        unsafe { breakpoint_target(); }
+    } else if (of == NEST_MACHINE_CHECK) {
+        unsafe { raise_vector_18(); }
+    } else {
+        // The program of the user window runs last: its traps are no case's.
+        unsafe { nest = NEST_NONE; }
+        enter_window_program();
+    }
+    fail("a second trap was taken on a stack in use");
 }
 
 fn trap_dispatch(frame_sp: usize) -> usize !{exception} {
@@ -89,6 +467,33 @@ fn trap_dispatch(frame_sp: usize) -> usize !{exception} {
     let vector: usize = unsafe { f.vector };
     let error: usize = unsafe { f.error_code };
     let cs: usize = unsafe { f.cs };
+    if (unsafe { nest } != NEST_NONE) {
+        check_gs(false);
+        if (vector == VECTOR_DEBUG) {
+            nested_debug(frame_sp);
+        } else if (vector == VECTOR_NMI) {
+            nested_nmi(frame_sp);
+        } else if (vector == VECTOR_MACHINE_CHECK) {
+            nested_machine_check(frame_sp);
+        } else if (vector == VECTOR_UNDEFINED) {
+            stack_in_use(frame_sp);
+        } else {
+            check(vector == 3, "a trap of no case");
+        }
+        return frame_sp;
+    }
+    if (vector == 1) {
+        debug_trap(frame_sp);
+        return frame_sp;
+    }
+    if (cs == KERNEL_CS && unsafe { f.rip } == unsafe { faulting_iretq }) {
+        iretq_fault(frame_sp);
+        return frame_sp;
+    }
+    if (unsafe { window_step } != 0) {
+        window_trap(frame_sp);
+        return frame_sp;
+    }
     check_gs(cs == USER_CS);
     if (at == 0) {
         check(vector == 3 && error == 0 && cs == KERNEL_CS, "int3 in ring 0");
@@ -101,11 +506,25 @@ fn trap_dispatch(frame_sp: usize) -> usize !{exception} {
         check(unsafe { f.rbx } == 0x1111, "rbx from ring 3");
         check(unsafe { f.ss } == USER_SS, "ss from ring 3");
         unsafe { f.rax = 0x2222; }
+        // The next int 0x80 stops at its stub, before its swapgs.
+        break_on(trap_entry_address + STUB_128);
     } else if (at == 3) {
         check(vector == 128 && cs == USER_CS, "second int 0x80");
         check(unsafe { f.rcx } == 0x2222, "the answer in ring 3");
+        check(unsafe { debug_traps } == 2, "no #DB before the swapgs");
+        // This return stops after its swapgs, and then faults on a bad
+        // selector.
+        let at_iretq: usize = unsafe { find_iretq(trap_entry_address) };
+        unsafe {
+            faulting_iretq = at_iretq;
+            f.ss = BAD_SS;
+        }
+        break_on(at_iretq);
     } else if (at == 4) {
         check(vector == 13 && error == 0 && cs == USER_CS, "hlt in ring 3");
+        check(unsafe { debug_traps } == 3, "no #DB after the swapgs");
+        check(unsafe { iretq_faults } == 1, "no #GP of the iretq");
+        unsafe { faulting_iretq = 0; }
         // Out of ring 3 by the iretq of this trap: no swapgs may run.
         let rip: usize = unsafe { kernel_done_address() };
         let rsp: usize = unsafe { kernel_done_stack_address() };
@@ -132,11 +551,10 @@ exception_restore resume_frame {
     frame: TrapFrame;
 }
 
-fn enter_user() {
+// Ring 3 at `rip`, on the stack below `rsp`.
+fn enter_user_at(rip: usize, rsp: usize) {
     let frame_sp: usize = unsafe { first_frame_address() };
     let f: *TrapFrame = unsafe { frame_sp as *TrapFrame };
-    let rip: usize = unsafe { user_code_address() };
-    let rsp: usize = unsafe { user_stack_address() };
     unsafe {
         f.rax = 0; f.rbx = 0; f.rcx = 0; f.rdx = 0; f.rsi = 0; f.rdi = 0;
         f.rbp = 0; f.r8 = 0; f.r9 = 0; f.r10 = 0; f.r11 = 0; f.r12 = 0;
@@ -150,21 +568,615 @@ fn enter_user() {
     }
 }
 
+// Ring 3 at `rip`, on the program's stack.
+fn enter_user(rip: usize) {
+    enter_user_at(rip, unsafe { user_stack_address() });
+}
+
+// -- GitHub issue #2710: system calls -----------------------------------
+
+// The seven words and 184 bytes from the slot's kernel_rsp to the frame.
+const SYSCALL_FRAME_BELOW_TOP: usize = 240;
+// The rsp of the program while it calls: no page is mapped there.
+const USER_NO_STACK: usize = 0x80000000;
+// The word at `user_tls` in boot.S.
+const USER_TLS_WORD: usize = 0x7175f5;
+// TF is not set by the program.
+const DF_AC_IF: usize = 0x40600;
+const DF_AC: usize = 0x40400;
+const CALL_ANSWER: usize = 0x2222;
+const SYS_ARCH_PRCTL: usize = 158;
+
+// Only the generated entry and these functions touch it.
+let mut syscall_slot: Amd64SyscallSlot;
+let mut calls: usize = 0;
+
+// The registers that the program marked; rax, rcx and r11 are the call's.
+fn check_marked(frame_sp: usize) {
+    let f: *TrapFrame = unsafe { frame_sp as *TrapFrame };
+    unsafe {
+        check(f.rbx == 0x5301 && f.rdx == 0x5303 && f.rsi == 0x5304 &&
+              f.rdi == 0x5305 && f.rbp == 0x5306, "a register of the caller");
+        check(f.r8 == 0x5307 && f.r9 == 0x5308 && f.r10 == 0x5309,
+              "r8 to r10 of the caller");
+        check(f.r12 == 0x530b && f.r13 == 0x530c && f.r14 == 0x530d &&
+              f.r15 == 0x530e, "r12 to r15 of the caller");
+    }
+}
+
+fn answer_arch_prctl(frame_sp: usize) {
+    let f: *TrapFrame = unsafe { frame_sp as *TrapFrame };
+    let code: usize = unsafe { f.rdi };
+    let address: usize = unsafe { f.rsi };
+    let mut result: usize = 0;
+    match amd64_arch_prctl(code, address) {
+        Amd64ArchPrctl::SetFs(base) => {
+            // The base of the program's own FS accesses: the kernel of this
+            // image makes none.
+            unsafe { wrmsr_fs_base(base); }
+        }
+        Amd64ArchPrctl::SetGs(base) => { fail("a GS base was not asked"); }
+        Amd64ArchPrctl::GetFs(at) => { fail("GET_FS was not asked"); }
+        Amd64ArchPrctl::GetGs(at) => { fail("GET_GS was not asked"); }
+        // -EPERM and -EINVAL.
+        Amd64ArchPrctl::NotPermitted => { result = ~(0 as usize); }
+        Amd64ArchPrctl::Invalid => { result = ~(0 as usize) - 21; }
+    }
+    unsafe { f.rax = result; }
+}
+
+fn syscall_dispatch(frame_sp: usize) -> usize !{exception} {
+    let f: *TrapFrame = unsafe { frame_sp as *TrapFrame };
+    let slot_at: usize = unsafe { (&syscall_slot) as usize } + KERNEL_HALF;
+    let number: usize = unsafe { f.error_code };
+    let call: usize = unsafe { calls } + 1;
+    unsafe { calls = call; }
+    uart_puts("amd64 entry: syscall ");
+    uart_put_udec(number);
+    uart_puts("\r\n");
+    check((read_rflags() & DF_AC_IF) == 0, "DF, AC or IF in a system call");
+    check(rdmsr_gs_base() == slot_at, "no swapgs at the system call");
+    check(rdmsr_kernel_gs_base() == USER_GS, "the user's GS base is lost");
+    check(frame_sp == trap_stack_top - SYSCALL_FRAME_BELOW_TOP,
+          "the frame is not at the top of the kernel stack");
+    check(unsafe { syscall_slot.user_rsp } == USER_NO_STACK,
+          "the slot has not the program's rsp");
+    unsafe {
+        check(f.vector == AMD64_SYSCALL_VECTOR && f.cs == USER_CS &&
+              f.ss == USER_SS && f.rsp == USER_NO_STACK,
+              "the words of the frame");
+        check(f.rcx == f.rip && f.r11 == f.rflags,
+              "rcx and r11 are not those of syscall");
+    }
+    if (call == 1) {
+        check_marked(frame_sp);
+        check(number == 123 && unsafe { f.rax } == 123, "the number");
+        check(unsafe { f.rip } == syscall_return_1, "the return address");
+        check((unsafe { f.rflags } & DF_AC) == DF_AC,
+              "the program's DF and AC are not in the frame");
+        unsafe { f.rax = CALL_ANSWER; }
+        // IF alone from here to the next call: the entry clears DF and AC by
+        // itself.
+        // The next call runs with these flags, which is what is tried.
+        unsafe { wrmsr_sfmask(0x200); }
+    } else if (call == 2) {
+        check_marked(frame_sp);
+        check(number == CALL_ANSWER, "the answer is not in rax");
+        check(unsafe { f.rip } == syscall_return_2, "the second return");
+        check((unsafe { f.rflags } & DF_AC) == DF_AC,
+              "iretq did not give DF and AC back");
+        // Linux's mask again.
+        unsafe { wrmsr_sfmask(AMD64_SYSCALL_FLAG_MASK); }
+    } else if (call == 3) {
+        check(number == SYS_ARCH_PRCTL, "arch_prctl");
+        answer_arch_prctl(frame_sp);
+        // The return of this call stops after its swapgs.
+        break_on(unsafe { find_iretq(syscall_entry_address) });
+    } else if (call == 4) {
+        check(number == 1000, "the fourth call");
+        check(unsafe { f.rsi } == 0, "arch_prctl did not answer 0");
+        check(unsafe { f.rdi } == USER_TLS_WORD,
+              "%fs:0 is not the word at the FS base");
+        check(rdmsr_fs_base() == user_tls, "the FS base");
+    } else if (call == 5) {
+        check(number == SYS_ARCH_PRCTL, "arch_prctl of a kernel address");
+        answer_arch_prctl(frame_sp);
+    } else if (call == 6) {
+        check(number == 1001, "the sixth call");
+        check(unsafe { f.rdi } == ~(0 as usize), "no EPERM");
+        check(rdmsr_fs_base() == user_tls, "a refused call moved the FS base");
+        // Back to ring 0 by the restore of this frame.
+        let rip: usize = unsafe { syscall_done_address() };
+        let rsp: usize = unsafe { kernel_done_stack_address() };
+        unsafe {
+            f.rip = rip;
+            f.cs = KERNEL_CS;
+            f.ss = KERNEL_SS;
+            f.rsp = rsp;
+            f.rflags = 2;
+        }
+    } else {
+        fail("a system call too many");
+    }
+    return frame_sp;
+}
+
+exception_entry syscall_entry {
+    frame: TrapFrame;
+    dispatch: syscall_dispatch;
+    syscall_cpu: Amd64SyscallSlot;
+    user_cs: AMD64_USER_CS;
+    user_ss: AMD64_USER_SS;
+}
+
+// Set up `syscall` and enter the program that uses it.
+fn enter_syscall_program() {
+    let slot_at: usize = unsafe { (&syscall_slot) as usize } + KERNEL_HALF;
+    unsafe { syscall_slot.kernel_rsp = trap_stack_top; }
+    // The slot is the kernel's GS base; the program's stays in the other one.
+    // This image addresses nothing through GS but in the system call entry.
+    unsafe { wrmsr_gs_base(slot_at); }
+    unsafe { kernel_gs = slot_at; }
+    unsafe { wrmsr_kernel_gs_base(USER_GS); }
+    // SCE only, over what boot.S set.
+    unsafe { wrmsr_efer(amd64_efer_for_syscall(rdmsr_efer())); }
+    // The entry, on the kernel stack of the slot above, and the selectors of
+    // the GDT of boot.S.
+    unsafe {
+        wrmsr_star(amd64_star_value());
+        wrmsr_lstar(syscall_entry_address);
+        wrmsr_sfmask(AMD64_SYSCALL_FLAG_MASK);
+    }
+    // The first call stops before the swapgs of the entry, on the program's
+    // stack pointer.
+    break_on(syscall_entry_address);
+    enter_user(syscall_program);
+}
+
+// Reached by the restore of the last system call.
+fn syscall_done() {
+    let slot_at: usize = unsafe { (&syscall_slot) as usize } + KERNEL_HALF;
+    check(unsafe { calls } == 6, "the calls ended early");
+    check(unsafe { debug_traps } == 5, "a #DB of a system call is missing");
+    check(rdmsr_gs_base() == slot_at,
+          "the return to ring 0 swapped the GS base");
+    nest_next();
+}
+
 // Reached by the iretq of the last trap from ring 3.
 fn kernel_done() {
     check(unsafe { step } == 5, "the run ended early");
     check(rdmsr_gs_base() == KERNEL_GS,
           "the return to ring 0 swapped the GS base");
-    uart_puts("amd64 entry: PASS\r\n");
-    unsafe { exit_qemu(EXIT_PASS); }
+    enter_syscall_program();
+}
+
+// -- GitHub issue #2803: the leaves that neutral code takes --------------
+
+// The hooks of the profiler, which this image does not have.
+fn irqsoff_open() {}
+fn irqsoff_close() {}
+
+const RFLAGS_IF: usize = 0x200;
+
+fn interrupts_open() -> bool {
+    return (read_rflags() & RFLAGS_IF) != 0;
+}
+
+// boot.S leaves interrupts masked and both 8259s masked, so nothing is
+// delivered while they are open here.
+fn check_mask() {
+    check(interrupts_open() == false, "the image does not start masked");
+    enable_irq();
+    check(interrupts_open(), "enable_irq left interrupts masked");
+    let outer: usize = mutex_irq_save();
+    check(outer == 0 && interrupts_open() == false,
+          "mutex_irq_save did not mask");
+    let inner: usize = mutex_irq_save();
+    check(inner == 1 && interrupts_open() == false, "a nested save");
+    mutex_irq_restore(inner);
+    check(interrupts_open() == false, "the inner restore unmasked");
+    mutex_irq_restore(outer);
+    check(interrupts_open(), "the outer restore left interrupts masked");
+    disable_irq();
+    check(interrupts_open() == false, "disable_irq left interrupts open");
+}
+
+fn boot_preempt_word_value() -> usize {
+    return unsafe { *(boot_preempt_word as *usize) };
+}
+
+// kmain runs on the boot stack, whose run ends 16 bytes past the word.
+fn check_preempt_word() {
+    // Nothing on this stack relies on the count here.
+    unsafe { preempt_count_reset(); }
+    check(boot_preempt_word_value() == 0, "the reset left the preempt word");
+    // Nor on either change of it.
+    check(unsafe { preempt_count_add(2) } == 0, "the count before a raise");
+    check(unsafe { preempt_count_add(~(0 as usize)) } == 2,
+          "the count before a lower");
+    check(boot_preempt_word_value() == 1, "the preempt word of this stack");
+    // Any address of the run names the same word, both ends included.
+    let low: usize = boot_preempt_word + 16 - 0x8000;
+    let high: usize = boot_preempt_word + 15;
+    check(unsafe { preempt_count_at(low) } == 1,
+          "the count from the run's start");
+    check(unsafe { preempt_count_at(high) } == 1,
+          "the count from the run's end");
+    unsafe { preempt_count_reset(); }
+    check(unsafe { preempt_count_at(low) } == 0, "the count after a reset");
+}
+
+fn check_cpu_index() {
+    for cpu: usize in 0..<KERNEL_MAX_CORES {
+        // No code of this image addresses memory through GS here.
+        unsafe { wrmsr_gs_base(amd64_cpu_block_address(cpu)); }
+        check(cpu_id() == cpu, "cpu_id of a CPU's block");
+        check(unsafe { kernel_cpu_offset() } == cpu << PERCPU_STACK_GROUP_SHIFT,
+              "the offset in a CPU's block");
+        // The region stops the image if the offset and the index differ.
+        preempt_off (here) {
+            check(cpu_here_index(here) == cpu, "the CPU of a region");
+            check(boot_preempt_word_value() == 1, "the count in a region");
+        }
+        check(boot_preempt_word_value() == 0, "the count after a region");
+    }
+}
+
+let mut leaf_counter: AtomicU64;
+let mut leaf_cell: AtomicU64Cell;
+
+fn check_counter() {
+    atomic_u64_init(&leaf_counter, 0xFFFFFFFF);
+    match atomic_u64_advance_acq_rel(&leaf_counter, 0xFFFFFFFF, 1) {
+        CasU64::Swapped => {}
+        CasU64::Observed(now) => { fail("the advance was refused"); }
+    }
+    match atomic_u64_advance_acq_rel(&leaf_counter, 0xFFFFFFFF, 1) {
+        CasU64::Swapped => { fail("a stale advance took"); }
+        CasU64::Observed(now) => {
+            check(now == 0x100000000, "the value of a refused advance");
+        }
+    }
+    check(atomic_u64_load(&leaf_counter) == 0x100000000, "the counter");
+    atomic_u64_cell_store(&leaf_cell, 0x123456789);
+    check(atomic_u64_cell_load(&leaf_cell) == 0x123456789, "the cell");
+}
+
+// Two open slots: their guard pages' addresses, then none left.
+fn check_stack_slots() {
+    stack_window_open(2);
+    match stack_slot_alloc() {
+        StackSlotAlloc::NoneLeft => { fail("no first stack slot"); }
+        StackSlotAlloc::Allocated(first) => {
+            check(stack_slot_va(first) == AMD64_STACK_WINDOW_BASE,
+                  "the first slot's address");
+            match stack_slot_alloc() {
+                StackSlotAlloc::NoneLeft => { fail("no second stack slot"); }
+                StackSlotAlloc::Allocated(second) => {
+                    check(stack_slot_va(second) ==
+                          AMD64_STACK_WINDOW_BASE + 0x8000,
+                          "the second slot's address");
+                    match stack_slot_alloc() {
+                        StackSlotAlloc::NoneLeft => {}
+                        StackSlotAlloc::Allocated(third) => {
+                            fail("a slot past the open ones");
+                            stack_slot_free(third);
+                        }
+                    }
+                    stack_slot_free(second);
+                }
+            }
+            stack_slot_free(first);
+        }
+    }
+    match stack_slot_alloc() {
+        StackSlotAlloc::NoneLeft => { fail("a freed slot is not free"); }
+        StackSlotAlloc::Allocated(again) => {
+            check(stack_slot_va(again) == AMD64_STACK_WINDOW_BASE,
+                  "the lowest slot is not taken first");
+            stack_slot_free(again);
+        }
+    }
+}
+
+// What kernel/mm declares and mm/mmu.tkb's changes name; this image holds no
+// loan.
+private linear view CowMappingLoan[slot: usize];
+
+// Pages past the image, inside the machine's 128 MiB. The tables of the new
+// root map the first 16 MiB one to one and nothing above, so a table or a
+// frame here is reached through the direct map or through a user leaf alone.
+const USER_ROOT_AT: usize = 0x2000000;
+const LEAF_AT: usize = 0x2003000;
+const SECOND_LEAF_AT: usize = 0x2004000;
+const FRAME_A: usize = 0x2005000;
+const FRAME_B: usize = 0x2006000;
+const IDENTITY_DIRECTORY_AT: usize = 0x2007000;
+const USER_WINDOW: usize = 0x40000000;
+// Entry 5 of the window's first leaf table.
+const USER_PAGE: usize = 0x40005000;
+// The entry of the top table that holds the direct map.
+const DIRECT_MAP_SLOT: usize = 273;
+const EFER_NXE: usize = 0x800;
+
+// The table set that stands for the kernel's: the new root copies the upper
+// half of its top table.
+const KERNEL_HALF_AT: usize = 0x2100000;
+// The three pages of a second root, and a leaf table of the stack window.
+const BUILT_ROOT_AT: usize = 0x2008000;
+const WINDOW_LEAF_AT: usize = 0x200B000;
+
+fn word_at(address: usize) -> usize {
+    return unsafe { *(address as *io usize) };
+}
+
+fn word_put(address: usize, value: usize) {
+    unsafe { *(address as *io usize) = value; }
+}
+
+// The word of the frame at `physical`, by the direct map.
+fn frame_word(physical: usize) -> usize {
+    return word_at(phys_to_kernel(physical as PhysAddr));
+}
+
+fn leaf_word(frame: usize, protection: UserProtection) -> usize {
+    return user_pte_compose(frame as PhysAddr,
+                            user_protection_pte_flags(protection));
+}
+
+// A build of the root of one process over pages that hold anything.
+fn build_user_root() {
+    let kernel_top: usize = word_at(pml4 + DIRECT_MAP_SLOT * 8);
+    let run: *Amd64UserRoot =
+        unsafe { phys_to_kernel(USER_ROOT_AT as PhysAddr) as *Amd64UserRoot };
+    // Nothing else names these three pages.
+    let root: &mut Amd64UserRoot = unsafe { run as &mut Amd64UserRoot };
+    let tables: *Amd64PageTables = unsafe {
+        phys_to_kernel(KERNEL_HALF_AT as PhysAddr) as *Amd64PageTables };
+    // Nor these.
+    let kernel_half: &mut Amd64PageTables =
+        unsafe { tables as &mut Amd64PageTables };
+    amd64_pt_init(kernel_half, KERNEL_HALF_AT as u64);
+    kernel_half.words[DIRECT_MAP_SLOT] = kernel_top as u64;
+    // Before the root copies the top table: the window's entry is in it.
+    match amd64_pt_reserve_window(kernel_half,
+                                  AMD64_STACK_WINDOW_BASE as u64) {
+        Amd64MapResult::Mapped => {}
+        Amd64MapResult::Unaligned => { fail("the window is unaligned"); }
+        Amd64MapResult::OutsideKernel => { fail("the window is low"); }
+        Amd64MapResult::BadPhysical => { fail("the tables' address"); }
+        Amd64MapResult::AlreadyMapped => { fail("the window is mapped"); }
+        Amd64MapResult::OutOfTables => { fail("no table for the window"); }
+        Amd64MapResult::ForeignTable => { fail("a foreign table"); }
+        Amd64MapResult::KernelHalfSealed => { fail("sealed too early"); }
+    }
+    match amd64_user_root_init(root, USER_ROOT_AT as u64, USER_WINDOW as u64,
+                               kernel_half) {
+        Amd64UserRootResult::Built => {}
+        Amd64UserRootResult::Unaligned => { fail("the root is unaligned"); }
+        Amd64UserRootResult::OutsideUser => { fail("the window is outside"); }
+        Amd64UserRootResult::BadPhysical => { fail("the root's address"); }
+        Amd64UserRootResult::UserInKernelHalf => {
+            fail("a user entry in the kernel half");
+        }
+    }
+    // The image's own memory, so that this code still runs under the root:
+    // eight 2 MiB pages.
+    let directory: usize = phys_to_kernel(IDENTITY_DIRECTORY_AT as PhysAddr);
+    for i: usize in 0..<512 { word_put(directory + i * 8, 0); }
+    for i: usize in 0..<8 { word_put(directory + i * 8, i * 0x200000 + 0x83); }
+    root.pointers[0] = (IDENTITY_DIRECTORY_AT | 3) as u64;
+}
+
+fn check_user_tables() {
+    // The user leaves use the no-execute bit.
+    unsafe { wrmsr_efer(rdmsr_efer() | EFER_NXE); }
+    word_put(phys_to_kernel(FRAME_A as PhysAddr), 0xA1);
+    word_put(phys_to_kernel(FRAME_B as PhysAddr), 0xB2);
+    build_user_root();
+    let root: PhysAddr = USER_ROOT_AT as PhysAddr;
+    let branch: PhysAddr = mmu_root_branch_table_of(root);
+    check(branch as usize == USER_ROOT_AT + 0x2000, "the branch table's page");
+    let leaf: PhysAddr = LEAF_AT as PhysAddr;
+    // A live root that maps this image as the current one does.
+    unsafe { mmu_activate_root(root, 1); }
+
+    check(unsafe { mmu_user_leaf_physical(branch, 0) } == PhysAddr::None,
+          "a branch of a new root holds a leaf table");
+    // Nothing reaches the two leaf tables yet.
+    unsafe { mmu_clear_user_table(leaf); }
+    unsafe { mmu_clear_user_table(SECOND_LEAF_AT as PhysAddr); }
+    // The branch is empty and both pages stay leaf tables.
+    unsafe { mmu_user_leaf_link(branch, 0, leaf); }
+    check(unsafe { mmu_user_leaf_physical(branch, 0) } == leaf,
+          "the leaf table of a linked branch");
+
+    // Each change below is seen at once, or a translation was kept.
+    unsafe { mmu_pte_write(leaf, 5, leaf_word(FRAME_A, UserProtection::RwXn),
+                           USER_PAGE); }
+    check(word_at(USER_PAGE) == 0xA1, "a new leaf does not reach its frame");
+    word_put(USER_PAGE, 0xA2);
+    check(frame_word(FRAME_A) == 0xA2, "a write through a leaf");
+    unsafe { mmu_pte_write(leaf, 5, leaf_word(FRAME_B, UserProtection::RwXn),
+                           USER_PAGE); }
+    check(word_at(USER_PAGE) == 0xB2, "a replaced leaf was not flushed");
+    unsafe { mmu_pte_clear(leaf, 5, 1, USER_PAGE); }
+    check(unsafe { mmu_pte_read(leaf, 5) } == 0, "a cleared leaf");
+    unsafe { mmu_pte_write(leaf, 5, leaf_word(FRAME_A, UserProtection::RwXn),
+                           USER_PAGE); }
+    check(word_at(USER_PAGE) == 0xA2, "a cleared leaf was not flushed");
+
+    // To PROT_NONE and back: the frame stays, held inverted in between.
+    match unsafe { mmu_pte_reprotect(leaf, 5, user_pte_none_flags(), 1,
+                                     USER_PAGE) } {
+        MmuPteReprotectResult::Absent => { fail("no entry to reprotect"); }
+        MmuPteReprotectResult::Reprotected => {}
+    }
+    check(user_pte_physical(unsafe { mmu_pte_read(leaf, 5) }) as usize ==
+          FRAME_A, "the frame of a PROT_NONE leaf");
+    match unsafe { mmu_pte_reprotect(leaf, 5,
+            user_protection_pte_flags(UserProtection::R), 1, USER_PAGE) } {
+        MmuPteReprotectResult::Absent => { fail("no PROT_NONE entry"); }
+        MmuPteReprotectResult::Reprotected => {}
+    }
+    check(unsafe { mmu_pte_read(leaf, 5) } ==
+          leaf_word(FRAME_A, UserProtection::R), "the word of a read-only leaf");
+    check(word_at(USER_PAGE) == 0xA2, "a reprotected leaf lost its frame");
+    match unsafe { mmu_pte_reprotect(leaf, 6, user_pte_none_flags(), 1,
+                                     USER_PAGE + 4096) } {
+        MmuPteReprotectResult::Absent => {}
+        MmuPteReprotectResult::Reprotected => { fail("an empty entry"); }
+    }
+
+    // A word that asks to be writable, executable and global goes in neither
+    // executable nor global.
+    let asked: usize = leaf_word(FRAME_B, UserProtection::RwXn);
+    unsafe { mmu_pte_write(leaf, 5,
+        (asked & ~(0x8000000000000000 as usize)) | 0x100, USER_PAGE); }
+    check(unsafe { mmu_pte_read(leaf, 5) } == asked,
+          "a writable leaf stayed executable or global");
+
+    // Another leaf table under the same branch: the old one must not be
+    // walked from a cache.
+    check(word_at(USER_PAGE) == 0xB2, "the frame before the branch changes");
+    unsafe { mmu_user_leaf_remove(branch, 0); }
+    check(unsafe { mmu_user_leaf_physical(branch, 0) } == PhysAddr::None,
+          "a removed branch holds a leaf table");
+    let second: PhysAddr = SECOND_LEAF_AT as PhysAddr;
+    unsafe { mmu_pte_write(second, 5, leaf_word(FRAME_A, UserProtection::RwXn),
+                           USER_PAGE); }
+    unsafe { mmu_user_leaf_link(branch, 0, second); }
+    check(word_at(USER_PAGE) == 0xA2, "a removed branch was not flushed");
+
+    // A change behind the layer's back, then the whole flush.
+    word_put(phys_to_kernel(second) + 5 * 8,
+             leaf_word(FRAME_B, UserProtection::RwXn));
+    mmu_tlb_invalidate_all();
+    check(word_at(USER_PAGE) == 0xB2, "the whole flush kept a translation");
+
+    check_built_root();
+    check_stack_window();
+
+    // Back to the image's own tables.
+    unsafe { mmu_activate_root(mmu_root_table_of(pml4), 0); }
+    uart_puts("amd64 entry: user tables\r\n");
+}
+
+// The words of a root that was built over pages that held anything, with the
+// window at 0 as on a PC platform.
+fn check_built_root() {
+    let at: PhysAddr = BUILT_ROOT_AT as PhysAddr;
+    for i: usize in 0..<1536 {
+        word_put(phys_to_kernel(at) + i * 8, 0x5A5A5A5A);
+    }
+    match unsafe { amd64_root_build(at, 0) } {
+        Amd64RootBuild::NoKernelRoot => {}
+        Amd64RootBuild::Built => { fail("built without the kernel's"); }
+        Amd64RootBuild::BadWindow => { fail("the window at 0"); }
+        Amd64RootBuild::UserInKernelHalf => { fail("no root to read"); }
+    }
+    // The tables of build_user_root, which stay.
+    unsafe { amd64_kernel_root_publish(KERNEL_HALF_AT as PhysAddr); }
+    match unsafe { amd64_root_build(at, 0x200000) } {
+        Amd64RootBuild::BadWindow => {}
+        Amd64RootBuild::Built => { fail("an unaligned window"); }
+        Amd64RootBuild::NoKernelRoot => { fail("the root was published"); }
+        Amd64RootBuild::UserInKernelHalf => { fail("a window first"); }
+    }
+    match unsafe { amd64_root_build(at, 0) } {
+        Amd64RootBuild::Built => {}
+        Amd64RootBuild::NoKernelRoot => { fail("the root was published"); }
+        Amd64RootBuild::BadWindow => { fail("the window at 0 is refused"); }
+        Amd64RootBuild::UserInKernelHalf => {
+            fail("a user entry in the kernel half");
+        }
+    }
+    let top: usize = phys_to_kernel(at);
+    let kernel: usize = phys_to_kernel(KERNEL_HALF_AT as PhysAddr);
+    for i: usize in 0..<512 {
+        let mut upper: usize = 0;
+        let mut pointer: usize = 0;
+        if (i == 0) {
+            upper = amd64_user_table_entry((BUILT_ROOT_AT + 4096) as u64)
+                as usize;
+            pointer = amd64_user_table_entry((BUILT_ROOT_AT + 8192) as u64)
+                as usize;
+        }
+        if (i >= 256) { upper = word_at(kernel + i * 8); }
+        check(word_at(top + i * 8) == upper, "the top table of a built root");
+        check(word_at(top + 4096 + i * 8) == pointer,
+              "the pointer table of a built root");
+        check(word_at(top + 8192 + i * 8) == 0, "a built branch is empty");
+    }
+}
+
+// A slot's page is mapped, moved to another frame and unmapped: each read
+// after a change sees the change, or a translation was kept.
+fn check_stack_window() {
+    let leaf: PhysAddr = WINDOW_LEAF_AT as PhysAddr;
+    for i: usize in 0..<512 { word_put(phys_to_kernel(leaf) + i * 8, 0); }
+    check(stack_window_readable(AMD64_STACK_WINDOW_BASE + 4096, 1) == false,
+          "a window with no leaf table");
+    // Cleared above, and never used for anything else.
+    check(unsafe { amd64_window_link(0, leaf) }, "the first leaf table");
+    check(unsafe { amd64_window_link(0, leaf) } == false,
+          "a leaf table linked twice");
+    let frame: PhysAddr = FRAME_A as PhysAddr;
+    let other: PhysAddr = FRAME_B as PhysAddr;
+    match stack_slot_alloc() {
+        StackSlotAlloc::NoneLeft => { fail("no stack slot to map"); }
+        StackSlotAlloc::Allocated(slot) => {
+            let page: usize = stack_slot_va(slot) + 4096;
+            check(stack_slot_guard_ok(slot), "the guard of an empty slot");
+            check(stack_slot_map_page(slot, 0, frame), "a page is not mapped");
+            check(stack_slot_map_page(slot, 0, other) == false,
+                  "a mapped entry was replaced");
+            check(stack_slot_entry_read(slot, 0) ==
+                  stack_slot_entry_expected(frame), "the leaf of a stack page");
+            check(word_at(page) == frame_word(FRAME_A), "the mapped frame");
+            word_put(page, 0xA3);
+            check(frame_word(FRAME_A) == 0xA3, "a write through the window");
+            check(stack_window_readable(page, 4096), "a mapped page");
+            check(stack_window_readable(page - 1, 2) == false, "its guard");
+            stack_slot_unmap_page(slot, 0);
+            check(stack_slot_entry_read(slot, 0) == 0, "an unmapped entry");
+            check(stack_slot_map_page(slot, 0, other), "the second frame");
+            check(word_at(page) == frame_word(FRAME_B),
+                  "an unmapped page was not flushed");
+            // A change behind the layer's back, then the whole flush, which
+            // the global leaf needs on a CPU.
+            word_put(phys_to_kernel(leaf) + 8,
+                     stack_slot_entry_expected(frame));
+            mmu_tlb_invalidate_all();
+            check(word_at(page) == frame_word(FRAME_A),
+                  "the whole flush kept a global translation");
+            stack_slot_unmap(slot);
+            check(stack_window_readable(page, 1) == false, "an unmapped slot");
+            stack_slot_free(slot);
+        }
+    }
+}
+
+fn check_leaves() {
+    check_preempt_word();
+    check_mask();
+    check_cpu_index();
+    check_counter();
+    check_stack_slots();
+    memory_barrier_full();
+    uart_puts("amd64 entry: leaves\r\n");
 }
 
 fn kmain() {
     uart_puts("amd64 entry: boot\r\n");
+    check_leaves();
+    check_user_tables();
     // A GS base decides what a %gs address names (GitHub issue #2137). No
     // code of this image, the generated entry included, addresses memory
     // through GS: the two values only mark the bases for rdmsr to read back.
     unsafe { wrmsr_gs_base(KERNEL_GS); }
+    unsafe { kernel_gs = KERNEL_GS; }
     // The base that swapgs brings in: no %gs access runs on either side of
     // it, so no live address moves.
     unsafe { wrmsr_kernel_gs_base(USER_GS); }
@@ -172,5 +1184,11 @@ fn kmain() {
     check(unsafe { step } == 1, "no return from int3");
     unsafe { trap_bad_selector(); }
     check(unsafe { step } == 2, "no return from the bad selector");
-    enter_user();
+    // A #DB of ring 0 outside every window: no swapgs.
+    break_on(unsafe { breakpoint_target_address() });
+    unsafe { breakpoint_target(); }
+    check(unsafe { debug_traps } == 1, "no #DB in ring 0");
+    check_gs(true);
+    let first: usize = unsafe { user_code_address() };
+    enter_user(first);
 }

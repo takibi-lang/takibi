@@ -1216,7 +1216,7 @@ private fn process_image_clone_vm_begin(
                 AddressSpacePteWriteResult::Written => {}
             }
         } else if (parent_pte != 0) {
-            let parent_physical: usize = user_pte_physical(parent_pte);
+            let parent_physical: usize = user_pte_physical(parent_pte) as usize;
             let retained = match page_mapping_retain_physical(parent_physical,
                                                &address_space_most, 0) {
                 PageMappingRetainResult::Retained(reference) => { reference }
@@ -1549,7 +1549,7 @@ fn process_image_clone_growth_probe() -> bool {
     process_image_set_heap(address_space_boot_root(), heap);
 
     let mut ok: bool = true;
-    let mut cow_parent_physical: usize = 0;
+    let mut cow_parent_physical: PhysAddr = PhysAddr::None;
     // The boot root has permanent backing and is never retired.
     let mut boot_walk: CloneParentWalk[0, 0] = { address_space_boot_root() };
     let cloned = process_image_clone_vm_begin(boot_walk, child_root_root);
@@ -3572,7 +3572,7 @@ private fn mmap_region_move_pages(held: borrow AddressSpaceMapsHeld, target: Add
     for index: usize in 0..<count {
         let pte: usize = address_space_walk_pte(walk, from + index);
         if (pte == 0) { continue; }
-        let physical: usize = user_pte_physical(pte);
+        let physical: usize = user_pte_physical(pte) as usize;
         let retained = match page_mapping_retain_physical(physical, &address_space_most, 1) {
             PageMappingRetainResult::Retained(reference) => { reference }
             PageMappingRetainResult::NotMapped => { return index; }

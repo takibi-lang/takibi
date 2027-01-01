@@ -1,20 +1,21 @@
-// GitHub issue #2672: kernel/boot/acpi.tkb's ACPI table reader, run against
-// tables scripts/make_acpi_fixture.py writes. Parsing tables is byte work, so
-// the verdict here is the one a PC would give; no x86 machine is needed.
+// GitHub issue #2672: kernel/boot/acpi.tkb's ACPI table reader and the walk
+// of kernel/boot/acpi_walk.tkb over the tables, run against tables
+// scripts/make_acpi_fixture.py writes. Parsing tables is byte work, so the
+// verdict here is the one a PC would give; no x86 machine is needed.
 //
-// The image is a piece of "physical memory" at IMAGE_BASE. walk() is the part
-// the PC platform will have: the address of each table turned into bytes,
-// here by an offset into the image.
+// The image is a piece of "physical memory" at IMAGE_BASE. The test is the
+// walk's platform: it turns the address of each table into bytes, here by an
+// offset into the image.
 //
 // Expected output (linux_user/acpi/acpi.expected):
 //   what each table of the good image answered, and the facts they gave
 //   then one line per damaged image: what was refused, and what was left
 //   then two sweeps that damage every byte of every table that is read; in
 //     the unsealed one "refused" is less than the table's length by the four
-//     signature bytes (a kind nobody reads) and by a length byte that asks
-//     for more than the image holds
+//     signature bytes (a kind nobody reads)
 
-use "kernel/boot/acpi.tkb";
+use "kernel/boot/acpi_walk.tkb";
+use "kernel/lib/atomic_word.tkb";
 use "kernel/lib/boot_hardware.tkb";
 use "linux_user/common/print.tkb";
 use "linux_user/common_linux/print.tkb";
@@ -78,21 +79,10 @@ fn seal(image: borrow [u8; IMAGE_BYTES..], at: usize, length: usize) {
 
 // ---- the platform's part ----
 
-must_use variant Mapped {
-    Outside;
-    At(usize);
-}
-
-fn map(address: u64, length: usize) -> Mapped {
-    if (address < IMAGE_BASE) { return Mapped::Outside; }
-    let offset: u64 = address - IMAGE_BASE;
-    if (offset >= (IMAGE_BYTES as u64)) { return Mapped::Outside; }
-    let at: usize = offset as usize;
-    if (at >= IMAGE_BYTES || length > IMAGE_BYTES - at) {
-        return Mapped::Outside;
-    }
-    return Mapped::At(at);
-}
+// The image that platform_firmware_bytes answers from, a copy of the bytes
+// the case in hand has made. It stands for the machine's memory, which no
+// type protects, so it is named only inside `unsafe`.
+private let mut physical: [u8; IMAGE_BYTES];
 
 // The `length` bytes of the image at `at`, or none when they are not there.
 fn bytes_at(image: borrow [const u8; IMAGE_BYTES..], at: usize,
@@ -100,6 +90,20 @@ fn bytes_at(image: borrow [const u8; IMAGE_BYTES..], at: usize,
     if (at <= image.len) {
         let rest: []const u8 = image[at..<image.len];
         if (length <= rest.len) { return rest[0..<length]; }
+    }
+    return image[0..<0];
+}
+
+fn platform_firmware_bytes(address: u64, length: usize) -> []const u8
+        {
+    // Only walk_at writes it, before the walk that reads it.
+    let image: []const u8 = unsafe { physical as []const u8 };
+    if (address >= IMAGE_BASE && address - IMAGE_BASE < image.len as u64) {
+        let at: usize = (address - IMAGE_BASE) as usize;
+        if (at <= image.len) {
+            let rest: []const u8 = image[at..<image.len];
+            if (length <= rest.len) { return rest[0..<length]; }
+        }
     }
     return image[0..<0];
 }
@@ -125,167 +129,92 @@ fn print_refusal(why: AcpiRefusal) {
         AcpiRefusal::BadChecksum => { uart_puts(bs"bad checksum"); }
         AcpiRefusal::NoXsdt => { uart_puts(bs"no xsdt"); }
         AcpiRefusal::BadContent => { uart_puts(bs"bad content"); }
+        AcpiRefusal::Unreadable => { uart_puts(bs"unreadable"); }
     }
 }
 
-struct Tally {
-    read: usize;
-    refused: usize;
-    ignored: usize;
-    duplicate: usize;
-    empty: usize;
-    outside: usize;
+// What the walk in hand was told, and whether to print it.
+private let mut tally_read: AtomicWord;
+private let mut tally_refused: AtomicWord;
+private let mut tally_ignored: AtomicWord;
+private let mut tally_duplicate: AtomicWord;
+private let mut walk_says: AtomicWord;
+
+fn count(word: &AtomicWord) {
+    atomic_word_store(word, atomic_word_load(word) + 1);
 }
 
-fn tally_result(result: AcpiTableResult, tally: &mut Tally, say: bool) {
+fn platform_acpi_table(address: u64, header: []const u8,
+                       result: AcpiTableResult) {
+    let say: bool = atomic_word_load(&walk_says) != 0;
+    if (say) {
+        uart_puts(bs"entry ");
+        print_hex64(address);
+        uart_puts(bs": ");
+    }
     match result {
         AcpiTableResult::Refused(why) => {
-            tally.refused = tally.refused + 1;
+            count(&tally_refused);
             if (say) { print_refusal(why); uart_puts(bs"\n"); }
         }
         AcpiTableResult::Ignored => {
-            tally.ignored = tally.ignored + 1;
-            if (say) { uart_puts(bs"ignored\n"); }
+            count(&tally_ignored);
+            if (say) { uart_puts(bs"skipped\n"); }
         }
         AcpiTableResult::Duplicate => {
-            tally.duplicate = tally.duplicate + 1;
+            count(&tally_duplicate);
             if (say) { uart_puts(bs"duplicate\n"); }
         }
         AcpiTableResult::Read => {
-            tally.read = tally.read + 1;
+            count(&tally_read);
             if (say) { uart_puts(bs"read\n"); }
         }
     }
 }
 
-// The table at `address`: its header first, then as many bytes as it asks.
-fn walk_table(image: borrow [const u8; IMAGE_BYTES..], address: u64,
-              hardware: &mut BootHardware, platform: &mut AcpiPlatform,
-              tally: &mut Tally, say: bool) {
-    match map(address, ACPI_HEADER_BYTES) {
-        Mapped::Outside => {
-            tally.outside = tally.outside + 1;
-            if (say) { uart_puts(bs"outside memory\n"); }
-        }
-        Mapped::At(at) => {
-            match acpi_table_want(bytes_at(image, at, ACPI_HEADER_BYTES)) {
-                AcpiWant::Refused(why) => {
-                    tally.refused = tally.refused + 1;
-                    if (say) { print_refusal(why); uart_puts(bs"\n"); }
-                }
-                AcpiWant::Skip => {
-                    tally.ignored = tally.ignored + 1;
-                    if (say) { uart_puts(bs"skipped\n"); }
-                }
-                AcpiWant::Bytes(length) => {
-                    match map(address, length) {
-                        Mapped::Outside => {
-                            tally.outside = tally.outside + 1;
-                            if (say) { uart_puts(bs"outside memory\n"); }
-                        }
-                        Mapped::At(start) => {
-                            tally_result(acpi_table_read(
-                                bytes_at(image, start, length), hardware,
-                                platform), tally, say);
-                        }
-                    }
-                }
+// Walk the tables of `image`, as the PC platform walks the machine's memory.
+fn walk_at(image: borrow [const u8; IMAGE_BYTES..], rsdp: u64,
+           hardware: &mut BootHardware, platform: &mut AcpiPlatform,
+           print: bool) {
+    // No walk runs while this writes.
+    let copied: usize = unsafe { slice_copy(physical as []u8, image) };
+    if (copied != IMAGE_BYTES) { uart_puts(bs"image short\n"); }
+    atomic_word_store(&tally_read, 0);
+    atomic_word_store(&tally_refused, 0);
+    atomic_word_store(&tally_ignored, 0);
+    atomic_word_store(&tally_duplicate, 0);
+    atomic_word_store(&walk_says, 0);
+    if (print) { atomic_word_store(&walk_says, 1); }
+    match acpi_walk(rsdp, hardware, platform) {
+        AcpiWalkResult::RsdpRefused(why) => {
+            count(&tally_refused);
+            if (print) {
+                uart_puts(bs"rsdp: ");
+                print_refusal(why);
+                uart_puts(bs"\n");
             }
         }
-    }
-}
-
-fn walk_xsdt(image: borrow [const u8; IMAGE_BYTES..], xsdt: []const u8,
-             hardware: &mut BootHardware, platform: &mut AcpiPlatform,
-             tally: &mut Tally, say: bool) {
-    for index: usize in 0..<16 {
-        match acpi_root_entry(xsdt, index) {
-            AcpiRootEntry::Refused(why) => {
-                tally.refused = tally.refused + 1;
-                if (say) {
-                    uart_puts(bs"xsdt: ");
-                    print_refusal(why);
-                    uart_puts(bs"\n");
-                }
-                return;
+        AcpiWalkResult::XsdtRefused(why) => {
+            count(&tally_refused);
+            if (print) {
+                uart_puts(bs"xsdt: ");
+                print_refusal(why);
+                uart_puts(bs"\n");
             }
-            AcpiRootEntry::End => { return; }
-            AcpiRootEntry::Empty => {
-                tally.empty = tally.empty + 1;
-                if (say) { uart_puts(bs"entry: empty\n"); }
-            }
-            AcpiRootEntry::Table(address) => {
-                if (say) {
-                    uart_puts(bs"entry ");
-                    print_hex64(address);
-                    uart_puts(bs": ");
-                }
-                walk_table(image, address, hardware, platform, tally, say);
+        }
+        AcpiWalkResult::Walked(xsdt) => {
+            if (print) {
+                uart_puts(bs"walked the xsdt at ");
+                print_hex64(xsdt);
+                uart_puts(bs"\n");
             }
         }
     }
 }
 
 fn walk(image: borrow [const u8; IMAGE_BYTES..], hardware: &mut BootHardware,
-        platform: &mut AcpiPlatform, tally: &mut Tally, say: bool) {
-    tally.read = 0;
-    tally.refused = 0;
-    tally.ignored = 0;
-    tally.duplicate = 0;
-    tally.empty = 0;
-    tally.outside = 0;
-    boot_hardware_clear(hardware);
-    acpi_platform_clear(platform);
-    match acpi_rsdp_read(bytes_at(image, RSDP_AT, ACPI_RSDP_BYTES)) {
-        AcpiRsdpResult::Refused(why) => {
-            tally.refused = tally.refused + 1;
-            if (say) {
-                uart_puts(bs"rsdp: ");
-                print_refusal(why);
-                uart_puts(bs"\n");
-            }
-        }
-        AcpiRsdpResult::Found(address) => {
-            match map(address, ACPI_HEADER_BYTES) {
-                Mapped::Outside => {
-                    tally.outside = tally.outside + 1;
-                    if (say) { uart_puts(bs"xsdt outside memory\n"); }
-                }
-                Mapped::At(at) => {
-                    match acpi_table_want(
-                            bytes_at(image, at, ACPI_HEADER_BYTES)) {
-                        AcpiWant::Refused(why) => {
-                            tally.refused = tally.refused + 1;
-                            if (say) {
-                                uart_puts(bs"xsdt header: ");
-                                print_refusal(why);
-                                uart_puts(bs"\n");
-                            }
-                        }
-                        AcpiWant::Skip => {
-                            tally.refused = tally.refused + 1;
-                            if (say) { uart_puts(bs"xsdt header: not one\n"); }
-                        }
-                        AcpiWant::Bytes(length) => {
-                            match map(address, length) {
-                                Mapped::Outside => {
-                                    tally.outside = tally.outside + 1;
-                                    if (say) {
-                                        uart_puts(bs"xsdt outside memory\n");
-                                    }
-                                }
-                                Mapped::At(start) => {
-                                    walk_xsdt(image,
-                                        bytes_at(image, start, length),
-                                        hardware, platform, tally, say);
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-        }
-    }
+        platform: &mut AcpiPlatform, print: bool) {
+    walk_at(image, IMAGE_BASE, hardware, platform, print);
 }
 
 // ---- the facts ----
@@ -398,6 +327,24 @@ fn print_register(label: []const u8, register: AcpiRegister) {
     }
 }
 
+// The registers that the FADT puts in memory, by slot.
+fn print_fadt_memory(platform: &AcpiPlatform) {
+    for slot: usize in 0..<ACPI_FADT_MEMORY_MAX {
+        match acpi_fadt_memory(platform, slot) {
+            AcpiMemoryResult::Absent => {}
+            AcpiMemoryResult::Found(block) => {
+                uart_puts(bs"fadt memory ");
+                print_dec(slot);
+                uart_puts(bs" at ");
+                print_hex64(block.address);
+                uart_puts(bs" bytes ");
+                print_dec(block.bytes as usize);
+                uart_puts(bs"\n");
+            }
+        }
+    }
+}
+
 fn print_platform(platform: &AcpiPlatform) {
     match acpi_power(platform) {
         AcpiPowerResult::Missing => { uart_puts(bs"power missing\n"); }
@@ -413,6 +360,7 @@ fn print_platform(platform: &AcpiPlatform) {
             uart_puts(bs"\n");
         }
     }
+    print_fadt_memory(platform);
     match acpi_timer(platform) {
         AcpiTimerResult::Missing => { uart_puts(bs"timer missing\n"); }
         AcpiTimerResult::Found(base) => {
@@ -717,6 +665,58 @@ fn fadt_cases(image: borrow [u8; IMAGE_BYTES..], hardware: &mut BootHardware,
               platform);
 }
 
+// A generic address: its address space and its address.
+fn poke_address(image: borrow [u8; IMAGE_BYTES..], at: usize, space: u8,
+                address: u64) {
+    poke8(image, at, space);
+    poke(image, at + 4, address, 8);
+}
+
+// Every field of the FADT that can name memory, each with its own address,
+// and the lengths of the blocks (bytes 88 to 93).
+fn fadt_in_memory(image: borrow [u8; IMAGE_BYTES..]) {
+    image_reset(image);
+    poke8(image, FADT_AT + 88, 8);      // PM1 events
+    poke8(image, FADT_AT + 89, 4);      // PM1 control
+    poke8(image, FADT_AT + 90, 1);      // PM2 control
+    poke8(image, FADT_AT + 91, 4);      // PM timer
+    poke8(image, FADT_AT + 92, 16);     // general purpose events 0
+    poke8(image, FADT_AT + 93, 32);     // general purpose events 1
+    poke_address(image, FADT_AT + 116, 0, 0xFED1F000);
+    // The extended addresses, from byte 148, then the two sleep registers.
+    for i: usize in 0..<10 {
+        poke_address(image, FADT_AT + 148 + i * 12, 0,
+                     0xFED10000 + (i as u64) * 0x1000);
+    }
+}
+
+fn fadt_memory_cases(image: borrow [u8; IMAGE_BYTES..],
+                     hardware: &mut BootHardware, platform: &mut AcpiPlatform) {
+    fadt_in_memory(image);
+    fadt_case(bs"fadt every register in memory", image, FADT_BYTES, hardware,
+              platform);
+    // Lengths that the table leaves out: the size ACPI requires.
+    fadt_in_memory(image);
+    poke(image, FADT_AT + 88, 0, 6);
+    fadt_case(bs"fadt no lengths", image, FADT_BYTES, hardware, platform);
+    // A table that ends in the sleep status register.
+    fadt_in_memory(image);
+    poke(image, FADT_AT + 4, 267, 4);
+    fadt_case(bs"fadt cut in the sleep status", image, 267, hardware, platform);
+    // Without the flag the reset register is not the FADT's to name.
+    fadt_in_memory(image);
+    poke(image, FADT_AT + 112, 0, 4);
+    fadt_case(bs"fadt in memory, no reset flag", image, FADT_BYTES, hardware,
+              platform);
+    // Ports and configuration space take no memory.
+    fadt_in_memory(image);
+    for i: usize in 0..<10 {
+        poke8(image, FADT_AT + 148 + i * 12, (1 + i % 2) as u8);
+    }
+    poke8(image, FADT_AT + 116, 1);
+    fadt_case(bs"fadt nothing in memory", image, FADT_BYTES, hardware, platform);
+}
+
 fn hpet_case(name: []const u8, image: borrow [u8; IMAGE_BYTES..], length: usize,
              hardware: &mut BootHardware, platform: &mut AcpiPlatform) {
     seal(image, HPET_AT, length);
@@ -743,19 +743,178 @@ fn hpet_cases(image: borrow [u8; IMAGE_BYTES..], hardware: &mut BootHardware,
     hpet_case(bs"hpet at 0", image, HPET_BYTES, hardware, platform);
 }
 
-fn pointer_cases(image: borrow [u8; IMAGE_BYTES..], hardware: &mut BootHardware,
-                 platform: &mut AcpiPlatform, tally: &mut Tally) {
+// ---- DMAR and IVRS (GitHub issue #2836) ----
+
+// The good image has neither: a case writes one where the FADT is.
+const IOMMU_AT: usize = FADT_AT;
+
+// Start a table of `signature` there, all zero.
+fn iommu_start(image: borrow [u8; IMAGE_BYTES..], signature: []const u8) {
     image_reset(image);
-    // Entry 0 of the XSDT, the FADT, points outside the image.
+    for i: usize in 0..<FADT_BYTES { poke8(image, IOMMU_AT + i, 0); }
+    for i: usize in 0..<4 {
+        if (i < signature.len) { poke8(image, IOMMU_AT + i, signature[i]); }
+    }
+}
+
+// A remapping unit of the DMAR at `at` in the table, 16 bytes.
+fn dmar_unit(image: borrow [u8; IMAGE_BYTES..], at: usize, size: u8,
+             address: u64) {
+    poke(image, IOMMU_AT + at + 2, 16, 2);
+    poke8(image, IOMMU_AT + at + 5, size);
+    poke(image, IOMMU_AT + at + 8, address, 8);
+}
+
+// A block of the IVRS of type `kind` and `length` bytes at `at`, with
+// `address` where a hardware block has its registers.
+fn ivrs_block(image: borrow [u8; IMAGE_BYTES..], at: usize, kind: u8,
+              length: u64, address: u64) {
+    poke8(image, IOMMU_AT + at, kind);
+    poke(image, IOMMU_AT + at + 2, length, 2);
+    poke(image, IOMMU_AT + at + 8, address, 8);
+}
+
+fn print_iommus(platform: &AcpiPlatform) {
+    for slot: usize in 0..<ACPI_IOMMU_MAX {
+        match acpi_iommu(platform, slot) {
+            AcpiMemoryResult::Absent => {}
+            AcpiMemoryResult::Found(block) => {
+                uart_puts(bs"iommu ");
+                print_dec(slot);
+                uart_puts(bs" at ");
+                print_hex64(block.address);
+                uart_puts(bs" bytes ");
+                print_dec(block.bytes as usize);
+                uart_puts(bs"\n");
+            }
+        }
+    }
+    if (acpi_iommu_dropped(platform)) { uart_puts(bs"iommu dropped\n"); }
+}
+
+// Seal the table of `length` bytes and read it on top of the facts there are.
+fn iommu_read(name: []const u8, image: borrow [u8; IMAGE_BYTES..],
+              length: usize, hardware: &mut BootHardware,
+              platform: &mut AcpiPlatform) {
+    poke(image, IOMMU_AT + 4, length as u64, 4);
+    seal(image, IOMMU_AT, length);
+    uart_put_text(name);
+    read_one(bs"", image, IOMMU_AT, length, hardware, platform);
+    print_iommus(platform);
+}
+
+fn iommu_cases(image: borrow [u8; IMAGE_BYTES..], hardware: &mut BootHardware,
+               platform: &mut AcpiPlatform) {
+    boot_hardware_clear(hardware);
+    acpi_platform_clear(platform);
+    // A unit, a reserved memory range of the DMAR, and a unit of 8 KiB.
+    iommu_start(image, bs"DMAR");
+    dmar_unit(image, 48, 0, 0xFED90000);
+    poke8(image, IOMMU_AT + 64, 1);
+    poke8(image, IOMMU_AT + 66, 24);
+    poke(image, IOMMU_AT + 72, 0x7F000000, 8);
+    dmar_unit(image, 88, 1, 0xFED92000);
+    iommu_read(bs"dmar two units", image, 104, hardware, platform);
+    want_case(bs"want dmar", image, IOMMU_AT, ACPI_HEADER_BYTES);
+    iommu_read(bs"dmar again", image, 104, hardware, platform);
+
+    // The reserved half of the size byte, and a unit at 0.
+    acpi_platform_clear(platform);
+    iommu_start(image, bs"DMAR");
+    dmar_unit(image, 48, 0xF2, 0x100000000);
+    dmar_unit(image, 64, 0, 0);
+    iommu_read(bs"dmar size bits and a unit at 0", image, 80, hardware, platform);
+
+    // One IOMMU in a block of each type, a memory block, and a second IOMMU.
+    acpi_platform_clear(platform);
+    iommu_start(image, bs"IVRS");
+    ivrs_block(image, 48, 0x10, 24, 0xFD000000);
+    ivrs_block(image, 72, 0x11, 40, 0xFD000000);
+    ivrs_block(image, 112, 0x20, 32, 0x7F000000);
+    ivrs_block(image, 144, 0x40, 24, 0xFD0C4000);
+    iommu_read(bs"ivrs blocks of one iommu", image, 168, hardware, platform);
+    iommu_start(image, bs"DMAR");
+    dmar_unit(image, 48, 0, 0xFED90000);
+    iommu_read(bs"dmar after ivrs", image, 64, hardware, platform);
+
+    // A refused DMAR leaves what the IVRS gave, and a later good one is read.
+    acpi_platform_clear(platform);
+    iommu_start(image, bs"IVRS");
+    ivrs_block(image, 48, 0x10, 24, 0xFD000000);
+    iommu_read(bs"ivrs one", image, 72, hardware, platform);
+    iommu_start(image, bs"DMAR");
+    dmar_unit(image, 48, 0, 0xFED90000);
+    poke8(image, IOMMU_AT + 66, 17);
+    iommu_read(bs"dmar structure past the end", image, 80, hardware, platform);
+    iommu_start(image, bs"DMAR");
+    dmar_unit(image, 48, 0, 0xFED91000);
+    iommu_read(bs"dmar then good", image, 64, hardware, platform);
+
+    acpi_platform_clear(platform);
+    iommu_start(image, bs"DMAR");
+    iommu_read(bs"dmar length 47", image, 47, hardware, platform);
+    iommu_read(bs"dmar no structure", image, 48, hardware, platform);
+    acpi_platform_clear(platform);
+    iommu_start(image, bs"DMAR");
+    iommu_read(bs"dmar half a head", image, 50, hardware, platform);
+    // A length of 0 would not advance.
+    iommu_read(bs"dmar structure length 0", image, 64, hardware, platform);
+    poke8(image, IOMMU_AT + 50, 3);
+    iommu_read(bs"dmar structure length 3", image, 64, hardware, platform);
+    poke8(image, IOMMU_AT + 50, 15);
+    iommu_read(bs"dmar short unit", image, 63, hardware, platform);
+    iommu_start(image, bs"IVRS");
+    ivrs_block(image, 48, 0x10, 15, 0xFD000000);
+    iommu_read(bs"ivrs short block", image, 63, hardware, platform);
+
+    // 9 units and 8 IOMMUs: one more than is kept. With a damaged end the
+    // IVRS takes its 8 back.
+    iommu_start(image, bs"DMAR");
+    for i: usize in 0..<9 {
+        dmar_unit(image, 48 + i * 16, 0, 0x200000000 + (i as u64) * 0x1000);
+    }
+    iommu_read(bs"dmar nine units", image, 192, hardware, platform);
+    iommu_start(image, bs"IVRS");
+    for i: usize in 0..<8 {
+        ivrs_block(image, 48 + i * 24, 0x10, 24,
+                   0x300000000 + (i as u64) * 0x80000);
+    }
+    iommu_read(bs"ivrs with a damaged end", image, 242, hardware, platform);
+    iommu_read(bs"ivrs eight more", image, 240, hardware, platform);
+    image_reset(image);
+}
+
+fn pointer_cases(image: borrow [u8; IMAGE_BYTES..], hardware: &mut BootHardware,
+                 platform: &mut AcpiPlatform) {
+    image_reset(image);
+    // Entry 0 of the XSDT, the FADT, points outside the memory.
     poke(image, XSDT_AT + 36, 0xFFFFFFFFFFFFFFF0, 8);
     seal(image, XSDT_AT, XSDT_BYTES);
     uart_puts(bs"wild entry:\n");
-    walk(image, hardware, platform, tally, true);
+    walk(image, hardware, platform, true);
     image_reset(image);
     poke(image, 24, IMAGE_BASE + 0xFF0, 8);
     seal_at(image, RSDP_AT, ACPI_RSDP_BYTES, 32);
     uart_puts(bs"wild xsdt: ");
-    walk(image, hardware, platform, tally, true);
+    walk(image, hardware, platform, true);
+    image_reset(image);
+    uart_puts(bs"wild rsdp: ");
+    walk_at(image, 0x1000, hardware, platform, true);
+    // A stated length that ends past the memory, though the header is in it.
+    image_reset(image);
+    poke(image, MADT_AT + 4, IMAGE_BYTES as u64, 4);
+    uart_puts(bs"table past the memory:\n");
+    walk(image, hardware, platform, true);
+    uart_puts(bs"left");
+    print_left(hardware);
+    image_reset(image);
+    poke(image, XSDT_AT + 4, IMAGE_BYTES as u64, 4);
+    uart_puts(bs"xsdt past the memory: ");
+    walk(image, hardware, platform, true);
+    image_reset(image);
+    poke8(image, XSDT_AT, 0x59);
+    uart_puts(bs"xsdt of another kind: ");
+    walk(image, hardware, platform, true);
 }
 
 // ---- sweeps ----
@@ -774,8 +933,7 @@ fn flip(image: borrow [u8; IMAGE_BYTES..], at: usize) {
 // read: its checksum no longer holds, or nothing asks for it. Sealed, the
 // checksum holds again and the reader meets the damaged value itself.
 fn sweep(image: borrow [u8; IMAGE_BYTES..], table: &Table, sealed: bool,
-         hardware: &mut BootHardware, platform: &mut AcpiPlatform,
-         tally: &mut Tally) {
+         hardware: &mut BootHardware, platform: &mut AcpiPlatform) {
     let mut whole: usize = 0;
     let mut refused: usize = 0;
     let mut left_behind: usize = 0;
@@ -792,10 +950,10 @@ fn sweep(image: borrow [u8; IMAGE_BYTES..], table: &Table, sealed: bool,
                     seal_at(image, RSDP_AT, ACPI_RSDP_BYTES, 32);
                 }
             }
-            walk(image, hardware, platform, tally, false);
+            walk(image, hardware, platform, false);
             // The good image reads four tables.
-            if (tally.read == 4) { whole = whole + 1; }
-            if (tally.refused != 0) { refused = refused + 1; }
+            if (atomic_word_load(&tally_read) == 4) { whole = whole + 1; }
+            if (atomic_word_load(&tally_refused) != 0) { refused = refused + 1; }
             // CPUs and controllers come together or not at all.
             if ((boot_hardware_cpu_count(hardware) == 0) !=
                 (boot_hardware_local_controller_base(hardware) == 0)) {
@@ -815,8 +973,7 @@ fn sweep(image: borrow [u8; IMAGE_BYTES..], table: &Table, sealed: bool,
 }
 
 fn sweeps(image: borrow [u8; IMAGE_BYTES..], sealed: bool,
-          hardware: &mut BootHardware, platform: &mut AcpiPlatform,
-          tally: &mut Tally) {
+          hardware: &mut BootHardware, platform: &mut AcpiPlatform) {
     let mut tables: [Table; 6] = {
         { RSDP_AT, ACPI_RSDP_BYTES, 32 },
         { XSDT_AT, XSDT_BYTES, 9 },
@@ -826,7 +983,7 @@ fn sweeps(image: borrow [u8; IMAGE_BYTES..], sealed: bool,
         { HPET_AT, HPET_BYTES, 9 }
     };
     for i: usize in 0..<6 {
-        sweep(image, &tables[i], sealed, hardware, platform, tally);
+        sweep(image, &tables[i], sealed, hardware, platform);
     }
 }
 
@@ -838,10 +995,9 @@ fn app_main() {
     boot_hardware_clear(&hardware);
     let mut platform: AcpiPlatform;
     acpi_platform_clear(&platform);
-    let mut tally: Tally = { 0, 0, 0, 0, 0, 0 };
 
     image_reset(image);
-    walk(image, &hardware, &platform, &tally, true);
+    walk(image, &hardware, &platform, true);
     print_cpus(&hardware);
     print_interrupts(&hardware);
     print_pci(&hardware);
@@ -859,13 +1015,16 @@ fn app_main() {
     mcfg_cases(image, &hardware, &platform);
     uart_puts(bs"-- fadt\n");
     fadt_cases(image, &hardware, &platform);
+    fadt_memory_cases(image, &hardware, &platform);
     uart_puts(bs"-- hpet\n");
     hpet_cases(image, &hardware, &platform);
+    uart_puts(bs"-- iommu\n");
+    iommu_cases(image, &hardware, &platform);
     uart_puts(bs"-- pointers\n");
-    pointer_cases(image, &hardware, &platform, &tally);
+    pointer_cases(image, &hardware, &platform);
     uart_puts(bs"-- sweep, unsealed\n");
-    sweeps(image, false, &hardware, &platform, &tally);
+    sweeps(image, false, &hardware, &platform);
     uart_puts(bs"-- sweep, sealed\n");
-    sweeps(image, true, &hardware, &platform, &tally);
+    sweeps(image, true, &hardware, &platform);
     uart_puts(bs"done\n");
 }
