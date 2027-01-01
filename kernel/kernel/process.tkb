@@ -18489,6 +18489,13 @@ fn kernel_process_pipe_park(original: ProcessWaitIdentity) -> ProcessExt2Park !{
     return kernel_process_sleep_in_place(original, ProcessWaitReason::PipeIo, 18);
 }
 
+// The sleep of a terminal read that holds its file, by the same means: a poller's,
+// which the terminal's input (kernel_process_terminal_poll_wake), a tick or a
+// signal ends.
+fn kernel_process_terminal_park(original: ProcessWaitIdentity) -> ProcessExt2Park !{may_block} {
+    return kernel_process_sleep_in_place(original, ProcessWaitReason::PollTable, 16);
+}
+
 // The waiter has been taken off already, so one that does not sleep yet will
 // not begin to.
 fn kernel_process_futex_wake(guard: borrow ProcessRunGuard[&scheduled_process_run_lock],

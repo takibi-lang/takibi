@@ -87,6 +87,10 @@ L2_COMMANDS = (
     ("app", ["python3", "-B", f"/{APP_PATH}"], r"app: 10 of 10 runs, and the wheel imports"),
 )
 LAST_CALLS = 12
+# GitHub issue #2600: a check whose thread reads the terminal prints the first for
+# each line that it wants typed.
+TYPE_REQUEST = b"\nthe canary wants a typed line\n"
+TYPED_LINE = b"typed\n"
 LOOPBACK = "127.0.0.1"
 GUEST_SEES_LOOPBACK = "192.168.20.1"  # scripts/run_kernel_shell_qemu.sh's user network
 PAGE = "/usr/lib/libsqlite3.so.0"
@@ -195,6 +199,7 @@ def follow(session, log, index, command, args, table):
 
     started = moved = reported = time.monotonic()
     seen = (0, start)
+    typed_lines = 0
 
     def outcome(verdict, detail):
         log.poll()
@@ -227,6 +232,9 @@ def follow(session, log, index, command, args, table):
             return result
         if session.closed():
             return outcome("STOPPED", "QEMU or its console ended")
+        if session.normalized().count(TYPE_REQUEST, start) > typed_lines:
+            session.send(TYPED_LINE)
+            typed_lines += 1
         log.poll()
         # Only the command's own calls: a server beside it may never be quiet.
         calls = program_calls(log.calls[first:])

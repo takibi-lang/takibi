@@ -747,6 +747,34 @@ def own_descriptors():
     assert listed() == before, (listed(), before)
 
 
+def closed_terminal():
+    """A thread that sleeps in a read of the terminal goes on with it when
+    another thread closes the descriptor, and when its number becomes a pipe's.
+    The runner types a line at each request."""
+    if not os.isatty(0):
+        return
+    for taken in False, True:
+        number = os.dup(0)
+        got = []
+        reading = threading.Thread(target=lambda: got.append(os.read(number, 100)))
+        reading.start()
+        time.sleep(0.2)
+        source, end = os.pipe()
+        os.write(end, b"from the pipe")
+        if taken:
+            os.dup2(source, number)
+        else:
+            os.close(number)
+        print("the canary wants a typed line", flush=True)
+        reading.join(20)
+        assert got == [b"typed\n"], (taken, got, reading.is_alive())
+        if taken:
+            assert os.read(number, 100) == b"from the pipe"
+            os.close(number)
+        os.close(source)
+        os.close(end)
+
+
 def terminal():
     """A program on a pseudo terminal of its own: its window, ^C, and its end."""
     # The ^C can come while the program is still in print, which a handler must
@@ -803,7 +831,7 @@ CHECKS = (files, map_file, child, no_child, broken_pipe, all_threads_drop_root,
           web_server, socket_pair, messages, wait_and_keep, event_loop,
           events, closed_by_another_thread, thread_count, pipe_size,
           lowered_limit, own_descriptors, cpu_timers, awaited_signals,
-          terminal, randomness)
+          terminal, closed_terminal, randomness)
 
 # What qemu-aarch64 user mode cannot judge (#3001): an execve there looks for
 # the program on the host, and /proc/self/stat counts no thread.

@@ -8015,6 +8015,108 @@ fn syscall_read_uart(current_authority: borrow ProcessCurrent[current_process, P
     }
 }
 
+// GitHub issue #2600: a read or readv of the terminal in a process with threads.
+// It keeps the open file, as Linux's fdget does, and sleeps in place, so another
+// thread that closes the descriptor or gives its number to another file does not
+// touch it. A process with one thread has nobody to do that, and its read sleeps
+// outside the call and is made again.
+private noinline fn syscall_terminal_io(reader: borrow &mut SyscallExt2Reader, frame: MaybeFrame,
+        current: sink ProcessCurrent[process, ProcessState::Running], fd: usize, buffers: SyscallBuffers)
+        -> SyscallAction !{may_block, changes_witness_ProcessCurrent} {
+    if (syscall_ext2_reader_take(reader)) { kernel_ext2_read_leave(); }
+    let mut asked: SyscallBuffers = buffers;
+    let mut answer: usize = LINUX_EBADF;
+    match syscall_fd_hold(current, fd) {
+        FdHeld::Missing => {}
+        FdHeld::Held(hold) => {
+            answer = syscall_terminal_transfer(current, &asked);
+            syscall_fd_hold_end(hold);
+        }
+    }
+    let MaybeFrame::Frame(entry) = frame else {
+        MaybeFrame::NoFrame => {
+            return syscall_finish_current(MaybeFrame::NoFrame, SyscallAction::Resume(answer), current);
+        }
+    };
+    return syscall_finish_wait(current, entry, answer, 0);
+}
+
+private fn syscall_terminal_io_wanted(current: borrow ProcessCurrent[process, ProcessState::Running],
+        fd: usize, kind: UnifiedFdKind) -> bool {
+    return kind == UnifiedFdKind::Terminal && kernel_process_current_has_threads(current) &&
+        syscall_io_wait_refused(SyscallIoWait::Descriptor(fd)) == false;
+}
+
+private fn syscall_terminal_transfer(current: borrow ProcessCurrent[process, ProcessState::Running],
+        buffers: borrow &SyscallBuffers) -> usize !{may_block} {
+    let total: usize = match syscall_buffer_total(current, buffers) {
+        SyscallBufferTotal::Errno(errno) => { return errno; }
+        SyscallBufferTotal::Total(sum) => { sum }
+    };
+    if (total == 0) { return 0; }
+    let ProcessTaskMutexWaiter::Task(original) = kernel_process_task_mutex_waiter() else {
+        ProcessTaskMutexWaiter::NoTask => { return LINUX_EAGAIN; }
+    };
+    let mut bytes: [u8; TERMINAL_READ_CHUNK];
+    zero_fill(bytes as []u8);
+    let mut cursor: SyscallBufferCursor = { 0, 0 };
+    let mut done: usize = 0;
+    while (true) {
+        let guard = process_run_lock();
+        kernel_process_terminal_reader(guard);
+        if (terminal_rx_pending(guard) == false) {
+            process_run_unlock(guard);
+            if (done != 0) { return done; }
+            syscall_terminal_note_wait();
+            if (kernel_process_current_poll_signal_pending()) { return LINUX_EINTR; }
+            if (syscall_terminal_input_sleep(original) == false) { return LINUX_EAGAIN; }
+            continue;
+        }
+        let mut chunk: TerminalChunk =
+            syscall_terminal_chunk(guard, bytes as [u8; TERMINAL_READ_CHUNK..], total - done);
+        terminal_input_flow_refresh(guard);
+        process_run_unlock(guard);
+        kernel_log_terminal_flow_request();
+        if (syscall_buffer_copy(current, buffers, &cursor, bytes as []u8, 0, chunk.count, false) != chunk.count) {
+            return syscall_partial_answer(done, LINUX_EFAULT);
+        }
+        done = done + chunk.count;
+        if (chunk.more == false) { return done; }
+    }
+    return done;
+}
+
+// Until the terminal has input, a signal comes, or the next tick. The entry and
+// the look are in one hold of the lock that input is stored under. False: this
+// stack cannot sleep.
+private fn syscall_terminal_input_sleep(original: ProcessWaitIdentity) -> bool !{may_block} {
+    let mut entries: [usize; POLL_TABLE_WORDS] =
+        { 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 };
+    kernel_process_current_poll_begin();
+    let tag: usize = kernel_process_poll_waiter_tag(original);
+    let mut table = poll_table_begin(entries as [usize; POLL_TABLE_WORDS..], tag);
+    let guard = process_run_lock();
+    table = terminal_poll_add(guard, table, entries as [usize; POLL_TABLE_WORDS..], PPOLL_KEY_TERMINAL, false);
+    let ready: bool = terminal_rx_pending(guard);
+    process_run_unlock(guard);
+    let mut slept: bool = true;
+    if (ready == false) {
+        match kernel_process_terminal_park(original) {
+            ProcessExt2Park::RetryAcquire => {}
+            ProcessExt2Park::NoOrdinaryStack => { slept = false; }
+        }
+    }
+    if (poll_table_count(table) != 0) {
+        let after = process_run_lock();
+        table = terminal_poll_remove(after, table, entries as [usize; POLL_TABLE_WORDS..], 0, false);
+        process_run_unlock(after);
+    }
+    if (poll_table_end(table) == false) {
+        kernel_boot_log(bs"terminal: a read ended with its entry still on the queue\n");
+    }
+    return slept;
+}
+
 // A field producer initializes all exported bytes, including its zero tail.
 private fn uname_write_field(
         field_view: borrow uninit [u8; UTSNAME_FIELD_SIZE..], value: []const u8)
@@ -14995,6 +15097,10 @@ private noinline fn syscall_unheld_call(reader: borrow &mut SyscallExt2Reader,
             return syscall_pipe_io(reader, frame, current, x0, buffers,
                 SyscallSocketIo::Read, SyscallIoWait::Descriptor(x0));
         }
+        if (syscall_terminal_io_wanted(current, x0, facts.kind)) {
+            let mut buffers: SyscallBuffers = { x1, x2, false, 0, 0, 0 };
+            return syscall_terminal_io(reader, frame, current, x0, buffers);
+        }
         let got: SyscallIoResult =
             syscall_read_segment_slotted(reader, current, x0, facts, x1, x2);
         return syscall_finish_ext2_reader(reader, frame,
@@ -15010,6 +15116,10 @@ private noinline fn syscall_unheld_call(reader: borrow &mut SyscallExt2Reader,
             let mut buffers: SyscallBuffers = { x1, x2, true, 0, 0, 0 };
             return syscall_socket_io(reader, frame, current, x0, buffers,
                 SyscallSocketIo::Read, SyscallIoWait::Descriptor(x0));
+        }
+        if (syscall_terminal_io_wanted(current, x0, facts.kind)) {
+            let mut buffers: SyscallBuffers = { x1, x2, true, 0, 0, 0 };
+            return syscall_terminal_io(reader, frame, current, x0, buffers);
         }
         return syscall_finish_ext2_reader(reader, frame,
             syscall_readv_current(reader, current, x0, x1, x2), current);

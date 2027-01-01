@@ -1015,7 +1015,9 @@ Three, and the distinction is which contexts may take them.
   `syscall_ppoll_in_place`). It holds no lock guard or scratch slot across
   the sleep, only its linear `PollTable` of wait-queue entries, and it
   is interruptible: a walk, every tick and a signal end it
-  (`kernel/models/WaitQueue.tla`).
+  (`kernel/models/WaitQueue.tla`). A read of the terminal in a process with
+  threads sleeps the same way (`syscall_terminal_input_sleep`, #2600), with one
+  entry on the terminal's queue for input and its hold of the open file.
 
 Since #966 a pool or field lock that no interrupt handler reaches does not mask
 either: the fd context, fd block and shared-object pools, the object refcount
