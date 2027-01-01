@@ -4521,3 +4521,18 @@ above is reused.
 The Makefile gains the gemtxcheck recipe and two weekly board lanes. No
 linked image's source or build rule changes, so the measurements above
 stand.
+
+## 2027-01-01 #51: the blocking terminal write (D7260)
+
+Measured with `scripts/space_delta.py` against `09d4cd77c`, after the failed
+RPi5 `linux_file` view. On QEMU, `kernel.elf` text grows by 1,340 bytes and
+production text by 1,324. On RPi5 it shrinks by 16,020 and 16,048 bytes: the
+embedded provisioning container is 17,206 bytes smaller, because each
+signal-boundary program now links only what its entry reaches. RPi5 BSS grows
+by 16,384 bytes on `kernel.elf` and 20,480 on production, and QEMU BSS does
+not change; the only data or BSS symbol that changes is
+`syscall_test_evidence`, by 16 bytes, so the rest is placement. One word per
+process record keeps the count. No workload was run, no image was booted for
+measurement, and riscv32 image sizes were not measured.
+
+Assessment: adopted. A blocking write that returns short drops console output.
