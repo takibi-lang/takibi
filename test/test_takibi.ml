@@ -48539,7 +48539,37 @@ let guards_clause_tests =
            (local_base ^ String.concat "\n" functions ^ "\n" ^ text)))
       [ "the reaching function first", functions;
         "the reaching function last", List.rev functions ] in
-  cycle "a write further round a cycle" "is written by this call while the exclusive borrow" writes
+  (* GitHub issue #2135, rule B9: a guard may be passed beside a writable view
+     of what it protects. The call is judged by the places the callee
+     accesses. [part] gives the view of [x]; [f] holds it over the call. *)
+  let beside body =
+    local_base ^ body in
+  let held callee call =
+    beside (callee ^ "\nfn f(c: &Two2509 @ i, d: &Two2509 @ i) -> usize { let g = ta2509(c);
+      let a = part2509(g, c); " ^ call ^ " let m = a.b; ga2509(c, g); return m; }") in
+  let takes name callee call = Alcotest.test_case ("#2135 B9: " ^ name) `Quick
+    (expect_codegen_ok (held callee call)) in
+  let refuses name callee call = Alcotest.test_case ("#2135 B9: " ^ name) `Quick
+    (expect_type_error "is written by this call while the exclusive borrow"
+       (held callee call)) in
+  let put = "fn put(g: borrow GA2509[i], c: &Two2509 @ i) { guarded_ref(g, c.x).b = 1; }" in
+  [
+    takes "a callee that takes the guard and accesses nothing"
+      "fn look(g: borrow GA2509[i]) {}" "look(g);";
+    takes "a callee that writes through the view it is given"
+      "fn look(g: borrow GA2509[i], r: borrow &mut Rec2509) { r.b = 3; }" "look(g, a);";
+    Alcotest.test_case "#2135 B9: a callee that writes after the view's last use" `Quick
+      (expect_codegen_ok (beside (put ^ "\nfn f(c: &Two2509 @ i) -> usize { let g = ta2509(c);
+         let a = part2509(g, c); let n = a.a; put(g, c); ga2509(c, g); return n; }")));
+    refuses "a callee that writes the field" put "put(g, c);";
+    refuses "a callee that writes it two calls down"
+      (put ^ "\nfn mid(g: borrow GA2509[i], c: &Two2509 @ i) { put(g, c); }") "mid(g, c);";
+    refuses "a callee that writes the field of another record" put "put(g, d);";
+    refuses "a callee that writes the field while it holds the view"
+      (put ^ "\nfn inner(g: borrow GA2509[i], c: &Two2509 @ i, r: borrow &mut Rec2509) { put(g, c); r.a = 2; }")
+      "inner(g, c, a);";
+  ]
+  @ cycle "a write further round a cycle" "is written by this call while the exclusive borrow" writes
     "fn f(c: &Two2509 @ i) -> usize { let g = ta2509(c); let a = part2509(g, c);
        x(g, c, 5); let m = a.b; ga2509(c, g); return m; }"
   @ cycle "a place returned further round a cycle" "is written here while the exclusive borrow" returns
