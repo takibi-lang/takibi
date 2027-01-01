@@ -2,11 +2,11 @@
   "date": "2027-01-01",
   "event": "incremental",
   "decision": "reuse",
-  "source_sha256": "b1f1117e65b8ec9368896ac823186f407799993f5f9dc0df1e3c1ce67a223ae2",
-  "workload": "#2988: two compiler checks changed (lib/init_flow.ml asks a requires for an argument inside tracked storage; lib/type_inf.ml runs the linear-content check of a guarded Place field). Both only refuse programs; neither emits code or changes layout, and the kernel sources are unchanged.",
+  "source_sha256": "f1adf410c6e66fe4d1499c5bc298243a1366b2ad59ea0f3f72af5ae999476cf9",
+  "workload": "Re-recorded by scripts/checkpoint_rebase.py after a rebase onto 6b1f41b0: this branch's review, rebound to the merged sources (upstream's record was 2027-01-01 incremental/reuse). No new workload. The one production-scope change is the root Makefile (#2676): pins and rules for the x86_64 BusyBox packages and for a small AMD64 ext2 root under kernel/build/user/x86_64. No kernel embeds or reads that image.",
   "evidence": [
     "docs/SPACE_REVIEW.md"
   ],
-  "assessment": "Reuse. No linked image, storage or allocation changes: the changed files are refusals in the checker, and allbuild builds the unchanged kernels with them.",
+  "assessment": "The previous record stands: no kernel source, layout, allocation or code generation changes. No recipe, flag or input of a kernel object changes, as read from the Makefile diff; no image was compared.",
   "next_trigger": "A block device on the SoC's board (SD card or flash), smaller block caches for the riscv32 images, fewer stack runs there, a second hart, or another change that adds storage, an allocation class or a feature."
 }
