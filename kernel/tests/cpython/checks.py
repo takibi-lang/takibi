@@ -53,6 +53,98 @@ def map_file():
             assert mapped[:4] == b"\x7fELF"
 
 
+def refused(call, *arguments):
+    try:
+        call(*arguments)
+    except OSError as error:
+        return errno.errorcode[error.errno]
+    return None
+
+
+def copy_ranges():
+    """copy_file_range at the files' positions and at others, and what it refuses."""
+    data = bytes(i * 7 & 0xFF for i in range(10_000))
+    path = pathlib.Path(TMP, "ranges")
+    path.write_bytes(data)
+    with open(path, "r+b", 0) as one, open(f"{path}2", "w+b", 0) as two:
+        source, target = one.fileno(), two.fileno()
+        assert os.copy_file_range(source, target, 3000) == 3000
+        assert (one.tell(), two.tell()) == (3000, 3000)
+        assert os.copy_file_range(source, target, 1 << 20, offset_src=5000, offset_dst=3001) == 5000
+        assert (one.tell(), two.tell()) == (3000, 3000)
+        assert os.copy_file_range(source, target, 10, offset_src=10_000) == 0
+        two.seek(0)
+        assert two.read() == data[:3000] + b"\0" + data[5000:]
+        # Two ranges of one file, apart and not.
+        assert os.copy_file_range(source, source, 100, offset_src=0, offset_dst=100) == 100
+        assert path.read_bytes() == data[:100] * 2 + data[200:]
+        # Onto its own end, where what it writes is not read again.
+        assert os.copy_file_range(source, source, 1 << 20, offset_src=0, offset_dst=10_000) == 10_000
+        assert path.read_bytes() == (data[:100] * 2 + data[200:]) * 2
+        path.write_bytes(path.read_bytes()[:10_000])
+        for arguments, wanted in (
+                ((source, source, 100, 0, 99), "EINVAL"), ((source, source, 9_000, 5_000, 0), None),
+                ((source, source, 100, 10_000, 9_999), None), ((source, 99, 1), "EBADF"),
+                ((99, target, 1), "EBADF"),
+                ((source, target, 0), None), ((source, target, 1, -1), "EOVERFLOW"),
+                ((source, target, 1, -5), "EINVAL")):
+            assert refused(os.copy_file_range, *arguments) == wanted, (arguments, wanted)
+        read_only, directory = os.open(path, os.O_RDONLY), os.open(TMP, os.O_RDONLY)
+        into, output = os.pipe()
+        try:
+            assert refused(os.copy_file_range, source, read_only, 1) == "EBADF"
+            assert refused(os.copy_file_range, directory, target, 1) == "EISDIR"
+            assert refused(os.copy_file_range, source, output, 0) == "EINVAL"
+        finally:
+            os.close(into)
+            os.close(output)
+            os.close(read_only)
+            os.close(directory)
+
+
+def splices():
+    """splice from a file to a pipe and back, when it waits, and what it refuses."""
+    data = bytes(i * 7 & 0xFF for i in range(10_000))
+    path = pathlib.Path(TMP, "spliced")
+    path.write_bytes(data)
+    output, into = os.pipe()
+    with open(path, "rb", 0) as one, open(f"{path}2", "w+b", 0) as two:
+        source, target = one.fileno(), two.fileno()
+        assert os.splice(source, into, 3000) == 3000 and one.tell() == 3000
+        assert os.splice(source, into, 1 << 20, offset_src=9_000) == 1000 and one.tell() == 3000
+        assert os.splice(source, into, 5, offset_src=10_000) == 0
+        assert os.splice(output, target, 1000) == 1000 and two.tell() == 1000
+        assert os.splice(output, target, 1 << 20, offset_dst=1001) == 3000 and two.tell() == 1000
+        two.seek(0)
+        assert two.read() == data[:1000] + b"\0" + data[1000:3000] + data[9_000:]
+        late = threading.Timer(0.1, os.write, (into, b"late"))
+        late.start()
+        assert os.splice(output, target, 100, offset_dst=0) == 4
+        late.join()
+        for arguments, wanted in (
+                ((output, target, 1, None, None, os.SPLICE_F_NONBLOCK), "EAGAIN"),
+                ((source, target, 1), "EINVAL"), ((source, into, 1, None, 0), "ESPIPE"),
+                ((output, target, 1, 0), "ESPIPE"), ((into, target, 1), "EBADF"),
+                ((source, output, 1), "EBADF"), ((output, source, 1), "EBADF"), ((99, target, 1), "EBADF"),
+                ((99, target, 0), None), ((source, into, 1, -1), "EINVAL"),
+                ((source, into, 5, (1 << 63) - 1), "EINVAL"),
+                ((source, into, 1, None, None, 16), "EINVAL")):
+            assert refused(os.splice, *arguments) == wanted, (arguments, wanted)
+        # A pipe's worth, and not more, goes into an empty pipe.
+        os.pwrite(target, bytes(100_000), 0)
+        size = fcntl.fcntl(into, fcntl.F_GETPIPE_SZ)
+        assert os.splice(target, into, 1 << 20, offset_src=0) == size
+        assert refused(os.splice, target, into, 1, 0, None, os.SPLICE_F_NONBLOCK) == "EAGAIN"
+        assert os.splice(output, target, 1 << 20, offset_dst=0) == size
+        os.close(into)
+        assert os.splice(output, target, 1) == 0
+        os.close(output)
+        output, into = os.pipe()
+        os.close(output)
+        assert refused(os.splice, source, into, 1) == "EPIPE"
+        os.close(into)
+
+
 def child():
     result = subprocess.run(["/bin/sh", "-c", "read a; echo $a $B; exit 3"], input=b"in\n",
                             capture_output=True, env={"B": "x" * 40000}, check=False)
@@ -766,7 +858,7 @@ def randomness():
     assert len(os.urandom(64)) == 64 and os.urandom(16) != os.urandom(16)
 
 
-CHECKS = (files, map_file, child, no_child, broken_pipe, all_threads_drop_root,
+CHECKS = (files, map_file, copy_ranges, splices, child, no_child, broken_pipe, all_threads_drop_root,
           exec_from_thread, threads, thread_probe, thread_children, signals,
           database, file_locks, growing_memory, cpu_clocks, cancelled_thread,
           nonblocking, long_pipe, free_port, loopback, connection_ends,

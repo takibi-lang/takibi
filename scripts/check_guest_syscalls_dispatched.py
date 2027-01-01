@@ -281,6 +281,7 @@ RV32_ABSENT: dict = {
     53: "fchmodat: as fchmod (#2585)",
     67: "pread64: the arm takes the position's two words; no program has tried it (#2585)",
     68: "pwrite64: as pread64 (#2585)",
+    76: "splice: the riscv32 root is read only, and no program has tried it (#2585)",
     79: "newfstatat: rv32 Linux lacks it; its libcs call statx (291)",
     80: "fstat: rv32 Linux lacks it; its libcs call statx (291)",
     82: "fsync: the riscv32 root is read only, and no program has tried it (#2585)",
@@ -288,6 +289,7 @@ RV32_ABSENT: dict = {
     88: "utimensat: rv32 Linux lacks it; utimensat_time64 (412) needs a row and a trial (#2585)",
     101: "nanosleep: rv32 Linux lacks it; its libcs call clock_nanosleep_time64 (407)",
     260: "wait4: rv32 Linux lacks it; its libcs call waitid (95)",
+    285: "copy_file_range: as splice (#2585)",
 }
 
 RV32_TKB = "kernel/lib/syscall_number_rv32.tkb"
