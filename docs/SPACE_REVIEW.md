@@ -5201,3 +5201,20 @@ measurement and riscv32 image sizes were not measured.
 
 Assessment: adopted. No new record, pool, stack or allocation class in an
 arm64 image.
+
+## 2027-01-01 #51: the AMD64 join on main 53e0dfa2
+
+Measured again after the rebase, against main `53e0dfa20` with
+`scripts/space_delta.py`. `kernel.elf` text grows by 236 bytes on QEMU and on
+RPi5, as before. Production text grows 172 bytes on QEMU and 188 on RPi5,
+8 bytes more than on main `d77df69de`. Four text symbols of the production
+images differ in size, by 108 bytes in total on QEMU and 112 on RPi5:
+`kernel_cache_geometry_require`, `user_access_pan_absent_name`,
+`cache_geometry_type_name` and `kernel_pan_require`. Data, BSS, the end of the
+usable RAM reservation and every data and read-only data symbol are unchanged.
+The AMD64 boot object is 82,609 bytes of text and 399,052 of BSS. No workload
+was run, no image was booted for measurement and riscv32 image sizes were not
+measured.
+
+Assessment: adopted. No new record, pool, stack or allocation class in an
+arm64 image.
