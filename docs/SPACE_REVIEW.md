@@ -5171,3 +5171,20 @@ was booted for measurement and riscv32 image sizes were not measured.
 
 Assessment: adopted. No new record, pool, stack or allocation class in an
 arm64 image.
+
+## 2027-01-01 #51: the AMD64 join on main aa4d8b08e
+
+Measured again with `scripts/space_delta.py` against main `aa4d8b08e`, with
+the plain load of the published kernel root (#2911) on the branch.
+`kernel.elf` text grows by 236 bytes on QEMU and on RPi5. Production text grows
+164 bytes on QEMU and 180 on RPi5, and both production images differ byte for
+byte. Data, BSS, the end of the usable RAM reservation and every data and
+read-only data symbol are unchanged. The AMD64 boot object is 82,609 bytes of
+text and 399,052 of BSS. The test-only text of both arm64 images is within the
+ceilings of `scripts/test_production_delta.tsv` (173,032 of 173,260 on QEMU,
+172,300 of 172,550 on RPi5), which the branch does not change. No workload was
+run, no image was booted for measurement and riscv32 image sizes were not
+measured.
+
+Assessment: adopted. No new record, pool, stack or allocation class in an
+arm64 image.
