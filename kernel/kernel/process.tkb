@@ -18,6 +18,7 @@ use "kernel/kernel/task_mutex_wait.tkb";
 use "kernel/mm/page.tkb";
 use "kernel/lib/diagnostic_ring.tkb";
 use "kernel/lib/tick_wheel.tkb";
+use "kernel/lib/wait_queue.tkb";
 use "kernel/lib/freelist.tkb";
 use "kernel/lib/pool_lock.tkb";
 use "kernel/kernel/process_test_evidence.tkb";
@@ -12493,6 +12494,7 @@ fn kernel_process_terminal_settings_wake(
         guard: borrow ProcessRunGuard[&scheduled_process_run_lock],
         owed: sink TerminalWakeOwed) {
     terminal_wake_owed_settle(owed);
+    kernel_process_terminal_poll_wake(guard, false);
     let mut cursor = scheduled_process_first_slot();
     let mut walking: bool = true;
     while (walking) {
@@ -13182,6 +13184,7 @@ fn kernel_process_block_uart_tx(current: borrow FrameRef[process, level])
 // lock and walked one chain, and this is the other of those two.
 fn kernel_process_uart_tx_wake_all(guard: borrow ProcessRunGuard[&scheduled_process_run_lock])
         !{interrupt} {
+    kernel_process_terminal_poll_wake(guard, true);
     let mut cursor = scheduled_process_first_slot();
     let mut walking: bool = true;
     while (walking) {
@@ -13474,9 +13477,16 @@ fn kernel_process_poll_waiter_tag(original: ProcessWaitIdentity) -> usize {
 // its sleep is not lost. A stale tag (a record reused since) costs a
 // spurious look, which the poller's loop tolerates.
 fn kernel_process_poll_wake(tag: usize) {
+    let guard = process_run_lock();
+    kernel_process_poll_wake_locked(guard, tag);
+    process_run_unlock(guard);
+}
+
+// The same for a source whose own lock is the run lock: the terminal.
+private fn kernel_process_poll_wake_locked(
+        guard: borrow ProcessRunGuard[&scheduled_process_run_lock], tag: usize) {
     if (tag == 0) { return; }
     let mut slot: ProcessSlot = process_slot_from_pool(tag ^ 1);
-    let guard = process_run_lock();
     let state: ProcessSlotState = scheduled_process_record_state_locked(guard, slot);
     if (state != ProcessSlotState::Free && state != ProcessSlotState::Constructing) {
         match scheduled_process_record_locked(guard, slot) {
@@ -13500,7 +13510,26 @@ fn kernel_process_poll_wake(tag: usize) {
             }
         }
     }
-    process_run_unlock(guard);
+}
+
+// GitHub issue #1957: the terminal changed, and whoever polls it for input, or
+// for room, looks again. The change and this walk are in one hold of the run
+// lock for input, which a poller registers under, so a byte is either in the
+// ring when the poller looks or finds its entry. Output drains under the
+// console lock and the walk comes after.
+fn kernel_process_terminal_poll_wake(
+        guard: borrow ProcessRunGuard[&scheduled_process_run_lock], output: bool) {
+    let mut from: usize = 0;
+    for step: usize in 0..<WAIT_QUEUE_ENTRIES {
+        match terminal_poll_wake_from(guard, output, from) {
+            WaitQueueWakeStep::Done => { from = WAIT_QUEUE_ENTRIES; }
+            WaitQueueWakeStep::Wake(found) => {
+                let (waiter, generation, next) = found;
+                kernel_process_poll_wake_locked(guard, waiter);
+                from = next;
+            }
+        }
+    }
 }
 
 // The start of one ppoll pass: no walk has found this poller yet. A walk

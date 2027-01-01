@@ -78,6 +78,14 @@ TERMINAL_READ_SKIP = "/bin/signal-terminal-skip"
 # A user write: the terminal may end it with CR LF, so no newline here.
 TERMINAL_READ_RAN = b"signal-terminal: handler ran"
 
+# GitHub issues #1957, #2099: what /bin/ppoll-probe asks for, each time it
+# waits with a timeout, and how it is answered: a line for a wait for input,
+# and ^S and then ^Q, some ticks apart, for a wait for room to write. The
+# requests are not in the transcript: how many there are is the probe's affair.
+PPOLL_LINE_REQUEST = "ppoll-probe: type a line"
+PPOLL_STOP_REQUEST = "ppoll-probe: stop and start the output"
+PPOLL_STOP_SECONDS = 0.05
+
 
 def ash_command_results(transcript, commands, setup):
     """Remove exact command echoes, including terminal line wrapping."""
@@ -86,6 +94,8 @@ def ash_command_results(transcript, commands, setup):
         while line.startswith("/ # ") or line.startswith(" # "):
             line = line[4:] if line.startswith("/ # ") else line[3:]
         if line.startswith("signal-terminal: "):
+            continue
+        if line in (PPOLL_LINE_REQUEST, PPOLL_STOP_REQUEST):
             continue
         if line:
             lines.append(line)
@@ -748,6 +758,8 @@ def main() -> int:
     peer_settings_bytes_sent = False
     ppoll_probe_byte_sent = False
     ppoll_pause_byte_sent = False
+    ppoll_lines_sent = 0
+    ppoll_stops_sent = 0
     terminal_read_byte_sent = False
     httpd_done_seen_at = None
     capture_started = time.monotonic()
@@ -943,6 +955,15 @@ def main() -> int:
                         in output):
                     write_uart_line(connection, b"")
                     ppoll_probe_byte_sent = True
+
+                if output.count(PPOLL_LINE_REQUEST.encode("ascii")) > ppoll_lines_sent:
+                    write_uart_line(connection, b"")
+                    ppoll_lines_sent += 1
+                if output.count(PPOLL_STOP_REQUEST.encode("ascii")) > ppoll_stops_sent:
+                    connection.write(b"\x13")
+                    time.sleep(PPOLL_STOP_SECONDS)
+                    connection.write(b"\x11")
+                    ppoll_stops_sent += 1
 
                 # GitHub issue #870: the probe's second child calls
                 # ppoll(0, NULL), pause(). Its parent sends SIGTERM only after

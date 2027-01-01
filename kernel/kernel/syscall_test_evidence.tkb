@@ -19,11 +19,16 @@
 
 use "kernel/lib/atomic_word.tkb";
 
+// The sleeps of /bin/ppoll-probe that a change of the terminal ended: one
+// descriptor, a set, an epoll instance, and room for output.
+const PPOLL_TERMINAL_WAKES: usize = 4;
+
 struct SyscallTestEvidence {
     ppoll_uart_waits: AtomicWord;
     ppoll_uart_blocks: AtomicWord;
     ppoll_pause_blocks: AtomicWord;
     ppoll_walk_wakes: AtomicWord;
+    ppoll_terminal_wakes: [AtomicWord; PPOLL_TERMINAL_WAKES];
     read_uart_waits: AtomicWord;
     socket_calls: AtomicWord;
     bind_calls: AtomicWord;
@@ -130,6 +135,12 @@ fn syscall_test_evidence_record_ppoll_pause_block() -> bool {
 // in-place sleep a pipe's wait-queue walk ended (GitHub issue #1957 slice 2b).
 fn syscall_test_evidence_record_ppoll_walk_wake() -> bool {
     return atomic_word_fetch_add(&syscall_test_evidence.ppoll_walk_wakes, 1) == 0;
+}
+
+// The same one-time pattern for each of those, GitHub issue #1957.
+fn syscall_test_evidence_record_ppoll_terminal_wake(
+        which: {0..<PPOLL_TERMINAL_WAKES as usize}) -> bool {
+    return atomic_word_fetch_add(&syscall_test_evidence.ppoll_terminal_wakes[which], 1) == 0;
 }
 
 fn syscall_test_evidence_record_read_uart_wait() -> bool {
