@@ -269,6 +269,10 @@ running process or the owner of a record uses, the identity and its own backing,
 are `guarded_by(ProcessCurrent[self, phase], ScheduledProcessOwner[self])`:
 reached through one of the two, of the record that the reference names.
 
+The offset, the count of operations and the detached mark of an ext2 open file
+description are `guarded_by` the lock of their pool, so each read and write of
+them asks for that pool's guard.
+
 ## 6. Per-CPU data
 
 **P1. Plain per-CPU fields are read and written by value.** `store[cpu].f` and
