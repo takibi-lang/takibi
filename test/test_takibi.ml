@@ -22875,6 +22875,37 @@ let codegen_tests = [
        Alcotest.(check bool) "a primitive" true
          (contains_substring (ret "primitive") "ret i64 0"));
 
+  Alcotest.test_case
+    "alignof or contains_stable_owner alone initializes a global (issue #2990)"
+    `Quick
+    (fun () ->
+       with_codegen_target "aarch64-none-elf" @@ fun () ->
+       ignore (gen_codegen
+         "linear struct SoHandle[a: usize] { private s: usize; private g: usize @ a; }
+          struct SoHolder { private mutex: i32; private link: Place(exists a: usize. SoHandle[a]); }
+          struct SoBoth { a: usize; b: usize; }
+          let so_align: usize = alignof(u32);
+          let so_held: usize = contains_stable_owner(SoHolder);
+          let so_wrapped: usize = unsafe { alignof(u64) };
+          let so_record: SoBoth = { alignof(u16), contains_stable_owner(usize) };
+          let so_table: [usize; 2] = { alignof(u8), contains_stable_owner(SoHolder) };
+          fn so_use() -> usize {
+              return so_align + so_held + so_wrapped + so_record.b + so_table[1]; }");
+       let ir = Llvm.string_of_llmodule !Llvm_gen.the_module in
+       List.iter (fun line ->
+         if not (contains_substring ir line) then
+           Alcotest.failf "no %s in:\n%s" line ir)
+         [ "@so_align = constant i64 4"; "@so_held = constant i64 1";
+           "@so_wrapped = constant i64 8"; "{ i64 2, i64 0 }";
+           "[i64 1, i64 1]" ]);
+
+  (* The initializers that the common IR takes and code generation does not
+     fold end here (GitHub issues #186, #2990). *)
+  Alcotest.test_case "a global initializer does not fold a byte-order cast" `Quick
+    (expect_codegen_error "global initializer: unsupported constant expression"
+       "let so_wire: u32be = (2048 as u32) as u32be;
+        fn so_use() -> u32be { return so_wire; }");
+
   (* GitHub issue #362: a struct's own `align(N)` used to survive being a
      variable or an array element but not being EMBEDDED -- LLVM takes a
      struct type's alignment from its members and has nowhere to record a

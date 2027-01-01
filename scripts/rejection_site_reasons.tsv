@@ -175,4 +175,3 @@ lib/llvm_gen.ml	exception_frame_kind	text=raise (Error message)	the checker refu
 lib/llvm_gen.ml	check_diagnostic_event_ids	text=diagnostic event ID 	only the refusal of an ID that is no integer has no test, and an ID is a `const ...: usize`, which is always one; the other refusals of this function are tested
 lib/llvm_gen.ml	check_parser_sizeof_folds	target data layout	internal: the target data layout is set before any program is generated
 lib/llvm_gen.ml	gen_program	type '	the checker refuses a type that holds itself by value first, with the same words
-lib/llvm_gen.ml	gen_global	global initializer: unsupported constant expression	reached by a global initializer that is alignof(T) or contains_stable_owner(T) alone, which the checker accepts and this fallback refuses; a gap of gen_global with no test, so that no test asks for the refusal (#2988, D7574)
