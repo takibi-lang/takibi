@@ -11,21 +11,41 @@
 // set when an entry is made, so the CPU has nothing to write back. Writes are
 // refused to ring 0 too only with CR0.WP set (kernel/cpu_control.tkb).
 //
-// Current limitations (2026-12-27). Keep this list current as call sites
+// The direct map of RAM (mm/phys_map.tkb) is made here too: 2 MiB pages
+// where a whole aligned block lies inside the range, 4 KiB pages elsewhere,
+// writable and never executable. The range its caller names as sealed -- the
+// image's text and read-only data -- is mapped read-only there, so that this
+// second address of the text cannot be written (GitHub issue #2806), as Linux
+// write-protects the same alias.
+//
+// Current limitations (2026-12-30). Keep this list current as call sites
 // change.
-// - No running kernel has loaded these tables. linux_user/amd64_tables and
-//   the boot path of GitHub issue #2671, which was never run, are the
-//   callers.
-// - Only the canonical upper half, and only 4 KiB pages. There is no unmap.
+// - Loaded by QEMU's CPU only. linux_user/amd64_tables and the boot path
+//   (`make amd64-boot-qemu`) are the callers. user_root.tkb, the tables of a
+//   process, has linux_user/amd64_tables and test/amd64_entry_image.
+// - Only the canonical upper half, and only 4 KiB pages outside the direct
+//   map. There is no unmap.
 // - One thread builds a table set that no CPU uses yet: there is no lock and
 //   no TLB flush.
+// - Once a process's root holds a copy of the top table's upper half
+//   (user_root.tkb), no new entry of it is made. That is a test at run time,
+//   and `words` is a public field that a caller can write past it.
 // - A refused amd64_pt_map leaves the pages it had mapped before the refusal.
 // - W^X holds for one address at a time: nothing refuses a second mapping
-//   that makes the frames of the text writable.
+//   that makes the frames of the text writable. amd64_pt_map_direct makes no
+//   such mapping of the range its caller gives it, and takes that range on
+//   trust. `make amd64-boot-qemu` refuses a writable page over the text or the
+//   read-only data in the tables that the boot loads.
+// - 64 table pages hold the direct map of QEMU's machine. A machine whose
+//   memory map needs more is refused (OutOfTables).
 // - Trusted: `physical` is where the tables really are in physical memory,
 //   and they do not move.
 
+use "kernel/arch/@/mm/phys_map.tkb";
+
 const AMD64_PT_PAGE_BYTES: u64 = 4096;
+// What one entry of a page directory maps by itself.
+const AMD64_PT_LARGE_BYTES: u64 = 0x200000;
 // 64 table pages, 256 KiB. Page 0 is the top table, which CR3 names.
 const AMD64_PT_POOL_PAGES: usize = 64;
 const AMD64_PT_POOL_WORDS: usize = 32768;
@@ -36,6 +56,8 @@ private const AMD64_PTE_WRITE_THROUGH: u64 = 0x8;
 private const AMD64_PTE_CACHE_DISABLE: u64 = 0x10;
 private const AMD64_PTE_ACCESSED: u64 = 0x20;
 private const AMD64_PTE_DIRTY: u64 = 0x40;
+// In a page directory entry: it maps 2 MiB itself and names no table.
+private const AMD64_PTE_LARGE: u64 = 0x80;
 private const AMD64_PTE_GLOBAL: u64 = 0x100;
 private const AMD64_PTE_ADDRESS: u64 = 0x000FFFFFFFFFF000;
 private const AMD64_PTE_NO_EXECUTE: u64 = 0x8000000000000000;
@@ -51,6 +73,8 @@ struct Amd64PageTables align(4096) {
     physical: u64;
     // Table pages handed out.
     used: usize;
+    // A process's root holds a copy of the top table's upper half.
+    kernel_half_sealed: bool;
 }
 
 variant Amd64PageKind {
@@ -74,12 +98,18 @@ must_use variant Amd64MapResult {
     OutOfTables;
     // An entry names a table that is not one of these.
     ForeignTable;
+    // The mapping needs a new entry of the top table, which the processes
+    // that have a root would not see.
+    KernelHalfSealed;
 }
 
 must_use variant Amd64TableStep {
     Table({0..<64 as usize});
     OutOfTables;
     ForeignTable;
+    KernelHalfSealed;
+    // A page directory entry maps 2 MiB itself.
+    LargeLeaf;
 }
 
 private fn amd64_pt_clear_page(tables: &mut Amd64PageTables,
@@ -92,6 +122,7 @@ private fn amd64_pt_clear_page(tables: &mut Amd64PageTables,
 fn amd64_pt_init(tables: &mut Amd64PageTables, physical: u64) {
     tables.physical = physical;
     tables.used = 1;
+    tables.kernel_half_sealed = false;
     amd64_pt_clear_page(tables, 0);
 }
 
@@ -124,6 +155,10 @@ private fn amd64_pt_child(tables: &mut Amd64PageTables,
                           word: {0..<32768 as usize}) -> Amd64TableStep {
     let entry: u64 = tables.words[word];
     if ((entry & AMD64_PTE_PRESENT) == 0) {
+        // The top table is page 0.
+        if (word < 512 && tables.kernel_half_sealed) {
+            return Amd64TableStep::KernelHalfSealed;
+        }
         let free: usize = tables.used;
         if (free >= AMD64_PT_POOL_PAGES) { return Amd64TableStep::OutOfTables; }
         amd64_pt_clear_page(tables, free);
@@ -133,6 +168,7 @@ private fn amd64_pt_child(tables: &mut Amd64PageTables,
             AMD64_PTE_PRESENT | AMD64_PTE_WRITABLE | AMD64_PTE_ACCESSED;
         return Amd64TableStep::Table(free);
     }
+    if ((entry & AMD64_PTE_LARGE) != 0) { return Amd64TableStep::LargeLeaf; }
     let address: u64 = entry & AMD64_PTE_ADDRESS;
     if (address <= tables.physical) { return Amd64TableStep::ForeignTable; }
     let page: usize =
@@ -143,12 +179,16 @@ private fn amd64_pt_child(tables: &mut Amd64PageTables,
     return Amd64TableStep::Table(page);
 }
 
+// Write `leaf` for `address`: a page directory entry that maps 2 MiB when
+// `large`, else an entry of a leaf table.
 private fn amd64_pt_map_page(tables: &mut Amd64PageTables, address: u64,
-                             leaf: u64) -> Amd64MapResult {
+                             leaf: u64, large: bool) -> Amd64MapResult {
     let mut table: {0..<64 as usize} = 0;
     // Bits 47:39, 38:30 and 29:21 of the address pick the entry to follow.
     let mut shift: u64 = 39;
-    for level: usize in 0..<3 {
+    let mut tables_below: usize = 3;
+    if (large) { tables_below = 2; }
+    for level: usize in 0..<tables_below {
         let slot: usize = ((address >> (shift & 63)) as usize) % 512;
         match amd64_pt_child(tables, table * 512 + slot) {
             Amd64TableStep::Table(next) => { table = next; }
@@ -158,10 +198,17 @@ private fn amd64_pt_map_page(tables: &mut Amd64PageTables, address: u64,
             Amd64TableStep::ForeignTable => {
                 return Amd64MapResult::ForeignTable;
             }
+            Amd64TableStep::KernelHalfSealed => {
+                return Amd64MapResult::KernelHalfSealed;
+            }
+            Amd64TableStep::LargeLeaf => {
+                return Amd64MapResult::AlreadyMapped;
+            }
         }
         shift = shift - 9;
     }
-    let slot: usize = ((address >> 12) as usize) % 512;
+    // Bits 29:21 pick a 2 MiB leaf, bits 20:12 a 4 KiB one.
+    let slot: usize = ((address >> (shift & 63)) as usize) % 512;
     if ((tables.words[table * 512 + slot] & AMD64_PTE_PRESENT) != 0) {
         return Amd64MapResult::AlreadyMapped;
     }
@@ -187,10 +234,32 @@ fn amd64_pt_map(tables: &mut Amd64PageTables, address: u64, physical: u64,
         return Amd64MapResult::BadPhysical;
     }
     let flags: u64 = amd64_pt_leaf_flags(kind);
+    return amd64_pt_map_run(tables, address, physical, bytes, flags, false,
+                            0, 0, flags);
+}
+
+// The entries of a checked range: `sealed_flags` for the frames in
+// [sealed_start, sealed_end) and `flags` for the others, with 2 MiB pages
+// where `large_pages`, the alignment and the rest of the range allow one
+// whose frames are none of them sealed.
+private fn amd64_pt_map_run(tables: &mut Amd64PageTables, address: u64,
+                            physical: u64, bytes: u64, flags: u64,
+                            large_pages: bool, sealed_start: u64,
+                            sealed_end: u64, sealed_flags: u64)
+        -> Amd64MapResult {
     let mut done: u64 = 0;
     while (done < bytes) {
-        match amd64_pt_map_page(tables, address + done,
-                                (physical + done) | flags) {
+        let frame: u64 = physical + done;
+        let large: bool = large_pages && bytes - done >= AMD64_PT_LARGE_BYTES &&
+            (((address + done) | frame) & (AMD64_PT_LARGE_BYTES - 1)) == 0 &&
+            (sealed_start >= sealed_end || frame >= sealed_end ||
+             frame + AMD64_PT_LARGE_BYTES <= sealed_start);
+        let mut leaf: u64 = frame | flags;
+        if (frame >= sealed_start && frame < sealed_end) {
+            leaf = frame | sealed_flags;
+        }
+        if (large) { leaf = leaf | AMD64_PTE_LARGE; }
+        match amd64_pt_map_page(tables, address + done, leaf, large) {
             Amd64MapResult::Mapped => {}
             Amd64MapResult::Unaligned => { return Amd64MapResult::Unaligned; }
             Amd64MapResult::OutsideKernel => {
@@ -208,8 +277,93 @@ fn amd64_pt_map(tables: &mut Amd64PageTables, address: u64, physical: u64,
             Amd64MapResult::ForeignTable => {
                 return Amd64MapResult::ForeignTable;
             }
+            Amd64MapResult::KernelHalfSealed => {
+                return Amd64MapResult::KernelHalfSealed;
+            }
         }
-        done = done + AMD64_PT_PAGE_BYTES;
+        if (large) {
+            done = done + AMD64_PT_LARGE_BYTES;
+        } else {
+            done = done + AMD64_PT_PAGE_BYTES;
+        }
     }
     return Amd64MapResult::Mapped;
+}
+
+// The direct map of the `bytes` of RAM at `physical`: written and never
+// executed, but for what of it lies in [sealed_start, sealed_end), which is
+// only read there.
+fn amd64_pt_map_direct(tables: &mut Amd64PageTables, physical: u64,
+                       bytes: u64, sealed_start: u64, sealed_end: u64)
+        -> Amd64MapResult {
+    if (bytes == 0 || ((physical | bytes | sealed_start | sealed_end |
+                        tables.physical) & 0xFFF) != 0) {
+        return Amd64MapResult::Unaligned;
+    }
+    if (physical >= (AMD64_DIRECT_MAP_BYTES as u64) ||
+        bytes > (AMD64_DIRECT_MAP_BYTES as u64) - physical ||
+        tables.physical >= AMD64_PHYSICAL_END - 0x40000) {
+        return Amd64MapResult::BadPhysical;
+    }
+    return amd64_pt_map_run(tables, (AMD64_DIRECT_MAP_BASE as u64) + physical,
+                            physical, bytes,
+                            amd64_pt_leaf_flags(Amd64PageKind::KernelData),
+                            true, sealed_start, sealed_end,
+                            amd64_pt_leaf_flags(Amd64PageKind::KernelRodata));
+}
+
+// The page directory pointer table and the page directory above `address`,
+// with no leaf below them: for a window whose leaf tables are linked later
+// (mm/table.tkb's stack window). Its top entry then is in every root that
+// copies the kernel's half.
+fn amd64_pt_reserve_window(tables: &mut Amd64PageTables, address: u64)
+        -> Amd64MapResult {
+    if (((address & (AMD64_PT_LARGE_BYTES - 1)) | (tables.physical & 0xFFF))
+        != 0) {
+        return Amd64MapResult::Unaligned;
+    }
+    if (address < AMD64_KERNEL_HALF) { return Amd64MapResult::OutsideKernel; }
+    if (tables.physical >= AMD64_PHYSICAL_END - 0x40000) {
+        return Amd64MapResult::BadPhysical;
+    }
+    // The walk of a 2 MiB mapping, writing no leaf: the entry stays empty.
+    return amd64_pt_map_page(tables, address, 0, true);
+}
+
+// The leaf entry that maps the frame at `physical` as Device, for a table that
+// its owner fills (mm/device_space.tkb).
+fn amd64_pt_device_entry(physical: u64) -> u64 {
+    return physical | amd64_pt_leaf_flags(Amd64PageKind::Device);
+}
+
+// Send the 1 GiB at `address` through the page directory at `physical`, which
+// the caller owns and fills. amd64_pt_map refuses to walk into it
+// (ForeignTable).
+fn amd64_pt_link_directory(tables: &mut Amd64PageTables, address: u64,
+                           physical: u64) -> Amd64MapResult {
+    if ((address & 0x3FFFFFFF) != 0 || (physical & 0xFFF) != 0) {
+        return Amd64MapResult::Unaligned;
+    }
+    if (address < AMD64_KERNEL_HALF) { return Amd64MapResult::OutsideKernel; }
+    if (physical >= AMD64_PHYSICAL_END) { return Amd64MapResult::BadPhysical; }
+    // Bits 47:39 pick the top table's entry, bits 38:30 the one below.
+    let top: usize = ((address >> 39) as usize) % 512;
+    match amd64_pt_child(tables, top) {
+        Amd64TableStep::Table(page) => {
+            let slot: usize = ((address >> 30) as usize) % 512;
+            let word: usize = page * 512 + slot;
+            if ((tables.words[word] & AMD64_PTE_PRESENT) != 0) {
+                return Amd64MapResult::AlreadyMapped;
+            }
+            tables.words[word] = physical | AMD64_PTE_PRESENT |
+                AMD64_PTE_WRITABLE | AMD64_PTE_ACCESSED;
+            return Amd64MapResult::Mapped;
+        }
+        Amd64TableStep::OutOfTables => { return Amd64MapResult::OutOfTables; }
+        Amd64TableStep::ForeignTable => { return Amd64MapResult::ForeignTable; }
+        Amd64TableStep::KernelHalfSealed => {
+            return Amd64MapResult::KernelHalfSealed;
+        }
+        Amd64TableStep::LargeLeaf => { return Amd64MapResult::AlreadyMapped; }
+    }
 }

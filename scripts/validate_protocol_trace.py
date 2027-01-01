@@ -122,7 +122,7 @@ REQUIRED = (("CloneBegin",), ("CloneFinish",), ("SwitchComplete",),
 NAP_TASK_MUTEX = "Nap(TaskMutex)"
 # PreemptEL1 is not required: a syscall return's switch is the same step to the
 # model, so TLC's label cannot witness a real EL1 switch. The kernel's own count
-# does (process_lifecycle's "scheduler: el1 preempt" line, #638 stage 8).
+# does (process_lifecycle's "scheduler: kernel preempt" line, #638 stage 8).
 
 NONE = "none"
 IDLE = "idle"

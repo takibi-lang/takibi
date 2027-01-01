@@ -10,11 +10,12 @@
 // function), turns off the function's interrupt pin, and turns the other one
 // off.
 //
-// Current limitations (2026-12-27). Keep this list current as call sites
+// Current limitations (2026-12-28). Keep this list current as call sites
 // change.
-// - No kernel target compiles this file yet (the x86 boot path is GitHub
-//   issue #2671). linux_user/pci and linux_user/virtio_pci are the callers,
-//   with fake devices.
+// - One kernel compiles this file: the AMD64 boot image, which opens a virtio
+//   function's MSI-X table and leaves its entry masked, so no message of it
+//   has been delivered on a machine. linux_user/pci and linux_user/virtio_pci
+//   are the other callers, with fake devices; MSI without MSI-X has no other.
 // - Nothing takes a lock: one caller at a time for a function and its table.
 // - A message set while its entry is delivering is not ordered against that
 //   delivery.

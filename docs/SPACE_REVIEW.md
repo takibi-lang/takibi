@@ -81,6 +81,36 @@ validators and executable tests check their narrower numeric claims. The
 mechanism ensures the decision is visible and tied to the code, not that a
 measurement always improves memory use.
 
+## AMD64 preempt word leaves and the stop under nmi (2026-12-28)
+
+Reused evidence, no new measurement, against the record of the joined AMD64
+line (`32aae09ba`). No kernel image links the new `cpu_stop.S`, `cpu.tkb` or
+`cpu_stop_extern.tkb`, only `test/amd64_entry_image`, and the Makefile change
+is that image's. The `nmi` mask rule is a check of effects, with
+`lib/llvm_gen.ml` unchanged. So no image of the kernel gains code or storage.
+When a kernel links them: the leaves are 58 bytes of text, and the CPU block
+keeps its 64 bytes with a third word in its padding.
+## AMD64 typed page table layer (2026-12-30)
+
+Against `478d45424` (#2803, #2828): neither arm64 kernel compiles a changed
+file, and the AMD64 boot object compiles one, `mm/page_table.tkb`, where one
+comment line changes in place (read from each `main.o` dependency list). The
+new layer, its `mmu_` operations and `mm/tlb.S` are linked only into the
+stand-alone entry image under `test/`, so no kernel's text, data, BSS or
+usable RAM can move. No workload was run and no image was measured.
+
+## AMD64 ring 0 GS base entry review (2026-12-28)
+
+Against `d3b17f457`: both arm64 `kernel-production.elf` images are byte for
+byte the same, and `kernel.elf` text, data, BSS and usable RAM do not move
+(`scripts/space_delta.py`). On AMD64 each trap `exception_entry` gains a second
+entry body of 382 bytes for seven vectors. The boot image's text reaches one
+more page (36,864 to 40,960 bytes) and its image span grows by the same 4,096
+bytes; BSS does not grow, since the debug and machine check stacks are halves
+of the existing NMI and double fault stacks. The boot image still fails its
+frame ceiling and stack depth row, with the figures of the base. No workload
+was run.
+
 ## Combined settings-wake and reader-drop review
 
 Against the published `f8827dd32` normal links, the settings-wake record
@@ -4622,3 +4652,569 @@ was run, no image was booted for measurement, and riscv32 image sizes were not
 measured.
 
 Assessment: adopted. No storage or allocation behavior changes.
+
+## 2026-12-28 #2671: the AMD64 boot image, running
+
+The last review named the first AMD64 boot that runs as a trigger.
+`make amd64-boot-qemu` now runs the image under QEMU 8.2.2 and OVMF
+(`-m 256`, one CPU), and the image is byte-identical to the one reviewed
+above. Read from the guest through the monitor after the deliberate fault and
+after the report of the second trap:
+
+| Storage | Reserved | Used |
+| --- | --- | --- |
+| kernel page table pool | 64 pages | 4 pages |
+| boot stack | 128 KiB | 2472 bytes |
+| NMI stack, one report | 16 KiB | 384 bytes |
+| double fault stack, one report | 16 KiB | 384 bytes |
+
+A stack figure is the distance from the top to the lowest byte that is not
+zero, so it is a lower bound; the boot stack's includes the firmware's
+`GetMemoryMap` and `ExitBootServices`.
+
+Assessment: adopted. The pool and the stacks are far larger than this boot
+needs. Device mappings and a page allocator are not there yet, and both change
+what the pool and the boot stack are for, so no size is changed now. No
+production object changes: the sources differ from the last review in comments
+and in one make target.
+
+## 2026-12-28 #2699: the AMD64 timer and clock
+
+The last review named the first AMD64 device mapping or timer interrupt as a
+trigger; this is both. The boot image now maps the local APIC's page, measures
+the TSC and the APIC timer against the PIT, and counts one second of ticks.
+`llvm-size` of `kernel/build/amd64/kernel.elf` against the boot image of the
+last review, and a read of the running guest through the monitor (QEMU 8.2.2
+TCG, OVMF, `-m 256`, one CPU) after the deliberate fault and an injected NMI:
+
+| Storage | Before | Now |
+| --- | --- | --- |
+| text | 16 KiB | 20 KiB |
+| read-only data | 4 KiB | 4 KiB |
+| BSS | 663552 bytes | 663552 bytes |
+| `takibi.efi` | 24576 bytes | 28672 bytes |
+| kernel page table pool, of 64 pages | 4 pages | 6 pages |
+| boot stack used, of 128 KiB | 2472 bytes | 2472 bytes |
+| NMI stack used, of 16 KiB | 384 bytes | 384 bytes |
+
+The two pages of page tables are the directory and the table for the APIC's
+address, which shares only the two upper levels with the image. The timer
+interrupt is taken on the boot stack and does not deepen its high-water mark,
+which the firmware calls still set. The double fault stack was not measured
+again.
+
+Assessment: adopted. The APIC's page is at the address a PC gives it, so the
+two table pages are the price of one far mapping; the next device mappings
+can share the directory. No size is changed before AMD64 has a page
+allocator. No arm64 or riscv source changes.
+
+## 2026-12-28 #2710: the AMD64 system call entry (reuse)
+
+Evidence is reused from the reviews of #2699 and before: the issue adds no
+storage and no allocation. It was checked against `bce6e15cc`, the commit it
+starts on.
+
+- `python3 scripts/space_delta.py bce6e15cc`: both arm64 production images
+  (`kernel-production.elf`, QEMU and RPi5) are byte-identical, and text, data,
+  BSS and `usable_ram_start` of both `kernel.elf` are unchanged.
+- The loaded bytes of the AMD64 boot image (`llvm-objcopy -O binary` of
+  `kernel/build/amd64/kernel.elf`) are identical: 24576 bytes of text and
+  663552 bytes of BSS on both sides, although the compiler's AMD64 exception
+  entry lowering was split in two functions.
+- `kernel/arch/amd64/kernel/syscall.tkb` is linked by no kernel. Its slot is
+  two words for each CPU when a kernel declares one.
+
+Assessment: nothing to adopt. A kernel that takes system calls will add the
+slot, one entry of code and a kernel stack for each thread; that is measured
+when AMD64 has a context switch.
+
+## 2026-12-28 #2796, #2672: the UEFI reader and the ACPI table walk
+
+Reused evidence. `kernel/boot/uefi.tkb` and `kernel/boot/acpi_walk.tkb` are
+new neutral files that only `linux_user` compiles: no kernel image links them,
+and `kernel/boot/acpi.tkb`, which gained one refusal value, is in none either.
+`kernel/build/amd64/takibi.efi` is byte-identical to the image of the two
+reviews above (sha256 b9ba63f17fec...), and no arm64 or riscv32 image
+compiles a changed file. No storage, allocation class or workload changed.
+The next review with a measurement is the one that links these files into the
+AMD64 image.
+
+## AMD64 interrupt line declarations review (#2788)
+
+Measured 2026-12-28 against the base f68202d8a: every arm64 kernel image built
+at the base and at the change in the same worktree path (kernelbuild-images,
+kernelbuild-dma-qemu, kernelbuild-invariant-qemu), and every object and image
+under `kernel/build` compared by sha256. All 202 are identical, the production
+and test images, their debug forms and the race-window images among them:
+declarations without a body generate no code. riscv32 images were not measured;
+no riscv32 target names these files. No pool, stack, allocation class or
+lifetime changes. Adopted.
+
+## AMD64 I/O APIC lock review (#2787)
+
+Measured 2026-12-28 against the base c38fbf3e1: every arm64 kernel image built
+at the base and at the change in the same worktree path (kernelbuild-images,
+kernelbuild-dma-qemu, kernelbuild-invariant-qemu), and every object and image
+under `kernel/build` compared by sha256. All 202 are identical: no arm64 root
+names the changed files. No AMD64 kernel image exists. In the AMD64 object of
+the virtio-pci host program, `irq_line_ioapics` holds 272 bytes of BSS: the
+table of up to eight controllers and the 8-byte lock, the size of the
+once-written cell that it replaces (the #2763 review). riscv32 images were not
+measured; no riscv32 target names these files. No pool, stack, allocation class
+or lifetime changes. Adopted.
+
+## 2026-12-28 #2772: neutral messages without arm64 words (linked images)
+
+Against 7c0c1cf3d, scripts/space_delta.py. Neutral lines say `user` and
+`kernel`, and the architecture supplies the two register names of the boot
+refusals. Text grows by 232 bytes in the test images and 184 bytes in the
+production images, QEMU and RPi5 alike; the production image files grow by 56
+bytes. Data and BSS keep their sizes, no data, BSS or read-only data symbol
+changes size, and usable_ram_start does not move. riscv32 images not measured.
+No pool, stack, allocation class or lifetime changes. Adopted.
+
+## 2026-12-28 #2796, #2672: the AMD64 boot image reads the firmware's data
+
+The entry above named the link of these files as the next measurement.
+`make amd64-boot-image` now links the UEFI reader, the ACPI table walk and
+`arch/amd64/boot/firmware.tkb`. `kernel/build/amd64/takibi.efi` grows from
+24576 to 36864 bytes. `llvm-size` of `kernel.elf`: text 16 to 28 KiB,
+read-only data 4 KiB as before, BSS 648 KiB as before (the 64 KiB memory map
+buffer moved from `efi_entry.S` into a Takibi global). The image range that
+the kernel reserves grows from 672 to 684 KiB.
+
+Read from the running guest after the deliberate fault (QEMU 8.2.2, OVMF,
+`-m 256`, one CPU and four CPUs), by the method of the running boot's review:
+
+| Storage | Reserved | Used before | Used now |
+| --- | --- | --- | --- |
+| kernel page table pool | 64 pages | 4 pages | 4 pages |
+| boot stack | 128 KiB | 2472 bytes | 4432 bytes |
+| NMI stack, one report | 16 KiB | 384 bytes | 384 bytes |
+
+The largest frames are `amd64_report_command_line` (2080 bytes: the 2048-byte
+command line) and `amd64_boot_main` (1848 bytes: the memory map and the
+hardware and ACPI facts).
+
+Assessment: adopted. The frames end with the boot stack. The command line and
+the facts get a home when something takes them, and nothing is returned before
+AMD64 has a page allocator. No arm64 or riscv32 image compiles a changed file.
+
+## 2026-12-28 #51: the join of the AMD64 lines (linked images)
+
+Joined on the line of the nine branches: #2671's running boot image, #2699,
+#2710, #2672 with #2796, #2788, #2787, #2785 and #2772. Linked kernels
+against origin/main de18f04df, `scripts/space_delta.py`; the figures include
+the join of nine reviewed above. Production text: QEMU 754,200 to 761,172
+bytes (+6,972) and RPi5 4,223,328 to 4,233,948 (+10,620). Test text: QEMU
+999,716 to 1,008,296 (+8,580) and RPi5 4,469,692 to 4,481,944 (+12,252).
+Against the join of nine that is +184 production and +232 test bytes on each
+arm64 machine. Production data and QEMU's BSS are the same, RPi5's BSS span
+is 8,192 bytes shorter, and usable_ram_start does not move. The deepest
+static stack path of the arm64 test kernels is 7,184 bytes on QEMU and 7,088
+on RPi5, unchanged. No pool, slot, header or allocation class changes on an
+arm64 image. riscv32 image sizes were not measured.
+
+The AMD64 image does not pass two of its space checks on this line: the frame
+of `amd64_report_command_line` is 2,112 bytes against the ceiling of 2,048,
+and the deepest static stack path is 4,544 bytes against a row of 544, on a
+boot stack of 128 KiB. Both come from #2672's firmware read (D7152).
+
+Adopted for the arm64 images. The AMD64 frame and stack path are not adopted:
+they wait for the maintainer's decision.
+
+## 2026-12-28 #2803: the AMD64 leaves that neutral code takes (objects)
+
+The barrier, interrupt mask, invariant stop, 64-bit counter and process stack
+slots of AMD64, with the counter's code shared with AArch64 and the slot
+allocator's with riscv32, against 4a6a44576. AMD64 boot object, `llvm-size`:
+text 37,286 and BSS 336,196 bytes, both unchanged (no AMD64 kernel links the
+new files). The arm64 QEMU kernel object's disassembly is unchanged. riscv32
+core objects: text +76 bytes in each of the kernel, production and slides
+builds, for one out-of-line copy of the inline `stack_slot_offset`; data and
+BSS unchanged. No pool, slot, header or allocation class changes. A linked
+AMD64 kernel that takes the stack slots will add one bit per slot and a count,
+as riscv32 has. No workload was run.
+
+Adopted.
+
+## 2026-12-28 #2700: the AMD64 event wait
+
+The boot image gains `interrupt_wait` and `interrupt_notify` and checks them
+with a one-shot timer. `llvm-size` of `kernel/build/amd64/kernel.elf` against
+the boot image of the last review, and `llvm-nm` for the new objects:
+
+| Storage | Before | Now |
+| --- | --- | --- |
+| text | 20 KiB | 20 KiB |
+| read-only data | 4 KiB | 4 KiB |
+| BSS | 663552 bytes | 663552 bytes |
+| `takibi.efi` | 28672 bytes | 28672 bytes |
+
+Text and BSS are rounded to pages; the new state is two words
+(`amd64_event_pending`, `amd64_tick_count`), and the wait and the notify are 38
+and 21 bytes of text. No page is mapped that was not, so the page table pool
+is unchanged. The stack depths were not read again.
+`scripts/space_delta.py bce6e15cc` finds the arm64 kernels the same size and
+both production images byte-identical.
+
+Assessment: adopted. No size is changed before AMD64 has a page allocator.
+
+## 2026-12-28 #2701: PCI configuration space, BARs and MSI-X in the AMD64 image
+
+The AMD64 boot image against its base d3b17f457 (llvm-size-20 of
+`kernel/build/amd64/kernel.elf`): text 36,864 to 49,152 bytes (+12,288), data
+0, BSS 663,552 to 716,800 (+53,248); `takibi.efi` 40,960 to 53,248 bytes. Of
+the BSS, the device space is 45,056 bytes (one page directory and 8 leaf
+tables, 16 MiB of BARs in 4 KiB pages), the scan's list 3,600 bytes (48 functions), one function's
+resources 976 bytes and the configuration windows 256. Mapping the q35
+window takes 128 of the directory's 512 entries and no leaf table.
+
+The deepest static stack path through the new code is `amd64_boot_main` with
+the PCI report, 3,216 bytes on the 128 KiB boot stack. The image's deepest
+path is still the base's command line path (4,544 bytes), which fails the
+image's frame and stack depth checks on the base and here; without it the
+base is 2,624 bytes deep against a row of 544, so this growth does not fit
+the row either.
+
+No arm64 image compiles a changed file (no symbol of one in either
+`main.o.facts`), and riscv32 compiles none.
+
+Assessment: the static storage is adopted: nothing is returned to a page
+allocator before AMD64 has one, and the image has none. The stack row and the
+base's frame wait for the maintainer.
+
+## 2026-12-28 the second join of the AMD64 branches
+
+The branches of #2803, #2761, #2711, #2700 and #2701 on one line, against
+their common base d3b17f457. No workload was run.
+
+`scripts/space_delta.py d3b17f457`: text, data, BSS and `usable_ram_start` of
+both arm64 kernels are unchanged, no data, BSS or read-only data symbol
+changes size, and both production images are byte-identical.
+
+The AMD64 boot image (`llvm-size-20` of its `kernel.elf`): text 36,864 to
+53,248 bytes, data 0, BSS 663,552 to 716,800, and `takibi.efi` 40,960 to
+57,344 bytes. The base figures are the #2701 review's. All of the BSS is that
+review's; its 12,288 bytes of text are part of the 16,384, and the event wait
+and the exception entry take the other page. The image compiles only with the
+two items of #2701 that wait for the maintainer, given on the make command
+line. Its frame ceiling and stack depth checks fail with the base's figures.
+The riscv32 images were not built for size again (the #2803 review).
+
+Assessment: adopted, as each branch's review says. The stack row and the
+frame of the command line buffer wait for the maintainer (#2672).
+
+## 2026-12-28 #2672, #2701, #2803, #2711: the items the joined AMD64 line waited for
+
+The command line in pieces, the narrow entry names, `cpu_id` and ring 3's
+selectors, against the second join (1b1bdb0c4). No workload was run.
+
+No arm64 image compiles a changed file: none of the changed `.tkb` files has
+a signature in either kernel's facts.
+
+The AMD64 boot image (`llvm-size-20 -A` and `llvm-nm-20 -S` of its
+`kernel.elf`, both built with the frame and stack checks' failure ignored):
+the text, rodata and BSS sections are unchanged (45,056, 8,192 and 716,800
+bytes), the text symbols grow by 180 bytes, and the GDT by 16 bytes (64 to
+80), inside the same pages. The boot stack no longer holds the 2,048-byte
+command line: the deepest static path is 3,216 bytes, where the join's was
+4,544. `cpu_id`'s 256 bytes of CPU blocks are in the entry test image alone:
+the boot image does not compile `boot/cpu.tkb`.
+
+Assessment: adopted. The stack depth row (288 + 256 bytes) still refuses the
+image: `amd64_boot_main`'s own frame is 2,016 bytes, of which the memory map,
+the hardware description and the platform record are 1,832. It waits for the
+maintainer (#2672).
+## 2026-12-30 the AMD64 NMI entry
+
+Vector 2 has an entry body of its own that runs a second NMI after the first,
+against a9a9f3a6d. No workload was run.
+
+An object of one `exception_entry` declaration and a one-line `dispatch`,
+compiled for `x86_64-unknown-none-elf` by the base compiler and by this one
+(`llvm-size-20 -A`): `.text` 5,309 to 5,857 bytes (548 more), every other
+section unchanged. No data or BSS is added. The entry's stack allocation is
+that of the other IST entries, and the mark is the word they already use; the
+handler runs as deep as before.
+
+Only the AMD64 lowering of the compiler changed, and the one kernel file that
+changed changed a comment, so no arm64 or riscv32 image is affected; they were
+not rebuilt for size. The AMD64 boot image was not rebuilt: it has one such
+declaration, and on this base it compiles only with the items that wait for
+the maintainer.
+
+Assessment: adopted, as the cost of not losing or nesting an NMI.
+
+## 2026-12-28 #2809: planted controls of the AMD64 event wait cases
+
+The one production source that changes is the Makefile: the recipe of
+`amd64-boot-qemu` passes the image's compile command to the runner, which
+builds its planted images in a temporary directory. No kernel or compiler
+source changes, so every image is the reviewed one, and the previous
+measurement is reused. No workload was run.
+
+Assessment: adopted. No storage, allocation class or image changes.
+
+## 2026-12-28 #2803: physical addresses have a type, PhysAddr
+
+Against `32aae09ba` (`scripts/space_delta.py`): data, BSS and
+`usable_ram_start` of both arm64 kernels do not move, and no data, BSS or
+read-only data symbol changes size. Text of `kernel.elf` changes by +4 bytes
+on QEMU and -4 on RPi5, and of `kernel-production.elf` by -4 and +4; the
+production images are not byte for byte the same (32 bytes differ on QEMU,
+982 on RPi5). The AMD64 boot object keeps text 55,365, data 0 and BSS
+386,140 bytes (`llvm-size` of the object that the compile command of the
+Makefile gives; the image still fails its stack depth row, as at the base).
+No storage, allocation class or feature is added. No workload was run.
+
+## 2026-12-30 #2803: the AMD64 direct map, process root and stack window
+
+Against `8ef5256a4`. No workload was run.
+
+The AMD64 boot object (`llvm-size` of the object that the compile command of
+the Makefile gives, both sides; the image still fails its stack depth row, as
+at the base): text grows from 55,365 to 56,521 bytes (+1,156), data stays 0
+and BSS 386,140 bytes. The direct map takes its tables from the 64 static
+pages of the boot tables, so no storage is added: one page directory pointer
+table, a page directory for each GiB of RAM, a leaf table where a region of the
+memory map begins or ends off a 2 MiB boundary, and two pages above the
+process stack window. A map that needs more than the 64 pages stops the boot.
+A stack window leaf table will take one allocator page for 64 stack slots, and
+a process root the same three pages as before; no kernel links either yet.
+
+Neither arm64 kernel compiles a changed `.tkb` file. The Makefile's change is
+one AMD64 entry of the unused-check exemptions.
+
+Assessment: reuse of the arm64 figures; the AMD64 text growth is adopted. The
+stack depth row waits for the maintainer (#2672).
+
+## 2026-12-28 #2812: the AMD64 device mapping's reservations
+
+Against `3d33f0006`, `llvm-size-20 -A` and `llvm-nm-20 -S` of the AMD64 boot
+image's `kernel.elf`. No workload was run. No arm64 or riscv image compiles a
+changed file.
+
+The text, rodata and BSS sections are unchanged (45,056, 8,192 and 716,800
+bytes). The text symbols grow by 599 bytes and the read-only symbols by 24,
+inside the same pages. The device space's one object keeps its 45,056 bytes:
+the reservation list grows from 20 to 23 entries inside its last page. The
+deepest static boot stack path is unchanged (3,216 bytes).
+
+Assessment: adopted. It refuses mappings; nothing new is retained at run time.
+
+## 2026-12-28 #2835: every FADT register in memory is reserved
+
+Against `1b69fcd74`, `llvm-size-20 -A` and `llvm-nm-20 -S` of the AMD64 boot
+image's `kernel.elf`, both built by the same compiler. No workload was run. No
+arm64 or riscv image compiles a changed file.
+
+The text, rodata and BSS sections are unchanged (45,056, 8,192 and 716,800
+bytes). Inside the same pages the text symbols grow by 797 bytes, the
+read-only symbols by 80 and the BSS symbols by 312: the ACPI platform record
+leaves the boot stack for a 304-byte region backing and its 8-byte claim word.
+The device space's one object keeps its 45,056 bytes: the reservation list
+grows from 23 to 31 entries inside its last page. `amd64_boot_main`'s frame
+goes from 2,016 to 1,872 bytes and the deepest static boot stack path from
+3,216 to 3,072 bytes.
+
+Assessment: adopted. The record does not fit the frame (32 bytes were left).
+It stays allocated after boot, as the rest of the image does.
+
+## 2026-12-30 #2837: an I/O APIC's registers are asked for by their driver
+
+Against `a509c3039`, `llvm-size-20 -A` and `llvm-nm-20 -S` of the AMD64 boot
+image's `kernel.elf`, both built by the same compiler sources. No workload was
+run. No arm64 or riscv image compiles a changed file.
+
+The text, rodata and BSS section sizes are unchanged. Inside the same pages the
+text symbols grow by 85 bytes. The device space's one object is unchanged: the
+request's kind is a parameter, and nothing new is stored. The deepest static
+boot stack path goes from 3,072 to 3,104 bytes.
+
+Assessment: adopted. It refuses a mapping; nothing new is retained at run time.
+
+## 2026-12-30 #2673: the virtio-pci capabilities in a module of their own
+
+Against 3d33f0006. The changed production sources are
+`kernel/drivers/virtio_pci_capability.tkb` (new),
+`kernel/drivers/virtio_pci_transport.tkb` and linux_user rules and a comment
+of the Makefile. No arm64 or riscv32 kernel compiles the two driver files:
+the one `use` of the transport in the kernel tree is AMD64's
+`virtio_bus.tkb`, and no AMD64 image compiles that. No image was built for
+this review and no workload was run.
+
+A device's state on the future x86 image grows by the size of a notify
+structure's two bounds. Nothing else is added: no record, pool, stack or
+allocation class.
+
+Assessment: adopted. Reuse of the last measurement.
+
+## 2026-12-30 #2673: the AMD64 narrow device accesses
+
+The AMD64 boot image against 3d33f0006, compiled with the same compiler:
+`llvm-size-20 -A` of `kernel.elf`. `.text` (45,056 bytes), `.rodata` (8,192),
+`.data` (0) and `.bss` (716,800) are unchanged; the two new handles, one
+pointer each, and the four accesses with their helpers fit inside the pages
+already used. The boot stack depth is 3,216 bytes, within its row. No arm64
+image compiles a changed `.tkb` file; no arm64 image size was measured. The
+image was not booted.
+
+Assessment: adopted.
+
+## 2026-12-30 #51: the AMD64 branches joined onto the nine
+
+Against 4a80db0bb (`join-nine-3`), with `scripts/space_delta.py`. Both arm64
+`kernel.elf` text sizes grow by 228 bytes. Production text grows 180 bytes on
+QEMU and 188 on RPi5, and both production images differ byte for byte. Data,
+BSS, the end of the usable RAM reservation and every data and read-only data
+symbol are unchanged. The arm64 release boot stack depths are unchanged
+(7,184 and 7,088 bytes, 80 left in each budget) and the fixture image keeps
+132 free blocks over a floor of 128. On AMD64 the boot image's stack depth is
+3,104 bytes, 368 below its row, and `amd64_boot_main`'s frame is 1,872 bytes.
+No workload was run and riscv32 image sizes were not measured. The reviews of
+the joined branches above measured each change on its own base.
+
+Assessment: adopted. No new record, pool, stack or allocation class in an
+arm64 image.
+## 2026-12-30 #2803: the AMD64 boot image runs under a process root
+
+Against `79f2bde5f`. No workload was run.
+
+The AMD64 boot object (`llvm-size` of the object that the compile command of
+the Makefile gives, both sides): text grows from 56,521 to 77,503 bytes
+(+20,982), data stays 0 and BSS grows from 386,140 to 398,444 bytes
+(+12,304). The text is the typed table layer and what it brings, linked for
+the first time, and `tlb.o` adds 11 bytes. The BSS is the first process root,
+three pages in a region of the boot image, the published kernel root and the
+region's claimed word. The page allocator does not run, so the root's pages
+are static.
+
+Neither arm64 kernel compiles a changed `.tkb` file.
+
+Assessment: the AMD64 growth is adopted. The three pages go when the page
+allocator gives a process its root.
+
+## 2026-12-31 #51: the AMD64 join with the process root and the IOMMU ranges
+
+Against main `76cae8aaf`, with `scripts/space_delta.py`. Both arm64
+`kernel.elf` text sizes grow by 228 bytes. Production text grows 180 bytes on
+QEMU and 188 on RPi5, and both production images differ byte for byte. Data,
+BSS, the end of the usable RAM reservation and every data and read-only data
+symbol are unchanged. On AMD64 the boot object is 82,566 bytes of text, no data
+and 399,052 bytes of BSS; the reservation of the IOMMU registers (#2836) is
+1,548 bytes of that text and 280 of that BSS. The boot image's stack depth
+stays 3,104 bytes, 368 below its row, and `amd64_boot_main`'s frame stays 1,872
+bytes. The arm64 stack depth rows hold. No workload was run, no image was
+booted and riscv32 image sizes were not measured.
+
+Assessment: adopted. No new record, pool, stack or allocation class in an
+arm64 image. The AMD64 additions are the static table of the process root,
+measured above under #2803, and the table of reserved device ranges.
+
+## 2026-12-31 #51: the unlink of an arm64 leaf table without a call
+
+`mmu_user_leaf_remove` of arm64 writes the identity conversion itself instead
+of calling `phys_to_kernel`, which an optimized image inlines and a debug
+image kept as a call. `llvm-size` of both arm64 `kernel.elf` and
+`kernel-production.elf` gives the text, data and BSS of the section above, so
+its figures against main `76cae8aaf` stand. The images were not compared byte
+for byte, and no workload was run.
+
+Assessment: adopted. No record, pool, stack or allocation class changes.
+
+## 2026-12-31 #2836: a comment on the unread ACPI tables
+
+`kernel/arch/amd64/mm/device_space.tkb` says in a comment that the further
+tables to read are decided from the target's own. No code changes, so the
+figures of the two sections above stand.
+
+Assessment: adopted.
+
+## 2026-12-31 #51: the AMD64 join on main 8a7edc7b
+
+Measured again after the rebase, against main `8a7edc7b8` with
+`scripts/space_delta.py`. Both arm64 `kernel.elf` text sizes grow by 236 bytes.
+Production text grows 180 bytes on QEMU and on RPi5, and both production images
+differ byte for byte. Data, BSS, the end of the usable RAM reservation and
+every data and read-only data symbol are unchanged. The AMD64 boot object is
+still 82,566 bytes of text and 399,052 of BSS, its stack depth 3,104 bytes with
+368 left, and its largest frame 1,872 bytes. No workload was run, no image was
+booted for measurement and riscv32 image sizes were not measured.
+
+Assessment: adopted. No new record, pool, stack or allocation class in an
+arm64 image.
+
+## 2026-12-31 #2671: the AMD64 boot stacks come first in the writable segment
+
+`kernel/arch/amd64/boot/link.ld` places the boot stacks at the start of the
+writable segment, so that only read-only data lies below the first guard. They
+share an output section with `.data`, so they are zeros in the image file: by
+the measurement of that change, the file grows from 102,400 to 278,528 bytes.
+The stacks have the same size in memory as before, and no object file changes.
+No arm64 source changes.
+
+Assessment: adopted. 176 KiB more in the boot image file on the ESP buys a
+double fault, not a write into data, when the boot stack overflows.
+
+## 2026-12-31 #51: the AMD64 join on main 460dd28f
+
+Measured again after the rebase, against main `460dd28f7` with
+`scripts/space_delta.py`. `kernel.elf` text grows by 236 bytes on QEMU and 228
+on RPi5. Production text grows 164 bytes on QEMU and 180 on RPi5, and both
+production images differ byte for byte. Data, BSS, the end of the usable RAM
+reservation and every data and read-only data symbol are unchanged. The AMD64
+boot object is still 82,566 bytes of text and 399,052 of BSS. The test-only
+text of each arm64 production comparison is 8 bytes over main's ceiling, which
+`scripts/test_production_delta.tsv` now states. No workload was run, no image
+was booted for measurement and riscv32 image sizes were not measured.
+
+Assessment: adopted. No new record, pool, stack or allocation class in an
+arm64 image.
+
+## 2027-01-01 #51: the AMD64 join on main aa4d8b08e
+
+Measured again with `scripts/space_delta.py` against main `aa4d8b08e`, with
+the plain load of the published kernel root (#2911) on the branch.
+`kernel.elf` text grows by 236 bytes on QEMU and on RPi5. Production text grows
+164 bytes on QEMU and 180 on RPi5, and both production images differ byte for
+byte. Data, BSS, the end of the usable RAM reservation and every data and
+read-only data symbol are unchanged. The AMD64 boot object is 82,609 bytes of
+text and 399,052 of BSS. The test-only text of both arm64 images is within the
+ceilings of `scripts/test_production_delta.tsv` (173,032 of 173,260 on QEMU,
+172,300 of 172,550 on RPi5), which the branch does not change. No workload was
+run, no image was booted for measurement and riscv32 image sizes were not
+measured.
+
+Assessment: adopted. No new record, pool, stack or allocation class in an
+arm64 image.
+
+## 2027-01-01 #51: the AMD64 join on main d77df69d
+
+Measured again after the rebase, against main `d77df69de` with
+`scripts/space_delta.py`. The differences are those of the section above:
+`kernel.elf` text grows by 236 bytes on QEMU and on RPi5, production text by
+164 and 180, and data, BSS, the end of the usable RAM reservation and every
+data and read-only data symbol are unchanged. The AMD64 boot object is 82,609
+bytes of text and 399,052 of BSS. No workload was run, no image was booted for
+measurement and riscv32 image sizes were not measured.
+
+Assessment: adopted. No new record, pool, stack or allocation class in an
+arm64 image.
+
+## 2027-01-01 #51: the AMD64 join on main 53e0dfa2
+
+Measured again after the rebase, against main `53e0dfa20` with
+`scripts/space_delta.py`. `kernel.elf` text grows by 236 bytes on QEMU and on
+RPi5, as before. Production text grows 172 bytes on QEMU and 188 on RPi5,
+8 bytes more than on main `d77df69de`. Four text symbols of the production
+images differ in size, by 108 bytes in total on QEMU and 112 on RPi5:
+`kernel_cache_geometry_require`, `user_access_pan_absent_name`,
+`cache_geometry_type_name` and `kernel_pan_require`. Data, BSS, the end of the
+usable RAM reservation and every data and read-only data symbol are unchanged.
+The AMD64 boot object is 82,609 bytes of text and 399,052 of BSS. No workload
+was run, no image was booted for measurement and riscv32 image sizes were not
+measured.
+
+Assessment: adopted. No new record, pool, stack or allocation class in an
+arm64 image.

@@ -151,3 +151,9 @@ fn uart_irq_hang_arm(target: usize) -> usize {
     atomic_word_store(&uart_irq_hang_request, target + 1);
     return 1;
 }
+
+// AMD64 has no route_any yet, so this caller states it, and not
+// kernel/lib/irq_line_interface.tkb, which holds every architecture to what it
+// states. Each interrupt of the line goes to any one of CPUs 0..<count. It
+// stands at the end of the file so that no src_loc() line above moves.
+fn irq_line_route_any(line: IrqLine, count: usize);

@@ -15,13 +15,14 @@
 // - A window is never taken back, so a device cannot go away.
 use "kernel/lib/boot_once.tkb";
 use "kernel/mm/page.tkb";
+use "kernel/lib/phys_addr.tkb";
 
 struct UserDeviceWindow {
-    private base: usize;
+    private base: PhysAddr;
     private pages: usize;
 }
 
-struct UserDeviceFrame { private physical: usize; }
+struct UserDeviceFrame { private physical: PhysAddr; }
 
 must_use variant UserDeviceWindowResult {
     // Not a whole number of pages from a page boundary, empty, or past the
@@ -35,10 +36,10 @@ must_use variant UserDeviceFrameResult {
     Frame(UserDeviceFrame);
 }
 
-fn user_device_window(phase: borrow BootPhase[boot], base: usize, bytes: usize)
+fn user_device_window(phase: borrow BootPhase[boot], base: PhysAddr, bytes: usize)
         -> UserDeviceWindowResult {
-    if (base % PAGE_SIZE != 0 || bytes % PAGE_SIZE != 0 || bytes == 0
-        || base > ~(0 as usize) - bytes) {
+    if (base as usize % PAGE_SIZE != 0 || bytes % PAGE_SIZE != 0 || bytes == 0
+        || base as usize > ~(0 as usize) - bytes) {
         return UserDeviceWindowResult::Refused;
     }
     let mut window: UserDeviceWindow = { base, bytes / PAGE_SIZE };
@@ -51,10 +52,11 @@ fn user_device_window_pages(window: UserDeviceWindow) -> usize {
 
 fn user_device_frame(window: UserDeviceWindow, page: usize) -> UserDeviceFrameResult {
     if (page >= window.pages) { return UserDeviceFrameResult::Outside; }
-    let mut frame: UserDeviceFrame = { window.base + page * PAGE_SIZE };
+    let mut frame: UserDeviceFrame = {
+        (window.base as usize + page * PAGE_SIZE) as PhysAddr };
     return UserDeviceFrameResult::Frame(frame);
 }
 
-inline fn user_device_frame_physical(frame: UserDeviceFrame) -> usize {
+inline fn user_device_frame_physical(frame: UserDeviceFrame) -> PhysAddr {
     return frame.physical;
 }

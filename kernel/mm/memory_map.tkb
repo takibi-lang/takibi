@@ -1,4 +1,5 @@
 use "kernel/mm/page.tkb";
+use "kernel/arch/@/mm/phys_map.tkb";
 // The memory mint (GitHub issue #744, #637 step B2): the few places where
 // RAM the kernel discovered becomes something its code may touch. What it
 // trusts is the RAM hand-over: the bootstrap pages and each RAM extent the
@@ -41,9 +42,10 @@ fn memory_map_pool_record_unlocked(g: borrow LockedCellUnlocked[&boot_page_pool_
 // page_allocator_plan_metadata chose inside RAM the DTB reported, clear of
 // the live DTB and of the bootstrap pages in use. Minted once, at boot.
 // Unsafe: the caller shows that.
-unsafe fn memory_map_metadata_bytes(base: usize, span: usize) -> RegionBytes {
+unsafe fn memory_map_metadata_bytes(base: PhysAddr, span: usize) -> RegionBytes {
+    let address: usize = phys_to_kernel(base);
     // The caller's condition, passed on.
-    return unsafe { region_bytes_assume(base, span) };
+    return unsafe { region_bytes_assume(address, span) };
 }
 
 // No bytes at all, for an empty array (the page allocator's places before
@@ -75,9 +77,10 @@ unsafe fn memory_map_metadata_records(bytes: sink region(u8)[c, n])
 // places; and a transferred page or run its holder gives back by address
 // (see the limitations above). Unsafe: the caller shows that the pages are
 // one of these, and that nobody else has their permission.
-unsafe fn memory_map_frames(base: usize, count: usize) -> RegionTyped(PageFrame) {
+unsafe fn memory_map_frames(base: PhysAddr, count: usize) -> RegionTyped(PageFrame) {
     // The caller's condition, passed on.
-    let RegionBytes::Assumed(bytes) = unsafe { region_bytes_assume(base, count * PAGE_SIZE) } else {};
+    let RegionBytes::Assumed(bytes) =
+        unsafe { region_bytes_assume(phys_to_kernel(base), count * PAGE_SIZE) } else {};
     return region_bytes_typed__PageFrame(bytes);
 }
 
@@ -85,9 +88,9 @@ unsafe fn memory_map_frames(base: usize, count: usize) -> RegionTyped(PageFrame)
 unsafe fn memory_map_copy_managed_page(
         source: borrow CowMappingLoan[slot, backing, table, index, pte],
         descriptor: usize @ pte, destination: borrow PageOwner[page]) {
-    let source_physical: usize = user_pte_physical(descriptor);
+    let from: usize = phys_to_kernel(user_pte_physical(descriptor));
     static_assert(PAGE_SIZE == 4096, "the managed copy covers one page");
-    let source_base: *u8 = unsafe { source_physical as *u8 };
+    let source_base: *u8 = unsafe { from as *u8 };
     unsafe {
         slice_copy(page_bytes(destination), source_base[0..<4096]);
     }

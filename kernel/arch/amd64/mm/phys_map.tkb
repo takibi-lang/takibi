@@ -1,0 +1,33 @@
+// Where the AMD64 kernel reaches physical memory (GitHub issue #2803, decision
+// D1): through a direct map of RAM in the kernel half, at the base that Linux
+// uses with four levels (page_offset_base).
+//
+// Current limitations (2026-12-30). Keep this list current as call sites
+// change.
+// - The AMD64 boot image builds it (boot/tables.tkb, the image's text and
+//   read-only data read-only there), and nothing in that image uses it yet:
+//   no page allocator runs.
+// - kernel_to_phys takes an address of the direct map only. An address of the
+//   image, a static buffer among these, is not one: for it the answer names no
+//   RAM, and the platform that runs the page allocator has to add that case.
+
+use "kernel/lib/phys_addr.tkb";
+
+const AMD64_DIRECT_MAP_BASE: usize = 0xFFFF888000000000;
+// The room for it, up to the process stack window: the physical addresses
+// below this are in it.
+const AMD64_DIRECT_MAP_BYTES: usize = 0x408000000000;
+// The process stack window (mm/stack_slot.tkb): 512 MiB under one entry of
+// the top table and one page directory, where Linux's x86-64 map has its
+// vmalloc area, in which VMAP_STACK places kernel stacks. The boot path makes
+// the directory (boot/tables.tkb) and mm/table.tkb the leaves below it.
+const AMD64_STACK_WINDOW_BASE: usize = 0xFFFFC90000000000;
+const AMD64_STACK_WINDOW_BYTES: usize = 0x20000000;
+
+inline fn phys_to_kernel(physical: PhysAddr) -> usize {
+    return AMD64_DIRECT_MAP_BASE + (physical as usize);
+}
+
+inline fn kernel_to_phys(address: usize) -> PhysAddr {
+    return (address - AMD64_DIRECT_MAP_BASE) as PhysAddr;
+}

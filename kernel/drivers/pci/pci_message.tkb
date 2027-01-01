@@ -4,8 +4,8 @@
 // function; apart from both, so that composing one needs no configuration
 // space.
 //
-// Current limitations (2026-12-27):
-// - No kernel target compiles this file yet (GitHub issue #2671).
+// Current limitations (2026-12-28):
+// - One kernel compiles this file: the AMD64 boot image.
 
 struct PciMessage {
     address: u64;

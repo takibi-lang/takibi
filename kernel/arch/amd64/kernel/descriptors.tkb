@@ -1,5 +1,5 @@
 // The descriptor tables of an AMD64 CPU: GDT, TSS and IDT (GitHub issue
-// #2671).
+// #2671), and the frame that a trap through them saves.
 //
 // Written from the Intel 64 and IA-32 Architectures Software Developer's
 // Manual, volume 3A: "Segment Descriptors", "Code-Segment Descriptor in
@@ -7,32 +7,43 @@
 // (TSS)", "64-Bit IDT Gate Descriptors" and "Interrupt Stack Table".
 //
 // The selector order is what `syscall` and `sysret` ask for: kernel code and
-// data, then user data and user code. An NMI and a double fault are taken on
-// stacks of their own, so that a kernel stack that ran off its end is still
+// data, then user data and user code. Ring 3's selectors are Linux x86-64's,
+// cs 0x33 and ss 0x2B, which a program reads in its signal frame, so two
+// slots of the GDT stay empty below them. An NMI, a debug exception, a double
+// fault and a machine check are taken on stacks of their own: the first three
+// and the last can arrive while `rsp` is still the program's, at a `syscall`
+// (GitHub issue #2761), and a kernel stack that ran off its end is still
 // reported.
 //
-// Current limitations (2026-12-27). Keep this list current as call sites
+// Current limitations (2026-12-30). Keep this list current as call sites
 // change.
-// - No running CPU has loaded these tables. linux_user/amd64_tables and the
-//   boot path of GitHub issue #2671, which was never run, are the callers.
+// - Loaded by QEMU's CPU only. linux_user/amd64_tables and the boot path
+//   (`make amd64-boot-qemu`) are the callers.
 // - One CPU: one TSS. A second CPU takes a GDT, a TSS and stacks of its own.
 // - No gate that ring 3 may use by `int`, and no I/O permission map.
-// - A machine check is taken on the current stack.
+// - A second #DB, double fault or machine check on a stack that one is being
+//   handled on is refused by the entry, which stops with #UD; a second NMI
+//   runs after the first (SPEC.md, "exception_entry").
 
 const AMD64_KERNEL_CS: u16 = 0x08;
 const AMD64_KERNEL_SS: u16 = 0x10;
-const AMD64_USER_SS: u16 = 0x1B;
-const AMD64_USER_CS: u16 = 0x23;
-const AMD64_TSS_SELECTOR: u16 = 0x28;
-// Null, two kernel segments, two user segments, and the TSS in two.
-const AMD64_GDT_WORDS: usize = 7;
+const AMD64_USER_SS: u16 = 0x2B;
+const AMD64_USER_CS: u16 = 0x33;
+const AMD64_TSS_SELECTOR: u16 = 0x38;
+// Null, two kernel segments, two empty slots, two user segments, and the TSS
+// in two.
+const AMD64_GDT_WORDS: usize = 9;
 const AMD64_IDT_GATES: usize = 256;
+const AMD64_VECTOR_DEBUG: usize = 1;
 const AMD64_VECTOR_NMI: usize = 2;
 const AMD64_VECTOR_BREAKPOINT: usize = 3;
 const AMD64_VECTOR_DOUBLE_FAULT: usize = 8;
 const AMD64_VECTOR_PAGE_FAULT: usize = 14;
+const AMD64_VECTOR_MACHINE_CHECK: usize = 18;
 const AMD64_IST_NMI: u8 = 1;
 const AMD64_IST_DOUBLE_FAULT: u8 = 2;
+const AMD64_IST_DEBUG: u8 = 3;
+const AMD64_IST_MACHINE_CHECK: u8 = 4;
 // exception_entry's stubs are this far apart (SPEC.md, "exception_entry").
 const AMD64_STUB_BYTES: u64 = 16;
 
@@ -74,6 +85,17 @@ struct Amd64Idt align(16) {
     gates: [Amd64Gate; AMD64_IDT_GATES];
 }
 
+// The frame that `exception_entry` saves and `exception_restore` reloads
+// (SPEC.md, "exception_entry"; GitHub issues #2698 and #2710): every `usize`
+// field that the compiler asks for, 176 bytes. A trap pushes the last five
+// words itself, and a system call entry writes the same seven.
+struct packed Amd64TrapFrame {
+    rax: usize; rbx: usize; rcx: usize; rdx: usize; rsi: usize; rdi: usize;
+    rbp: usize; r8: usize; r9: usize; r10: usize; r11: usize; r12: usize;
+    r13: usize; r14: usize; r15: usize; vector: usize; error_code: usize;
+    rip: usize; cs: usize; rflags: usize; rsp: usize; ss: usize;
+}
+
 // What lgdt and lidt read.
 struct packed Amd64TablePointer {
     limit: u16;
@@ -82,7 +104,8 @@ struct packed Amd64TablePointer {
 
 // Each stack is the address just past its memory, 16-byte aligned.
 fn amd64_tss_fill(tss: borrow uninit &mut Amd64Tss, kernel_stack: u64,
-                  nmi_stack: u64, double_fault_stack: u64) {
+                  nmi_stack: u64, double_fault_stack: u64, debug_stack: u64,
+                  machine_check_stack: u64) {
     static_assert(sizeof(Amd64Tss) == 104 && offsetof(Amd64Tss, ist1) == 36 &&
                   offsetof(Amd64Tss, io_map_base) == 102,
                   "the 64-bit TSS is 104 bytes with IST1 at 36");
@@ -90,6 +113,8 @@ fn amd64_tss_fill(tss: borrow uninit &mut Amd64Tss, kernel_stack: u64,
     tss.rsp0 = kernel_stack;
     tss.ist1 = nmi_stack;
     tss.ist2 = double_fault_stack;
+    tss.ist3 = debug_stack;
+    tss.ist4 = machine_check_stack;
     tss.io_map_base = sizeof(Amd64Tss) as u16;
 }
 
@@ -100,13 +125,13 @@ fn amd64_gdt_fill(gdt: borrow uninit &mut Amd64Gdt, tss_address: u64) {
     // so that loading a selector writes nothing. 64-bit code has L set.
     gdt.words[1] = 0x00AF9B000000FFFF;
     gdt.words[2] = 0x00CF93000000FFFF;
-    gdt.words[3] = 0x00CFF3000000FFFF;
-    gdt.words[4] = 0x00AFFB000000FFFF;
+    gdt.words[5] = 0x00CFF3000000FFFF;
+    gdt.words[6] = 0x00AFFB000000FFFF;
     // An available 64-bit TSS: limit 103, type 9.
     let limit: u64 = (sizeof(Amd64Tss) - 1) as u64;
-    gdt.words[5] = limit | ((tss_address & 0xFFFFFF) << 16) |
+    gdt.words[7] = limit | ((tss_address & 0xFFFFFF) << 16) |
         ((0x89 as u64) << 40) | (((tss_address >> 24) & 0xFF) << 56);
-    gdt.words[6] = tss_address >> 32;
+    gdt.words[8] = tss_address >> 32;
 }
 
 // Gate n is an interrupt gate at `stubs + 16 * n`, the stubs of an
@@ -121,6 +146,10 @@ fn amd64_idt_fill(idt: borrow uninit &mut Amd64Idt, stubs: u64) {
         if (vector == AMD64_VECTOR_NMI) { ist = AMD64_IST_NMI; }
         if (vector == AMD64_VECTOR_DOUBLE_FAULT) {
             ist = AMD64_IST_DOUBLE_FAULT;
+        }
+        if (vector == AMD64_VECTOR_DEBUG) { ist = AMD64_IST_DEBUG; }
+        if (vector == AMD64_VECTOR_MACHINE_CHECK) {
+            ist = AMD64_IST_MACHINE_CHECK;
         }
         idt.gates[vector].offset_low = (target & 0xFFFF) as u16;
         idt.gates[vector].selector = AMD64_KERNEL_CS;
