@@ -2,11 +2,11 @@
   "date": "2027-01-01",
   "event": "incremental",
   "decision": "measured",
-  "source_sha256": "f811f6df52e0e8d904e00a9fcd2dbfe392d19a2001b1879caa623f3981147409",
-  "workload": "Re-recorded by scripts/checkpoint_rebase.py after a rebase onto c836f2eb: this branch's review, rebound to the merged sources (upstream's record was 2027-01-01 incremental/reuse). The borrow summary fixpoint (#2958) on aa4d8b08e: scripts/space_delta.py over both arm64 kernel.elf and kernel-production.elf. No workload was run, no image was booted for measurement and riscv32 image sizes were not measured.",
+  "source_sha256": "d2a75df173f16209aec68d8418a42bc8f935b4ee75c664a7197b60171716fc6f",
+  "workload": "The #2135 slices on d77df69de: scripts/space_delta.py over both arm64 kernel.elf and kernel-production.elf. No workload was run, no image was booted for measurement and riscv32 image sizes were not measured.",
   "evidence": [
     "docs/SPACE_REVIEW.md"
   ],
-  "assessment": "Adopted. A compiler check only: both arm64 production images are byte-identical to the base.",
+  "assessment": "Adopted. Production text grows 320 bytes on QEMU and 384 on RPi5; data, BSS and usable_ram_start do not change.",
   "next_trigger": "A block device on the SoC's board (SD card or flash), smaller block caches for the riscv32 images, fewer stack runs there, a second hart, or another change that adds storage, an allocation class or a feature."
 }

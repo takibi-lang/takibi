@@ -4599,3 +4599,15 @@ falls 220 and 180 bytes. Data, BSS, `usable_ram_start` and every data and
 read-only data symbol are unchanged; the reservation has no size and nothing
 that allocates is added. riscv32 and AMD64 image sizes were not measured.
 Adopted.
+
+## 2027-01-01 #2135: slices 1 to 3 on main with the #2958 and #2939 changes (linked images)
+
+Measured with `scripts/space_delta.py` against `d77df69de`. `kernel.elf` text
+grows by 84 bytes on QEMU and 132 on RPi5, and production text by 320 and 384
+bytes. Data, BSS and `usable_ram_start` do not change, and no data or read-only
+symbol changes size. The production image bytes differ from the base's. The
+time accounting of #2939 now reads and writes its guarded fields in place. No
+workload was run, no image was booted for measurement, riscv32 image sizes and
+the time of a fork were not measured.
+
+Assessment: adopted. No storage or allocation behavior changes.
