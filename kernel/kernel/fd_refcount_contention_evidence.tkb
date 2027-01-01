@@ -172,14 +172,14 @@ fn fd_refcount_contention_probe() -> bool {
         // whether or not any process did; this probe runs before the boot
         // fixtures, with no process yet, and the next table reset gives the
         // probe process back.
-        let ScheduledProcessRunningTakeResult::Running(resources) =
+        let ScheduledProcessProbeRootResult::Reserved(resources) =
             scheduled_process_probe_root_acquire() else {
-            ScheduledProcessRunningTakeResult::Missing => {
+            ScheduledProcessProbeRootResult::Missing => {
                 fd_refcount_contention_report(bs"no-process", 0, 0);
                 return false;
             }
         };
-        let (owner, running) = resources;
+        let (owner, reserved) = resources;
         let mut process_slot: ProcessSlot = scheduled_process_probe_root_slot(owner);
         let process: usize = process_slot_address(process_slot);
         // Every exit path reports, including these. The first version of
@@ -189,12 +189,12 @@ fn fd_refcount_contention_probe() -> bool {
         // had already fixed, reintroduced one file over.
         match unified_object_alloc_first(UnifiedFdKind::OpenFile) {
             UnifiedObjectResult::Invalid => {
-                scheduled_process_probe_root_release(owner, running);
+                scheduled_process_probe_root_release(owner, reserved);
                 fd_refcount_contention_report(bs"no-object", 0, 0);
                 return false;
             }
             UnifiedObjectResult::Full => {
-                scheduled_process_probe_root_release(owner, running);
+                scheduled_process_probe_root_release(owner, reserved);
                 fd_refcount_contention_report(bs"pool-full", 0, 0);
                 return false;
             }
@@ -205,7 +205,7 @@ fn fd_refcount_contention_probe() -> bool {
                     SetOnceBegin::Taken => {
                         unified_object_free(unified_object_handle_slot(allocated),
                                             unified_object_handle_generation(allocated));
-                        scheduled_process_probe_root_release(owner, running);
+                        scheduled_process_probe_root_release(owner, reserved);
                         fd_refcount_contention_report(bs"already-published", 0, 0);
                         return false;
                     }
@@ -223,7 +223,8 @@ fn fd_refcount_contention_probe() -> bool {
         // Keep the successfully published fixture for the same subsequent
         // table reset as before, returning its reservation to Ready.
         let run_guard = process_run_lock();
-        let ready = scheduled_process_yield(run_guard, owner, running);
+        let ready = scheduled_process_yield(run_guard, owner,
+            scheduled_process_reserved_running(owner, reserved));
         scheduled_process_release_locked(owner, ready);
         process_run_unlock(run_guard);
         // The object needs a real descriptor holding it before any

@@ -24,9 +24,9 @@ def main():
     for phase, transition, lead, extra in [
             ('Running', 'scheduled_process_yield', 'guard, ', ''),
             ('Running', 'scheduled_process_block', 'guard, ', ', ProcessWaitReason::ChildExit'),
-            ('Running', 'scheduled_process_exit', '', ''),
+            ('Running', 'scheduled_process_exit', 'guard, ', ''),
             ('Constructing', 'scheduled_process_finish_clone', 'guard, ', ', frame'),
-            ('Constructing', 'scheduled_process_cancel_clone', '', '')]:
+            ('Constructing', 'scheduled_process_cancel_clone', 'guard, ', '')]:
         cases.append((transition, f'''
 private fn current_phase_control(
         guard: borrow ProcessRunGuard[&scheduled_process_run_lock],
@@ -66,48 +66,54 @@ private fn current_phase_control(
         ('teardown requires Reapable', """
 private fn root_teardown_control(
         owner: sink ScheduledProcessOwner[process],
-        state: sink ScheduledProcessState[process, ProcessState::Running]) {
-    let guard = scheduled_process_reap_teardown(owner, state);
+        state: sink ScheduledProcessState[process, ProcessState::Running],
+        reserved: sink ProcessReserved[process, ProcessState::Reapable]) {
+    let guard = scheduled_process_reap_teardown(owner, state, reserved);
     process_run_unlock(guard);
 }
 """, False, 'static value mismatch'),
         ('teardown rejects another generation', """
 private fn root_teardown_control(
         owner: sink ScheduledProcessOwner[process],
-        state: sink ScheduledProcessState[other, ProcessState::Reapable]) {
-    let guard = scheduled_process_reap_teardown(owner, state);
+        state: sink ScheduledProcessState[other, ProcessState::Reapable],
+        reserved: sink ProcessReserved[process, ProcessState::Reapable]) {
+    let guard = scheduled_process_reap_teardown(owner, state, reserved);
     process_run_unlock(guard);
 }
 """, False, 'static value mismatch'),
         ('root release rejects Running state', """
 private fn root_teardown_control(
         owner: borrow ScheduledProcessOwner[process],
-        state: sink ScheduledProcessState[process, ProcessState::Running])
+        state: sink ScheduledProcessState[process, ProcessState::Running],
+        reserved: borrow ProcessReserved[process, ProcessState::Reapable])
         -> OrdinaryRootTeardown[process] {
-    return address_space_release_reapable_root(owner, state);
+    return address_space_release_reapable_root(owner, reserved, state);
 }
 """, False, 'static value mismatch'),
         ('root release rejects another generation', """
 private fn root_teardown_control(
         owner: borrow ScheduledProcessOwner[process],
-        state: sink ScheduledProcessState[other, ProcessState::Reapable])
+        state: sink ScheduledProcessState[other, ProcessState::Reapable],
+        reserved: borrow ProcessReserved[process, ProcessState::Reapable])
         -> OrdinaryRootTeardown[process] {
-    return address_space_release_reapable_root(owner, state);
+    return address_space_release_reapable_root(owner, reserved, state);
 }
 """, False, 'static value mismatch'),
         ('root backing release rejects another generation', """
 private fn root_teardown_control(
         owner: borrow ScheduledProcessOwner[process],
+        reserved: borrow ProcessReserved[process, ProcessState::Reapable],
         retired: sink OrdinaryRootTablesGone[other])
         -> OrdinaryReapComplete[process] {
-    return address_space_finish_reapable_root(owner, retired);
+    return address_space_finish_reapable_root(owner, reserved, retired);
 }
 """, False, 'static value mismatch'),
         ('root backing release rejects a caller supplied root', """
 private fn root_teardown_control(
-        owner: borrow ScheduledProcessOwner[process], alternate: AddressSpaceRoot)
+        owner: borrow ScheduledProcessOwner[process],
+        reserved: borrow ProcessReserved[process, ProcessState::Reapable], alternate: AddressSpaceRoot)
         -> OrdinaryReapComplete[process] {
-    return address_space_finish_reapable_root(owner, alternate);
+    return address_space_finish_reapable_root(owner, reserved, alternate);
 }
 """, False, 'OrdinaryRootTablesGone'),
         ('record removal requires ordinary completion', """
@@ -129,9 +135,10 @@ private fn root_teardown_control(
         ('teardown invalidates borrowed record', """
 private fn root_teardown_control(
         owner: sink ScheduledProcessOwner[process],
-        state: sink ScheduledProcessState[process, ProcessState::Reapable]) -> usize {
+        state: sink ScheduledProcessState[process, ProcessState::Reapable],
+        reserved: sink ProcessReserved[process, ProcessState::Reapable]) -> usize {
     let record = scheduled_process_record_owned(owner);
-    let guard = scheduled_process_reap_teardown(owner, state);
+    let guard = scheduled_process_reap_teardown(owner, state, reserved);
     process_run_unlock(guard);
     return process_fixed_pid(&record.fixed);
 }
@@ -139,9 +146,10 @@ private fn root_teardown_control(
         ('teardown after completed loan', """
 private fn root_teardown_control(
         owner: sink ScheduledProcessOwner[process],
-        state: sink ScheduledProcessState[process, ProcessState::Reapable]) -> usize {
+        state: sink ScheduledProcessState[process, ProcessState::Reapable],
+        reserved: sink ProcessReserved[process, ProcessState::Reapable]) -> usize {
     let pid: usize = process_fixed_pid(&scheduled_process_record_owned(owner).fixed);
-    let guard = scheduled_process_reap_teardown(owner, state);
+    let guard = scheduled_process_reap_teardown(owner, state, reserved);
     process_run_unlock(guard);
     return pid;
 }
@@ -161,13 +169,13 @@ private fn resident_count_control(root: AddressSpaceRoot) -> usize {
         ('prepared commit rejects another owner generation', """
 private fn root_entry_control(
         owner: borrow ScheduledProcessOwner[process],
-        running: borrow ScheduledProcessState[process, ProcessState::Running],
+        reserved: borrow ProcessReserved[process, ProcessState::Running],
         other: borrow ScheduledProcessOwner[another],
-        other_running: borrow ScheduledProcessState[another, ProcessState::Running]) -> bool {
-    match process_image_prepare_activation(owner, running) {
+        other_reserved: borrow ProcessReserved[another, ProcessState::Running]) -> bool {
+    match process_image_prepare_activation(owner, reserved) {
         AddressSpaceActivationPrepareResult::Invalid => { return false; }
         AddressSpaceActivationPrepareResult::Prepared(prepared) => {
-            match process_image_commit_activation(other, other_running, prepared) {
+            match process_image_commit_activation(other, other_reserved, prepared) {
                 AddressSpaceActivationCommitResult::Invalid => { return false; }
                 AddressSpaceActivationCommitResult::Activated(_) => { return true; }
             }
@@ -178,11 +186,11 @@ private fn root_entry_control(
         ('prepared commit retains real authority', """
 private fn root_entry_control(
         owner: borrow ScheduledProcessOwner[process],
-        running: borrow ScheduledProcessState[process, ProcessState::Running]) -> bool {
-    match process_image_prepare_activation(owner, running) {
+        reserved: borrow ProcessReserved[process, ProcessState::Running]) -> bool {
+    match process_image_prepare_activation(owner, reserved) {
         AddressSpaceActivationPrepareResult::Invalid => { return false; }
         AddressSpaceActivationPrepareResult::Prepared(prepared) => {
-            match process_image_commit_activation(owner, running, prepared) {
+            match process_image_commit_activation(owner, reserved, prepared) {
                 AddressSpaceActivationCommitResult::Invalid => { return false; }
                 AddressSpaceActivationCommitResult::Activated(_) => { return true; }
             }
@@ -193,13 +201,14 @@ private fn root_entry_control(
         ('prepared expiry through real teardown', """
 private fn root_entry_control(
         owner: sink ScheduledProcessOwner[process],
-        running: sink ScheduledProcessState[process, ProcessState::Running]) -> bool {
+        reserved: sink ProcessReserved[process, ProcessState::Running]) -> bool {
     let mut handle: ProcessHandle = { owner.pool_index, owner.generation };
-    match process_image_prepare_activation(owner, running) {
+    match process_image_prepare_activation(owner, reserved) {
         AddressSpaceActivationPrepareResult::Invalid => { return false; }
         AddressSpaceActivationPrepareResult::Prepared(prepared) => {
             let guard = process_run_lock();
-            let exited = scheduled_process_exit(owner, running);
+            let running = scheduled_process_reserved_running(owner, reserved);
+            let exited = scheduled_process_exit(guard, owner, running);
             scheduled_process_release_locked(owner, exited);
             match scheduled_process_exited_take(guard, handle) {
                 ScheduledProcessExitedTakeResult::Missing => {
@@ -208,11 +217,12 @@ private fn root_entry_control(
                     return false;
                 }
                 ScheduledProcessExitedTakeResult::Exited(resources) => {
-                    let (reaper, reaping) = resources;
+                    let (reaper, reaping, reaper_reserved) = resources;
                     process_run_unlock(guard);
-                    let removal = scheduled_process_reap_teardown(reaper, reaping);
+                    let removal = scheduled_process_reap_teardown(reaper, reaping, reaper_reserved);
                     process_run_unlock(removal);
-                    let committed: AddressSpaceActivationCommitResult = process_image_commit_activation(reaper, reaping, prepared);
+                    let committed: AddressSpaceActivationCommitResult = process_image_commit_activation(owner, reserved, prepared);
+                    scheduled_process_owner_drop(owner);
                     match committed {
                         AddressSpaceActivationCommitResult::Invalid => { return false; }
                         AddressSpaceActivationCommitResult::Activated(_) => { return true; }
@@ -222,7 +232,7 @@ private fn root_entry_control(
         }
     }
 }
-""", False, 'ProcessState::Reapable'),
+""", False, "'reserved' was already consumed"),
     ])
     cases.extend([
         ('permanent boot prepared activation', """
@@ -243,8 +253,8 @@ private fn root_boot_control() -> bool {
         ('owner prepared token is not boot authority', """
 private fn root_boot_control(
         owner: borrow ScheduledProcessOwner[process],
-        running: borrow ScheduledProcessState[process, ProcessState::Running]) -> bool {
-    match process_image_prepare_activation(owner, running) {
+        reserved: borrow ProcessReserved[process, ProcessState::Running]) -> bool {
+    match process_image_prepare_activation(owner, reserved) {
         AddressSpaceActivationPrepareResult::Invalid => { return false; }
         AddressSpaceActivationPrepareResult::Prepared(prepared) => {
             match address_space_commit_boot_activation(prepared) {
@@ -383,9 +393,9 @@ private fn started_owner_control(handle: ProcessHandle) {
         ScheduledProcessReadyTakeResult::Missing => { process_run_unlock(guard); }
         ScheduledProcessReadyTakeResult::Ready(resources) => {
             let (owner, ready) = resources;
-            let (started, running) = scheduled_process_probe_start(guard, owner, ready);
+            let (started, reserved) = scheduled_process_probe_start(guard, owner, ready);
             process_run_unlock(guard);
-            scheduled_process_release(started, running);
+            scheduled_process_release_reserved(started, reserved);
         }
     }
 }
@@ -422,8 +432,9 @@ private fn fd_context_owner_control(key: usize, words: ProcessPoolHandleWords) {
         cases.append((f'reap image recovery with {recovery_index} reservation', f"""
 private fn reap_image_recovery_control(
         owner: borrow ScheduledProcessOwner[process],
+        reserved: borrow ProcessReserved[process, ProcessState::Reapable],
         recovery: borrow ScheduledProcessState[{recovery_index}, ProcessState::Reapable]) {{
-    process_image_reap_legacy_teardown(owner, recovery);
+    process_image_reap_legacy_teardown(owner, reserved, recovery);
 }}
 """, accepts, 'static value mismatch'))
     cases.append(('image teardown rejects a foreign root and handle', """
@@ -490,6 +501,92 @@ private fn clone_parent_walk_scope_control(
 }}
 ''', accepts, "cannot end authority 'span' while derived guard 'walk' is live", image))
 
+    # GitHub issues #2135, #2620: a record's own fields are opened by a
+    # reservation and not by an owner, which every take gives, and the
+    # reservation ends where another CPU may have the process.
+    backing = Path('kernel/kernel/process_backing_state.tkb')
+    for authority, parameter, accepts in [
+            ('owner', '', False),
+            ('reserved', ', reserved: borrow ProcessReserved[process, held]', True)]:
+        cases.append((f'own fields opened by {authority}', f"""
+private fn own_fields_control(
+        owner: borrow ScheduledProcessOwner[process]{parameter})
+        -> ProcessPoolHandleWords {{
+    let record: &ProcessRecord = scheduled_process_record_owned(owner);
+    let mut words: ProcessPoolHandleWords =
+        guarded_ref({authority}, record.backing_own.words);
+    return words;
+}}
+""", accepts, 'ScheduledProcessOwner', backing))
+    for name, end, accepts in [
+            ('a creator writes before it publishes', '', True),
+            ('a creator writes after it publishes',
+             'scheduled_process_publish(guard, owner, pid, reserved);', False)]:
+        cases.append((name, f"""
+private fn publish_control(
+        guard: borrow ProcessRunGuard[&scheduled_process_run_lock],
+        owner: borrow ScheduledProcessOwner[process],
+        reserved: sink ProcessReserved[process, ProcessState::Constructing], pid: usize) {{
+    {end}
+    process_fixed_set_start_time(owner, reserved, 1 as u64);
+    process_reserved_end(reserved);
+}}
+""", accepts, "'reserved' was already consumed"))
+    for name, end, accepts in [
+            ('a reservation resumes once', '', True),
+            ('a reservation is not kept past its resume',
+             'process_reserved_end(reserved);', False),
+            ]:
+        cases.append((name, f"""
+private fn resume_control(reserved: sink ProcessReserved[process, ProcessState::Running]) {{
+    let resuming = process_resuming_new(reserved);
+    process_current_end(resuming);
+    {end}
+}}
+""", accepts, "'reserved' was already consumed"))
+    for name, use, accepts in [
+            ('a root read before a reservation is given back', 'before', True),
+            ('a root read after a reservation is given back', 'after', False)]:
+        read = ('let mut root: AddressSpaceRoot = '
+                'scheduled_process_address_space_root_owned(owner, reserved);')
+        cases.append((name, f"""
+private fn given_back_control(
+        guard: borrow ProcessRunGuard[&scheduled_process_run_lock],
+        owner: borrow ScheduledProcessOwner[process],
+        reserved: sink ProcessReserved[process, ProcessState::Running]) {{
+    {read if use == 'before' else ''}
+    let running = scheduled_process_reserved_running(owner, reserved);
+    {read if use == 'after' else ''}
+    let ready = scheduled_process_yield(guard, owner, running);
+    scheduled_process_locked_state_drop(ready);
+}}
+""", accepts, "'reserved' was already consumed"))
+
+    # The state of a reservation says what it may be used for.
+    for name, state, body, accepts in [
+            ('a start gives its Running token back', 'Running',
+             'scheduled_process_state_drop('
+             'scheduled_process_reserved_running(owner, reserved));', True),
+            ('a new record gives no Running token', 'Constructing',
+             'scheduled_process_state_drop('
+             'scheduled_process_reserved_running(owner, reserved));', False),
+            ('a reaper gives no Running token', 'Reapable',
+             'scheduled_process_state_drop('
+             'scheduled_process_reserved_running(owner, reserved));', False),
+            ('a reaper installs no root', 'Reapable',
+             'process_image_activate_owned_root(owner, reserved);\n'
+             '    process_reserved_end(reserved);', False),
+            ('a started process has no creator fields', 'Running',
+             "process_fixed_set_start_time(owner, reserved, 1 as u64);\n"
+             '    process_reserved_end(reserved);', False)]:
+        cases.append((name, f"""
+private fn reservation_state_control(
+        owner: borrow ScheduledProcessOwner[process],
+        reserved: sink ProcessReserved[process, ProcessState::{state}]) {{
+    {body}
+}}
+""", accepts, 'static value mismatch'))
+
     def judge(case, result):
         name, _, accepts = case[:3]
         output = result.stdout + result.stderr
@@ -502,8 +599,8 @@ private fn clone_parent_walk_scope_control(
 
     failures = run_overlay_cases(
         repo, 'takibi-current-phase-', cases,
-        lambda case: (image, image_source + case[1]) if len(case) == 5
-        else (process, source + case[1]),
+        lambda case: (case[4], (repo / case[4]).read_text(encoding='ascii') + case[1])
+        if len(case) == 5 else (process, source + case[1]),
         lambda overlay: [str(compiler), *args.sources, *kernel_compile_flags(), '--internal-allow-unused',
                          '-o', str(overlay / 'check.o')],
         judge)
@@ -515,7 +612,7 @@ private fn clone_parent_walk_scope_control(
     if any(failures):
         return 1
     report_pass('process-current-phase',
-                'current phases, borrowed teardown, reconstructed roots, wrong-generation commits, prepared expiry, task-start CPU expiry and clone walk scope are checked on real kernel APIs',
+                'current phases, borrowed teardown, reconstructed roots, wrong-generation commits, prepared expiry, reservations, task-start CPU expiry and clone walk scope are checked on real kernel APIs',
                 cases=ran.ran)
     return 0
 

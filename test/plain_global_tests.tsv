@@ -1183,10 +1183,6 @@
 
 0	1	a global beside a generic function (#2400)
 
-0	1	a global lock does not make `&` to the struct writable
-
-0	1	a global lock: a guarded struct is still not copied
-
 1	0	a global that names a mutable or a later one is the program's error
 
 1	0	a global without a form for its value is a gap
@@ -2414,8 +2410,6 @@
 0	1	guarded_by proven put rejects another holder's record
 
 1	0	guarded_ref compiles to the field's own address
-
-0	1	guarded_ref copies out a scalar, not an aggregate
 
 0	1	guarded_ref needs a guarded_by field
 

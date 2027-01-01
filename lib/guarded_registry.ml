@@ -7,16 +7,30 @@
    L is a global, or a field of the same struct (GitHub issue #2135): a lock
    that lies beside the data it protects.
 
+   Or the clause names types of authorities,
+   `guarded_by(ProcessCurrent[self, phase], ScheduledProcessOwner[self])`
+   (GitHub issue #2135): no lock protects the field, one of these values
+   does, the one whose index at `self` is the index of the reference that
+   reaches the struct.
+
    A guard's type may say which lock its guards hold (GitHub issue #2509):
    `linear struct G[c: addr] guards(S.lock)`. The index of a G is then the
    address of the S, and not of its lock. *)
 
+(* One type of the list: its name and the written indices, one of which is
+   `self`. The others only bind. *)
+type authority = { kind : string; args : string list; named_at : Ast.loc }
+
 type lock =
   | Global of string
   | Own_field of string   (* of the struct that has the guarded field *)
+  | Authorities of authority list
+
+(* What the parser read between the parentheses. *)
+type written_clause = Lock_name of string | Authority_types of authority list
 
 let fields : (string * string, lock) Hashtbl.t = Hashtbl.create 4
-let pending : (string * string) list ref = ref []
+let pending : (string * written_clause) list ref = ref []
 
 (* Each plain struct and generic template that the parser completed: its
    fields, the private ones among them, and where it stands. *)
@@ -42,14 +56,17 @@ let reset () =
   Hashtbl.reset clauses;
   pending := []
 
-let note field lock = pending := (field, lock) :: !pending
+let note field clause = pending := (field, clause) :: !pending
 
 (* A plain struct's declaration completes: its pending fields are its own. *)
 let finish ~at ~hidden name all_fields =
   Hashtbl.replace records name { names = all_fields; hidden; at };
-  List.iter (fun (field, lock) ->
+  List.iter (fun (field, clause) ->
     Hashtbl.replace fields (name, field)
-      (if List.mem lock all_fields then Own_field lock else Global lock))
+      (match clause with
+       | Lock_name lock ->
+           if List.mem lock all_fields then Own_field lock else Global lock
+       | Authority_types authorities -> Authorities authorities))
     !pending;
   pending := []
 
@@ -68,7 +85,19 @@ let instantiate ~template name all_fields =
 
 let lock_of name field = Hashtbl.find_opt fields (name, field)
 
-let lock_name = function Global l | Own_field l -> l
+(* As a message names what protects a field. *)
+let lock_name = function
+  | Global l | Own_field l -> l
+  | Authorities authorities ->
+      String.concat ", " (List.map (fun a -> a.kind) authorities)
+
+(* Where `self` stands in the written indices. *)
+let self_position (a : authority) =
+  let rec find n = function
+    | [] -> None
+    | "self" :: _ -> Some n
+    | _ :: rest -> find (n + 1) rest in
+  find 0 a.args
 
 let record_of name = Hashtbl.find_opt records name
 let clause_of guard = Hashtbl.find_opt clauses guard

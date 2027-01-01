@@ -528,12 +528,16 @@ and field_of st (e : expr) base field ~guard : Ir.place * Ir.access =
   let field_ty = clean st (Types.to_ast field_ty) in
   let base_target = Option.value (pointee base_ty) ~default:base_ty in
   let lock = Guarded_registry.lock_of owner field in
-  if lock <> None && guard = None then
+  (* A guarded field that stopped_read reaches has no guard: the stopped world
+     is the authority (GitHub issue #2135). *)
+  let stopped = if lock <> None && guard = None then st.stopped else None in
+  if lock <> None && guard = None && stopped = None then
     unsupported e.loc "guarded_by field '%s.%s' without its guard" owner field;
   let authority = Option.map (fun (guard, mutex) ->
     let holder = fst (place_of st guard) in
     let lock = match lock, mutex with
       | Some (Guarded_registry.Own_field l), _ -> `Beside l
+      | Some (Authorities _), _ -> `Lock Ir.Holder
       | Some (Global l), _ -> `Lock (Ir.Global_lock l)
       | None, Some { desc = AddrOf mutex; _ } ->
           `Lock (Ir.Lock_place (fst (place_of st mutex)))
@@ -568,9 +572,10 @@ and field_of st (e : expr) base field ~guard : Ir.place * Ir.access =
             | None -> unsupported e.loc "internal: no struct '%s'" owner in
           Ir.Lock_place (extend place (Field { owner; field = l }) ty) }) authority in
   let place = extend place (Field { owner; field }) field_ty in
-  let place = match authority with
-    | Some a -> extend place (Under a) field_ty
-    | None -> place in
+  let place = match authority, stopped with
+    | Some a, _ -> extend place (Under a) field_ty
+    | None, Some holder -> extend place (Under (Stopped { holder })) field_ty
+    | None, None -> place in
   (place,
    access (base_access = Volatile || Io_struct_registry.is_io owner) field_ty)
 
