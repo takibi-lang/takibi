@@ -21,7 +21,7 @@ Each row records where it came from. The periods are not equally complete:
 
 | provenance | rows | dates | meaning |
 | --- | --- | --- | --- |
-| `audit` | 3301 | 2026-10-12 .. 2026-12-31 | a row of a session audit's defect table (complete from 2026-10-11) |
+| `audit` | 3303 | 2026-10-12 .. 2027-01-01 | a row of a session audit's defect table (complete from 2026-10-11) |
 | `issue+commit` | 485 | 2026-08-27 .. 2026-12-27 | reconstructed from a closed issue's Found-by and its closing commit only |
 | `intermittent` | 13 | 2026-09-29 .. 2026-12-09 | a live row of docs/KNOWN_INTERMITTENTS.md (cause not yet known) |
 | `wont-compile` | 11 | 2026-07-04 .. 2026-12-10 | a defect class of docs/wont-compile, enforced by the compiler |
@@ -80,11 +80,11 @@ every total and trend below leaves them out.
 | class | counted rows |
 | --- | --- |
 | compiler | 672 |
-| kernel | 845 |
+| kernel | 846 |
 | linux_user | 27 |
 | model | 56 |
 | test | 595 |
-| tooling | 700 |
+| tooling | 701 |
 | docs | 115 |
 | hardware | 14 |
 | other | 36 |
@@ -96,11 +96,11 @@ every total and trend below leaves them out.
 | found_by | counted rows |
 | --- | --- |
 | type-error | 79 |
-| compiler-lint | 40 |
+| compiler-lint | 41 |
 | runtime-check | 11 |
 | test | 918 |
 | qemu | 77 |
-| hardware | 67 |
+| hardware | 68 |
 | review | 1857 |
 | design | 11 |
 
@@ -111,8 +111,8 @@ every total and trend below leaves them out.
 | type system | 575 |
 | compiler lint | 33 |
 | model check | 74 |
-| build check | 890 |
-| test | 798 |
+| build check | 891 |
+| test | 799 |
 | none | 690 |
 
 ## Trends by month (counted rows)
@@ -127,6 +127,7 @@ every total and trend below leaves them out.
 | 2026-10 | 147 | 323 | 7 | 23 | 254 | 226 | 48 | 5 | 5 | 0 | 0 | 1038 |
 | 2026-11 | 89 | 165 | 10 | 20 | 127 | 138 | 26 | 0 | 20 | 0 | 0 | 595 |
 | 2026-12 | 419 | 296 | 9 | 13 | 194 | 326 | 39 | 6 | 11 | 0 | 0 | 1313 |
+| 2027-01 | 0 | 1 | 0 | 0 | 0 | 1 | 0 | 0 | 0 | 0 | 0 | 2 |
 
 ### Found by
 
@@ -138,6 +139,7 @@ every total and trend below leaves them out.
 | 2026-10 | 31 | 11 | 7 | 367 | 31 | 26 | 560 | 5 | 1038 |
 | 2026-11 | 31 | 3 | 2 | 225 | 2 | 0 | 332 | 0 | 595 |
 | 2026-12 | 16 | 24 | 2 | 305 | 32 | 31 | 902 | 1 | 1313 |
+| 2027-01 | 0 | 1 | 0 | 0 | 0 | 1 | 0 | 0 | 2 |
 
 ### Prevention rung
 
@@ -149,6 +151,7 @@ every total and trend below leaves them out.
 | 2026-10 | 157 | 7 | 33 | 355 | 280 | 206 | 1038 |
 | 2026-11 | 91 | 2 | 18 | 173 | 84 | 227 | 595 |
 | 2026-12 | 309 | 22 | 17 | 340 | 419 | 206 | 1313 |
+| 2027-01 | 0 | 0 | 0 | 1 | 1 | 0 | 2 |
 
 ## Root cause (rows written from 2026-12-11)
 
@@ -1384,3 +1387,5 @@ every total and trend below leaves them out.
 | D7157 | 2026-12-31 | test | the end-of-run page count saw the page of a TIME_WAIT connection on hosts that finished the boot within a minute | test | - |
 | D7158 | 2026-12-31 | tooling | a merge of main lost the lines of #2868 that end a race-window lane after its armed boot | test | - |
 | D7159 | 2026-12-31 | test | the gem-tx fixtures assumed that no other code sends or holds the network capability at boot; with the idle cores running tcp_pump their send counts and TX descriptor position from boot were wrong (by reading: the extra frame was not captured), and their single non-waiting take could find the capability out | test | - |
+| D7260 | 2027-01-01 | kernel | a blocking terminal write, writev or sendfile returned the bytes that fitted the transmit queue instead of sleeping and queuing the rest; the RPi5 linux_file view lost a long line | test | #51 |
+| D7261 | 2027-01-01 | tooling | each of the three signal ELFs held the whole probe object, and with the terminal-write cases the ext2 image had 124 free blocks, under its floor of 128 | build check | #51,#658 |
