@@ -21,7 +21,7 @@ Each row records where it came from. The periods are not equally complete:
 
 | provenance | rows | dates | meaning |
 | --- | --- | --- | --- |
-| `audit` | 3465 | 2026-10-12 .. 2027-01-01 | a row of a session audit's defect table (complete from 2026-10-11) |
+| `audit` | 3466 | 2026-10-12 .. 2027-01-01 | a row of a session audit's defect table (complete from 2026-10-11) |
 | `issue+commit` | 485 | 2026-08-27 .. 2026-12-27 | reconstructed from a closed issue's Found-by and its closing commit only |
 | `intermittent` | 13 | 2026-09-29 .. 2026-12-09 | a live row of docs/KNOWN_INTERMITTENTS.md (cause not yet known) |
 | `wont-compile` | 11 | 2026-07-04 .. 2026-12-10 | a defect class of docs/wont-compile, enforced by the compiler |
@@ -69,7 +69,7 @@ every total and trend below leaves them out.
 
 | reason | rows |
 | --- | --- |
-| class `worker-slip` (a slip in a worker's own procedure) | 575 |
+| class `worker-slip` (a slip in a worker's own procedure) | 576 |
 | class `not-a-defect` (the row records no defect) | 87 |
 | `duplicate_of` set (a later copy of an earlier row) | 179 |
 
@@ -1551,3 +1551,4 @@ every total and trend below leaves them out.
 | D7563 | 2027-01-01 | kernel | the leaf install permit of #2828 S1 as first written was indexed by the address of the leaf value, not by the value that is written, so a let mut leaf could be reassigned between the permit and the write | type system | #2828 |
 | D7564 | 2027-01-01 | worker-slip | #2828 S1 made the AMD64 boot image compile mm/user_pte.tkb, which was in no list of the unused-function check | build check | #2828 |
 | D7565 | 2027-01-01 | test | the qemu vCPU schedstat check took two samples in one slowcheck on a loaded host and passed alone afterwards | none | #2730 |
+| D7566 | 2027-01-01 | worker-slip | an edit script of the #2710 slice rewrote a CRLF expected-output file through Python universal newlines, which turned every line ending and left a whole-file diff | none | #2710 |
