@@ -259,6 +259,14 @@ timeout 2 env TAKIBI_SESSION_REGISTRY="$registry" TAKIBI_SESSION=agent-next \
     }
 kill -KILL "$suite_child" 2>/dev/null || true
 
+# The holder of a lease started with `... &` is either $! itself or its child:
+# bash 5.3 execs the last command of a background subshell, bash 5.2 did not
+# (GitHub issue #3009). Kill the children first, then the process.
+kill_holder() {
+    pkill -KILL -P "$1" 2>/dev/null || true
+    kill -KILL "$1" 2>/dev/null || true
+}
+
 # GitHub issue #719: QEMU guests lease vCPUs from a host-wide budget. With a
 # budget of 4 and 3 held, a guest of 2 waits rather than oversubscribing,
 # while a guest of 1 still fits.
@@ -282,7 +290,7 @@ for _ in $(seq 1 300); do
 done
 [ -e "$tmp_dir/lane-a.held" ] || fail "lane-a did not acquire 3 of 4 vCPUs within 30 s"
 if vcpu lane-b 1 'resource_lease_vcpu_acquire 2 lane-b' >"$tmp_dir/vcpu-wait.log" 2>&1; then
-    pkill -KILL -P "$vcpu_a" 2>/dev/null || true
+    kill_holder "$vcpu_a"
     fail "a guest of 2 vCPUs started while 3 of a budget of 4 were held"
 fi
 grep -F "waiting for 1 more of 2 vCPUs (budget 4): lane-a lane-a x3" \
@@ -299,8 +307,7 @@ sleep 0.3
 vcpu lane-e 10 'resource_lease_vcpu_acquire 3 lane-e' 2>/dev/null &
 vcpu_e=$!
 sleep 0.3
-# $! is the subshell running the function; the lease is held by its child.
-pkill -KILL -P "$vcpu_a" 2>/dev/null || true
+kill_holder "$vcpu_a"
 wait "$vcpu_a" 2>/dev/null || true
 wait "$vcpu_d" && wait "$vcpu_e" \
     && claim || fail "two waiters for 3 of 4 vCPUs did not both run in turn"
@@ -338,7 +345,7 @@ for _ in $(seq 1 300); do
 done
 [ "$(ls "$registry"/leases/vcpu/queue/*.ticket 2>/dev/null | wc -l)" -ge 2 ] \
     || fail "lane-long did not queue behind lane-short within 30 s"
-pkill -KILL -P "$vcpu_h" 2>/dev/null || true
+kill_holder "$vcpu_h"
 wait "$vcpu_h" 2>/dev/null || true
 wait "$vcpu_long"; wait "$vcpu_short"
 [ "$(tr '\n' ' ' <"$tmp_dir/grant-order" 2>/dev/null)" = "long short " ] \
@@ -369,7 +376,7 @@ timeout --foreground --preserve-status 2 env -u TAKIBI_RESOURCE_LEASE_HELD TAKIB
     bash -c ". '$repo_root/scripts/vcpu_lease.sh'; trap 'exit 130' TERM;
              resource_lease_vcpu_acquire 2 lane-killed; echo granted" \
     >"$tmp_dir/killed.log" 2>&1 || killed_status=$?
-pkill -KILL -P "$vcpu_k" 2>/dev/null || true
+kill_holder "$vcpu_k"
 wait "$vcpu_k" 2>/dev/null || true
 [ "$killed_status" -eq 130 ] \
     && claim || fail "a runner killed while queued did not run its own TERM trap (exit $killed_status): $(cat "$tmp_dir/killed.log")"
@@ -397,7 +404,7 @@ for _ in $(seq 1 300); do
 done
 [ -e "$tmp_dir/land.held" ] || fail "the land did not take land.lock within 30 s"
 if vcpu worker 1 'resource_lease_vcpu_acquire 1 lane-w' >"$tmp_dir/land-wait.log" 2>&1; then
-    pkill -KILL -P "$land_pid" 2>/dev/null || true
+    kill_holder "$land_pid"
     fail "a worker's QEMU runner took vCPUs while a land's allcheck ran"
 fi
 grep -F "waiting for a land's allcheck to finish before starting QEMU: land running land allcheck abc123" \
@@ -484,7 +491,7 @@ vcpu worker 10 "resource_lease_vcpu_acquire 1 lane-w && : > '$tmp_dir/worker.ran
 worker_pid=$!
 sleep 0.5
 [ ! -e "$tmp_dir/worker.ran" ] || fail "the worker did not wait for the land"
-pkill -KILL -P "$land_pid" 2>/dev/null || true
+kill_holder "$land_pid"
 wait "$land_pid" 2>/dev/null || true
 wait "$worker_pid" && [ -e "$tmp_dir/worker.ran" ] \
     && claim || fail "the worker did not start once the land ended"
