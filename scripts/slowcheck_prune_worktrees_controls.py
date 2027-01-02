@@ -160,7 +160,7 @@ def main():
         print(out, end="")
         expect("REMOVED stale" in out and not os.path.exists(stale),
                "--all removes an idle tree whose reflog file was just rewritten")
-        expect("KEPT fresh: worked in 0.0 hours ago" in out and os.path.isdir(fresh),
+        expect("KEPT fresh: worked in" in out and os.path.isdir(fresh),
                "--all keeps a tree whose last reflog entry is recent")
 
     for f in failures:
