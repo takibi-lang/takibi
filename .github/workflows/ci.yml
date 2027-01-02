@@ -58,10 +58,11 @@ concurrency:
 
 jobs:
   hardware-free:
-    # Pinned to 24.04 (noble), not ubuntu-latest: clang-20, llvm-20 and
-    # lld-20 come from noble's own signed archive (#1359), and a moved
-    # `latest` would change which LLVM major the archive offers.
-    runs-on: ubuntu-24.04
+    # Pinned to 26.04 (resolute), not ubuntu-latest: clang-20, llvm-20 and
+    # lld-20 come from resolute's own signed archive (#1359), and a moved
+    # `latest` would change which LLVM major the archive offers. The
+    # devcontainer is on the same release (#2910).
+    runs-on: ubuntu-26.04
     strategy:
       fail-fast: false
       matrix:
@@ -263,7 +264,8 @@ jobs:
       # dune-project -- and would rebuild it and its dependencies every run.
       # Its own cache rather than a subtree of model-tools: that key hashes
       # fetch_model_tools.sh, so a herd7 bump would refetch Apalache and the
-      # reverse. The key hashes the script, which holds the version pin;
+      # reverse. The key names the runner's release, whose libraries the
+      # binary links, and hashes the script, which holds the version pin;
       # scripts/check_herdtools_pin.py checks that pin against the
       # devcontainer's and keeps the build behind the cache-hit guard.
       # Only the models part runs litmuscheck. Restored and built there
@@ -275,7 +277,7 @@ jobs:
         uses: actions/cache@v4
         with:
           path: /home/runner/herd7
-          key: herd7-${{ hashFiles('scripts/build_herd7.sh') }}
+          key: herd7-ubuntu-26.04-${{ hashFiles('scripts/build_herd7.sh') }}
 
       - name: Build herd7 (cache miss only)
         if: steps.herd7-cache.outputs.cache-hit != 'true' && matrix.part == 'models'
@@ -429,7 +431,7 @@ jobs:
   # failed part's coverage is no verdict.
   source-coverage:
     needs: hardware-free
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@v4

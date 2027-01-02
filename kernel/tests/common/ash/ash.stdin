@@ -96,6 +96,8 @@ mv /etc/mva /kept /etc/moved
 # child of /bin/ppoll-probe waits in ppoll for fd 0 while its parent stays
 # runnable, so the wait has to block rather than retry in the kernel. The
 # driver types the byte it waits for once the kernel says it blocked.
+# GitHub issues #1957, #2099: it then waits with a timeout for lines, and for
+# room to write, that the driver sends at its requests (run_kernel_uart_driver.py).
 /bin/ppoll-probe
 # GitHub issue #948: a terminal read ended by a caught signal, EINTR and
 # then SA_RESTART. QEMU lanes run it (the driver's --terminal-read-rows);

@@ -4,11 +4,14 @@ temporary Git repository: a clean landed worktree is removed with its branch;
 one with an unmerged commit, a dirty tracked file, or a live process whose cwd
 is inside it is kept; naming worktrees limits what is considered. With --all,
 an unlanded clean worktree goes and its branch stays; one with an untracked
-file, a commit on no branch, recent work or a name in --keep stays."""
+file, a commit on no branch, recent work or a name in --keep stays. Recent
+work is timed by the last reflog entry: rewriting the reflog files, as Git
+maintenance does, changes no verdict (#3004)."""
 import os
 import subprocess
 import sys
 import tempfile
+import time
 
 sys.dont_write_bytecode = True
 from pass_line import report_pass
@@ -18,8 +21,8 @@ ENV = dict(os.environ, GIT_AUTHOR_NAME="t", GIT_AUTHOR_EMAIL="t@t",
            GIT_COMMITTER_NAME="t", GIT_COMMITTER_EMAIL="t@t")
 
 
-def run(cwd, *cmd):
-    return subprocess.run(cmd, cwd=cwd, env=ENV, check=True,
+def run(cwd, *cmd, env=ENV):
+    return subprocess.run(cmd, cwd=cwd, env=env, check=True,
                           capture_output=True, text=True).stdout
 
 
@@ -128,13 +131,46 @@ def main():
                    and os.path.isdir(os.path.join(wtroot, name)),
                    f"--all keeps {name}")
 
+        # A reflog file's mtime says when Git last rewrote it, not when the
+        # tree was used. "stale" was last used three days ago; "fresh" has a
+        # new reflog entry and old file times.
+        then = time.time() - 3 * 86400
+
+        def add_at(name, when):
+            p = os.path.join(wtroot, name)
+            run(repo, "git", "worktree", "add", "-q", "-b", name, p, "origin/main",
+                env=dict(ENV, GIT_COMMITTER_DATE=f"@{int(when)} +0000"))
+            return p
+
+        def reflog(p):
+            return os.path.join(p, run(p, "git", "rev-parse", "--git-path",
+                                       "logs/HEAD").strip())
+
+        stale = add_at("stale", then)
+        fresh = add_at("fresh", time.time())
+        stale_log = reflog(stale)
+        for m in (stale, stale_log, fresh, reflog(fresh)):
+            os.utime(m, (then, then))
+        run(repo, "git", "reflog", "expire", "--expire=never", "--all")
+        expect(os.path.getmtime(stale_log) > then + 86400,
+               "reflog expiry rewrites the reflog file")
+        os.utime(reflog(fresh), (then, then))
+        out = run(repo, sys.executable, SCRIPT, "--repo", repo, "--all",
+                  "stale", "fresh")
+        print(out, end="")
+        expect("REMOVED stale" in out and not os.path.exists(stale),
+               "--all removes an idle tree whose reflog file was just rewritten")
+        expect("KEPT fresh: worked in" in out and os.path.isdir(fresh),
+               "--all keeps a tree whose last reflog entry is recent")
+
     for f in failures:
         print(f"FAIL prune-worktrees control: {f}", file=sys.stderr)
     if failures:
         return 1
     report_pass("prune-worktrees-controls",
                 f"{checked[0]} expectations: landed removed; unmerged, dirty, busy kept; "
-                "--all removes unlanded clean trees and keeps their branches",
+                "--all removes unlanded clean trees and keeps their branches, "
+                "and times them by the last reflog entry",
                 expectations=checked[0])
     return 0
 

@@ -1363,6 +1363,16 @@ condition below applies, and reports the land afterwards.
   after that guard is consumed or moved. `FrameRef` is declared
   `outlives_guard`, a trusted claim. Rejected: a mark on the parameter, `w:
   InUse[s] @ l` (B), where a forgotten mark is silent. [active] #2596 #2140
+- 2026-12-31 #2135 what closes it (maintainer, option A): #2135 stays open
+  until rule S2 of docs/MEMORY_MODEL.md section 10 is enforced (every authority
+  gives `&mut`, so two pins give two `&mut` of one record with no `unsafe`) and
+  the guard-beside-view rule holds. The claim "no data race" is stated only
+  after that. Once cells may remain a listed exception. Since 2027-01-01 the
+  guard-beside-view rule is the one of the next entry, and the once cells are
+  to get a write-only form of `guarded_by` after the write fixes of #2135
+  (option A of that day's judgement 68). Rejected: closing #2135 on its four
+  checkboxes and stating the rest as premises (B), and moving S2 into a closing
+  condition of #2131 (C). [active] #2135 #2131 #2972
 - 2027-01-01 #2135 a guard beside a writable view (maintainer, option E): a
   call that takes a guard while a writable view of what it protects is live is
   judged by the places the callee accesses, which is what the compiler does.
@@ -1406,3 +1416,21 @@ condition below applies, and reports the land afterwards.
   nothing used are deleted and no used row moves to assembly. Rejected: moving
   the 28 used rows that meet neither condition to .S helpers. [active] #2838
   #2803
+- 2026-12-30 #2677 the Chromebook (maintainer): the machine is an Acer
+  Chromebook Spin 511 R753T (board magolor), write protect Cr50 with a SuzyQ
+  cable. The model may change if this unit turns out to be faulty. [active]
+  #2677
+- 2027-01-02 #2678 use of the Chromebook (maintainer): the machine is for the
+  agents only; the maintainer does not use it, leaves it powered and switches
+  it off only when asked. The permission did not cover writing the firmware
+  flash. [active] #2678
+- 2027-01-02 #2679 how a kernel reaches the Chromebook (maintainer): a loader on
+  a USB stick receives the image over the application processor's UART, so the
+  stick is written once. Revisit when the kernel grows too large for that or the
+  machine has to boot on its own. Rejected for now: writing each new kernel into
+  the firmware flash. [active] #2679 #2678
+- 2027-01-02 #2678 the security chip (maintainer): `ccd reset factory` was run,
+  so every capability of the chip is open, no CCD password is set and flash
+  write protect is off. The machine holds none of the maintainer's secrets and
+  is not carried out. Close the capabilities before the machine is given away or
+  put to another use. [active] #2678

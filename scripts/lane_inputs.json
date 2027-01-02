@@ -90,7 +90,7 @@
    ],
    "paths": [
     "/usr/lib/python3/",
-    "/usr/lib/python3.12/"
+    "/usr/lib/python3.14/"
    ]
   },
   "qemu": {

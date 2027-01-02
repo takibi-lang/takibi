@@ -2856,8 +2856,16 @@ let affine_opaque_names = ref StringSet.empty
    and cast-away; affine alone permits weakening. *)
 let linear_opaque_names = ref StringSet.empty
 
-(* What a type promises beyond its bytes; see lib/byte_claim.ml. *)
-let byte_claim ?zero_variant (senv : senv) eenv (ty : Ast.type_expr) : Byte_claim.t =
+(* The declaring file of each private struct field, keyed by struct and
+   field. *)
+let private_struct_fields : (string * string, string) Hashtbl.t = Hashtbl.create 8
+
+(* What a type promises beyond its bytes; see lib/byte_claim.ml. [at] is the
+   operation that would write bytes into a value of the type, for the claim of
+   private fields (GitHub issue #2987); [None] where the caller asks about zero
+   bytes, permissions or publish records, which no file may write either. *)
+let byte_claim ?zero_variant ~(at : Lexing.position option) (senv : senv) eenv
+    (ty : Ast.type_expr) : Byte_claim.t =
   let held_kind = function
     | Some (Ast.KindAffine | Ast.KindLinear) -> true
     | Some Ast.KindPlain | None -> false in
@@ -2880,7 +2888,16 @@ let byte_claim ?zero_variant (senv : senv) eenv (ty : Ast.type_expr) : Byte_clai
       handle = (fun name -> StringSet.mem name !affine_opaque_names
                             || StringSet.mem name !linear_opaque_names);
       owner = (fun name -> held_kind (Hashtbl.find_opt indexed_struct_kinds name));
-      is_publish = Publish_registry.is_publish } ty
+      is_publish = Publish_registry.is_publish;
+      writes_only = (fun name ->
+        match at, StringMap.find_opt name senv with
+        | Some loc, Some (fields, _, _) ->
+            List.find_map (fun (field, _) ->
+              match Hashtbl.find_opt private_struct_fields (name, field) with
+              | Some file when not (Module_scope.visible ~decl_file:file loc) ->
+                  Some file
+              | Some _ | None -> None) fields
+        | None, _ | _, None -> None) } ty
 
 (* The ownership kind of a resolved type, once the program's declarations
    are registered. The flow checks and the common IR (lib/ir_lower.ml) ask
@@ -3484,7 +3501,6 @@ let check_private_overload (use_loc : Ast.loc) name key =
 let private_opaque_types : (string, string) Hashtbl.t = Hashtbl.create 8
 
 (* (struct name, private field name) -> declaring file. *)
-let private_struct_fields : (string * string, string) Hashtbl.t = Hashtbl.create 8
 
 (* A private Place(T) field holding linear state is a stable owner slot.
    It is never read, written, or addressed directly; place_take and
@@ -3554,7 +3570,7 @@ let rec contains_stable_owner_value_ty t = match repr t with
    an ordinary struct is stored by assigning that struct, so fields are
    followed. Pointers are not -- storing a pointer writes no record. *)
 let contains_publish_value_ty (senv : senv) t =
-  (byte_claim senv StringMap.empty (to_ast t)).publish <> None
+  (byte_claim ~at:None senv StringMap.empty (to_ast t)).publish <> None
 
 let publish_whole_store_message =
   "a publish record cannot be assigned as a whole: the store would write its \
@@ -3834,7 +3850,7 @@ let check_private_default_construction ~zeroed (senv : senv) loc ty =
 (* GitHub issue #906: a global without an initializer is zero-filled, so
    its type must admit the all-zero bit pattern. *)
 let check_zero_admissible (senv : senv) eenv loc name ty =
-  match (byte_claim senv eenv (to_ast ty)).zero with
+  match (byte_claim ~at:None senv eenv (to_ast ty)).zero with
   | None -> ()
   | Some why -> raise (TypeError (loc, Printf.sprintf
       "global '%s' has no initializer, so it starts zeroed, but its type \
@@ -3869,7 +3885,7 @@ let check_initializer_function (senv : senv) eenv fenv genv (f : Ast.func) =
    | Some ty when struct_instance (repr (of_ast ty)) <> None ->
        Option.iter (fun what -> fail f.def_loc
            (Printf.sprintf "it cannot make a permission (%s)" what))
-         (byte_claim senv eenv ty).owned
+         (byte_claim ~at:None senv eenv ty).owned
    | _ -> fail f.def_loc "its result must be a struct");
   let constant name =
     match StringMap.find_opt name genv with
@@ -4777,7 +4793,7 @@ let check_raw_claim_needs_unsafe senv eenv loc (src_ty : ty) (tgt : ty) =
   match tgt_pointee with
   | Some p when not (same_pointee p) ->
       check_private_handle_field senv loc (to_ast p);
-      (match (byte_claim senv eenv (to_ast p)).bytes with
+      (match (byte_claim ~at:(Some loc) senv eenv (to_ast p)).bytes with
        | None -> ()
        | Some why ->
            if !unsafe_depth > 0 then note_type_checker_unsafe_use ()
@@ -4818,7 +4834,7 @@ let check_raw_claim_needs_unsafe senv eenv loc (src_ty : ty) (tgt : ty) =
              if !unsafe_depth > 0 then note_type_checker_unsafe_use ()
              else raise (TypeError (loc,
                "erasing protected storage through a raw-pointer cast requires unsafe; its no_copy, guarded_by or publish boundary would be lost"));
-           (match (byte_claim senv eenv (to_ast sp)).bytes with
+           (match (byte_claim ~at:(Some loc) senv eenv (to_ast sp)).bytes with
             | None -> ()
             | Some why ->
                 if !unsafe_depth > 0 then note_type_checker_unsafe_use ()
@@ -4875,7 +4891,8 @@ let check_region_claims senv eenv loc fname (param_tys : ty list) =
     let n = String.length prefix in
     if String.starts_with ~prefix name
     then Some (String.sub name n (String.length name - n)) else None in
-  let claim_of elem = byte_claim senv eenv (region_element_type elem) in
+  let claim_of elem =
+    byte_claim ~at:(Some loc) senv eenv (region_element_type elem) in
   match after "region_bytes_typed__" fname, param_tys with
   | Some elem, _ ->
       Option.iter (fun why ->
@@ -6674,6 +6691,20 @@ and infer_expr_unrecorded senv eenv tyenv fenv (e : Ast.expr) : ty =
                              packed struct whose every byte pattern is valid; %s"
                             (to_string src_ty) (to_string tgt) why))
                       | None -> ());
+                     (* GitHub issue #2987: every byte pattern of such a
+                        header is a value of its fields' types, and its
+                        private fields are still not the caller's to write,
+                        neither here nor through `&T` read back. *)
+                     Option.iter (fun why ->
+                       if !unsafe_depth > 0 then note_type_checker_unsafe_use ()
+                       else raise (TypeError (e.loc, Printf.sprintf
+                         "viewing %s as %s lets arbitrary bytes stand for a \
+                          value whose type claims more than its bytes (%s); \
+                          write `unsafe { ... as %s }` to mark it (GitHub \
+                          issue #2987)"
+                         (to_string src_ty) (to_string tgt) why
+                         (to_string tgt))))
+                       (byte_claim ~at:(Some e.loc) senv eenv ast_pointee).bytes;
                      (match const_type_size senv ast_pointee with
                       | Some sz when n > 0 &&
                                      (n >= sz || (!Range_obligation.fault_overlay_short
@@ -8188,7 +8219,7 @@ and infer_expr_unrecorded senv eenv tyenv fenv (e : Ast.expr) : ty =
                      field '%s.%s' does not admit zero (%s); give the field a \
                      type that has a zero value (GitHub issue #2345)"
                     name field why)))
-                    (Byte_claim.zero_store (byte_claim senv eenv ty))) fields
+                    (Byte_claim.zero_store (byte_claim ~at:None senv eenv ty))) fields
             | None -> ());
            check_pointee_write_needs_unsafe senv eenv tyenv fenv record record_ty;
            let token = TStruct (Publish_registry.token_name name) in
@@ -8847,7 +8878,7 @@ and infer_expr_unrecorded senv eenv tyenv fenv (e : Ast.expr) : ty =
             | "zero_fill", (TSlice (p, _, _) | TPtr p | TRefMut p)
               when (match repr p with TVar _ -> false | _ -> true) ->
                 (match Byte_claim.zero_store
-                         (byte_claim ~zero_variant:false senv eenv (to_ast p)) with
+                         (byte_claim ~zero_variant:false ~at:None senv eenv (to_ast p)) with
                  | Some why ->
                      raise (TypeError (d.loc, Printf.sprintf
                        "zero_fill would store all-zero bytes into %s, whose \
@@ -10354,7 +10385,7 @@ and byte_view_cast senv eenv (e : Ast.expr) src_ty tgt el_want want_min want_acc
       raise (TypeError (e.loc, Printf.sprintf
         "cannot cast shared %s to writable %s; use `[]const u8`"
         (to_string src_ty) (to_string tgt)));
-    match (byte_claim senv eenv (to_ast pointee)).bytes with
+    match (byte_claim ~at:(Some e.loc) senv eenv (to_ast pointee)).bytes with
     | None -> ()
     | Some why ->
         if !unsafe_depth > 0 then note_type_checker_unsafe_use ()
