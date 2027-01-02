@@ -904,6 +904,21 @@ def unix_sockets():
     os.unlink(f"{path}2")
     os.unlink(path)
 
+    # A name without a slash in front is looked up from the working directory.
+    before = os.getcwd()
+    os.chdir(TMP)
+    try:
+        for name in "near.sock", "./near.sock":
+            with socket.socket(socket.AF_UNIX) as listener, socket.socket(socket.AF_UNIX) as client:
+                listener.bind(name)
+                listener.listen()
+                client.connect(name)
+                assert client.getpeername() == name
+            assert stat.S_ISSOCK(os.stat(f"{TMP}/near.sock").st_mode)
+            os.unlink(name)
+    finally:
+        os.chdir(before)
+
     async def over_asyncio():
         async def serve(reader, writer):
             writer.write(await reader.readline())

@@ -11102,8 +11102,12 @@ private fn syscall_unix_path_inode(reader: borrow &SyscallExt2Reader, slot: borr
         SyscallPathResult::Name(path) => { path }
     };
     let buffer = syscall_scratch[slot.index].path_buffer as [u8; SYSCALL_PATH_MAX..];
+    let start: usize = match kernel_syscall_path_start(LINUX_AT_FDCWD, buffer[0] == 0x2F) {
+        SyscallPathStart::Errno(errno) => { return SyscallAttributeTarget::Errno(errno); }
+        SyscallPathStart::Inode(directory) => { directory }
+    };
     let path: []u8 = buffer[span.start..<span.limit];
-    match ext2_lookup_path_last_from(&mount, EXT2_ROOT_INODE, EXT2_ROOT_INODE, path, Ext2LastLink::Follow) {
+    match ext2_lookup_path_last_from(&mount, EXT2_ROOT_INODE, start, path, Ext2LastLink::Follow) {
         Ext2PathResult::Invalid => { return SyscallAttributeTarget::Errno(LINUX_EINVAL); }
         Ext2PathResult::NotDirectory => { return SyscallAttributeTarget::Errno(LINUX_ENOTDIR); }
         Ext2PathResult::NotFound => { return SyscallAttributeTarget::Errno(LINUX_ENOENT); }
