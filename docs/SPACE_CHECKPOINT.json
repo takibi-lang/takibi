@@ -2,11 +2,11 @@
   "date": "2027-01-02",
   "event": "incremental",
   "decision": "measured",
-  "source_sha256": "ed86efb7975717424fce81afd3a20b947528662e48ad1a00fd8af2449ae353ff",
-  "workload": "A working directory per thread group, chdir, fchdir and getcwd.",
+  "source_sha256": "46f356b033d93102c56f50d121ff809b844a36d05ece066a86997fdb124100a7",
+  "workload": "symlinkat, linkat, unlink and rename of symlinks, long symlink targets.",
   "evidence": [
-    "docs/WORKING_DIRECTORY_SPACE_2027-01-02.txt"
+    "docs/SYMLINK_LINK_SPACE_2027-01-02.txt"
   ],
-  "assessment": "One inode number per thread group; no allocation class.",
+  "assessment": "A symlink over 59 bytes takes one data block, as on Linux; no kernel pool or record is added.",
   "next_trigger": "A block device on the SoC's board (SD card or flash), smaller block caches for the riscv32 images, fewer stack runs there, a second hart, or another change that adds storage, an allocation class or a feature."
 }
