@@ -21,7 +21,7 @@ fn expect(label: []const u8, ok: bool) {
 fn is_old_call(number: usize) -> bool {
     match number {
         2 | 4 | 6 | 7 | 21 | 22 | 23 | 33 | 34 | 37 | 57 | 58 | 82 | 83 | 84 |
-        85 | 87 | 89 | 90 | 111 | 201 | 235 => { return true; }
+        85 | 86 | 87 | 88 | 89 | 90 | 111 | 201 | 235 => { return true; }
         _ => { return false; }
     }
 }
@@ -210,6 +210,8 @@ fn app_main() {
     expect(bs"mkdir: ", becomes(83, 34, cwd, 11, 22, 0));
     expect(bs"rmdir: ", becomes(84, 35, cwd, 11, 0x200, 0));
     expect(bs"unlink: ", becomes(87, 35, cwd, 11, 0, 0));
+    expect(bs"link: ", becomes(86, 37, cwd, 11, cwd, 22));
+    expect(bs"symlink: ", becomes(88, 36, 11, cwd, 22, 0));
     expect(bs"readlink: ", becomes(89, 78, cwd, 11, 22, 33));
     expect(bs"chmod: ", becomes(90, 53, cwd, 11, 22, 0));
     // clone(flags, stack, ptid, tls, ctid)

@@ -31,9 +31,10 @@
 // change; a limitation that goes stale here is worse than none.
 // - EVERY FIELD IS UNDER THE PIPE'S OWN TaskMutex, through a linear
 //   PipeOwner minted by pipe_take and discharged by pipe_put or the free in
-//   pipe_end_close. The lock is held across the user copy (that is why it is
-//   a TaskMutex, kernel/lib/task_mutex.tkb), so no interrupt handler may
-//   take it, and nothing here is reached from one. A preempted holder and a
+//   pipe_end_close. The lock is held across the user copy, and by splice to
+//   a file across the ext2 write under the mutation lock, which is taken first
+//   (that is why it is a TaskMutex, kernel/lib/task_mutex.tkb), so no interrupt
+//   handler may take it, and nothing here is reached from one. A preempted holder and a
 //   same-core waiter both make progress under preemption: since #1586 the
 //   waiter sleeps instead of spinning (the review at the end, #1626 S5).
 // - WRITERS ARE WOKEN AT PIPE_ATOMIC_BYTES OF ROOM, as Linux wakes them when a
@@ -1159,6 +1160,42 @@ fn pipe_consume(owner: borrow PipeOwner[p, pipe], amount: usize) -> PipeChange[p
     record.taken = record.taken + amount;
     let mut change: PipeChange[pipe] = { before == false && pipe_writable(record) };
     return change;
+}
+
+// GitHub issue #2659: the first `amount` bytes, which stay, into `out`; and bytes
+// of `from` behind the others, for which there is a place reserved. How many.
+fn pipe_bytes_out(pipe: borrow &Pipe, out: borrow []u8, amount: usize) -> usize {
+    let mut done: usize = 0;
+    while (done < amount) {
+        let mut span: ByteRingSpan = byte_ring_span(&pipe.ring, done, amount - done);
+        if (pipe_bytes_copy(out, done, byte_ring_bytes(&pipe.ring, span.page), span.offset, span.length) ==
+            false) { return done; }
+        done = done + span.length;
+    }
+    return done;
+}
+
+fn pipe_bytes_in(pipe: borrow &Pipe, from: borrow []const u8, amount: usize) -> usize {
+    let first: usize = byte_ring_length(&pipe.ring);
+    let mut done: usize = 0;
+    while (done < amount) {
+        let mut span: ByteRingSpan = byte_ring_span(&pipe.ring, first + done, amount - done);
+        if (pipe_bytes_copy(byte_ring_bytes(&pipe.ring, span.page), span.offset, from, done, span.length) ==
+            false) { return done; }
+        done = done + span.length;
+    }
+    return done;
+}
+
+// Copies `count` bytes; false when either side has not so many there.
+private fn pipe_bytes_copy(target: borrow []u8, to: usize, source: borrow []const u8, from: usize,
+                           count: usize) -> bool {
+    if (count == 0 || to > target.len || from > source.len) { return false; }
+    let place = target[to..<target.len];
+    let bytes = source[from..<source.len];
+    if (count > place.len || count > bytes.len) { return false; }
+    slice_copy(place, bytes[0..<count]);
+    return true;
 }
 
 // How much of a write to do now, with `left` bytes to go: all of it when it

@@ -117,9 +117,14 @@ MUTATING_ARMS = {
     MKDIR_TAKE: "taken inline by REGISTRAR for ordinary mkdirat (34), unlinkat (35), "
                 "renameat (38), truncate (45), ftruncate (46), and "
                 "openat with O_CREAT or O_TRUNC (56, #967/#1016)",
-    "syscall_attributes": "fchmod (52), fchmodat (53) and utimensat (88)",
+    "syscall_make_name": "symlinkat (36) and linkat (37)",
+    "syscall_chmod": "fchmod (52) and fchmodat (53)",
+    "syscall_chown": "fchownat (54) and fchown (55)",
+    "syscall_utimensat": "utimensat (88)",
     "syscall_unix_bind": "bind (200)",
     "syscall_truncate_parked": "truncate (45) to a retained inode",
+    "syscall_copy_file_range": "copy_file_range (285), which is no reader (#2659)",
+    "syscall_splice": "splice (76), which is no reader (#2659)",
     "kernel_syscall_private": "the test root's private calls (0x0100_0000.., "
                               "#1726, #1743): tag 31's deferred-reclaim fixture "
                                    "(#1626), whose try never waits",

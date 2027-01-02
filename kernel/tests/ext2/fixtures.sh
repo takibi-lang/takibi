@@ -292,7 +292,33 @@ fixture_symlinks() {
         *"Symbolic link loop"*|*"Too many levels of symbolic links"*) ;;
         *) return 1 ;;
     esac
+    # GitHub issue #2632: a link has its own owner, and the file it names another.
+    # The owners are those of the account that made the image.
+    link_owner=$(busybox stat -c '%u:%g' /lib/symlink-file)
+    file_owner=$(busybox stat -L -c '%u:%g' /lib/symlink-file)
+    busybox chown -h 3:4 /lib/symlink-file || return 1
+    [ "$(busybox stat -c '%u:%g' /lib/symlink-file)" = "3:4" ] || return 1
+    [ "$(busybox stat -L -c '%u:%g' /lib/symlink-file)" = "$file_owner" ] || return 1
+    busybox chown -h "$link_owner" /lib/symlink-file || return 1
+    # GitHub issue #2630: a directory is a working directory under its own name,
+    # whatever link led there.
+    [ "$(cd -P /lib/symlink-dir && busybox pwd -P && ./echo from-there)" = "/bin
+from-there" ] || return 1
     [ "$(/lib/symlink-dir/echo through-symlink-dir)" = "through-symlink-dir" ] || return 1
+    # GitHub issue #2628: the same made here, a target longer than an inode
+    # holds and a second name included, then renamed over and removed.
+    at=/links-made
+    busybox mkdir $at || return 1
+    far=/lib/../lib/../lib/../lib/../lib/../lib/../lib/../lib/../lib/symlink-file
+    busybox ln -s ../hello.txt $at/near && busybox ln -s $far $at/far || return 1
+    busybox ln $at/near $at/twice || return 1
+    [ "$(cat $at/near)$(cat $at/far)" = "hello from ext2hello from ext2" ] || return 1
+    [ "$(busybox stat -c '%F %s %h' $at/near $at/far)" = "symbolic link 12 2
+symbolic link 73 1" ] || return 1
+    busybox ln -s near $at/far 2>/dev/null && return 1
+    busybox mv $at/far $at/twice || return 1
+    [ "$(busybox readlink $at/twice)$(busybox stat -c %h $at/near)" = "${far}1" ] || return 1
+    busybox rm $at/near $at/twice && busybox rmdir $at || return 1
 }
 fixture_symlinks
 report symlink $?

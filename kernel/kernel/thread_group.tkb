@@ -37,6 +37,9 @@ struct ThreadGroupExec {
     mask: u64;
 }
 
+// Inode 1 holds a volume's bad blocks, so no directory has it.
+const THREAD_GROUP_CWD_GONE: usize = 1;
+
 struct ThreadGroup {
     // The records that name this group. The last one frees it.
     private members: usize;
@@ -52,6 +55,9 @@ struct ThreadGroup {
     // GitHub issue #1147: umask(2)'s mask, stored XORed with Linux's initial
     // 0022, which a zeroed group therefore has. execve keeps it.
     private umask_from_default: usize;
+    // GitHub issue #2630: the ext2 inode of the working directory, which execve
+    // keeps too. 0 is the root, and THREAD_GROUP_CWD_GONE one that was removed.
+    private cwd: usize;
     private signals: ProcessSignals;
     // Left for the leader, or taken by it and not over: it cannot fail any
     // more, for the thread that made the call has ended.
@@ -344,6 +350,16 @@ fn thread_group_set_umask_word(guard: borrow ProcessRunGuard[&scheduled_process_
     thread_group_locked(guard, member).umask_from_default = word;
 }
 
+fn thread_group_cwd(guard: borrow ProcessRunGuard[&scheduled_process_run_lock],
+                    member: ProcessHandle) -> usize {
+    return thread_group_locked(guard, member).cwd;
+}
+
+fn thread_group_set_cwd(guard: borrow ProcessRunGuard[&scheduled_process_run_lock],
+                        member: ProcessHandle, inode: usize) {
+    thread_group_locked(guard, member).cwd = inode;
+}
+
 // What a forked process's group has of its parent's, written in the hold that
 // publishes the process.
 fn thread_group_inherit(guard: borrow ProcessRunGuard[&scheduled_process_run_lock],
@@ -352,12 +368,14 @@ fn thread_group_inherit(guard: borrow ProcessRunGuard[&scheduled_process_run_loc
     // of the child follow from the actions.
     let source: &ThreadGroup = thread_group_locked(guard, parent);
     let umask: usize = source.umask_from_default;
+    let cwd: usize = source.cwd;
     let mut actions: [SignalAction; PROCESS_SIGNAL_ACTIONS];
     for index: usize in 0..<PROCESS_SIGNAL_ACTIONS {
         actions[index] = process_signal_action(&source.signals, index);
     }
     let copy: &mut ThreadGroup = thread_group_locked(guard, child);
     copy.umask_from_default = umask;
+    copy.cwd = cwd;
     for index: usize in 0..<PROCESS_SIGNAL_ACTIONS {
         process_signal_action_store(&copy.signals, index, actions[index]);
     }

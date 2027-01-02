@@ -265,7 +265,9 @@ fn stack_round(name: []const u8, end: RoundEnd, settled: bool) -> bool {
         bs"a page was freed twice") && ok;
     match end {
         RoundEnd::Pages => {
-            ok = stack_expect(total - full_live < STACK_PAGES && made < open,
+            // A process also takes the root of its address space, and now and then
+            // pages for the records of several, so a few more than a stack's may be left.
+            ok = stack_expect(total - full_live < 2 * STACK_PAGES && made < open,
                 bs"the pages did not run out first") && ok;
         }
         RoundEnd::Slots => {

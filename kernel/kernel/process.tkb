@@ -11534,6 +11534,65 @@ fn kernel_process_current_set_umask(
     process_run_unlock(guard);
 }
 
+// GitHub issue #2630: the working directory's inode as the thread group keeps it, 0
+// for the root, which is also the kernel's own.
+fn kernel_process_current_cwd() -> usize {
+    let mut inode: usize = 0;
+    match kernel_process_current_read() {
+        ProcessCurrentRead::Idle => {}
+        ProcessCurrentRead::Running(current_task) => {
+            let guard = process_run_lock();
+            inode = thread_group_cwd(guard, current_task);
+            process_run_unlock(guard);
+        }
+    }
+    return inode;
+}
+
+// The caller is an ext2 reader since it found the directory, so that it was not
+// removed meanwhile.
+fn kernel_process_current_set_cwd(
+        current_authority: borrow ProcessCurrent[current_process, ProcessState::Running], inode: usize) {
+    let guard = process_run_lock();
+    thread_group_set_cwd(guard, process_current_handle(current_authority), inode);
+    process_run_unlock(guard);
+}
+
+private fn process_cwd_forget(guard: borrow ProcessRunGuard[&scheduled_process_run_lock],
+                              slot: ProcessSlot, inode: usize) {
+    match scheduled_process_handle_of_slot(guard, slot) {
+        ProcessHandleOfSlot::Absent => {}
+        ProcessHandleOfSlot::Live(thread) => {
+            if (thread_group_cwd(guard, thread) == inode) {
+                thread_group_set_cwd(guard, thread, THREAD_GROUP_CWD_GONE);
+            }
+        }
+    }
+}
+
+// The directory was removed, in the caller's hold of the ext2 mutation lock: who is
+// in it has no working directory any more, so that the inode can be another file's.
+// A fork copies its parent's in the hold that publishes the child.
+fn kernel_process_cwd_removed(inode: usize) {
+    let guard = process_run_lock();
+    let mut cursor = scheduled_process_first_slot();
+    let mut walking: bool = true;
+    while (walking) {
+        match cursor {
+            ProcessSlotCursor::Done => { walking = false; }
+            ProcessSlotCursor::At(slot) => {
+                // A record that is published has a group, and a child that is still
+                // being made has its parent's directory in it.
+                if (scheduled_process_record_state_locked(guard, slot) != ProcessSlotState::Free) {
+                    process_cwd_forget(guard, slot, inode);
+                }
+                cursor = scheduled_process_next_slot(slot);
+            }
+        }
+    }
+    process_run_unlock(guard);
+}
+
 // GitHub issue #1176: the current process's ids; root when no process
 // is current (the kernel's own boot-time calls).
 fn kernel_process_current_credentials() -> ProcessCredentials {
