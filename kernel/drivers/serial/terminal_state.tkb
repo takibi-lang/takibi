@@ -16,6 +16,7 @@
 use "kernel/drivers/serial/terminal.tkb";
 use "kernel/drivers/serial/uart_rx_ring.tkb";
 use "kernel/lib/execution_model.tkb";
+use "kernel/lib/wait_queue.tkb";
 use "kernel/mm/page.tkb";
 use "kernel/kernel/process_run_guard.tkb";
 
@@ -30,6 +31,52 @@ struct TerminalStateStore {
 }
 private let mut terminal_state_store: TerminalStateStore;
 private region let mut terminal_state_frames: [PageFrame; 3];
+
+// GitHub issue #1957: who polls this terminal, for input and for room, as
+// Linux's tty_struct has read_wait and write_wait. Two heads, so that output
+// that drains wakes nobody who waits for input. Zeroed is empty.
+struct TerminalPollers {
+    private input: WaitQueueHead guarded_by(scheduled_process_run_lock);
+    private output: WaitQueueHead guarded_by(scheduled_process_run_lock);
+}
+private let mut terminal_pollers: TerminalPollers;
+
+private fn terminal_poll_input(guard: borrow ProcessRunGuard[&scheduled_process_run_lock])
+        -> &mut WaitQueueHead @ &scheduled_process_run_lock {
+    return &guarded_ref(guard, terminal_pollers.input);
+}
+
+private fn terminal_poll_output(guard: borrow ProcessRunGuard[&scheduled_process_run_lock])
+        -> &mut WaitQueueHead @ &scheduled_process_run_lock {
+    return &guarded_ref(guard, terminal_pollers.output);
+}
+
+// A poller's entry on one of the two heads, before it looks at the terminal.
+fn terminal_poll_add(guard: borrow ProcessRunGuard[&scheduled_process_run_lock],
+        table: sink PollTable[waiter], entries: borrow [usize; POLL_TABLE_WORDS..],
+        key: usize, output: bool) -> PollTable[waiter] {
+    if (output) {
+        let (added, after) = poll_table_add(table, entries, terminal_poll_output(guard), key, 1);
+        return after;
+    }
+    let (listed, next) = poll_table_add(table, entries, terminal_poll_input(guard), key, 0);
+    return next;
+}
+
+fn terminal_poll_remove(guard: borrow ProcessRunGuard[&scheduled_process_run_lock],
+        table: sink PollTable[waiter], entries: borrow [usize; POLL_TABLE_WORDS..],
+        index: usize, output: bool) -> PollTable[waiter] {
+    if (output) { return poll_table_remove(table, entries, index, terminal_poll_output(guard)); }
+    return poll_table_remove(table, entries, index, terminal_poll_input(guard));
+}
+
+// One step of a walk of one of the two heads (wait_queue_wake_from). The wake
+// is kernel_process_terminal_poll_wake's.
+fn terminal_poll_wake_from(guard: borrow ProcessRunGuard[&scheduled_process_run_lock],
+        output: bool, from: usize) -> WaitQueueWakeStep {
+    if (output) { return wait_queue_wake_from(terminal_poll_output(guard), from); }
+    return wait_queue_wake_from(terminal_poll_input(guard), from);
+}
 
 // The first use makes the record: no boot step has to come first.
 private fn terminal_state_take(guard: borrow ProcessRunGuard[&scheduled_process_run_lock])

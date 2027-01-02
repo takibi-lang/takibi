@@ -6015,11 +6015,9 @@ fn syscall_read_segment_with(reader: borrow &SyscallExt2Reader, slot: borrow Sys
         return SyscallIoResult::Transferred(copied);
 }
 
-// ppoll(2) readiness for one fd: (is_valid_fd, revents). fd 0 checks the
-// real UART RX ring (kernel_uart_rx_pending()). Its concrete BusyBox ash
-// form -- one stdin pollfd and a null timeout -- waits on the retained
-// interrupt event until the UART RX IRQ publishes a byte. Mixed fd sets and
-// finite timeouts remain out of scope for this first real wait path.
+// ppoll(2) readiness for one fd: (is_valid_fd, revents). The terminal checks
+// the real UART RX ring (terminal_rx_pending). How a call waits for what is
+// not ready is syscall_ppoll_in_place's.
 // Connected TCP fds
 // check already-buffered data read-only (no mutation, so no risk to the
 // proven TCP send/receive paths). Regular files and directories are always
@@ -6073,7 +6071,8 @@ fn syscall_poll_fd_ready(fd: usize) -> (bool, usize) {
         UnifiedFdKind::SocketPair => { return (true, syscall_socket_pair_mask(process, fd)); }
         UnifiedFdKind::Epoll => {
             let (address, generation) = unified_epoll_lookup(process, fd);
-            if (syscall_epoll_ready(address, generation)) { return (true, POLLIN); }
+            let (ready, terminal) = syscall_epoll_ready(address, generation);
+            if (ready) { return (true, POLLIN); }
             return (true, 0);
         }
         UnifiedFdKind::EventFd => { return (true, syscall_event_fd_bits(process, fd)); }
@@ -6626,8 +6625,10 @@ const PPOLL_NOTE_EPOLL: usize = 0x80000;
 const PPOLL_NOTE_EVENT: usize = 0x100000;
 const PPOLL_NOTE_PTY_MASTER: usize = 0x200000;
 const PPOLL_NOTE_PTY_SLAVE: usize = 0x400000;
+// The one UART terminal, which has no record to name.
+const PPOLL_NOTE_TERMINAL: usize = 0x800000;
 
-// GitHub issue #1957 slice 2b: one pipe or socket of an in-place ppoll's set,
+// GitHub issue #1957 slice 2b: one descriptor of an in-place ppoll's set,
 // for its registration: (address, generation, events | PPOLL_NOTE_*).
 private fn syscall_ppoll_note(out: &mut SyscallPpollPipeWait,
         polled: borrow [usize; POLL_TABLE_WORDS..], fd: usize, events: usize) {
@@ -6652,6 +6653,10 @@ private fn syscall_ppoll_note(out: &mut SyscallPpollPipeWait,
         let mut side: usize = PPOLL_NOTE_PTY_SLAVE;
         if (pty.master) { side = PPOLL_NOTE_PTY_MASTER; }
         syscall_ppoll_note_add(out, polled, (pty.address, pty.generation), word | side);
+        return;
+    }
+    if (kernel_syscall_terminal_is_open(fd)) {
+        syscall_ppoll_note_add(out, polled, (0, 0), word | PPOLL_NOTE_TERMINAL);
         return;
     }
     let mut kind: usize = 0;
@@ -6761,7 +6766,18 @@ private fn syscall_ppoll_register(table: sink PollTable[waiter],
     }
     if ((word & PPOLL_NOTE_EPOLL) != 0) {
         let after = epoll_poll_add(address, generation, table, entries, address | PPOLL_KEY_EPOLL);
-        return (after, (events & POLLIN) != 0 && syscall_epoll_ready(address, generation));
+        if ((events & POLLIN) == 0) { return (after, false); }
+        let (ready, terminal) = syscall_epoll_ready(address, generation);
+        if (ready || terminal == 0) { return (after, ready); }
+        // An instance cannot wait on the terminal's queues as it does on a
+        // record's: their walk holds the run lock, and the walk of an
+        // instance's own waiters takes epoll_wait_lock, which comes before it.
+        // So its waiter is on them itself. An item that is added later wakes
+        // the waiter (epoll_notify), which then comes here again.
+        return syscall_ppoll_register_terminal(after, entries, terminal);
+    }
+    if ((word & PPOLL_NOTE_TERMINAL) != 0) {
+        return syscall_ppoll_register_terminal(table, entries, events);
     }
     let reader: bool = (word & PPOLL_NOTE_READER) != 0;
     let PipeTakeResult::Ready(owner) = pipe_take_parked(address, generation, frame, original) else {
@@ -6792,10 +6808,30 @@ private fn syscall_ppoll_register(table: sink PollTable[waiter],
     return (after, (mask & (events | POLLERR | POLLHUP)) != 0);
 }
 
+// The terminal's half of syscall_ppoll_register: an entry on each queue that
+// `events` needs, as n_tty_poll waits on read_wait and write_wait, and then the
+// look. A POLLOUT look takes the console lock, so it is not under the hold of
+// the entries; a change after them finds them.
+private fn syscall_ppoll_register_terminal(table: sink PollTable[waiter],
+        entries: borrow [usize; POLL_TABLE_WORDS..], events: usize) -> (PollTable[waiter], bool) {
+    let mut after = table;
+    let guard = process_run_lock();
+    if ((events & POLLIN) != 0) {
+        after = terminal_poll_add(guard, after, entries, PPOLL_KEY_TERMINAL, false);
+    }
+    if ((events & POLLOUT) != 0) {
+        after = terminal_poll_add(guard, after, entries, PPOLL_KEY_TERMINAL, true);
+    }
+    process_run_unlock(guard);
+    return (after, (syscall_terminal_poll_bits() & events) != 0);
+}
+
 // In a table's key, the bit of the record's address, always 0 there, that says
-// the record is a socket's, and the one that says it is an epoll instance.
+// the record is a socket's, and the one that says it is an epoll instance. The
+// terminal has a key of its own, whose generation says which of its queues.
 const PPOLL_KEY_SOCKET: usize = 1;
 const PPOLL_KEY_EPOLL: usize = 2;
+const PPOLL_KEY_TERMINAL: usize = 4;
 
 // Takes entry `index` off its record.
 private fn syscall_ppoll_unregister(table: sink PollTable[waiter],
@@ -6804,6 +6840,12 @@ private fn syscall_ppoll_unregister(table: sink PollTable[waiter],
         -> PollTable[waiter] !{may_block, requires_irq_unmasked} {
     let (live, address, generation) = poll_table_key(entries, index);
     if (live == false) { return table; }
+    if (address == PPOLL_KEY_TERMINAL) {
+        let guard = process_run_lock();
+        let after = terminal_poll_remove(guard, table, entries, index, generation != 0);
+        process_run_unlock(guard);
+        return after;
+    }
     if ((address & PPOLL_KEY_EPOLL) != 0) {
         return epoll_poll_remove(address & ~PPOLL_KEY_EPOLL, generation, table, entries, index);
     }
@@ -7062,8 +7104,8 @@ private noinline fn syscall_pselect(reader: borrow &mut SyscallExt2Reader, frame
 // D40 extended): ppoll with descriptors on a frame, as Linux's do_sys_poll
 // runs it (fs/select.c): one scan pass; a ready count returns; otherwise a
 // pending signal returns EINTR (never restarted, signal(7)), an expired
-// deadline 0; otherwise the call registers on every noted pipe's wait
-// queue (one linear PollTable), looks at each again under its lock, and
+// deadline 0; otherwise the call registers on every noted descriptor's wait
+// queue (one linear PollTable), looks at each again after that, and
 // sleeps in place (ProcessWaitReason::PollTable) until a walk, a tick or a
 // signal ends the sleep; then it removes every entry and scans again.
 // Registration is per pass, where Linux registers on the first pass only.
@@ -7076,9 +7118,13 @@ private noinline fn syscall_pselect(reader: borrow &mut SyscallExt2Reader, frame
 // through stays pending (restore_saved_sigmask_unless). The time left is
 // written back on every return but an error, unless the timeout was zero.
 //
-// A set of one descriptor that is not a pipe, with no sigmask, keeps the
-// rewinding waits it had (the terminal's UartRx, a socket's NetRx), whose
-// sources have no wait queue yet.
+// One descriptor of the terminal that waits for input alone, with no timeout
+// and no sigmask, keeps the rewinding wait it had (UartRx), which no tick wakes:
+// it is how an idle shell waits.
+//
+// The wake at every tick (#1970) is left for what no walk tells of: a
+// descriptor past POLL_TABLE_ENTRIES, a queue with no room, a timerfd's expiry,
+// the end of a pidfd's process, and the call's own deadline.
 //
 // GitHub issue #1979: pselect6 is the same call with another way to name the
 // descriptors and to answer: `source` says which scan a pass runs.
@@ -7251,13 +7297,40 @@ private fn syscall_ppoll_in_place(reader: borrow &mut SyscallExt2Reader, frame: 
         if (poll_table_end(table) == false) {
             kernel_boot_log(bs"ppoll: a poll table ended with an entry still registered\n");
         }
-        if (nfds > 1 && kernel_process_current_poll_walk_woke() &&
-            syscall_pipe_probe_command() &&
-            syscall_test_evidence_record_ppoll_walk_wake()) {
-            kernel_boot_log(bs"ppoll: a pipe write woke a two-pipe ppoll before the next tick\n");
+        if (kernel_process_current_poll_walk_woke()) {
+            syscall_ppoll_walk_evidence(nfds, polled[2]);
         }
     }
     return SyscallAction::Unreachable;
+}
+
+// A walk, not a tick or a signal, ended a sleep: said once for each kind of set
+// that a probe makes. `word` is the first noted descriptor's.
+private noinline fn syscall_ppoll_walk_evidence(nfds: usize, word: usize) {
+    if (nfds > 1 && syscall_pipe_probe_command()) {
+        if (syscall_test_evidence_record_ppoll_walk_wake()) {
+            kernel_boot_log(bs"ppoll: a pipe write woke a two-pipe ppoll before the next tick\n");
+        }
+        return;
+    }
+    if ((word & (PPOLL_NOTE_TERMINAL | PPOLL_NOTE_EPOLL)) == 0 || syscall_terminal_ppoll_probe() == false) {
+        return;
+    }
+    if ((word & PPOLL_NOTE_EPOLL) != 0) {
+        if (syscall_test_evidence_record_ppoll_terminal_wake(2)) {
+            kernel_boot_log(bs"ppoll: input woke an epoll instance's waiter before the next tick\n");
+        }
+    } else if ((word & POLLOUT) != 0) {
+        if (syscall_test_evidence_record_ppoll_terminal_wake(3)) {
+            kernel_boot_log(bs"ppoll: room for output woke a ppoll before the next tick\n");
+        }
+    } else if (nfds > 1) {
+        if (syscall_test_evidence_record_ppoll_terminal_wake(1)) {
+            kernel_boot_log(bs"ppoll: input woke a ppoll of the terminal and a pipe before the next tick\n");
+        }
+    } else if (syscall_test_evidence_record_ppoll_terminal_wake(0)) {
+        kernel_boot_log(bs"ppoll: input woke a timed ppoll of the terminal before the next tick\n");
+    }
 }
 
 // ppoll's own way in. The variant is built here, not in the dispatcher, whose
@@ -7314,15 +7387,17 @@ private fn syscall_epoll_item_object(item: EpollItem) -> UnifiedObjectHandle {
 }
 
 // What an item has to report, 0 for nothing. Its entries on the records come
-// first, so that a change after this look wakes who waits.
+// first, so that a change after this look wakes who waits. The terminal takes no
+// entry of an item's: the second answer is the events that an item of it waits
+// for, which the waiter itself registers for (syscall_ppoll_register).
 private fn syscall_epoll_item_bits(owner: borrow EpollOwner[p, epoll],
-                                   index: {0..<EPOLL_ITEMS as usize}) -> usize {
+                                   index: {0..<EPOLL_ITEMS as usize}) -> (usize, usize) {
     let mut item: EpollItem = epoll_item(owner, index);
-    if (item.used == false) { return 0; }
+    if (item.used == false) { return (0, 0); }
     let mut records: UnifiedPollRecords = unified_object_poll_records(syscall_epoll_item_object(item));
     if (records.kind == UnifiedFdKind::Empty) {
         epoll_item_drop(owner, index);
-        return 0;
+        return (0, 0);
     }
     let mut record: usize = records.address;
     if (record != 0 && records.kind == UnifiedFdKind::Socket) { record = record | EPOLL_WATCH_SOCKET; }
@@ -7331,21 +7406,30 @@ private fn syscall_epoll_item_bits(owner: borrow EpollOwner[p, epoll],
     item.first = epoll_watch_move(owner, item.first, record, records.generation);
     item.second = epoll_watch_move(owner, item.second, records.write_address, records.write_generation);
     epoll_item_set(owner, index, item);
-    if (item.armed == false) { return 0; }
-    return syscall_poll_records_bits(&records) & ((item.events as usize) | POLLERR | POLLHUP);
+    if (item.armed == false) { return (0, 0); }
+    let mut terminal: usize = 0;
+    if (records.kind == UnifiedFdKind::Terminal) { terminal = (item.events as usize) & (POLLIN | POLLOUT); }
+    return (syscall_poll_records_bits(&records) & ((item.events as usize) | POLLERR | POLLHUP), terminal);
 }
 
-private fn syscall_epoll_ready(address: usize, generation: usize) -> bool {
+// Whether an item is ready, and when none is, the events that the instance's
+// items of the terminal wait for.
+private fn syscall_epoll_ready(address: usize, generation: usize) -> (bool, usize) {
     let EpollTakeResult::Ready(owner) = epoll_take(address, generation) else {
-        EpollTakeResult::Missing => { return true; }
+        EpollTakeResult::Missing => { return (true, 0); }
     };
     let room: usize = epoll_room(owner);
     let mut ready: bool = false;
+    let mut terminal: usize = 0;
     for index: usize in 0..<EPOLL_ITEMS {
-        if (index < room && ready == false && syscall_epoll_item_bits(owner, index) != 0) { ready = true; }
+        if (index < room && ready == false) {
+            let (bits, waits) = syscall_epoll_item_bits(owner, index);
+            if (bits != 0) { ready = true; }
+            terminal = terminal | waits;
+        }
     }
     epoll_put(owner);
-    return ready;
+    return (ready, terminal);
 }
 
 // Reports up to `maxevents` items that are ready, and says how many.
@@ -7369,7 +7453,7 @@ private fn syscall_epoll_scan(
         let index: {0..<EPOLL_ITEMS as usize} = step % EPOLL_ITEMS;
         let turn: bool = (step < EPOLL_ITEMS) == (index >= start);
         if (index < room && turn && count < most && fault == false) {
-            let bits: usize = syscall_epoll_item_bits(owner, index);
+            let (bits, waits) = syscall_epoll_item_bits(owner, index);
             if (bits != 0) {
                 let mut item: EpollItem = epoll_item(owner, index);
                 let at: usize = count * LINUX_EPOLL_EVENT_BYTES;
@@ -7601,31 +7685,33 @@ private fn syscall_pipe_probe_command() -> bool {
     return matches;
 }
 
-// Whether ppoll takes the in-place sleep: descriptors, a frame to sleep
-// on, and either a sigmask, several descriptors, or one that is a pipe. A
-// pollfd array that cannot be read goes the other way, which answers EFAULT.
+// Whether ppoll takes the in-place sleep: every set of descriptors does, except
+// the terminal alone, asked for input with no timeout and no sigmask, whose
+// UartRx wait has an event wake and no tick (syscall_ppoll_in_place). It names
+// that one shape, not those that sleep in place: a kind of file that such a list
+// did not have slept to its deadline, or not at all. A pollfd array that cannot
+// be read goes the other way too, which answers EFAULT.
 private fn syscall_ppoll_in_place_wanted(
         current_authority: borrow ProcessCurrent[current_process, ProcessState::Running],
-        fds_address: usize, nfds: usize, sigmask_address: usize)
+        fds_address: usize, nfds: usize, timeout_address: usize, sigmask_address: usize)
         -> bool {
     if (nfds == 0) { return false; }
-    if (nfds > 1 || sigmask_address != 0) { return true; }
+    if (nfds > 1 || timeout_address != 0 || sigmask_address != 0) { return true; }
     match user_range_check_read(current_authority, fds_address, sizeof(Pollfd)) {
         UserReadRangeResult::Fault => { return false; }
         UserReadRangeResult::Ok(range) => {
-            let (read_ok, fd_raw) = user_read_u32(range, offsetof(Pollfd, fd));
-            if (read_ok == false || fd_raw >= 0x80000000) { return false; }
-            let (address, generation) = kernel_socket_transport(fd_raw as usize);
-            let (epoll, epoll_generation) =
-                unified_epoll_lookup(kernel_syscall_process_key(), fd_raw as usize);
-            return address != 0 || epoll != 0 || kernel_syscall_pipe_is_open(fd_raw as usize) ||
-                syscall_kind_is_event(unified_fd_kind(kernel_syscall_process_key(), fd_raw as usize));
+            let (fd_ok, fd_raw) = user_read_u32(range, offsetof(Pollfd, fd));
+            // The events, and the revents above them.
+            let (events_ok, events_raw) = user_read_u32(range, offsetof(Pollfd, events));
+            if (fd_ok == false || events_ok == false) { return false; }
+            return ((events_raw as usize) & (POLLIN | POLLOUT)) != POLLIN ||
+                kernel_syscall_terminal_is_open(fd_raw as usize) == false;
         }
     }
 }
 
-// ppoll without the in-place sleep: no frame, or one descriptor that is
-// not a pipe and no sigmask (the terminal and socket waits rewind).
+// ppoll without the in-place sleep: no frame, or one descriptor that
+// syscall_ppoll_in_place_wanted leaves here and no sigmask.
 private fn syscall_ppoll_rewound(reader: borrow &mut SyscallExt2Reader, frame: MaybeFrame,
         current_authority: sink ProcessCurrent[process, ProcessState::Running],
         x0: usize, x1: usize, x2: usize, x3: usize)
@@ -17294,7 +17380,7 @@ fn kernel_syscall_dispatch_action(is_syscall: bool, call: borrow &SyscallCall, f
                                              x0, x1, x2, x3);
             }
         };
-        if (syscall_ppoll_in_place_wanted(current_authority, x0, x1, x3)) {
+        if (syscall_ppoll_in_place_wanted(current_authority, x0, x1, x2, x3)) {
             return syscall_ppoll_array(ext2_reader, MaybeFrame::Frame(entry), current_authority,
                                        x0, x1, x2, x3);
         }

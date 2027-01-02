@@ -43,10 +43,13 @@
 // RLIMIT_NOFILE), which is how many heads one poller may register on, and
 // stays as it is.
 //
-// Current limitations (2026-12-22). Keep this list current as call sites
+// Current limitations (2027-01-01). Keep this list current as call sites
 // change; a stale limitation is worse than none.
 // - PIPES, TCP CONNECTIONS AND EPOLL INSTANCES embed a head. The terminal has
-//   none, and ppoll's per-tick wake is its only one.
+//   two, for input and for room, under the run lock
+//   (kernel/drivers/serial/terminal_state.tkb). An epoll instance cannot be a
+//   waiter on those: its walk takes a lock that comes before the run lock.
+//   Who waits on the instance registers there itself.
 // - THE CALLER SERIALIZES. Every add, remove and walk on one head must hold
 //   the lock of the record that embeds it; this file takes none.
 // - THE HEAD MUST OUTLIVE ITS REGISTRATIONS. Linearity proves each
