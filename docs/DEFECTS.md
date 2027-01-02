@@ -21,7 +21,7 @@ Each row records where it came from. The periods are not equally complete:
 
 | provenance | rows | dates | meaning |
 | --- | --- | --- | --- |
-| `audit` | 3500 | 2026-10-12 .. 2027-01-02 | a row of a session audit's defect table (complete from 2026-10-11) |
+| `audit` | 3502 | 2026-10-12 .. 2027-01-02 | a row of a session audit's defect table (complete from 2026-10-11) |
 | `issue+commit` | 485 | 2026-08-27 .. 2026-12-27 | reconstructed from a closed issue's Found-by and its closing commit only |
 | `intermittent` | 13 | 2026-09-29 .. 2026-12-09 | a live row of docs/KNOWN_INTERMITTENTS.md (cause not yet known) |
 | `wont-compile` | 11 | 2026-07-04 .. 2026-12-10 | a defect class of docs/wont-compile, enforced by the compiler |
@@ -80,12 +80,12 @@ every total and trend below leaves them out.
 | class | counted rows |
 | --- | --- |
 | compiler | 691 |
-| kernel | 871 |
+| kernel | 872 |
 | linux_user | 28 |
 | model | 56 |
 | test | 612 |
 | tooling | 717 |
-| docs | 127 |
+| docs | 128 |
 | hardware | 14 |
 | other | 36 |
 | worker-slip | 0 |
@@ -101,7 +101,7 @@ every total and trend below leaves them out.
 | test | 942 |
 | qemu | 79 |
 | hardware | 69 |
-| review | 1914 |
+| review | 1916 |
 | design | 11 |
 
 ### Prevention rung
@@ -112,8 +112,8 @@ every total and trend below leaves them out.
 | compiler lint | 34 |
 | model check | 74 |
 | build check | 901 |
-| test | 840 |
-| none | 715 |
+| test | 841 |
+| none | 716 |
 
 ## Trends by month (counted rows)
 
@@ -127,7 +127,7 @@ every total and trend below leaves them out.
 | 2026-10 | 147 | 323 | 7 | 23 | 254 | 226 | 48 | 5 | 5 | 0 | 0 | 1038 |
 | 2026-11 | 89 | 165 | 10 | 20 | 127 | 138 | 26 | 0 | 20 | 0 | 0 | 595 |
 | 2026-12 | 419 | 296 | 9 | 13 | 194 | 326 | 39 | 6 | 11 | 0 | 0 | 1313 |
-| 2027-01 | 19 | 26 | 1 | 0 | 17 | 17 | 12 | 0 | 0 | 0 | 0 | 92 |
+| 2027-01 | 19 | 27 | 1 | 0 | 17 | 17 | 13 | 0 | 0 | 0 | 0 | 94 |
 
 ### Found by
 
@@ -139,7 +139,7 @@ every total and trend below leaves them out.
 | 2026-10 | 31 | 11 | 7 | 367 | 31 | 26 | 560 | 5 | 1038 |
 | 2026-11 | 31 | 3 | 2 | 225 | 2 | 0 | 332 | 0 | 595 |
 | 2026-12 | 16 | 24 | 2 | 305 | 32 | 31 | 902 | 1 | 1313 |
-| 2027-01 | 2 | 5 | 0 | 24 | 2 | 2 | 57 | 0 | 92 |
+| 2027-01 | 2 | 5 | 0 | 24 | 2 | 2 | 59 | 0 | 94 |
 
 ### Prevention rung
 
@@ -151,7 +151,7 @@ every total and trend below leaves them out.
 | 2026-10 | 157 | 7 | 33 | 355 | 280 | 206 | 1038 |
 | 2026-11 | 91 | 2 | 18 | 173 | 84 | 227 | 595 |
 | 2026-12 | 309 | 22 | 17 | 340 | 419 | 206 | 1313 |
-| 2027-01 | 13 | 1 | 0 | 11 | 42 | 25 | 92 |
+| 2027-01 | 13 | 1 | 0 | 11 | 43 | 26 | 94 |
 
 ## Root cause (rows written from 2026-12-11)
 
@@ -1586,3 +1586,5 @@ every total and trend below leaves them out.
 | D7600 | 2027-01-02 | compiler | class: a safe program wrote the private fields of a struct through a writable byte view, a header overlay, a raw cast or a typed region over bytes, because privacy was a rule about names and not a claim on the bytes; the IoHandle address was one such field | type system | #2987 |
 | D7601 | 2027-01-02 | tooling | make prune-worktrees ALL=1 took the mtime of each logs/HEAD as the time of last use; reflog expiry in Git maintenance rewrites every reflog, so all trees looked just used and none was removed | test | #3004 |
 | D7602 | 2027-01-02 | worker-slip | the extended prune-worktrees control reads the clock and was committed without a run beside a CPU hog, so langcheck refused it | none | #3004 |
+| D7603 | 2027-01-02 | kernel | rmdir of an ext2 directory that had grown past one block answered EIO: the check before the release still asked for a size of one block after directories had learned to grow through the indirect block | test | #1102,#2629 |
+| D7604 | 2027-01-02 | docs | the unlinkat row of kernel/SYSCALLS.md, kernel/README.md and a comment in ext2_syscall.tkb said a file that reaches an indirect block is not released, after the release walk already freed indirect blocks | none | #2629 |
