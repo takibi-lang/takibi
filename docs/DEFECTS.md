@@ -21,7 +21,7 @@ Each row records where it came from. The periods are not equally complete:
 
 | provenance | rows | dates | meaning |
 | --- | --- | --- | --- |
-| `audit` | 3496 | 2026-10-12 .. 2027-01-02 | a row of a session audit's defect table (complete from 2026-10-11) |
+| `audit` | 3497 | 2026-10-12 .. 2027-01-02 | a row of a session audit's defect table (complete from 2026-10-11) |
 | `issue+commit` | 485 | 2026-08-27 .. 2026-12-27 | reconstructed from a closed issue's Found-by and its closing commit only |
 | `intermittent` | 13 | 2026-09-29 .. 2026-12-09 | a live row of docs/KNOWN_INTERMITTENTS.md (cause not yet known) |
 | `wont-compile` | 11 | 2026-07-04 .. 2026-12-10 | a defect class of docs/wont-compile, enforced by the compiler |
@@ -71,7 +71,7 @@ every total and trend below leaves them out.
 | --- | --- |
 | class `worker-slip` (a slip in a worker's own procedure) | 587 |
 | class `not-a-defect` (the row records no defect) | 87 |
-| `duplicate_of` set (a later copy of an earlier row) | 181 |
+| `duplicate_of` set (a later copy of an earlier row) | 182 |
 
 ## Totals
 
@@ -1582,3 +1582,4 @@ every total and trend below leaves them out.
 | D7596 | 2027-01-02 | test | the resource lease test killed the children of a background job to end a lease holder, and bash 5.3 execs the holder as the job itself | test | #3009 |
 | D7597 | 2027-01-02 | tooling | dune 3.26.0 of the new Ubuntu 26.04 switch writes a lower bound on menhir into takibi.opam, so the first land on it found the tree dirty | test | #2910 |
 | D7598 | 2027-01-02 | worker-slip | a changed timing control was queued without its run beside a CPU hog, and the precheck of the land refused it | test | #3009 |
+| D7599 | 2027-01-02 | tooling | check_rpi5_set_kernel_byte_controls.py used 4293 ms of CPU in a land on the Ubuntu 26.04 container, over its 2000 ms budget and just over 18 times the reference script, and the land queue dropped the branch as the culprit | build check | #1328 |
