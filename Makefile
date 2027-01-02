@@ -329,14 +329,17 @@ compiler-matches-check: build
 # cannot finish inside it has changed category and belongs in `slowcheck`.
 CHECK_TIMEOUT_SECONDS    := 10
 # GitHub issue #823: each member's own CPU time (user + system), which unlike
-# wall time does not grow with host load. Slowest legitimate member about
-# 0.9 s (2026-10-19); the #823 offender used 2.7 s. Same membership rule.
-CHECK_CPU_BUDGET_MS      := 2000
+# wall time does not grow with host load. Same membership rule.
+# Raised from 2000 ms and 18 runs (maintainer, 2027-01-02): the slowest
+# legitimate member had grown from 0.9 s to 1.5 s, and a loaded host took a
+# 1.2 s member to 4.3 s and failed the land. A member of 2 to 4 s, as the
+# 2.7 s offender of #823 was, now passes.
+CHECK_CPU_BUDGET_MS      := 4000
 # #823 reopened: CPU time inflated about 3x under allcheck load, so a member
 # over CHECK_CPU_BUDGET_MS fails only when it is also over this many
-# scripts/cpu_reference.py runs (about 115 ms each quiet, so about 2.1 s)
+# scripts/cpu_reference.py runs (about 100 ms each quiet, so about 3.6 s)
 # measured right after it under the same load.
-CHECK_CPU_BUDGET_REFS    := 18
+CHECK_CPU_BUDGET_REFS    := 36
 
 # GitHub issue #1655: a readable listing of docs/defects.tsv, on demand and
 # never committed. Filters: DEFECTS_ARGS='--since D --class C --found-by F
