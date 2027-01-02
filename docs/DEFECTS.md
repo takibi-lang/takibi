@@ -21,7 +21,7 @@ Each row records where it came from. The periods are not equally complete:
 
 | provenance | rows | dates | meaning |
 | --- | --- | --- | --- |
-| `audit` | 3515 | 2026-10-12 .. 2027-01-02 | a row of a session audit's defect table (complete from 2026-10-11) |
+| `audit` | 3518 | 2026-10-12 .. 2027-01-02 | a row of a session audit's defect table (complete from 2026-10-11) |
 | `issue+commit` | 485 | 2026-08-27 .. 2026-12-27 | reconstructed from a closed issue's Found-by and its closing commit only |
 | `intermittent` | 13 | 2026-09-29 .. 2026-12-09 | a live row of docs/KNOWN_INTERMITTENTS.md (cause not yet known) |
 | `wont-compile` | 11 | 2026-07-04 .. 2026-12-10 | a defect class of docs/wont-compile, enforced by the compiler |
@@ -69,7 +69,7 @@ every total and trend below leaves them out.
 
 | reason | rows |
 | --- | --- |
-| class `worker-slip` (a slip in a worker's own procedure) | 591 |
+| class `worker-slip` (a slip in a worker's own procedure) | 592 |
 | class `not-a-defect` (the row records no defect) | 88 |
 | `duplicate_of` set (a later copy of an earlier row) | 182 |
 
@@ -84,7 +84,7 @@ every total and trend below leaves them out.
 | linux_user | 28 |
 | model | 56 |
 | test | 615 |
-| tooling | 719 |
+| tooling | 721 |
 | docs | 129 |
 | hardware | 14 |
 | other | 36 |
@@ -101,7 +101,7 @@ every total and trend below leaves them out.
 | test | 947 |
 | qemu | 79 |
 | hardware | 69 |
-| review | 1920 |
+| review | 1922 |
 | design | 11 |
 
 ### Prevention rung
@@ -111,7 +111,7 @@ every total and trend below leaves them out.
 | type system | 588 |
 | compiler lint | 34 |
 | model check | 74 |
-| build check | 901 |
+| build check | 903 |
 | test | 847 |
 | none | 719 |
 
@@ -127,7 +127,7 @@ every total and trend below leaves them out.
 | 2026-10 | 147 | 323 | 7 | 23 | 254 | 226 | 48 | 5 | 5 | 0 | 0 | 1038 |
 | 2026-11 | 89 | 165 | 10 | 20 | 127 | 138 | 26 | 0 | 20 | 0 | 0 | 595 |
 | 2026-12 | 419 | 296 | 9 | 13 | 194 | 326 | 39 | 6 | 11 | 0 | 0 | 1313 |
-| 2027-01 | 19 | 30 | 1 | 0 | 20 | 19 | 14 | 0 | 0 | 0 | 0 | 103 |
+| 2027-01 | 19 | 30 | 1 | 0 | 20 | 21 | 14 | 0 | 0 | 0 | 0 | 105 |
 
 ### Found by
 
@@ -139,7 +139,7 @@ every total and trend below leaves them out.
 | 2026-10 | 31 | 11 | 7 | 367 | 31 | 26 | 560 | 5 | 1038 |
 | 2026-11 | 31 | 3 | 2 | 225 | 2 | 0 | 332 | 0 | 595 |
 | 2026-12 | 16 | 24 | 2 | 305 | 32 | 31 | 902 | 1 | 1313 |
-| 2027-01 | 2 | 5 | 0 | 29 | 2 | 2 | 63 | 0 | 103 |
+| 2027-01 | 2 | 5 | 0 | 29 | 2 | 2 | 65 | 0 | 105 |
 
 ### Prevention rung
 
@@ -151,7 +151,7 @@ every total and trend below leaves them out.
 | 2026-10 | 157 | 7 | 33 | 355 | 280 | 206 | 1038 |
 | 2026-11 | 91 | 2 | 18 | 173 | 84 | 227 | 595 |
 | 2026-12 | 309 | 22 | 17 | 340 | 419 | 206 | 1313 |
-| 2027-01 | 13 | 1 | 0 | 11 | 49 | 29 | 103 |
+| 2027-01 | 13 | 1 | 0 | 13 | 49 | 29 | 105 |
 
 ## Root cause (rows written from 2026-12-11)
 
@@ -1601,3 +1601,6 @@ every total and trend below leaves them out.
 | D7615 | 2027-01-02 | worker-slip | a read loop without the reviewed-wait marker and stand-in byte strings shaped like kernel log lines failed two members of the fast gate | build check | #2678 |
 | D7616 | 2027-01-02 | worker-slip | a throwaway script that searched for the boot keys looked for the report only after the last key was released and called a boot a failure | none | #2678 |
 | D7617 | 2027-01-02 | worker-slip | ledger rows were appended by a script without regenerating docs/DEFECTS.md, and two fast gate members and the relayout control failed | build check | #2678 |
+| D7618 | 2027-01-02 | tooling | the ext2 fixture image recipes copy files with e2cp and e2mkdir, which give an inode the uid and gid of the user who runs them, so each image differed by who built it | build check | #2994 |
+| D7619 | 2027-01-02 | tooling | e2cp gives a file the mode 0666 less the umask of the builder, so the files with no execute bit in the ext2 fixture images differed between builders | build check | #2994 |
+| D7620 | 2027-01-02 | worker-slip | a worker named a C compiler that is not installed, and the rest of its chained command ran with an unset evidence directory after the built images had been removed | none | #2994 |
