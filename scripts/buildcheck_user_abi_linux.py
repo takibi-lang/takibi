@@ -101,8 +101,8 @@ HEADERS = (
     "linux/poll.h", "linux/prctl.h", "linux/random.h", "linux/reboot.h",
     "linux/resource.h", "linux/sched.h", "linux/signal.h", "linux/stat.h",
     "linux/sysinfo.h", "linux/time.h", "linux/time_types.h", "linux/uio.h",
-    "linux/utsname.h", "linux/wait.h", "asm/ioctls.h", "asm/socket.h",
-    "asm/statfs.h", "asm/termbits.h",
+    "linux/utsname.h", "linux/wait.h", "linux/xattr.h", "asm/ioctls.h",
+    "asm/socket.h", "asm/statfs.h", "asm/termbits.h",
 )
 # struct stat is not asked of the host view: its asm/stat.h has another, and
 # linux/stat.h does not take it in.

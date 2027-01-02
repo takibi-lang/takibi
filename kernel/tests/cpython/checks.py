@@ -57,6 +57,82 @@ def map_file():
             assert mapped[:4] == b"\x7fELF"
 
 
+ATTRIBUTES = '''\
+import errno, os, sys
+
+os.chdir("/")
+def at(file):
+    return os.path.join(sys.argv[1], file) if isinstance(file, str) else file
+
+def asked(call, *arguments, **options):
+    try:
+        return call(*arguments, **options)
+    except OSError as error:
+        return errno.errorcode[error.errno]
+
+def of(call):
+    return lambda file, *arguments, **options: call(at(file), *arguments, **options)
+
+put, get, names, remove = of(os.setxattr), of(os.getxattr), of(os.listxattr), of(os.removexattr)
+with open(at("file"), "w") as file:
+    file.write("text")
+print(names("file"), asked(get, "file", "user.a"), asked(remove, "file", "user.a"),
+      asked(put, "file", "user.a", b"x", os.XATTR_REPLACE), asked(get, "none", "user.a"))
+print(put("file", "user.a", b"one", os.XATTR_CREATE), asked(put, "file", "user.a", b"x", os.XATTR_CREATE),
+      get("file", "user.a"), put("file", "user.a", b"longer", os.XATTR_REPLACE), get("file", "user.a"),
+      put("file", "user.b", b""), get("file", "user.b"), asked(put, "file", "user.a", b"x", 3),
+      asked(put, "file", "user.c", b"x", 3), asked(put, "file", "user.a", b"x", 4))
+print([asked(put, "file", name, b"x") for name in
+       ("", "user.", "other.a", "a", "user." + "n" * 250, "user." + "n" * 251, "trusted.a", "security.a")])
+remove("file", "user." + "n" * 250)
+print(sorted(names("file")))
+# On a directory, through a link, on the link itself, and on a descriptor.
+os.mkdir(at("d"))
+os.symlink("file", at("link"))
+print(put("d", "user.d", b"directory"), names("d"), get("link", "user.a"), names("link", follow_symlinks=False),
+      asked(put, "link", "user.a", b"x", follow_symlinks=False),
+      put("link", "trusted.a", b"its own", follow_symlinks=False), names("link", follow_symlinks=False),
+      get("file", "trusted.a"), os.readlink(at("link")))
+with open(at("file")) as file:
+    print(put(file.fileno(), "user.held", b"1"), get(file.fileno(), "user.held"), remove("file", "user.held"),
+          asked(get, file.fileno(), "user.held"), asked(get, 99, "user.a"))
+# They stay with the file, whatever is written, and are as many as fit.
+os.truncate(at("file"), 0)
+with open(at("file"), "w") as file:
+    file.write("x" * 20000)
+os.rename(at("file"), at("moved"))
+for number in range(16):
+    put("moved", f"user.k{number * 7 % 16:02d}", b"v" * number)
+for number in range(0, 16, 2):
+    remove("moved", f"user.k{number:02d}")
+print(get("moved", "user.a"), [len(get("moved", f"user.k{number:02d}")) for number in range(1, 16, 2)],
+      len(names("moved")), os.stat(at("moved")).st_size)
+for name in names("moved"):
+    remove("moved", name)
+print(names("moved"))
+'''
+# What host Linux prints for it, as root.
+ATTRIBUTES_PRINT = '''\
+[] ENODATA ENODATA ENODATA ENOENT
+None EEXIST b'one' None b'longer' None b'' EEXIST ENODATA EINVAL
+['ERANGE', 'EINVAL', 'ENOTSUP', 'ENOTSUP', None, 'ERANGE', None, None]
+['security.a', 'trusted.a', 'user.a', 'user.b']
+None ['user.d'] b'longer' [] EPERM None ['trusted.a'] b'x' file
+None b'1' None ENODATA EBADF
+b'longer' [7, 5, 3, 1, 15, 13, 11, 9] 12 20000
+[]
+'''
+
+
+def attributes():
+    """Extended attributes, as Linux answers."""
+    directory = os.path.join(TMP, "attributes")
+    os.mkdir(directory)
+    result = subprocess.run([sys.executable, "-B", "-c", ATTRIBUTES, directory],
+                            stdout=subprocess.PIPE, text=True, check=True)
+    assert result.stdout == ATTRIBUTES_PRINT, result.stdout
+
+
 OWNERS = """
 import ctypes, errno, os, stat, sys
 
@@ -1203,7 +1279,7 @@ def randomness():
     assert len(os.urandom(64)) == 64 and os.urandom(16) != os.urandom(16)
 
 
-CHECKS = (files, owners, working_directory, links, map_file, copy_ranges, splices, child, no_child, broken_pipe, all_threads_drop_root,
+CHECKS = (files, owners, working_directory, links, attributes, map_file, copy_ranges, splices, child, no_child, broken_pipe, all_threads_drop_root,
           exec_from_thread, threads, thread_probe, thread_children, signals,
           database, file_locks, growing_memory, cpu_clocks, cancelled_thread,
           nonblocking, long_pipe, free_port, loopback, connection_ends,

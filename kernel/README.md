@@ -2129,7 +2129,9 @@ run, not a specification.
   is BusyBox `mkdir`, `rmdir` and `rm`; `unlinkat` releases the blocks
   of a file or a symlink with its last name. `symlinkat` and `linkat` (#2628)
   make the two kinds of link; a target of 60 bytes or more is in a block of
-  its own, as Linux's ext2 keeps it.
+  its own, as Linux's ext2 keeps it. Extended attributes (#2657) are in one
+  block a file, in Linux's format (`kernel/fs/ext2/attributes.tkb`); the first
+  one sets the superblock's `ext_attr` feature, the one feature a mount accepts.
   Path lookup follows symlinks in middle and final components, absolute
   or relative, up to Linux's 40 links; a loop is `ELOOP`, a dangling link
   `ENOENT`, and `O_NOFOLLOW`/`AT_SYMLINK_NOFOLLOW`/`readlinkat` act on the

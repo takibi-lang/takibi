@@ -50,6 +50,7 @@ MUTATORS = (
     "ext2_create_empty_file_in",
     "ext2_truncate_regular_file",
     "ext2_inode_change",
+    "ext2_attribute_change",
     "ext2_make_directory_in",
     "ext2_make_symlink_in",
     "ext2_link_in",

@@ -1,0 +1,324 @@
+// The block of extended attributes that an ext2 inode names in i_file_acl
+// (GitHub issue #2657), as bytes: what is in it, and the changes to it. The disk
+// side is in ext2.tkb.
+//
+// The block has a header: a magic number, how many inodes name it, how many blocks
+// it takes (1), and a hash. After it the entries, in the order of their name
+// space, the length of their name and the name, ended by four zero bytes; an entry
+// has 16 bytes and the name. The values are at the end of the block, each at a
+// multiple of four, and the space in between is zero. Names and hashes are Linux's
+// (fs/ext2/xattr.c), and e2fsck checks the hashes.
+//
+// Current limitations (2027-01-01):
+// - One block, 1 KiB, holds all attributes of an inode, as on Linux.
+// - A block that Linux shares between inodes with the same attributes is read, and
+//   copied before a change. None is shared from here.
+use "kernel/drivers/block/memory.tkb";
+
+const EXT2_ATTRIBUTES_MAGIC: usize = 0xEA020000;
+const EXT2_ATTRIBUTES_REFERENCES: usize = 4;
+const EXT2_ATTRIBUTES_HEADER: usize = 32;
+const EXT2_ATTRIBUTE_ENTRY: usize = 16;
+
+private fn attribute_byte(block: borrow [u8; KERNEL_BLOCK_SIZE..], at: usize) -> u8 {
+    if (at < KERNEL_BLOCK_SIZE) { return block[at]; }
+    return 0;
+}
+
+private fn attribute_byte_put(block: borrow [u8; KERNEL_BLOCK_SIZE..], at: usize, value: u8) {
+    if (at < KERNEL_BLOCK_SIZE) { block[at] = value; }
+}
+
+// `bytes` of them, the lowest first.
+private fn attribute_number(block: borrow [u8; KERNEL_BLOCK_SIZE..], at: usize, bytes: usize) -> usize {
+    let mut value: usize = 0;
+    for index: usize in 0..<4 {
+        if (index < bytes) {
+            value = value | ((attribute_byte(block, at + index) as usize) << (8 * index));
+        }
+    }
+    return value;
+}
+
+private fn attribute_number_put(block: borrow [u8; KERNEL_BLOCK_SIZE..], at: usize, bytes: usize, value: usize) {
+    for index: usize in 0..<4 {
+        if (index < bytes) { attribute_byte_put(block, at + index, ((value >> (8 * index)) & 0xff) as u8); }
+    }
+}
+
+private fn attribute_padded(length: usize) -> usize { return (length + 3) & ~3; }
+
+// Copies `length` bytes, which may overlap.
+private fn attribute_move(block: borrow [u8; KERNEL_BLOCK_SIZE..], from: usize, to: usize, length: usize) {
+    for step: usize in 0..<KERNEL_BLOCK_SIZE {
+        if (step >= length) { return; }
+        let mut index: usize = step;
+        if (to > from) { index = length - 1 - step; }
+        let value: u8 = attribute_byte(block, from + index);
+        attribute_byte_put(block, to + index, value);
+    }
+}
+
+private fn attribute_zero(block: borrow [u8; KERNEL_BLOCK_SIZE..], at: usize, length: usize) {
+    for index: usize in 0..<KERNEL_BLOCK_SIZE {
+        if (index >= length) { return; }
+        attribute_byte_put(block, at + index, 0);
+    }
+}
+
+// One entry of a block that ext2_attributes_check has passed.
+struct Ext2Attribute {
+    at: usize;
+    // The entry's length, and the name's and its space's.
+    length: usize;
+    name_length: usize;
+    space: u8;
+    value: usize;
+    value_length: usize;
+}
+
+private fn attribute_entry(block: borrow [u8; KERNEL_BLOCK_SIZE..], at: usize) -> Ext2Attribute {
+    let name_length: usize = attribute_byte(block, at) as usize;
+    let mut entry: Ext2Attribute = {
+        at, EXT2_ATTRIBUTE_ENTRY + attribute_padded(name_length), name_length,
+        attribute_byte(block, at + 1), attribute_number(block, at + 2, 2),
+        attribute_number(block, at + 8, 4)
+    };
+    return entry;
+}
+
+private fn attribute_last(block: borrow [u8; KERNEL_BLOCK_SIZE..], at: usize) -> bool {
+    return at + 4 > KERNEL_BLOCK_SIZE || attribute_number(block, at, 4) == 0;
+}
+
+// Is the block one of attributes, with every entry and every value inside it?
+fn ext2_attributes_check(block: borrow [u8; KERNEL_BLOCK_SIZE..]) -> bool {
+    if (attribute_number(block, 0, 4) != EXT2_ATTRIBUTES_MAGIC || attribute_number(block, 8, 4) != 1 ||
+        attribute_number(block, EXT2_ATTRIBUTES_REFERENCES, 4) == 0) { return false; }
+    let mut at: usize = EXT2_ATTRIBUTES_HEADER;
+    while (at + 4 <= KERNEL_BLOCK_SIZE) {
+        if (attribute_last(block, at)) { return true; }
+        let mut entry: Ext2Attribute = attribute_entry(block, at);
+        // e_value_block: Linux never used it.
+        if (at + entry.length + 4 > KERNEL_BLOCK_SIZE || attribute_number(block, at + 4, 4) != 0 ||
+            entry.value_length > KERNEL_BLOCK_SIZE ||
+            entry.value + attribute_padded(entry.value_length) > KERNEL_BLOCK_SIZE) { return false; }
+        at = at + entry.length;
+    }
+    return false;
+}
+
+fn ext2_attributes_references(block: borrow [u8; KERNEL_BLOCK_SIZE..]) -> usize {
+    return attribute_number(block, EXT2_ATTRIBUTES_REFERENCES, 4);
+}
+
+fn ext2_attributes_references_put(block: borrow [u8; KERNEL_BLOCK_SIZE..], references: usize) {
+    attribute_number_put(block, EXT2_ATTRIBUTES_REFERENCES, 4, references);
+}
+
+fn ext2_attributes_are_none(block: borrow [u8; KERNEL_BLOCK_SIZE..]) -> bool {
+    return attribute_last(block, EXT2_ATTRIBUTES_HEADER);
+}
+
+// A block without attributes, for one inode.
+fn ext2_attributes_begin(block: borrow [u8; KERNEL_BLOCK_SIZE..]) {
+    attribute_zero(block, 0, KERNEL_BLOCK_SIZE);
+    attribute_number_put(block, 0, 4, EXT2_ATTRIBUTES_MAGIC);
+    attribute_number_put(block, EXT2_ATTRIBUTES_REFERENCES, 4, 1);
+    attribute_number_put(block, 8, 4, 1);
+}
+
+// Where the name belongs: 0 when the entry has it, 1 when the entry comes before
+// it, 2 after it.
+private fn attribute_order(block: borrow [u8; KERNEL_BLOCK_SIZE..], entry: borrow &Ext2Attribute,
+                           space: u8, name: borrow []const u8) -> usize {
+    if (entry.space != space) {
+        if (entry.space < space) { return 1; }
+        return 2;
+    }
+    if (entry.name_length != name.len) {
+        if (entry.name_length < name.len) { return 1; }
+        return 2;
+    }
+    for index: usize in 0..<name.len {
+        let there: u8 = attribute_byte(block, entry.at + EXT2_ATTRIBUTE_ENTRY + index);
+        if (there < name[index]) { return 1; }
+        if (there > name[index]) { return 2; }
+    }
+    return 0;
+}
+
+must_use variant Ext2AttributeFind { Missing; Found(Ext2Attribute); }
+
+fn ext2_attribute_find(block: borrow [u8; KERNEL_BLOCK_SIZE..], space: u8, name: borrow []const u8)
+        -> Ext2AttributeFind {
+    let mut at: usize = EXT2_ATTRIBUTES_HEADER;
+    while (attribute_last(block, at) == false) {
+        let mut entry: Ext2Attribute = attribute_entry(block, at);
+        if (attribute_order(block, &entry, space, name) == 0) { return Ext2AttributeFind::Found(entry); }
+        at = at + entry.length;
+    }
+    return Ext2AttributeFind::Missing;
+}
+
+// The value of an entry, as much of it as `out` takes.
+fn ext2_attribute_value(block: borrow [u8; KERNEL_BLOCK_SIZE..], entry: borrow &Ext2Attribute, out: borrow []u8) {
+    for index: usize in 0..<out.len {
+        if (index < entry.value_length) { out[index] = attribute_byte(block, entry.value + index); }
+    }
+}
+
+// An entry's name for listxattr goes to `out` from `written` on: its space, the
+// name and a zero byte. The answer is what is written then, whether it fitted or not.
+private fn attribute_name_write(block: borrow [u8; KERNEL_BLOCK_SIZE..], entry: borrow &Ext2Attribute,
+                                prefix: borrow []const u8, out: borrow []u8, written: usize) -> usize {
+    for index: usize in 0..<prefix.len {
+        let at: usize = written + index;
+        if (at < out.len) { out[at] = prefix[index]; }
+    }
+    let middle: usize = written + prefix.len;
+    for index: usize in 0..<256 {
+        let at: usize = middle + index;
+        if (index < entry.name_length && at < out.len) {
+            out[at] = attribute_byte(block, entry.at + EXT2_ATTRIBUTE_ENTRY + index);
+        }
+    }
+    let end: usize = middle + entry.name_length;
+    if (end < out.len) { out[end] = 0; }
+    return end + 1;
+}
+
+const EXT2_ATTRIBUTE_USER: u8 = 1;
+const EXT2_ATTRIBUTE_TRUSTED: u8 = 4;
+const EXT2_ATTRIBUTE_SECURITY: u8 = 6;
+
+// The names in the three spaces that are served, for listxattr. Only a privileged
+// caller sees the trusted ones. The list is never longer than the block.
+fn ext2_attributes_list(block: borrow [u8; KERNEL_BLOCK_SIZE..], privileged: bool, out: borrow []u8) -> usize {
+    let mut written: usize = 0;
+    let mut at: usize = EXT2_ATTRIBUTES_HEADER;
+    while (attribute_last(block, at) == false) {
+        let mut entry: Ext2Attribute = attribute_entry(block, at);
+        if (entry.space == EXT2_ATTRIBUTE_USER) {
+            written = attribute_name_write(block, &entry, bs"user.", out, written);
+        } else if (entry.space == EXT2_ATTRIBUTE_SECURITY) {
+            written = attribute_name_write(block, &entry, bs"security.", out, written);
+        } else if (entry.space == EXT2_ATTRIBUTE_TRUSTED && privileged) {
+            written = attribute_name_write(block, &entry, bs"trusted.", out, written);
+        }
+        at = at + entry.length;
+    }
+    return written;
+}
+
+// Takes an entry and its value out.
+fn ext2_attribute_remove(block: borrow [u8; KERNEL_BLOCK_SIZE..], entry: borrow &Ext2Attribute) {
+    let (last, lowest) = attribute_ends(block);
+    let hole: usize = attribute_padded(entry.value_length);
+    if (hole != 0) {
+        attribute_move(block, lowest, lowest + hole, entry.value - lowest);
+        attribute_zero(block, lowest, hole);
+        let mut at: usize = EXT2_ATTRIBUTES_HEADER;
+        while (attribute_last(block, at) == false) {
+            let mut other: Ext2Attribute = attribute_entry(block, at);
+            if (other.value_length != 0 && other.value < entry.value) {
+                attribute_number_put(block, at + 2, 2, other.value + hole);
+            }
+            at = at + other.length;
+        }
+    }
+    let next: usize = entry.at + entry.length;
+    attribute_move(block, next, entry.at, last - next);
+    attribute_zero(block, last - entry.length, entry.length);
+    attribute_hash_all(block);
+}
+
+// Where the entries end, and where the values begin.
+private fn attribute_ends(block: borrow [u8; KERNEL_BLOCK_SIZE..]) -> (usize, usize) {
+    let mut at: usize = EXT2_ATTRIBUTES_HEADER;
+    let mut lowest: usize = KERNEL_BLOCK_SIZE;
+    while (attribute_last(block, at) == false) {
+        let mut entry: Ext2Attribute = attribute_entry(block, at);
+        if (entry.value_length != 0 && entry.value < lowest) { lowest = entry.value; }
+        at = at + entry.length;
+    }
+    return (at, lowest);
+}
+
+// Gives the name this value, in place of one that it has. False when there is no
+// room, and then nothing has changed.
+fn ext2_attribute_put(block: borrow [u8; KERNEL_BLOCK_SIZE..], space: u8, name: borrow []const u8,
+                      value: borrow []const u8) -> bool {
+    let (last, lowest) = attribute_ends(block);
+    let length: usize = EXT2_ATTRIBUTE_ENTRY + attribute_padded(name.len);
+    let hole: usize = attribute_padded(value.len);
+    let mut room: usize = 0;
+    if (lowest >= last + 4) { room = lowest - last - 4; }
+    match ext2_attribute_find(block, space, name) {
+        Ext2AttributeFind::Missing => { if (room < length + hole) { return false; } }
+        Ext2AttributeFind::Found(found) => {
+            let mut old: Ext2Attribute = found;
+            if (room + old.length + attribute_padded(old.value_length) < length + hole) { return false; }
+            ext2_attribute_remove(block, &old);
+        }
+    }
+    let (end, free_end) = attribute_ends(block);
+    let mut at: usize = EXT2_ATTRIBUTES_HEADER;
+    while (attribute_last(block, at) == false) {
+        let mut entry: Ext2Attribute = attribute_entry(block, at);
+        if (attribute_order(block, &entry, space, name) == 2) { break; }
+        at = at + entry.length;
+    }
+    attribute_move(block, at, at + length, end - at);
+    attribute_zero(block, at, length);
+    attribute_byte_put(block, at, name.len as u8);
+    attribute_byte_put(block, at + 1, space);
+    for index: usize in 0..<name.len {
+        attribute_byte_put(block, at + EXT2_ATTRIBUTE_ENTRY + index, name[index]);
+    }
+    if (hole != 0) {
+        attribute_zero(block, free_end - hole, hole);
+        for index: usize in 0..<value.len { attribute_byte_put(block, free_end - hole + index, value[index]); }
+        attribute_number_put(block, at + 2, 2, free_end - hole);
+        attribute_number_put(block, at + 8, 4, value.len);
+    }
+    let mut made: Ext2Attribute = attribute_entry(block, at);
+    let hash: usize = attribute_hash(block, &made);
+    attribute_number_put(block, at + 12, 4, hash);
+    attribute_hash_all(block);
+    return true;
+}
+
+// ext2_xattr_hash_entry: of the name and the value.
+private fn attribute_hash(block: borrow [u8; KERNEL_BLOCK_SIZE..], entry: borrow &Ext2Attribute) -> usize {
+    let mut hash: usize = 0;
+    for index: usize in 0..<256 {
+        if (index < entry.name_length) {
+            let letter: usize = attribute_byte(block, entry.at + EXT2_ATTRIBUTE_ENTRY + index) as usize;
+            hash = ((hash << 5) ^ (hash >> 27) ^ letter) & 0xFFFFFFFF;
+        }
+    }
+    for index: usize in 0..<KERNEL_BLOCK_SIZE / 4 {
+        if (index * 4 < entry.value_length) {
+            hash = ((hash << 16) ^ (hash >> 16) ^ attribute_number(block, entry.value + index * 4, 4)) & 0xFFFFFFFF;
+        }
+    }
+    return hash;
+}
+
+// ext2_xattr_rehash: the block's hash, of those of its entries, 0 if one has none.
+private fn attribute_hash_all(block: borrow [u8; KERNEL_BLOCK_SIZE..]) {
+    let mut hash: usize = 0;
+    let mut at: usize = EXT2_ATTRIBUTES_HEADER;
+    while (attribute_last(block, at) == false) {
+        let mut entry: Ext2Attribute = attribute_entry(block, at);
+        let own: usize = attribute_number(block, at + 12, 4);
+        if (own == 0) {
+            attribute_number_put(block, 12, 4, 0);
+            return;
+        }
+        hash = ((hash << 16) ^ (hash >> 16) ^ own) & 0xFFFFFFFF;
+        at = at + entry.length;
+    }
+    attribute_number_put(block, 12, 4, hash);
+}

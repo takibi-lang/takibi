@@ -28,6 +28,8 @@
 //   mkdir P | rmdir P | unlink P | rename A B
 //   link A B | symlink P N  a second name for A, and a symlink whose target is
 //                           N bytes of `symlink_byte`
+//   attr P NAME N | unattr P NAME  setxattr and removexattr of user.NAME, N
+//                           bytes of `symlink_byte` long (#2657)
 //   trunc P                 openat(O_CREAT|O_TRUNC), no write
 //   write P TEXT            openat(O_CREAT|O_TRUNC), one write(2) of TEXT
 //   pwrite P OFF LEN SEED   openat(O_CREAT), then write(2)s of at most
@@ -164,6 +166,7 @@ fn errno_name(answer: usize) -> []const u8 {
     if (answer == LINUX_EINVAL) { return bs"EINVAL"; }
     if (answer == LINUX_ENOSPC) { return bs"ENOSPC"; }
     if (answer == LINUX_EMLINK) { return bs"EMLINK"; }
+    if (answer == LINUX_ENODATA) { return bs"ENODATA"; }
     if (answer == LINUX_EIO) { return bs"EIO"; }
     if (answer == LINUX_EROFS) { return bs"EROFS"; }
     if (answer == LINUX_EEXIST) { return bs"EEXIST"; }
@@ -241,6 +244,7 @@ fn host_open(mount: borrow &Ext2Mount, guard: borrow Ext2MutationGuard[&ext2_mut
 }
 
 let LINUX_EMLINK: usize = 0 - 31;
+let LINUX_ENODATA: usize = 0 - 61;
 
 // The directory-entry operations: resolve the parent, copy the leaf into a
 // mutable buffer (the syscalls hand ext2 a []u8 from the path buffer).
@@ -307,6 +311,29 @@ fn host_make_name(mount: borrow &Ext2Mount, guard: borrow Ext2MutationGuard[&ext
         Ext2CreateEmptyResult::Created(made) => { return 0; }
         Ext2CreateEmptyResult::NoSpace => { return LINUX_ENOSPC; }
         Ext2CreateEmptyResult::Invalid => { return LINUX_EIO; }
+    }
+}
+
+// GitHub issue #2657.
+fn host_attribute(mount: borrow &Ext2Mount, guard: borrow Ext2MutationGuard[&ext2_mutation_lock],
+                  path: borrow []const u8, verb: Ext2AttributeVerb, name: borrow []const u8,
+                  length: usize) -> usize {
+    let inode: usize = match ext2_lookup_path_last_from(mount, 2, 2, path, Ext2LastLink::NoFollow) {
+        Ext2PathResult::Found(found) => { found }
+        Ext2PathResult::NotFound => { return LINUX_ENOENT; }
+        _ => { return LINUX_EIO; }
+    };
+    let value: []u8 = match host_span(chunk(), 0, length) {
+        HostSpan::Outside => { return LINUX_EINVAL; }
+        HostSpan::Inside(span) => { span }
+    };
+    for i: usize in 0..<value.len { value[i] = symlink_byte(i); }
+    match ext2_attribute_change(guard, mount, inode, verb, 1, name, value) {
+        Ext2AttributeChange::Changed => { return 0; }
+        Ext2AttributeChange::Missing => { return LINUX_ENODATA; }
+        Ext2AttributeChange::Exists => { return LINUX_EEXIST; }
+        Ext2AttributeChange::NoSpace => { return LINUX_ENOSPC; }
+        Ext2AttributeChange::Invalid => { return LINUX_EIO; }
     }
 }
 
@@ -649,6 +676,8 @@ fn run_line(mount: borrow &Ext2Mount, number: usize, line: []const u8) {
         bs"rename" => { answer = host_rename(mount, guard, a, b); }
         bs"link" => { answer = host_make_name(mount, guard, a, b, 0); }
         bs"symlink" => { answer = host_make_name(mount, guard, bs"", a, parse_number(b)); }
+        bs"attr" => { answer = host_attribute(mount, guard, a, Ext2AttributeVerb::Set, b, parse_number(c)); }
+        bs"unattr" => { answer = host_attribute(mount, guard, a, Ext2AttributeVerb::Remove, b, 0); }
         bs"trunc" => {
             match host_open(mount, guard, a, true) {
                 HostOpen::Errno(errno) => { answer = errno; }

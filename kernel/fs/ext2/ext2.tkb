@@ -1,4 +1,5 @@
 use "kernel/drivers/block/memory.tkb";
+use "kernel/fs/ext2/attributes.tkb";
 use "kernel/fs/ext2/file_map.tkb";
 use "kernel/fs/ext2/mutation_lock.tkb";
 use "kernel/lib/execution_model.tkb";
@@ -695,7 +696,8 @@ private fn ext2_mount_header(slot: borrow Ext2Slot[0],
         blocks_per_group == 0 || blocks_per_group > EXT2_BITMAP_BITS ||
         inodes_per_group == 0 || inodes_per_group > EXT2_BITMAP_BITS ||
         filesystem_blocks == 1 || revision != 1 || inode_size != 128 ||
-        feature_compat != 0 || feature_incompat != 0 ||
+        (feature_compat != 0 && feature_compat != EXT2_COMPATIBLE_ATTRIBUTES as usize) ||
+        feature_incompat != 0 ||
         feature_ro_compat != 0) {
         return Ext2MountHeaderResult::Invalid;
     }
@@ -930,6 +932,12 @@ private fn ext2_put_owner_id(slot: borrow Ext2Slot[0], inode: Ext2Bytes, low: us
         ext2_put_u16(slot, inode, high, (id >> 16) as u16);
 }
 
+// What the block of extended attributes adds to i_blocks.
+private fn ext2_attribute_sectors(slot: borrow Ext2Slot[0], inode_bytes: Ext2Bytes) -> usize {
+    if (ext2_u32(slot, inode_bytes, EXT2_INODE_FILE_ACL) == 0) { return 0; }
+    return KERNEL_BLOCK_SIZE / 512;
+}
+
 // The inode at `offset` of inode-table block `table_block`, which the
 // metadata buffer holds.
 private fn ext2_inode_parse(slot: borrow Ext2Slot[0], mount: borrow &Ext2Mount,
@@ -948,12 +956,8 @@ private fn ext2_inode_parse(slot: borrow Ext2Slot[0], mount: borrow &Ext2Mount,
     // in one block: i_blocks tells, as on Linux, less the block of extended
     // attributes that i_file_acl names. In the first case `direct_block0` is 0
     // here (GitHub issue #2628).
-    let mut attribute_sectors: u32 = 0;
-    if (ext2_u32(slot, inode_bytes, EXT2_INODE_FILE_ACL) != 0) {
-        attribute_sectors = (KERNEL_BLOCK_SIZE / 512) as u32;
-    }
     let inline_target: bool = file_type == 0xA000 &&
-        ext2_u32(slot, inode_bytes, 28) == attribute_sectors;
+        ext2_u32(slot, inode_bytes, 28) as usize == ext2_attribute_sectors(slot, inode_bytes);
     let mut max_size: usize = KERNEL_BLOCK_SIZE;
     if (file_type == 0x8000) { max_size = ext2_max_regular_file_size(); }
     if (file_type == 0x4000) { max_size = ext2_max_directory_size(); }
@@ -2924,6 +2928,8 @@ struct Ext2BlockMap {
     single: usize;
     double: usize;
     blocks: usize;
+    // The block of extended attributes (#2657), when it goes too, or 0.
+    attributes: usize;
 }
 
 must_use variant Ext2BlockMapResult { Invalid; Map(Ext2BlockMap); }
@@ -2941,6 +2947,7 @@ private fn ext2_block_map_read(slot: borrow Ext2Slot[0], mount: borrow &Ext2Moun
     let mut inode_bytes: Ext2Bytes =
         ext2_at(ext2_metadata(), file.table_offset);
     let mut map: Ext2BlockMap;
+    map.attributes = ext2_u32(slot, inode_bytes, EXT2_INODE_FILE_ACL) as usize;
     if ((file.mode & 0xF000) == 0xA000 && file.direct_block0 == 0) {
         // The target is where the pointers would be.
         map.single = 0;
@@ -3093,7 +3100,7 @@ private fn ext2_walk_map(slot: borrow Ext2Slot[0], mount: borrow &Ext2Mount,
             return false;
         }
     }
-    return true;
+    return map.attributes == 0 || ext2_walk_visit(slot, mount, walk, map.attributes);
 }
 
 // Check or Clear of the blocks of `map` in one group. Walked carries the
@@ -3132,6 +3139,7 @@ private fn ext2_release_owe(guard: borrow Ext2MutationGuard[&ext2_mutation_lock]
     guarded_ref(guard, ext2_mutation_state.release_map).single = map.single;
     guarded_ref(guard, ext2_mutation_state.release_map).double = map.double;
     guarded_ref(guard, ext2_mutation_state.release_map).blocks = map.blocks;
+    guarded_ref(guard, ext2_mutation_state.release_map).attributes = map.attributes;
     guarded_ref(guard, ext2_mutation_state.release_first) = first;
     guarded_ref(guard, ext2_mutation_state.release_last) = last;
     guarded_ref(guard, ext2_mutation_state.release_pending) = true;
@@ -3211,6 +3219,7 @@ private inline fn ext2_release_settle(guard: borrow Ext2MutationGuard[&ext2_muta
     map.single = guarded_ref(guard, ext2_mutation_state.release_map).single;
     map.double = guarded_ref(guard, ext2_mutation_state.release_map).double;
     map.blocks = guarded_ref(guard, ext2_mutation_state.release_map).blocks;
+    map.attributes = guarded_ref(guard, ext2_mutation_state.release_map).attributes;
     let last: usize = guarded_ref(guard, ext2_mutation_state.release_last);
     let mut number: usize = guarded_ref(guard, ext2_mutation_state.release_first);
     while (number <= last) {
@@ -3274,7 +3283,8 @@ private fn ext2_inode_clear_logged(guard: borrow Ext2MutationGuard[&ext2_mutatio
     return ext2_undo_write(guard, slot, mount, undo, file.table_block, false);
 }
 
-// Logged: O_TRUNC's inode -- size 0, no sectors, no block pointers.
+// Logged: O_TRUNC's inode -- size 0, no block pointers, and no sectors but
+// those of its extended attributes, which stay.
 private fn ext2_inode_truncate_logged(guard: borrow Ext2MutationGuard[&ext2_mutation_lock], slot: borrow Ext2Slot[0],
         mount: borrow &Ext2Mount, undo: borrow mut Ext2Undo[0], file: Ext2Inode)
         -> bool {
@@ -3290,7 +3300,7 @@ private fn ext2_inode_truncate_logged(guard: borrow Ext2MutationGuard[&ext2_muta
     let mut inode_bytes: Ext2Bytes =
         ext2_at(ext2_metadata(), file.table_offset);
     if (ext2_put_u32(slot, inode_bytes, 4, 0) == false ||
-        ext2_put_u32(slot, inode_bytes, 28, 0) == false ||
+        ext2_put_u32(slot, inode_bytes, 28, ext2_attribute_sectors(slot, inode_bytes) as u32) == false ||
         ext2_put_times(slot, inode_bytes, true) == false) {
         return false;
     }
@@ -3437,6 +3447,53 @@ private fn ext2_used_directories_logged(guard: borrow Ext2MutationGuard[&ext2_mu
     return ext2_undo_write(guard, slot, mount, undo, descriptor_block, true);
 }
 
+// An inode goes that `map` is of: its block of extended attributes goes with the
+// map, or, when other inodes name it too, stays with one reference less, logged.
+private fn ext2_attributes_released_logged(guard: borrow Ext2MutationGuard[&ext2_mutation_lock],
+        slot: borrow Ext2Slot[0], mount: borrow &Ext2Mount, undo: borrow mut Ext2Undo[0],
+        map: &mut Ext2BlockMap) -> bool {
+    if (map.attributes == 0) { return true; }
+    let references: usize = match ext2_attributes_load(slot, mount, map.attributes) {
+        Ext2CountResult::Invalid => { return false; }
+        Ext2CountResult::Counted(count) => { count }
+    };
+    if (references == 1) { return true; }
+    let block: usize = map.attributes;
+    map.attributes = 0;
+    return ext2_attributes_unshared_logged(guard, slot, mount, undo, block);
+}
+
+// The block of extended attributes `block` in the file buffer, checked. The answer
+// is how many inodes name it.
+private fn ext2_attributes_load(slot: borrow Ext2Slot[0], mount: borrow &Ext2Mount, block: usize)
+        -> Ext2CountResult {
+    if (block < 2 || block >= mount.filesystem_blocks) { return Ext2CountResult::Invalid; }
+    match block_read(mount.device, block, ext2_scratch[slot.index].file as []u8) {
+        BlockIoResult::Invalid => { return Ext2CountResult::Invalid; }
+        BlockIoResult::Ok => { }
+    }
+    let bytes: [u8; KERNEL_BLOCK_SIZE..] = ext2_scratch[slot.index].file as [u8; KERNEL_BLOCK_SIZE..];
+    if (ext2_attributes_check(bytes) == false) { return Ext2CountResult::Invalid; }
+    return Ext2CountResult::Counted(ext2_attributes_references(bytes));
+}
+
+// Logged: one inode less names the shared block. Uses the metadata buffer.
+private fn ext2_attributes_unshared_logged(guard: borrow Ext2MutationGuard[&ext2_mutation_lock],
+        slot: borrow Ext2Slot[0], mount: borrow &Ext2Mount, undo: borrow mut Ext2Undo[0],
+        block: usize) -> bool {
+    match block_read(mount.device, block, ext2_scratch[slot.index].metadata as []u8) {
+        BlockIoResult::Invalid => { return false; }
+        BlockIoResult::Ok => { }
+    }
+    if (ext2_undo_save(guard, slot, undo, block, false, EXT2_ATTRIBUTES_REFERENCES, 4) == false) {
+        return false;
+    }
+    let bytes: [u8; KERNEL_BLOCK_SIZE..] = ext2_scratch[slot.index].metadata as [u8; KERNEL_BLOCK_SIZE..];
+    let references: usize = ext2_attributes_references(bytes);
+    ext2_attributes_references_put(bytes, references - 1);
+    return ext2_undo_write(guard, slot, mount, undo, block, false);
+}
+
 // Free an inode none of whose names is left once the log commits: its
 // record is zeroed and its bit cleared, logged, and its blocks are freed by
 // the commit. The caller has logged the removal of its last name.
@@ -3448,7 +3505,11 @@ private fn ext2_release_file_logged(guard: borrow Ext2MutationGuard[&ext2_mutati
         Ext2BlockMapResult::Invalid => {
             return ext2_release_abort(guard, slot, mount, log);
         }
-        Ext2BlockMapResult::Map(map) => {
+        Ext2BlockMapResult::Map(named) => {
+            let mut map: Ext2BlockMap = named;
+            if (ext2_attributes_released_logged(guard, slot, mount, log, &map) == false) {
+                return ext2_release_abort(guard, slot, mount, log);
+            }
             let span: Ext2GroupSpan = match ext2_release_check(slot, mount, map) {
                 Ext2ReleaseCheckResult::Refused => {
                     return ext2_release_abort(guard, slot, mount, log);
@@ -4239,7 +4300,8 @@ private fn ext2_update_regular_file(guard: borrow Ext2MutationGuard[&ext2_mutati
                   old_indirect >= mount.filesystem_blocks)) ||
                 old_sectors != (ext2_named_blocks(old_blocks as []usize, 0,
                         old_count, offset, 0, inode.size, old_count,
-                        inode.size, false) + old_pointer_blocks) * 2) {
+                        inode.size, false) + old_pointer_blocks) * 2 +
+                    ext2_attribute_sectors(slot, inode_pointer)) {
                 return Ext2ResizeResult::Invalid;
             }
             for index: usize in 0..<EXT2_MAX_SINGLE_FILE_BLOCKS {
@@ -4444,7 +4506,8 @@ private fn ext2_update_regular_file(guard: borrow Ext2MutationGuard[&ext2_mutati
                              ((ext2_named_blocks(old_blocks as []usize, 0,
                                  new_count, offset, source.len, inode.size,
                                  old_count, new_size, preserve_existing) +
-                               new_pointer_blocks) * 2) as u32) == false ||
+                               new_pointer_blocks) * 2 +
+                              ext2_attribute_sectors(slot, inode_bytes)) as u32) == false ||
                 ext2_put_u32(slot, inode_bytes, 88,
                         new_indirect as u32) == false ||
                 ext2_put_times(slot, inode_bytes, true) == false) {
@@ -6391,7 +6454,10 @@ private fn ext2_truncate_regular_file_with(guard: borrow Ext2MutationGuard[&ext2
                 Ext2BlockMapResult::Invalid => {
                     return Ext2TruncateResult::Invalid;
                 }
-                Ext2BlockMapResult::Map(map) => {
+                Ext2BlockMapResult::Map(named) => {
+                    let mut map: Ext2BlockMap = named;
+                    // The attributes stay.
+                    map.attributes = 0;
                     let span: Ext2GroupSpan = match ext2_release_check(slot, mount,
                             map) {
                         Ext2ReleaseCheckResult::Refused => {
@@ -6489,6 +6555,259 @@ private fn ext2_inode_change_with(guard: borrow Ext2MutationGuard[&ext2_mutation
     // One row: a rejected write of it left nothing to put back.
     ext2_undo_commit(undo);
     return done;
+}
+
+// ---- Extended attributes (GitHub issue #2657) ----
+//
+// What is in a block of them is kernel/fs/ext2/attributes.tkb's. A change is all or
+// nothing under a rejected write, as every change of metadata here: the inode's
+// record goes through the undo log, and the last write commits.
+
+must_use variant Ext2AttributeRead { Invalid; Missing; Length(usize); }
+
+// The value, as much of it as `out` takes, and its whole length.
+fn ext2_attribute_get(mount: borrow &Ext2Mount, inode_number: usize, space: u8,
+        name: borrow []const u8, out: borrow []u8) -> Ext2AttributeRead {
+    let slot: Ext2Slot[0] = ext2_slot_acquire();
+    let result: Ext2AttributeRead = ext2_attribute_get_with(slot, mount, inode_number, space, name, out);
+    ext2_slot_release(slot);
+    return result;
+}
+
+private fn ext2_attribute_get_with(slot: borrow Ext2Slot[0], mount: borrow &Ext2Mount, inode_number: usize,
+        space: u8, name: borrow []const u8, out: borrow []u8) -> Ext2AttributeRead {
+    match ext2_attributes_of(slot, mount, inode_number) {
+        Ext2CountResult::Invalid => { return Ext2AttributeRead::Invalid; }
+        Ext2CountResult::Counted(block) => { if (block == 0) { return Ext2AttributeRead::Missing; } }
+    }
+    let bytes: [u8; KERNEL_BLOCK_SIZE..] = ext2_scratch[slot.index].file as [u8; KERNEL_BLOCK_SIZE..];
+    match ext2_attribute_find(bytes, space, name) {
+        Ext2AttributeFind::Missing => { return Ext2AttributeRead::Missing; }
+        Ext2AttributeFind::Found(found) => {
+            let mut entry: Ext2Attribute = found;
+            ext2_attribute_value(bytes, &entry, out);
+            return Ext2AttributeRead::Length(entry.value_length);
+        }
+    }
+}
+
+// The inode's block of extended attributes in the file buffer, and its number, 0
+// for none. The metadata buffer holds the inode's table block then.
+private fn ext2_attributes_of(slot: borrow Ext2Slot[0], mount: borrow &Ext2Mount, inode_number: usize)
+        -> Ext2CountResult {
+    let Ext2InodeResult::Inode(file) = ext2_read_inode(slot, mount, inode_number) else {
+        Ext2InodeResult::Invalid => { return Ext2CountResult::Invalid; }
+    };
+    match block_read(mount.device, file.table_block, ext2_scratch[slot.index].metadata as []u8) {
+        BlockIoResult::Invalid => { return Ext2CountResult::Invalid; }
+        BlockIoResult::Ok => { }
+    }
+    let block: usize = ext2_u32(slot, ext2_at(ext2_metadata(), file.table_offset), EXT2_INODE_FILE_ACL) as usize;
+    if (block == 0) { return Ext2CountResult::Counted(0); }
+    match ext2_attributes_load(slot, mount, block) {
+        Ext2CountResult::Invalid => { return Ext2CountResult::Invalid; }
+        Ext2CountResult::Counted(_) => { return Ext2CountResult::Counted(block); }
+    }
+}
+
+// The names, each with a zero byte behind it, and how long they are together.
+fn ext2_attribute_names(mount: borrow &Ext2Mount, inode_number: usize, privileged: bool,
+        out: borrow []u8) -> Ext2AttributeRead {
+    let slot: Ext2Slot[0] = ext2_slot_acquire();
+    let mut length: usize = 0;
+    let mut valid: bool = false;
+    match ext2_attributes_of(slot, mount, inode_number) {
+        Ext2CountResult::Invalid => {}
+        Ext2CountResult::Counted(block) => {
+            valid = true;
+            if (block != 0) {
+                length = ext2_attributes_list(ext2_scratch[slot.index].file as [u8; KERNEL_BLOCK_SIZE..],
+                                              privileged, out);
+            }
+        }
+    }
+    ext2_slot_release(slot);
+    if (valid == false) { return Ext2AttributeRead::Invalid; }
+    return Ext2AttributeRead::Length(length);
+}
+
+// What ext2_attribute_change does: setxattr without a flag, with XATTR_CREATE, with
+// XATTR_REPLACE, with both, which changes nothing, and removexattr.
+enum Ext2AttributeVerb: u8 { Set; Create; Replace; Neither; Remove; }
+
+enum Ext2AttributeChange: u8 { Changed; Invalid; Missing; Exists; NoSpace; }
+
+fn ext2_attribute_change(guard: borrow Ext2MutationGuard[&ext2_mutation_lock], mount: borrow &Ext2Mount,
+        inode_number: usize, verb: Ext2AttributeVerb, space: u8, name: borrow []const u8,
+        value: borrow []const u8) -> Ext2AttributeChange {
+    let slot: Ext2Slot[0] = ext2_slot_acquire();
+    let result: Ext2AttributeChange = ext2_attribute_change_with(guard, slot, mount, inode_number, verb,
+                                                                 space, name, value);
+    ext2_slot_release(slot);
+    return result;
+}
+
+private fn ext2_attribute_change_with(guard: borrow Ext2MutationGuard[&ext2_mutation_lock],
+        slot: borrow Ext2Slot[0], mount: borrow &Ext2Mount, inode_number: usize, verb: Ext2AttributeVerb,
+        space: u8, name: borrow []const u8, value: borrow []const u8) -> Ext2AttributeChange {
+    let Ext2InodeResult::Inode(file) = ext2_read_inode(slot, mount, inode_number) else {
+        Ext2InodeResult::Invalid => { return Ext2AttributeChange::Invalid; }
+    };
+    let old: usize = match ext2_attributes_of(slot, mount, inode_number) {
+        Ext2CountResult::Invalid => { return Ext2AttributeChange::Invalid; }
+        Ext2CountResult::Counted(block) => { block }
+    };
+    let bytes: [u8; KERNEL_BLOCK_SIZE..] = ext2_scratch[slot.index].file as [u8; KERNEL_BLOCK_SIZE..];
+    if (old == 0) { ext2_attributes_begin(bytes); }
+    let shared: bool = ext2_attributes_references(bytes) > 1;
+    match ext2_attribute_find(bytes, space, name) {
+        Ext2AttributeFind::Missing => {
+            if (verb != Ext2AttributeVerb::Set && verb != Ext2AttributeVerb::Create) {
+                return Ext2AttributeChange::Missing;
+            }
+        }
+        Ext2AttributeFind::Found(found) => {
+            let mut entry: Ext2Attribute = found;
+            if (verb == Ext2AttributeVerb::Create || verb == Ext2AttributeVerb::Neither) {
+                return Ext2AttributeChange::Exists;
+            }
+            if (verb == Ext2AttributeVerb::Remove) { ext2_attribute_remove(bytes, &entry); }
+        }
+    }
+    if (verb != Ext2AttributeVerb::Remove && ext2_attribute_put(bytes, space, name, value) == false) {
+        return Ext2AttributeChange::NoSpace;
+    }
+    // A block whose values lay over each other or over the entries may be none now.
+    if (ext2_attributes_check(bytes) == false) { return Ext2AttributeChange::Invalid; }
+    if (ext2_attributes_are_none(bytes)) {
+        return ext2_attributes_drop(guard, slot, mount, file, old, shared);
+    }
+    if (old != 0 && shared == false) {
+        return ext2_attributes_rewrite(guard, slot, mount, file, old);
+    }
+    ext2_attributes_references_put(bytes, 1);
+    return ext2_attributes_store(guard, slot, mount, file, old);
+}
+
+private fn ext2_attribute_outcome(result: Ext2ReleaseResult) -> Ext2AttributeChange {
+    match result {
+        Ext2ReleaseResult::Committed => { return Ext2AttributeChange::Changed; }
+        Ext2ReleaseResult::RolledBack => { return Ext2AttributeChange::Invalid; }
+        Ext2ReleaseResult::Fenced => { return Ext2AttributeChange::Invalid; }
+    }
+}
+
+// Logged: the inode names `block` as its attributes, 0 for none, and has changed
+// now. Uses the metadata buffer.
+private fn ext2_inode_attributes_logged(guard: borrow Ext2MutationGuard[&ext2_mutation_lock],
+        slot: borrow Ext2Slot[0], mount: borrow &Ext2Mount, undo: borrow mut Ext2Undo[0],
+        file: Ext2Inode, block: usize) -> bool {
+    match block_read(mount.device, file.table_block, ext2_scratch[slot.index].metadata as []u8) {
+        BlockIoResult::Invalid => { return false; }
+        BlockIoResult::Ok => { }
+    }
+    let mut inode_bytes: Ext2Bytes = ext2_at(ext2_metadata(), file.table_offset);
+    let sectors: usize = ext2_u32(slot, inode_bytes, 28) as usize;
+    let had: usize = ext2_attribute_sectors(slot, inode_bytes);
+    if (sectors < had ||
+        ext2_undo_save(guard, slot, undo, file.table_block, false, file.table_offset, 128) == false ||
+        ext2_put_u32(slot, inode_bytes, EXT2_INODE_FILE_ACL, block as u32) == false ||
+        ext2_put_u32(slot, inode_bytes, 28,
+                     (sectors - had + ext2_attribute_sectors(slot, inode_bytes)) as u32) == false ||
+        ext2_put_times(slot, inode_bytes, false) == false) {
+        return false;
+    }
+    return ext2_undo_write(guard, slot, mount, undo, file.table_block, false);
+}
+
+// The last attribute went: the block goes too, or one reference to it.
+private fn ext2_attributes_drop(guard: borrow Ext2MutationGuard[&ext2_mutation_lock], slot: borrow Ext2Slot[0],
+        mount: borrow &Ext2Mount, file: Ext2Inode, old: usize, shared: bool) -> Ext2AttributeChange {
+    let mut undo: Ext2Undo[0] = ext2_undo_begin();
+    if (shared) {
+        if (ext2_inode_attributes_logged(guard, slot, mount, undo, file, 0) &&
+            ext2_attributes_unshared_logged(guard, slot, mount, undo, old)) {
+            ext2_undo_commit(undo);
+            return Ext2AttributeChange::Changed;
+        }
+        return ext2_attribute_outcome(ext2_release_abort(guard, slot, mount, undo));
+    }
+    let mut map: Ext2BlockMap;
+    map.single = 0;
+    map.double = 0;
+    map.blocks = 0;
+    for index: usize in 0..<EXT2_MAX_DIRECT_BLOCKS { map.direct[index] = 0; }
+    map.attributes = old;
+    let span: Ext2GroupSpan = match ext2_release_check(slot, mount, map) {
+        Ext2ReleaseCheckResult::Refused => {
+            return ext2_attribute_outcome(ext2_release_abort(guard, slot, mount, undo));
+        }
+        Ext2ReleaseCheckResult::Groups(groups) => { groups }
+    };
+    if (ext2_inode_attributes_logged(guard, slot, mount, undo, file, 0) == false) {
+        return ext2_attribute_outcome(ext2_release_abort(guard, slot, mount, undo));
+    }
+    return ext2_attribute_outcome(ext2_release_commit(guard, slot, mount, undo, map, span, ext2_span_none()));
+}
+
+// The file buffer over the block that the inode alone names. That one write is the
+// commit.
+private fn ext2_attributes_rewrite(guard: borrow Ext2MutationGuard[&ext2_mutation_lock],
+        slot: borrow Ext2Slot[0], mount: borrow &Ext2Mount, file: Ext2Inode, block: usize)
+        -> Ext2AttributeChange {
+    let mut undo: Ext2Undo[0] = ext2_undo_begin();
+    if (ext2_inode_attributes_logged(guard, slot, mount, undo, file, block)) {
+        match ext2_block_write(mount, block, ext2_scratch[slot.index].file as []u8) {
+            BlockIoResult::Invalid => { }
+            BlockIoResult::Ok => {
+                ext2_undo_commit(undo);
+                return Ext2AttributeChange::Changed;
+            }
+        }
+    }
+    return ext2_attribute_outcome(ext2_release_abort(guard, slot, mount, undo));
+}
+
+// Logged: the filesystem has extended attributes, which its superblock says from
+// the first one on, as Linux does. e2fsck takes the blocks for lost otherwise. Uses
+// the metadata buffer.
+private fn ext2_attributes_noted_logged(guard: borrow Ext2MutationGuard[&ext2_mutation_lock],
+        slot: borrow Ext2Slot[0], mount: borrow &Ext2Mount, undo: borrow mut Ext2Undo[0]) -> bool {
+    match block_read(mount.device, EXT2_SUPERBLOCK_BLOCK, ext2_scratch[slot.index].metadata as []u8) {
+        BlockIoResult::Invalid => { return false; }
+        BlockIoResult::Ok => { }
+    }
+    let features: u32 = ext2_u32(slot, ext2_metadata(), EXT2_SUPER_COMPATIBLE);
+    if ((features & EXT2_COMPATIBLE_ATTRIBUTES) != 0) { return true; }
+    return ext2_undo_save(guard, slot, undo, EXT2_SUPERBLOCK_BLOCK, false, EXT2_SUPER_COMPATIBLE, 4) &&
+        ext2_put_u32(slot, ext2_metadata(), EXT2_SUPER_COMPATIBLE, features | EXT2_COMPATIBLE_ATTRIBUTES) &&
+        ext2_undo_write(guard, slot, mount, undo, EXT2_SUPERBLOCK_BLOCK, false);
+}
+const EXT2_SUPER_COMPATIBLE: usize = 92;
+const EXT2_COMPATIBLE_ATTRIBUTES: u32 = 8;
+
+// The file buffer in a new block, for an inode that has none or a shared one.
+private fn ext2_attributes_store(guard: borrow Ext2MutationGuard[&ext2_mutation_lock], slot: borrow Ext2Slot[0],
+        mount: borrow &Ext2Mount, file: Ext2Inode, old: usize) -> Ext2AttributeChange {
+    let mut undo: Ext2Undo[0] = ext2_undo_begin();
+    let mut claims: Ext2Claims[0] = ext2_claims_empty();
+    let mut stored: bool = false;
+    let mut no_space: bool = false;
+    match ext2_claim_pick(slot, mount, claims) {
+        Ext2BitmapClaimResult::Invalid => { }
+        Ext2BitmapClaimResult::Full => { no_space = true; }
+        Ext2BitmapClaimResult::Claimed(block) => {
+            stored = ext2_claimed_write(slot, mount, claims, block) &&
+                ext2_attributes_noted_logged(guard, slot, mount, undo) &&
+                ext2_inode_attributes_logged(guard, slot, mount, undo, file, block) &&
+                (old == 0 || ext2_attributes_unshared_logged(guard, slot, mount, undo, old));
+        }
+    }
+    match ext2_create_finish(guard, slot, mount, undo, claims, stored, no_space, ext2_span_none()) {
+        Ext2CreateStep::Created => { return Ext2AttributeChange::Changed; }
+        Ext2CreateStep::NoSpace => { return Ext2AttributeChange::NoSpace; }
+        Ext2CreateStep::Invalid => { return Ext2AttributeChange::Invalid; }
+    }
 }
 
 private fn ext2_name_is_dot_entry(name: borrow []const u8) -> bool {

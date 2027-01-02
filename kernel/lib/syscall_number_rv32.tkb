@@ -34,7 +34,7 @@
 //   statx, clock_nanosleep_time64, rt_sigtimedwait_time64 and waitid.
 // - 21 is epoll_ctl in both ABIs. AArch64 answers it as access, which is a call
 //   of neither.
-// - 11 to 13 listxattr, 52 fchmod, 53 fchmodat, 67 pread64, 68 pwrite64, 82
+// - 5 to 16 setxattr to fremovexattr, 52 fchmod, 53 fchmodat, 67 pread64, 68 pwrite64, 82
 //   fsync and 83 fdatasync: no riscv32 program has tried them yet, and the root
 //   there is read only. 88 utimensat: rv32 Linux lacks it; its number
 //   for utimensat_time64 (412) has no row yet (GitHub issue #2585).

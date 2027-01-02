@@ -390,12 +390,22 @@ def replay(host_tree, pristine, out, root=None):
     links = {}
     base = os.path.join(host_tree, root)
 
+    def attributes(path, target):
+        """Its extended attributes (GitHub issue #2657), letters all of them."""
+        for name in sorted(os.listxattr(path, follow_symlinks=False)):
+            if name.startswith("user."):
+                if "feature ext_attr" not in commands:
+                    commands.insert(0, "feature ext_attr")
+                value = os.getxattr(path, name, follow_symlinks=False).decode("ascii")
+                commands.append(f'ea_set {target} {name} "{value}"')
+
     def visit(rel):
         directory = os.path.join(host_tree, rel)
         info = os.lstat(directory)
         commands.append(f"mkdir /{rel}")
         mode = stat.S_IMODE(info.st_mode)
         commands.append(f"set_inode_field /{rel} mode 040{mode:03o}")
+        attributes(directory, f"/{rel}")
         for entry in sorted(os.scandir(directory), key=lambda item: item.name):
             path = entry.path
             target = f"/{rel}/{entry.name}"
@@ -421,6 +431,7 @@ def replay(host_tree, pristine, out, root=None):
                 commands.append(f"write {path} {target}")
                 commands.append(
                     f"set_inode_field {target} mode 0100{stat.S_IMODE(info.st_mode):03o}")
+                attributes(path, target)
 
     visit(root)
     for target, count in links.items():

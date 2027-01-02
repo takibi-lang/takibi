@@ -56,6 +56,8 @@ Modes:
   links             symlinks with a target in the inode and in a block, and
                     hard links: made, renamed over and removed, also when a
                     write is rejected (#2628, #2629)
+  attributes        extended attributes: set, replaced and removed, with files
+                    that share a block of them and with each write rejected (#2657)
   holes             writes past end of file leave holes, as on Linux (#1087)
   readcost          a sequential read copies the inode once and each pointer
                     block a bounded number of times (#2521), and a read after
@@ -287,6 +289,11 @@ def linux_apply(tree, op, kernel=None, injected=False):
             os.link(path(words[1]), path(words[2]), follow_symlinks=False)
         elif name == "symlink":
             os.symlink(symlink_target(int(words[2])), path(words[1]))
+        elif name == "attr":
+            os.setxattr(path(words[1]), "user." + words[2], symlink_target(int(words[3])).encode(),
+                        follow_symlinks=False)
+        elif name == "unattr":
+            os.removexattr(path(words[1]), "user." + words[2], follow_symlinks=False)
         elif name in ("trunc", "write"):
             fd = os.open(path(words[1]), os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o644)
             try:
@@ -428,6 +435,10 @@ def compare_run(pristine, lines, work, exe=EXE, fault=None):
         ours, linux = symlink_targets(kernel), symlink_targets(oracle)
         if ours != linux:
             problems.append(f"targets {ours}, on Linux {linux}")
+    if any(line.startswith("attr ") for line in lines):
+        ours, linux = image_attributes(kernel), image_attributes(oracle)
+        if ours != linux:
+            problems.append(f"attributes {ours}, on Linux {linux}")
     return problems, results
 
 
@@ -1236,8 +1247,7 @@ def run_links():
         # in the inode all the same.
         named = os.path.join(work, "named.img")
         shutil.copyfile(pristine, named)
-        ext2_eq.debugfs(named, ["symlink /named .", "set_inode_field /named file_acl 60",
-                                "set_inode_field /named blocks 2"], write=True)
+        ext2_eq.debugfs(named, ["feature ext_attr", "symlink /named .", "ea_set /named user.a b"], write=True)
         _more, results = compare_run(named, ["mkdir named/made", "rmdir made"], work)
         if [result["errno"] for result in results] != ["0", "0"]:
             problems.append(f"a symlink with attributes answered {results}")
@@ -1274,6 +1284,141 @@ TIMES_OPS = (
 
 
 COST_RE = re.compile(r"^readcost (\S+) bytes=(\d+) sum=(\d+) reads=(\d+) errors=(\d+)$", re.M)
+
+
+ATTR_SETUP = [f"write {ROOT}/a hello", f"attr {ROOT}/a k 9", f"mkdir {ROOT}/d", f"attr {ROOT}/d k 500",
+              f"attr {ROOT}/d other 1", f"pwrite {ROOT}/big 0 20000 3", f"attr {ROOT}/big k 0"]
+ATTR_OPS = (
+    f"attr {ROOT}/a k 9", f"attr {ROOT}/a k 40", f"attr {ROOT}/a k 0", f"attr {ROOT}/a longer-name 300",
+    f"attr {ROOT}/a b 4", f"attr {ROOT}/d k 1", f"unattr {ROOT}/a k", f"unattr {ROOT}/d k",
+    f"write {ROOT}/a again", f"trunc {ROOT}/big", f"pwrite {ROOT}/a 0 20000 4", f"unlink {ROOT}/a",
+    f"unlink {ROOT}/big", f"rmdir {ROOT}/d", f"rename {ROOT}/a {ROOT}/big", f"rename {ROOT}/a {ROOT}/b",
+    f"link {ROOT}/a {ROOT}/d/a", f"mkdir {ROOT}/d/in")
+# Linux says ENOSPC here as well on an ext2 of this block size (ext2_xattr_set).
+ATTR_REFUSED = ((f"unattr {ROOT}/a none", "ENODATA"), (f"unattr {ROOT}/no k", "ENOENT"),
+                (f"attr {ROOT}/a big 980", "ENOSPC"), (f"attr {ROOT}/d other 480", "ENOSPC"))
+# One block of attributes for two files, as Linux leaves them: each operation,
+# and the attributes of /one and /two after it.
+ATTR_SHARED = (
+    ("attr one a 3", ["abc"], ["shared"]), ("attr two b 1", ["shared"], ["shared", "a"]),
+    ("unattr one a", [], ["shared"]), ("unlink one", [], ["shared"]), ("attr one a 0", [""], ["shared"]),
+    ("trunc one", ["shared"], ["shared"]))
+
+
+def image_attributes(image, top="/" + ROOT):
+    """{path: {name: value}} of what has any under TOP, as debugfs reads them."""
+    paths = []
+    for directory, entries in ext2_eq.walk(image, top).items():
+        paths += [directory] + [f"{directory}/{name}".replace("//", "/") for name in entries]
+    out, _err = ext2_eq.debugfs(image, [f"ea_list {path}" for path in paths])
+    names = []
+    for path, section in zip(paths, re.split(r"^debugfs: ea_list .*$", out, flags=re.M)[1:]):
+        names += [(path, name) for name in re.findall(r"^  (\S+) \(\d+\)", section, re.M)]
+    out, _err = ext2_eq.debugfs(image, [f"ea_get {path} {name}" for path, name in names])
+    found = {}
+    for (path, name), section in zip(names, re.split(r"^debugfs: ea_get .*$", out, flags=re.M)[1:]):
+        found.setdefault(path, {})[name] = (re.findall(r'= "(.*)"$', section.strip()) + [""])[0]
+    return found
+
+
+def shared_attributes(pristine, work):
+    """ATTR_SHARED, then the same with each write rejected, torn ones left to
+    the block layer's own tests: the old attributes or the new, and e2fsck's
+    count of who uses the block. Answers as fail_each_write does."""
+    shared = os.path.join(work, "shared.img")
+    shutil.copyfile(pristine, shared)
+    ext2_eq.debugfs(shared, ["feature ext_attr", "write /dev/null one", "write /dev/null two", 'ea_set /one user.a "shared"',
+                             "set_inode_field /two blocks 2"], write=True)
+    out, _err = ext2_eq.debugfs(shared, ["stat /one"])
+    block = int(re.search(r"^File ACL: (\d+)", out, re.M).group(1))
+    ext2_eq.debugfs(shared, [f"set_inode_field /two file_acl {block}"], write=True)
+    with open(shared, "r+b") as image:
+        image.seek(block * 1024 + 4)
+        image.write((2).to_bytes(4, "little"))
+    if fsck(shared)[0] != 0:
+        raise HostError("attributes (#2657): the shared block's image is not clean")
+    kernel = os.path.join(work, "kernel.img")
+    checked = 0
+    wrong = []
+    for op, one, two in ATTR_SHARED:
+        fault = None
+        while True:
+            shutil.copyfile(shared, kernel)
+            lines = [op] if fault is None else [f"fault {fault} reject", op]
+            status, _free, results, out = run_program(kernel, lines)
+            if fault is not None and not re.search(r"^fault injected=1", out, re.M):
+                break
+            read = image_attributes(kernel, "/")
+            found = [list(read.get(path, {}).values()) for path in ("/one", "/two")]
+            wanted = [one, two] if results[-1]["errno"] == "0" else [["shared"], ["shared"]]
+            clean, report = fsck(kernel)
+            if status != 0 or clean != 0 or found != wanted or (fault is None and results[-1]["errno"] != "0"):
+                wrong.append(f"`{op}` with write {fault} rejected: {results[-1]['errno']}, {found}, not "
+                             f"{wanted}; e2fsck {clean}: {report[-200:]!r}")
+            checked += fault is not None
+            fault = 0 if fault is None else fault + 1
+    return checked, wrong
+
+
+def hostile_attributes(pristine, work, images=400):
+    """Bytes of a block of attributes changed at seeded places: an operation
+    answers an error or does it, and no invariant of the kernel stops it."""
+    image = os.path.join(work, "attributes.img")
+    shutil.copyfile(pristine, image)
+    run_program(image, ["write a b", "attr a k 30", "attr a longer 7", "attr a z 90"])
+    out, _err = ext2_eq.debugfs(image, ["stat /a"])
+    start = int(re.search(r"^File ACL: (\d+)", out, re.M).group(1)) * 1024
+    with open(image, "rb") as handle:
+        data = handle.read()
+    wrong = []
+    for index in range(images):
+        rng = random.Random(index)
+        mutated = bytearray(data)
+        for _ in range(rng.choice([1, 2, 4])):
+            # the header and the three entries, all a walk of them trusts
+            mutated[start + rng.randrange(32 + 3 * 24)] = rng.choice([0, 0xFF, rng.randrange(256)])
+        with open(image, "wb") as handle:
+            handle.write(mutated)
+        op = ("attr a k 31", "unattr a longer", "attr a new 200", "trunc a", "unlink a")[index % 5]
+        status, _free, _results, out = run_program(image, [op])
+        if status != 0:
+            wrong.append(f"hostile attributes {index} `{op}`: status {status} {out[-200:]!r}")
+    return wrong
+
+
+def run_attributes():
+    """GitHub issue #2657, as run_links: debugfs and e2fsck read what the
+    kernel wrote, and every write of each operation is rejected in turn."""
+    checked = 0
+    problems = []
+    with tempfile.TemporaryDirectory(prefix="ext2_host_attributes.") as work:
+        pristine = os.path.join(work, "pristine.img")
+        make_image(pristine)
+        for op in ATTR_OPS:
+            problems, results = compare_run(pristine, ATTR_SETUP + [op], work)
+            if results[-1]["errno"] != "0":
+                problems.append(f"answered {results[-1]['errno']}")
+            found, wrong = fail_each_write(pristine, ATTR_SETUP + [op], work)
+            checked += found
+            problems += wrong
+            if problems:
+                raise HostError(f"attributes (#2657), `{op}`: " + "; ".join(problems[:4]))
+        kernel = os.path.join(work, "refused.img")
+        for op, wanted in ATTR_REFUSED:
+            shutil.copyfile(pristine, kernel)
+            _status, _free, results, _out = run_program(kernel, ATTR_SETUP + [op])
+            if results[-1]["errno"] != wanted:
+                problems.append(f"`{op}` answered {results[-1]['errno']}, not {wanted}")
+            if results[-1]["free"] != results[-2]["free"] or fsck(kernel)[0] != 0:
+                problems.append(f"`{op}` was refused and left a change")
+        found, wrong = shared_attributes(pristine, work)
+        checked += found
+        problems += wrong + hostile_attributes(pristine, work)
+        if problems:
+            raise HostError("attributes (#2657): " + "; ".join(problems[:4]))
+    report_pass("ext2-host attributes", f"{len(ATTR_OPS) + len(ATTR_SHARED)} operations with extended "
+                f"attributes leave what host Linux has, and the old ones when one of {checked} writes "
+                "is rejected (#2657)", faults=checked)
 
 
 def walk_sum(data):
@@ -1545,6 +1690,7 @@ def main(argv):
     sub.add_parser("fullgroup")
     sub.add_parser("grown")
     sub.add_parser("links")
+    sub.add_parser("attributes")
     sub.add_parser("holes")
     sub.add_parser("readcost")
     p = sub.add_parser("groups")
@@ -1564,6 +1710,8 @@ def main(argv):
             run_grown()
         elif args.mode == "links":
             run_links()
+        elif args.mode == "attributes":
+            run_attributes()
         elif args.mode == "holes":
             run_holes()
         elif args.mode == "readcost":

@@ -121,6 +121,7 @@ MUTATING_ARMS = {
     "syscall_chmod": "fchmod (52) and fchmodat (53)",
     "syscall_chown": "fchownat (54) and fchown (55)",
     "syscall_utimensat": "utimensat (88)",
+    "syscall_attribute_write": "setxattr (5 to 7) and removexattr (14 to 16)",
     "syscall_truncate_parked": "truncate (45) to a retained inode",
     "syscall_copy_file_range": "copy_file_range (285), which is no reader (#2659)",
     "syscall_splice": "splice (76), which is no reader (#2659)",

@@ -95,9 +95,20 @@ const AARCH64_NR_FCHMODAT: usize = 53;
 const AARCH64_NR_FCHOWNAT: usize = 54;
 const AARCH64_NR_FCHOWN: usize = 55;
 const AARCH64_NR_UTIMENSAT: usize = 88;
+// Each in threes: of a path, of a path whose last link is not followed, and of a
+// descriptor.
+const AARCH64_NR_SETXATTR: usize = 5;
+const AARCH64_NR_LSETXATTR: usize = 6;
+const AARCH64_NR_FSETXATTR: usize = 7;
+const AARCH64_NR_GETXATTR: usize = 8;
+const AARCH64_NR_LGETXATTR: usize = 9;
+const AARCH64_NR_FGETXATTR: usize = 10;
 const AARCH64_NR_LISTXATTR: usize = 11;
 const AARCH64_NR_LLISTXATTR: usize = 12;
 const AARCH64_NR_FLISTXATTR: usize = 13;
+const AARCH64_NR_REMOVEXATTR: usize = 14;
+const AARCH64_NR_LREMOVEXATTR: usize = 15;
+const AARCH64_NR_FREMOVEXATTR: usize = 16;
 const AARCH64_NR_FDATASYNC: usize = 83;
 const AARCH64_NR_IOCTL: usize = 29;
 const AARCH64_NR_GETRANDOM: usize = 278;
@@ -297,6 +308,7 @@ let LINUX_ESRCH: usize = 0 - 3;
 // declined; guessing an executable format on its behalf is what this errno
 // exists to avoid.
 let LINUX_E2BIG: usize = 0 - 7;
+let LINUX_ENODATA: usize = 0 - 61;
 let LINUX_ELOOP: usize = 0 - 40;
 let LINUX_ENAMETOOLONG: usize = 0 - 36;
 let LINUX_ENOEXEC: usize = 0 - 8;
@@ -11180,8 +11192,8 @@ private fn syscall_ext2_read_mode(number: usize, fd: usize, flags: usize,
         number == AARCH64_NR_NEWFSTATAT || number == AARCH64_NR_READLINKAT ||
         number == AARCH64_NR_EXECVE ||
         number == AARCH64_NR_EXECVEAT || number == 48 ||
-        number == 439 || number == AARCH64_NR_LISTXATTR ||
-        number == AARCH64_NR_LLISTXATTR || number == AARCH64_NR_STATFS || syscall_is_statx(number) ||
+        number == 439 || (number >= AARCH64_NR_GETXATTR && number < AARCH64_NR_REMOVEXATTR) ||
+        number == AARCH64_NR_STATFS || syscall_is_statx(number) ||
         number == AARCH64_NR_GETCWD || number == AARCH64_NR_CHDIR || number == AARCH64_NR_FCHDIR ||
         (number == 80 && (facts.kind == UnifiedFdKind::OpenFile ||
                           facts.kind == UnifiedFdKind::Directory)) ||
@@ -14600,6 +14612,279 @@ private fn syscall_attributes(frame: MaybeFrame,
     return syscall_finish_current(MaybeFrame::Frame(entry), SyscallAction::Resume(answer), resumed);
 }
 
+// ---- Extended attributes (GitHub issue #2657) ----
+//
+// fs/xattr.c over ext2's one block (kernel/fs/ext2/attributes.tkb). The names of
+// user.*, trusted.* and security.* are served; system.*, which is for access
+// control lists, and every other one is EOPNOTSUPP.
+
+const LINUX_XATTR_CREATE: usize = 1;
+const LINUX_XATTR_REPLACE: usize = 2;
+const LINUX_XATTR_SIZE_MAX: usize = 65536;
+const LINUX_XATTR_NAME_MAX: usize = 255;
+
+// Whose attributes a call is about, in the order of the three numbers of a call.
+const SYSCALL_ATTRIBUTE_NOFOLLOW: usize = 1;
+const SYSCALL_ATTRIBUTE_FD: usize = 2;
+
+must_use variant SyscallAttributeName {
+    Errno(usize);
+    // ext2's number of the name's space, and where the rest begins and ends.
+    Name((u8, {0..<SYSCALL_PATH_MAX as usize}, {0..<SYSCALL_PATH_MAX as usize}));
+}
+
+private fn syscall_attribute_space(name: borrow []const u8, prefix: borrow []const u8) -> bool {
+    for index: usize in 0..<prefix.len {
+        if (index >= name.len || name[index] != prefix[index]) { return false; }
+    }
+    return true;
+}
+
+// The name that the caller gave, in the slot's exec_path_buffer.
+private fn syscall_attribute_name(slot: borrow SyscallSlot[0],
+        current: borrow ProcessCurrent[process, ProcessState::Running], address: usize) -> SyscallAttributeName
+        ensures init(syscall_scratch[slot.index].exec_path_buffer) {
+    zero_fill(syscall_scratch[slot.index].exec_path_buffer as []u8);
+    let buffer = syscall_scratch[slot.index].exec_path_buffer as [u8; SYSCALL_PATH_MAX..];
+    let end: {0..<SYSCALL_PATH_MAX as usize} = match syscall_copy_user_string(current, address, buffer) {
+        SyscallUserStringResult::Fault => { return SyscallAttributeName::Errno(LINUX_EFAULT); }
+        SyscallUserStringResult::Unterminated => { return SyscallAttributeName::Errno(LINUX_ERANGE); }
+        SyscallUserStringResult::Terminated(length) => { length }
+    };
+    if (end == 0 || end > LINUX_XATTR_NAME_MAX) { return SyscallAttributeName::Errno(LINUX_ERANGE); }
+    let name: []u8 = buffer[0..<end];
+    let mut space: u8 = 0;
+    let mut start: {0..<16 as usize} = 0;
+    if (syscall_attribute_space(name, bs"user.")) { space = EXT2_ATTRIBUTE_USER; start = 5; }
+    else if (syscall_attribute_space(name, bs"trusted.")) { space = EXT2_ATTRIBUTE_TRUSTED; start = 8; }
+    else if (syscall_attribute_space(name, bs"security.")) { space = EXT2_ATTRIBUTE_SECURITY; start = 9; }
+    return SyscallAttributeName::Name((space, start, end));
+}
+
+must_use variant SyscallAttributeFile {
+    Errno(usize);
+    // Nothing that can have attributes: a pipe, a socket or a device, or a file of
+    // /proc. Its mode, as far as syscall_attribute_allowed asks for it.
+    Without(usize);
+    Inode(usize);
+}
+
+private fn syscall_attribute_file(slot: borrow SyscallSlot[0],
+        current: borrow ProcessCurrent[process, ProcessState::Running], mount: borrow &Ext2Mount,
+        which: usize, file: usize) -> SyscallAttributeFile {
+    let target: SyscallAttributeTarget = match which {
+        2 => { syscall_attributes_fd_target(file) }
+        1 => { syscall_attributes_path_target(slot, current, mount, LINUX_AT_FDCWD, file,
+                                              LINUX_AT_SYMLINK_NOFOLLOW) }
+        _ => { syscall_attributes_path_target(slot, current, mount, LINUX_AT_FDCWD, file, 0) }
+    };
+    match target {
+        SyscallAttributeTarget::Inode(inode) => { return SyscallAttributeFile::Inode(inode); }
+        SyscallAttributeTarget::Errno(errno) => {
+            if (errno == LINUX_EPERM) { return SyscallAttributeFile::Without(0x81B6); }
+            if (which == SYSCALL_ATTRIBUTE_FD && errno == LINUX_EINVAL) {
+                return SyscallAttributeFile::Without(0x11B6);
+            }
+            return SyscallAttributeFile::Errno(errno);
+        }
+    }
+}
+
+// xattr_permission, and then the name spaces that there are. A file's own
+// attributes are for regular files and directories.
+private fn syscall_attribute_allowed(mode: usize, space: u8, write: bool) -> usize {
+    let kind: usize = mode & 0xF000;
+    let root: bool = kernel_process_current_credentials().euid == 0;
+    let mut refused: usize = LINUX_ENODATA;
+    if (write) { refused = LINUX_EPERM; }
+    if (space == EXT2_ATTRIBUTE_TRUSTED && root == false) { return refused; }
+    if (space == EXT2_ATTRIBUTE_SECURITY && write && root == false) { return LINUX_EPERM; }
+    if (space == EXT2_ATTRIBUTE_USER && kind != 0x8000 && kind != 0x4000) { return refused; }
+    let mut asked: usize = 4;
+    if (write) { asked = 2; }
+    if (space != EXT2_ATTRIBUTE_SECURITY && space != EXT2_ATTRIBUTE_TRUSTED && kind != 0xA000 &&
+            syscall_inode_mode_allows(mode, asked) == false) { return LINUX_EACCES; }
+    if (space == 0) { return LINUX_EOPNOTSUPP; }
+    return 0;
+}
+
+// getxattr and listxattr. The answer is at most one block and goes through the
+// slot's file_buffer.
+private fn syscall_attribute_read(reader: borrow &mut SyscallExt2Reader, frame: MaybeFrame,
+        current: sink ProcessCurrent[process, ProcessState::Running], which: usize, list: bool,
+        file: usize, name_address: usize, address: usize, size: usize) -> SyscallAction {
+    let slot: SyscallSlot[0] = syscall_slot_acquire();
+    let answer: usize = syscall_attribute_read_with(reader, slot, current, which, list, file,
+                                                    name_address, address, size);
+    syscall_slot_release(slot);
+    return syscall_finish_ext2_reader(reader, frame, SyscallAction::Resume(answer), current);
+}
+
+private fn syscall_attribute_read_with(reader: borrow &SyscallExt2Reader, slot: borrow SyscallSlot[0],
+        current: borrow ProcessCurrent[process, ProcessState::Running], which: usize, list: bool,
+        file: usize, name_address: usize, address: usize, size: usize) -> usize {
+    let mut mount: Ext2Mount = match syscall_filesystem_reading(reader) {
+        SyscallFilesystemReady::Unconfigured => { return LINUX_EBADF; }
+        SyscallFilesystemReady::Configured(found) => { found }
+    };
+    let mut space: u8 = 0;
+    let mut start: {0..<SYSCALL_PATH_MAX as usize} = 0;
+    let mut end: {0..<SYSCALL_PATH_MAX as usize} = 0;
+    if (list) { zero_fill(syscall_scratch[slot.index].exec_path_buffer as []u8); }
+    else {
+        match syscall_attribute_name(slot, current, name_address) {
+            SyscallAttributeName::Errno(errno) => { return errno; }
+            SyscallAttributeName::Name(found) => {
+                let (named, first, last) = found;
+                space = named;
+                start = first;
+                end = last;
+            }
+        }
+    }
+    let inode: usize = match syscall_attribute_file(slot, current, &mount, which, file) {
+        SyscallAttributeFile::Errno(errno) => { return errno; }
+        SyscallAttributeFile::Without(mode) => {
+            if (list) { return 0; }
+            let refused: usize = syscall_attribute_allowed(mode, space, false);
+            if (refused != 0) { return refused; }
+            return LINUX_EOPNOTSUPP;
+        }
+        SyscallAttributeFile::Inode(found) => { found }
+    };
+    let out: []u8 = syscall_scratch[slot.index].file_buffer as []u8;
+    zero_fill(out);
+    let mut length: usize = 0;
+    if (list) {
+        match ext2_attribute_names(&mount, inode, kernel_process_current_credentials().euid == 0, out) {
+            Ext2AttributeRead::Invalid => { return LINUX_EIO; }
+            Ext2AttributeRead::Missing => { }
+            Ext2AttributeRead::Length(found) => { length = found; }
+        }
+    } else {
+        let refused: usize = syscall_attribute_allowed(ext2_inode_mode(&mount, inode), space, false);
+        if (refused != 0) { return refused; }
+        let whole: []u8 = syscall_scratch[slot.index].exec_path_buffer[0..<end];
+        if (start >= whole.len) { return LINUX_EINVAL; }
+        match ext2_attribute_get(&mount, inode, space, whole[start..<whole.len], out) {
+            Ext2AttributeRead::Invalid => { return LINUX_EIO; }
+            Ext2AttributeRead::Missing => { return LINUX_ENODATA; }
+            Ext2AttributeRead::Length(found) => { length = found; }
+        }
+    }
+    if (size == 0 || length == 0) { return length; }
+    if (length > size || length > out.len) { return LINUX_ERANGE; }
+    match user_range_check_write(current, address, length) {
+        UserWriteRangeResult::Fault => { return LINUX_EFAULT; }
+        UserWriteRangeResult::Ok(range) => {
+            match copy_to_user(current, range, out[0..<length]) {
+                UserWriteResult::Fault => { return LINUX_EFAULT; }
+                UserWriteResult::Written => { return length; }
+            }
+        }
+    }
+}
+
+// setxattr and removexattr, in the order of Linux's checks.
+private fn syscall_attribute_write_under(current: borrow ProcessCurrent[process, ProcessState::Running],
+        guard: borrow Ext2MutationGuard[&ext2_mutation_lock], call: borrow &SyscallCall) -> usize {
+    let slot: SyscallSlot[0] = syscall_slot_acquire();
+    let answer: usize = syscall_attribute_write_with(slot, current, guard, call);
+    syscall_slot_release(slot);
+    return answer;
+}
+
+private fn syscall_attribute_write_with(slot: borrow SyscallSlot[0],
+        current: borrow ProcessCurrent[process, ProcessState::Running],
+        guard: borrow Ext2MutationGuard[&ext2_mutation_lock], call: borrow &SyscallCall) -> usize {
+    let remove: bool = call.number >= AARCH64_NR_REMOVEXATTR;
+    let mut which: usize = call.number - AARCH64_NR_SETXATTR;
+    if (remove) { which = call.number - AARCH64_NR_REMOVEXATTR; }
+    let file: usize = call.arg0;
+    let name: usize = call.arg1;
+    let value_address: usize = call.arg2;
+    let mut size: usize = 0;
+    let mut verb: Ext2AttributeVerb = Ext2AttributeVerb::Remove;
+    if (remove == false) {
+        let flags: usize = call.arg4 & 0xFFFFFFFF;
+        if ((flags & ~(LINUX_XATTR_CREATE | LINUX_XATTR_REPLACE)) != 0) { return LINUX_EINVAL; }
+        size = call.arg3;
+        verb = Ext2AttributeVerb::Set;
+        if (flags == LINUX_XATTR_CREATE) { verb = Ext2AttributeVerb::Create; }
+        if (flags == LINUX_XATTR_REPLACE) { verb = Ext2AttributeVerb::Replace; }
+        if (flags == (LINUX_XATTR_CREATE | LINUX_XATTR_REPLACE)) { verb = Ext2AttributeVerb::Neither; }
+    }
+    let named: (u8, {0..<SYSCALL_PATH_MAX as usize}, {0..<SYSCALL_PATH_MAX as usize}) =
+            match syscall_attribute_name(slot, current, name) {
+        SyscallAttributeName::Errno(errno) => { return errno; }
+        SyscallAttributeName::Name(found) => { found }
+    };
+    let (space, start, end) = named;
+    let value: []u8 = syscall_scratch[slot.index].file_buffer as []u8;
+    zero_fill(value);
+    if (size != 0) {
+        if (size > LINUX_XATTR_SIZE_MAX) { return LINUX_E2BIG; }
+        match user_range_check_read(current, value_address, size) {
+            UserReadRangeResult::Fault => { return LINUX_EFAULT; }
+            UserReadRangeResult::Ok(range) => {
+                // One that is longer than a block is refused below.
+                if (size <= value.len) {
+                    if (copy_from_user(range, value[0..<size]) == false) { return LINUX_EFAULT; }
+                }
+            }
+        }
+    }
+    let mut mount: Ext2Mount = match syscall_filesystem_mutating(guard) {
+        SyscallFilesystemReady::Unconfigured => { return LINUX_EBADF; }
+        SyscallFilesystemReady::Configured(found) => { found }
+    };
+    let inode: usize = match syscall_attribute_file(slot, current, &mount, which, file) {
+        SyscallAttributeFile::Errno(errno) => { return errno; }
+        SyscallAttributeFile::Without(mode) => {
+            let refused: usize = syscall_attribute_allowed(mode, space, true);
+            if (refused != 0) { return refused; }
+            return LINUX_EOPNOTSUPP;
+        }
+        SyscallAttributeFile::Inode(found) => { found }
+    };
+    if (root_medium_read_only()) { return LINUX_EROFS; }
+    let refused: usize = syscall_attribute_allowed(ext2_inode_mode(&mount, inode), space, true);
+    if (refused != 0) { return refused; }
+    let whole: []u8 = syscall_scratch[slot.index].exec_path_buffer[0..<end];
+    if (start >= whole.len) { return LINUX_EINVAL; }
+    if (size > value.len) { return LINUX_ENOSPC; }
+    match ext2_attribute_change(guard, &mount, inode, verb, space, whole[start..<whole.len], value[0..<size]) {
+        Ext2AttributeChange::Changed => { return 0; }
+        Ext2AttributeChange::Invalid => { return LINUX_EIO; }
+        Ext2AttributeChange::Missing => { return LINUX_ENODATA; }
+        Ext2AttributeChange::Exists => { return LINUX_EEXIST; }
+        Ext2AttributeChange::NoSpace => { return LINUX_ENOSPC; }
+    }
+}
+
+private fn syscall_attribute_write(frame: MaybeFrame,
+        current: sink ProcessCurrent[process, ProcessState::Running], call: borrow &SyscallCall) -> SyscallAction {
+    let MaybeFrame::Frame(entry) = frame else {
+        // Only the kernel's own dispatch has no frame.
+        MaybeFrame::NoFrame => {
+            return syscall_finish_current(MaybeFrame::NoFrame, SyscallAction::Resume(LINUX_EBADF), current);
+        }
+    };
+    let mut original: ProcessWaitIdentity = kernel_process_ext2_wait_begin(current);
+    let Ext2MkdirMutationTake::Acquired(guard) = ext2_mkdir_mutation_take(entry, original) else {
+        Ext2MkdirMutationTake::Refused => { return SyscallAction::Unreachable; }
+    };
+    let ProcessRunningHere::Running(resumed) = kernel_process_ext2_wait_complete(original) else {
+        ProcessRunningHere::Idle => {
+            kernel_ext2_mutation_give(guard);
+            return SyscallAction::Unreachable;
+        }
+    };
+    let answer: usize = syscall_attribute_write_under(resumed, guard, call);
+    kernel_ext2_mutation_give(guard);
+    return syscall_finish_current(MaybeFrame::Frame(entry), SyscallAction::Resume(answer), resumed);
+}
+
 private inline fn syscall_ext2_mutate_under(
         current: borrow ProcessCurrent[process, ProcessState::Running],
         guard: borrow Ext2MutationGuard[&ext2_mutation_lock],
@@ -17580,6 +17865,12 @@ fn kernel_syscall_dispatch_action(is_syscall: bool, call: borrow &SyscallCall, f
         return syscall_chmod(frame, current_authority, number, dfd, filename, mode);
     }
 
+    if (number == AARCH64_NR_SETXATTR || number == AARCH64_NR_LSETXATTR || number == AARCH64_NR_FSETXATTR ||
+            number == AARCH64_NR_REMOVEXATTR || number == AARCH64_NR_LREMOVEXATTR ||
+            number == AARCH64_NR_FREMOVEXATTR) {
+        return syscall_attribute_write(frame, current_authority, call);
+    }
+
     if (number == AARCH64_NR_UTIMENSAT) {
         let dfd: usize = x0;
         let filename: usize = x1;
@@ -17588,24 +17879,35 @@ fn kernel_syscall_dispatch_action(is_syscall: bool, call: borrow &SyscallCall, f
         return syscall_utimensat(frame, current_authority, dfd, filename, utimes, flags);
     }
 
-    // No file here has an extended attribute, so the list of a file that is
-    // there is empty; Python's shutil.copystat asks for it.
+    if (number == AARCH64_NR_GETXATTR || number == AARCH64_NR_LGETXATTR) {
+        let pathname: usize = x0;
+        let name: usize = x1;
+        let value: usize = x2;
+        let size: usize = x3;
+        return syscall_attribute_read(ext2_reader, frame, current_authority, number - AARCH64_NR_GETXATTR,
+                                      false, pathname, name, value, size);
+    }
+    if (number == AARCH64_NR_FGETXATTR) {
+        let fd: usize = x0;
+        let name: usize = x1;
+        let value: usize = x2;
+        let size: usize = x3;
+        return syscall_attribute_read(ext2_reader, frame, current_authority, SYSCALL_ATTRIBUTE_FD,
+                                      false, fd, name, value, size);
+    }
     if (number == AARCH64_NR_LISTXATTR || number == AARCH64_NR_LLISTXATTR) {
         let pathname: usize = x0;
-        let mut lflags: usize = 0;
-        if (number == AARCH64_NR_LLISTXATTR) {
-            lflags = LINUX_AT_SYMLINK_NOFOLLOW;
-        }
-        return syscall_finish_ext2_reader(ext2_reader, frame,
-            syscall_faccessat(ext2_reader, current_authority, 439, LINUX_AT_FDCWD, pathname, 0, lflags), current_authority);
+        let list: usize = x1;
+        let size: usize = x2;
+        return syscall_attribute_read(ext2_reader, frame, current_authority, number - AARCH64_NR_LISTXATTR,
+                                      true, pathname, 0, list, size);
     }
-
     if (number == AARCH64_NR_FLISTXATTR) {
         let fd: usize = x0;
-        if (unified_fd_kind(kernel_syscall_process_key(), fd) == UnifiedFdKind::Empty) {
-            return syscall_finish_current(frame, SyscallAction::Resume(LINUX_EBADF), current_authority);
-        }
-        return syscall_finish_current(frame, SyscallAction::Resume(0), current_authority);
+        let list: usize = x1;
+        let size: usize = x2;
+        return syscall_attribute_read(ext2_reader, frame, current_authority, SYSCALL_ATTRIBUTE_FD,
+                                      true, fd, 0, list, size);
     }
 
     if (number == 61) {

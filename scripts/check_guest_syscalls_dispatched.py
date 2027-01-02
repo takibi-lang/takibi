@@ -273,9 +273,18 @@ RV32_UNSERVED: dict = {}
 # on riscv32, and so do 5 to 7, F_GETLK to F_SETLKW, which arm64 serves with
 # another struct flock (#2585).
 RV32_ABSENT: dict = {
-    11: "listxattr: no program has tried it on riscv32 (#2585)",
-    12: "llistxattr: as listxattr (#2585)",
-    13: "flistxattr: as listxattr (#2585)",
+    5: "setxattr: the riscv32 root is read only, and no program has tried it (#2585)",
+    6: "lsetxattr: as setxattr (#2585)",
+    7: "fsetxattr: as setxattr (#2585)",
+    8: "getxattr: no program has tried it on riscv32 (#2585)",
+    9: "lgetxattr: as getxattr (#2585)",
+    10: "fgetxattr: as getxattr (#2585)",
+    11: "listxattr: as getxattr (#2585)",
+    12: "llistxattr: as getxattr (#2585)",
+    13: "flistxattr: as getxattr (#2585)",
+    14: "removexattr: as setxattr (#2585)",
+    15: "lremovexattr: as setxattr (#2585)",
+    16: "fremovexattr: as setxattr (#2585)",
     38: "renameat: rv32 Linux lacks it; its libcs call renameat2 (276)",
     52: "fchmod: the riscv32 root is read only, and no program has tried it (#2585)",
     53: "fchmodat: as fchmod (#2585)",
