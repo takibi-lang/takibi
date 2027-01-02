@@ -21,7 +21,7 @@ Each row records where it came from. The periods are not equally complete:
 
 | provenance | rows | dates | meaning |
 | --- | --- | --- | --- |
-| `audit` | 3497 | 2026-10-12 .. 2027-01-02 | a row of a session audit's defect table (complete from 2026-10-11) |
+| `audit` | 3498 | 2026-10-12 .. 2027-01-02 | a row of a session audit's defect table (complete from 2026-10-11) |
 | `issue+commit` | 485 | 2026-08-27 .. 2026-12-27 | reconstructed from a closed issue's Found-by and its closing commit only |
 | `intermittent` | 13 | 2026-09-29 .. 2026-12-09 | a live row of docs/KNOWN_INTERMITTENTS.md (cause not yet known) |
 | `wont-compile` | 11 | 2026-07-04 .. 2026-12-10 | a defect class of docs/wont-compile, enforced by the compiler |
@@ -79,7 +79,7 @@ every total and trend below leaves them out.
 
 | class | counted rows |
 | --- | --- |
-| compiler | 690 |
+| compiler | 691 |
 | kernel | 871 |
 | linux_user | 28 |
 | model | 56 |
@@ -101,14 +101,14 @@ every total and trend below leaves them out.
 | test | 942 |
 | qemu | 79 |
 | hardware | 69 |
-| review | 1912 |
+| review | 1913 |
 | design | 11 |
 
 ### Prevention rung
 
 | rung | counted rows |
 | --- | --- |
-| type system | 587 |
+| type system | 588 |
 | compiler lint | 34 |
 | model check | 74 |
 | build check | 901 |
@@ -127,7 +127,7 @@ every total and trend below leaves them out.
 | 2026-10 | 147 | 323 | 7 | 23 | 254 | 226 | 48 | 5 | 5 | 0 | 0 | 1038 |
 | 2026-11 | 89 | 165 | 10 | 20 | 127 | 138 | 26 | 0 | 20 | 0 | 0 | 595 |
 | 2026-12 | 419 | 296 | 9 | 13 | 194 | 326 | 39 | 6 | 11 | 0 | 0 | 1313 |
-| 2027-01 | 18 | 26 | 1 | 0 | 17 | 16 | 12 | 0 | 0 | 0 | 0 | 90 |
+| 2027-01 | 19 | 26 | 1 | 0 | 17 | 16 | 12 | 0 | 0 | 0 | 0 | 91 |
 
 ### Found by
 
@@ -139,7 +139,7 @@ every total and trend below leaves them out.
 | 2026-10 | 31 | 11 | 7 | 367 | 31 | 26 | 560 | 5 | 1038 |
 | 2026-11 | 31 | 3 | 2 | 225 | 2 | 0 | 332 | 0 | 595 |
 | 2026-12 | 16 | 24 | 2 | 305 | 32 | 31 | 902 | 1 | 1313 |
-| 2027-01 | 2 | 5 | 0 | 24 | 2 | 2 | 55 | 0 | 90 |
+| 2027-01 | 2 | 5 | 0 | 24 | 2 | 2 | 56 | 0 | 91 |
 
 ### Prevention rung
 
@@ -151,7 +151,7 @@ every total and trend below leaves them out.
 | 2026-10 | 157 | 7 | 33 | 355 | 280 | 206 | 1038 |
 | 2026-11 | 91 | 2 | 18 | 173 | 84 | 227 | 595 |
 | 2026-12 | 309 | 22 | 17 | 340 | 419 | 206 | 1313 |
-| 2027-01 | 12 | 1 | 0 | 11 | 41 | 25 | 90 |
+| 2027-01 | 13 | 1 | 0 | 11 | 41 | 25 | 91 |
 
 ## Root cause (rows written from 2026-12-11)
 
@@ -1583,3 +1583,4 @@ every total and trend below leaves them out.
 | D7597 | 2027-01-02 | tooling | dune 3.26.0 of the new Ubuntu 26.04 switch writes a lower bound on menhir into takibi.opam, so the first land on it found the tree dirty | test | #2910 |
 | D7598 | 2027-01-02 | worker-slip | a changed timing control was queued without its run beside a CPU hog, and the precheck of the land refused it | test | #3009 |
 | D7599 | 2027-01-02 | tooling | check_rpi5_set_kernel_byte_controls.py used 4293 ms of CPU in a land on the Ubuntu 26.04 container, over its 2000 ms budget and just over 18 times the reference script, and the land queue dropped the branch as the culprit | build check | #1328 |
+| D7600 | 2027-01-02 | compiler | class: a safe program wrote the private fields of a struct through a writable byte view, a header overlay, a raw cast or a typed region over bytes, because privacy was a rule about names and not a claim on the bytes; the IoHandle address was one such field | type system | #2987 |
