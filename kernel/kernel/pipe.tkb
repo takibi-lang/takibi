@@ -812,6 +812,42 @@ fn pipe_consume(owner: borrow PipeOwner[p, pipe], amount: usize) -> PipeChange[p
     return change;
 }
 
+// GitHub issue #2659: the first `amount` bytes, which stay, into `out`; and bytes
+// of `from` behind the others, for which there is a place reserved. How many.
+fn pipe_bytes_out(pipe: borrow &Pipe, out: borrow []u8, amount: usize) -> usize {
+    let mut done: usize = 0;
+    while (done < amount) {
+        let mut span: ByteRingSpan = byte_ring_span(&pipe.ring, done, amount - done);
+        if (pipe_bytes_copy(out, done, byte_ring_bytes(&pipe.ring, span.page), span.offset, span.length) ==
+            false) { return done; }
+        done = done + span.length;
+    }
+    return done;
+}
+
+fn pipe_bytes_in(pipe: borrow &Pipe, from: borrow []const u8, amount: usize) -> usize {
+    let first: usize = byte_ring_length(&pipe.ring);
+    let mut done: usize = 0;
+    while (done < amount) {
+        let mut span: ByteRingSpan = byte_ring_span(&pipe.ring, first + done, amount - done);
+        if (pipe_bytes_copy(byte_ring_bytes(&pipe.ring, span.page), span.offset, from, done, span.length) ==
+            false) { return done; }
+        done = done + span.length;
+    }
+    return done;
+}
+
+// Copies `count` bytes; false when either side has not so many there.
+private fn pipe_bytes_copy(target: borrow []u8, to: usize, source: borrow []const u8, from: usize,
+                           count: usize) -> bool {
+    if (count == 0 || to > target.len || from > source.len) { return false; }
+    let place = target[to..<target.len];
+    let bytes = source[from..<source.len];
+    if (count > place.len || count > bytes.len) { return false; }
+    slice_copy(place, bytes[0..<count]);
+    return true;
+}
+
 // How much of a write to do now, with `left` bytes to go: all of it when it
 // fits, else what fits once that is PIPE_ATOMIC_BYTES, else none of it.
 fn pipe_write_amount(pipe: borrow &Pipe, left: usize) -> usize {

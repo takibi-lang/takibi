@@ -85,6 +85,8 @@ use "kernel/arch/@/kernel/debug_uart.tkb";
 const AARCH64_NR_WRITE: usize = 64;
 const AARCH64_NR_PREAD64: usize = 67;
 const AARCH64_NR_PWRITE64: usize = 68;
+const AARCH64_NR_SPLICE: usize = 76;
+const AARCH64_NR_COPY_FILE_RANGE: usize = 285;
 const AARCH64_NR_FSYNC: usize = 82;
 const AARCH64_NR_SYMLINKAT: usize = 36;
 const AARCH64_NR_LINKAT: usize = 37;
@@ -15361,6 +15363,529 @@ private fn syscall_with_position(reader: borrow &mut SyscallExt2Reader,
     }
 }
 
+// ---- copy_file_range (GitHub issue #2659) ----
+//
+// A block is read and written in one hold of the ext2 mutation lock, and nothing
+// else is held between two blocks: another write of the same file can come between
+// them, as on Linux, whose splice takes the inode's lock for each piece. Both files
+// are kept open. Their positions are read at the start and stored at the end
+// without the lock that read and write take, also as Linux does it.
+
+// The ranges: where they are now, how much is left and the two inodes.
+struct SyscallCopyRange {
+    input: usize;
+    output: usize;
+    from: usize;
+    to: usize;
+    left: usize;
+}
+
+must_use variant SyscallCopyOffset { Fault; Offset(usize); }
+
+// The loff_t at `address`, or `own` without one. One that no position can have
+// comes back as the largest usize.
+private fn syscall_copy_offset(current: borrow ProcessCurrent[process, ProcessState::Running],
+        address: usize, own: usize) -> SyscallCopyOffset {
+    if (address == 0) { return SyscallCopyOffset::Offset(own); }
+    let UserReadRangeResult::Ok(range) = user_range_check_read(current, address, 8) else {
+        UserReadRangeResult::Fault => { return SyscallCopyOffset::Fault; }
+    };
+    let (read, value) = user_read_u64(range, 0);
+    if (read == false) { return SyscallCopyOffset::Fault; }
+    let most: usize = ~(0 as usize);
+    if (value > (most as u64)) { return SyscallCopyOffset::Offset(most); }
+    return SyscallCopyOffset::Offset(value as usize);
+}
+
+// The new offset goes where the old one was.
+private fn syscall_copy_offset_store(current: borrow ProcessCurrent[process, ProcessState::Running],
+        file: borrow Ext2OfdHold[records], address: usize, offset: usize) -> bool {
+    if (address == 0) {
+        ext2_ofd_hold_offset_set(file, offset);
+        return true;
+    }
+    let UserWriteRangeResult::Ok(range) = user_range_check_write(current, address, 8) else {
+        UserWriteRangeResult::Fault => { return false; }
+    };
+    match user_write_u64(current, range, 0, offset as u64) {
+        UserWriteResult::Fault => { return false; }
+        UserWriteResult::Written => { return true; }
+    }
+}
+
+// What the kinds of the two files and the access modes say, in the order of
+// generic_file_rw_checks.
+private fn syscall_copy_range_errno(input: borrow &UnifiedCallFacts, output: borrow &UnifiedCallFacts)
+        -> usize {
+    if (input.kind == UnifiedFdKind::Directory || output.kind == UnifiedFdKind::Directory) {
+        return LINUX_EISDIR;
+    }
+    if (input.kind != UnifiedFdKind::OpenFile || output.kind != UnifiedFdKind::OpenFile) {
+        return LINUX_EINVAL;
+    }
+    if (input.readable == false || output.writable == false) { return LINUX_EBADF; }
+    // procfs is another filesystem.
+    if (procfs_inode_is_ours(input.inode) != procfs_inode_is_ours(output.inode)) { return LINUX_EXDEV; }
+    if (procfs_inode_is_ours(input.inode)) { return LINUX_EINVAL; }
+    return 0;
+}
+
+private noinline fn syscall_copy_file_range(frame: MaybeFrame,
+        current: sink ProcessCurrent[process, ProcessState::Running],
+        fd_in: usize, in_address: usize, fd_out: usize, out_address: usize, length: usize)
+        -> SyscallAction {
+    let process_key: usize = kernel_syscall_process_key();
+    let (entered, sixth) = syscall_sixth_argument(frame);
+    let flags: usize = sixth & 0xFFFFFFFF;
+    let mut input: UnifiedCallFacts = unified_call_facts_none();
+    let mut output: UnifiedCallFacts = unified_call_facts_none();
+    let source: UnifiedCallFile = unified_call_file(process_key, fd_in, &input);
+    let target: UnifiedCallFile = unified_call_file(process_key, fd_out, &output);
+    match source {
+        UnifiedCallFile::Ext2(from) => {
+            match target {
+                UnifiedCallFile::Ext2(to) => {
+                    let mut range: SyscallCopyRange = { input.inode, output.inode, 0, 0, length };
+                    let answer: usize = syscall_copy_range_begin(current, from, to, in_address,
+                        out_address, flags, syscall_copy_range_errno(&input, &output), &range);
+                    if (answer == 0 && length != 0) {
+                        return syscall_copy_range(entered, current, from, to, in_address, out_address, &range);
+                    }
+                    unified_call_position_end(process_key, from);
+                    unified_call_position_end(process_key, to);
+                    return syscall_finish_current(entered, SyscallAction::Resume(answer), current);
+                }
+                UnifiedCallFile::Object(held) => { unified_call_object_end(held); }
+                UnifiedCallFile::Unheld => {}
+                UnifiedCallFile::Exhausted => {}
+            }
+            unified_call_position_end(process_key, from);
+        }
+        UnifiedCallFile::Object(held) => {
+            unified_call_object_end(held);
+            unified_call_file_end(process_key, target);
+        }
+        UnifiedCallFile::Unheld => { unified_call_file_end(process_key, target); }
+        UnifiedCallFile::Exhausted => { unified_call_file_end(process_key, target); }
+    }
+    let mut answer: usize = syscall_copy_range_errno(&input, &output);
+    if (input.kind == UnifiedFdKind::Empty || output.kind == UnifiedFdKind::Empty) { answer = LINUX_EBADF; }
+    else if (flags != 0) { answer = LINUX_EINVAL; }
+    else if (answer == 0) { answer = LINUX_ENFILE; }
+    return syscall_finish_current(entered, SyscallAction::Resume(answer), current);
+}
+
+// Where the ranges are: 0, or the errno.
+private fn syscall_copy_range_begin(current: borrow ProcessCurrent[process, ProcessState::Running],
+        source: borrow Ext2OfdHold[source_records], target: borrow Ext2OfdHold[target_records],
+        in_address: usize, out_address: usize, flags: usize, refused: usize,
+        range: &mut SyscallCopyRange) -> usize {
+    let SyscallCopyOffset::Offset(from) =
+            syscall_copy_offset(current, in_address, ext2_ofd_hold_offset(source)) else {
+        SyscallCopyOffset::Fault => { return LINUX_EFAULT; }
+    };
+    let SyscallCopyOffset::Offset(to) =
+            syscall_copy_offset(current, out_address, ext2_ofd_hold_offset(target)) else {
+        SyscallCopyOffset::Fault => { return LINUX_EFAULT; }
+    };
+    if (flags != 0) { return LINUX_EINVAL; }
+    if (refused != 0) { return refused; }
+    // generic_copy_file_checks adds these as unsigned numbers, and rw_verify_area
+    // looks at their signs after that.
+    let most: usize = ~(0 as usize);
+    if (range.left > most - from || range.left > most - to) { return LINUX_EOVERFLOW; }
+    if (from > most >> 1 || to > most >> 1) { return LINUX_EINVAL; }
+    range.from = from;
+    range.to = to;
+    return 0;
+}
+
+private fn syscall_copy_range(frame: MaybeFrame,
+        initial: sink ProcessCurrent[process, ProcessState::Running],
+        source: sink Ext2OfdHold[source_records], target: sink Ext2OfdHold[target_records],
+        in_address: usize, out_address: usize, range: &mut SyscallCopyRange) -> SyscallAction {
+    let process_key: usize = kernel_syscall_process_key();
+    let MaybeFrame::Frame(entry) = frame else {
+        // Only the kernel's own dispatch has no frame.
+        MaybeFrame::NoFrame => {
+            unified_call_position_end(process_key, source);
+            unified_call_position_end(process_key, target);
+            return syscall_finish_current(MaybeFrame::NoFrame, SyscallAction::Resume(LINUX_EBADF), initial);
+        }
+    };
+    let mut original: ProcessWaitIdentity = kernel_process_ext2_wait_begin(initial);
+    let (errno, copied) = syscall_copy_range_blocks(entry, original, range);
+    match kernel_process_ext2_wait_complete(original) {
+        ProcessRunningHere::Idle => {
+            unified_call_position_end(process_key, source);
+            unified_call_position_end(process_key, target);
+            return SyscallAction::Unreachable;
+        }
+        ProcessRunningHere::Running(current) => {
+            let mut answer: usize = copied;
+            if (copied == 0) { answer = errno; }
+            else {
+                // Both, also when there is no place for the first.
+                let read: bool = syscall_copy_offset_store(current, source, in_address, range.from);
+                let written: bool = syscall_copy_offset_store(current, target, out_address, range.to);
+                if (read == false || written == false) { answer = LINUX_EFAULT; }
+            }
+            unified_call_position_end(process_key, source);
+            unified_call_position_end(process_key, target);
+            return syscall_finish_current(MaybeFrame::Frame(entry), SyscallAction::Resume(answer), current);
+        }
+    }
+}
+
+// The errno of the block that ended it, or 0, and how much was copied.
+private fn syscall_copy_range_blocks(entry: borrow FrameRef[frame_process, ExceptionLevel::El0],
+        original: ProcessWaitIdentity, range: &mut SyscallCopyRange) -> (usize, usize) {
+    let mut copied: usize = 0;
+    while (range.left != 0) {
+        let Ext2MkdirMutationTake::Acquired(guard) = ext2_mkdir_mutation_take(entry, original) else {
+            Ext2MkdirMutationTake::Refused => { return (LINUX_EAGAIN, copied); }
+        };
+        let (errno, amount) = syscall_copy_range_block(guard, range, copied == 0);
+        kernel_ext2_mutation_give(guard);
+        copied = copied + amount;
+        if (amount == 0) { return (errno, copied); }
+    }
+    return (0, copied);
+}
+
+// One block: the errno, and how much it was, which is nothing at the input's end.
+// The range moves on by that.
+private fn syscall_copy_range_block(guard: borrow Ext2MutationGuard[&ext2_mutation_lock],
+        range: &mut SyscallCopyRange, first: bool) -> (usize, usize) {
+    let mut mount: Ext2Mount = match syscall_filesystem_mutating(guard) {
+        SyscallFilesystemReady::Unconfigured => { return (LINUX_EBADF, 0); }
+        SyscallFilesystemReady::Configured(found) => { found }
+    };
+    if (first) {
+        // As far as the input has bytes now: what the copy puts behind them, when both
+        // are one file, is not copied again.
+        let size: usize = ext2_inode_size(&mount, range.input);
+        if (range.from >= size) { return (0, 0); }
+        range.left = min(range.left, size - range.from);
+        if (range.input == range.output && syscall_copy_range_overlaps(range)) { return (LINUX_EINVAL, 0); }
+    }
+    let slot: SyscallSlot[0] = syscall_slot_acquire();
+    let (errno, amount) = syscall_copy_range_block_with(slot, guard, &mount, range);
+    syscall_slot_release(slot);
+    if (errno == LINUX_ENOSPC && first) {
+        kernel_boot_log_resource_exhausted(bs"ext2 blocks", ext2_block_capacity(&mount));
+    }
+    range.from = range.from + amount;
+    range.to = range.to + amount;
+    range.left = range.left - min(amount, range.left);
+    return (errno, amount);
+}
+
+private fn syscall_copy_range_block_with(slot: borrow SyscallSlot[0],
+        guard: borrow Ext2MutationGuard[&ext2_mutation_lock], mount: borrow &Ext2Mount,
+        range: borrow &SyscallCopyRange) -> (usize, usize) {
+    let buffer = syscall_scratch[slot.index].file_buffer as []u8;
+    let limit: usize = min(range.left, KERNEL_BLOCK_SIZE);
+    if (limit > buffer.len) { return (LINUX_EIO, 0); }
+    let staging = buffer[0..<limit];
+    match ext2_read_file_chunk(mount, range.input, range.from, staging) {
+        Ext2ReadResult::Invalid => { return (LINUX_EIO, 0); }
+        Ext2ReadResult::Read(found) => {
+            if (found == 0 || found > staging.len) { return (0, 0); }
+            let errno: usize = ext2_syscall_write_at(mount, guard, range.output, range.to, staging[0..<found]);
+            if (errno != 0) { return (errno, 0); }
+            return (0, found);
+        }
+    }
+}
+
+// Whether two ranges of one file meet: generic_copy_file_checks.
+private fn syscall_copy_range_overlaps(range: borrow &SyscallCopyRange) -> bool {
+    if (range.from < range.to) { return range.to - range.from < range.left; }
+    return range.from - range.to < range.left;
+}
+
+// ---- splice (GitHub issue #2659) ----
+//
+// Between a pipe and an ext2 file, through a block of kernel memory: no page
+// changes hands. Every other pair is EINVAL.
+const LINUX_SPLICE_F_NONBLOCK: usize = 2;
+const LINUX_SPLICE_F_ALL: usize = 15;
+
+// What is left to do: how many bytes, and where in the file.
+struct SyscallSplice {
+    inode: usize;
+    offset: usize;
+    left: usize;
+    moved: usize;
+    waits: bool;
+}
+
+private inline fn syscall_kind_is_pipe_end(kind: UnifiedFdKind) -> bool {
+    return kind == UnifiedFdKind::PipeRead || kind == UnifiedFdKind::PipeWrite;
+}
+
+// The checks of __do_splice and do_splice that need no offset, in their order.
+private fn syscall_splice_errno(input: borrow &UnifiedCallFacts, output: borrow &UnifiedCallFacts,
+                                in_address: usize, out_address: usize) -> usize {
+    if (input.kind == UnifiedFdKind::Empty || output.kind == UnifiedFdKind::Empty) { return LINUX_EBADF; }
+    if ((in_address != 0 && syscall_kind_is_pipe_end(input.kind)) ||
+        (out_address != 0 && syscall_kind_is_pipe_end(output.kind))) { return LINUX_ESPIPE; }
+    return 0;
+}
+
+private fn syscall_splice_pair_errno(input: borrow &UnifiedCallFacts, output: borrow &UnifiedCallFacts)
+        -> usize {
+    if (unified_status_allows(input.status_flags, false) == false ||
+        unified_status_allows(output.status_flags, true) == false) { return LINUX_EBADF; }
+    let mut file: UnifiedCallFacts = *output;
+    if (syscall_kind_is_pipe_end(output.kind)) { file = *input; }
+    else if (syscall_kind_is_pipe_end(input.kind) == false) { return LINUX_EINVAL; }
+    if (file.kind != UnifiedFdKind::OpenFile || procfs_inode_is_ours(file.inode)) { return LINUX_EINVAL; }
+    return 0;
+}
+
+private noinline fn syscall_splice(frame: MaybeFrame,
+        current: sink ProcessCurrent[process, ProcessState::Running],
+        fd_in: usize, in_address: usize, fd_out: usize, out_address: usize, length: usize)
+        -> SyscallAction !{may_block} {
+    let (entered, sixth) = syscall_sixth_argument(frame);
+    let flags: usize = sixth & 0xFFFFFFFF;
+    if (length == 0) { return syscall_finish_current(entered, SyscallAction::Resume(0), current); }
+    if ((flags & ~LINUX_SPLICE_F_ALL) != 0) {
+        return syscall_finish_current(entered, SyscallAction::Resume(LINUX_EINVAL), current);
+    }
+    let process_key: usize = kernel_syscall_process_key();
+    let mut input: UnifiedCallFacts = unified_call_facts_none();
+    let mut output: UnifiedCallFacts = unified_call_facts_none();
+    let source: UnifiedCallFile = unified_call_file(process_key, fd_in, &input);
+    let target: UnifiedCallFile = unified_call_file(process_key, fd_out, &output);
+    let mut answer: usize = syscall_splice_errno(&input, &output, in_address, out_address);
+    let refused: usize = syscall_splice_pair_errno(&input, &output);
+    let waits: bool = (flags & LINUX_SPLICE_F_NONBLOCK) == 0;
+    match source {
+        UnifiedCallFile::Ext2(file) => {
+            unified_call_file_end(process_key, target);
+            let mut splice: SyscallSplice = { input.inode, 0, length, 0, waits };
+            if (answer == 0) { answer = syscall_splice_begin(current, file, in_address, refused, &splice); }
+            return syscall_splice_file(entered, current, file, in_address, fd_out, true, answer, &splice);
+        }
+        UnifiedCallFile::Object(held) => { unified_call_object_end(held); }
+        UnifiedCallFile::Unheld => {}
+        UnifiedCallFile::Exhausted => { if (answer == 0) { answer = LINUX_ENFILE; } }
+    }
+    match target {
+        UnifiedCallFile::Ext2(file) => {
+            let mut splice: SyscallSplice = { output.inode, 0, length, 0, waits };
+            if (answer == 0) { answer = syscall_splice_begin(current, file, out_address, refused, &splice); }
+            return syscall_splice_file(entered, current, file, out_address, fd_in, false, answer, &splice);
+        }
+        UnifiedCallFile::Object(held) => { unified_call_object_end(held); }
+        UnifiedCallFile::Unheld => {}
+        UnifiedCallFile::Exhausted => { if (answer == 0) { answer = LINUX_ENFILE; } }
+    }
+    if (answer == 0) { answer = refused; }
+    return syscall_finish_current(entered, SyscallAction::Resume(answer), current);
+}
+
+// Where in the file: 0, or the errno.
+private fn syscall_splice_begin(current: borrow ProcessCurrent[process, ProcessState::Running],
+        file: borrow Ext2OfdHold[records], address: usize, refused: usize, splice: &mut SyscallSplice)
+        -> usize {
+    let SyscallCopyOffset::Offset(offset) =
+            syscall_copy_offset(current, address, ext2_ofd_hold_offset(file)) else {
+        SyscallCopyOffset::Fault => { return LINUX_EFAULT; }
+    };
+    if (refused != 0) { return refused; }
+    // rw_verify_area: neither the length nor where it ends is negative as a loff_t.
+    let most: usize = ~(0 as usize) >> 1;
+    if (offset > most || splice.left > most - offset) { return LINUX_EINVAL; }
+    splice.offset = offset;
+    return 0;
+}
+
+// The rest of the call, once the file is known: to the pipe, or from it.
+private fn syscall_splice_file(frame: MaybeFrame,
+        current: sink ProcessCurrent[process, ProcessState::Running],
+        file: sink Ext2OfdHold[records], address: usize, pipe_fd: usize, to_pipe: bool,
+        refused: usize, splice: &mut SyscallSplice) -> SyscallAction !{may_block} {
+    let process_key: usize = kernel_syscall_process_key();
+    let MaybeFrame::Frame(entry) = frame else {
+        // Only the kernel's own dispatch has no frame.
+        MaybeFrame::NoFrame => {
+            unified_call_position_end(process_key, file);
+            return syscall_finish_current(MaybeFrame::NoFrame, SyscallAction::Resume(LINUX_EBADF), current);
+        }
+    };
+    if (refused != 0) {
+        unified_call_position_end(process_key, file);
+        return syscall_finish_current(MaybeFrame::Frame(entry), SyscallAction::Resume(refused), current);
+    }
+    let FdHeld::Held(hold) = syscall_fd_hold(current, pipe_fd) else {
+        FdHeld::Missing => {
+            unified_call_position_end(process_key, file);
+            return syscall_finish_current(MaybeFrame::Frame(entry), SyscallAction::Resume(LINUX_EBADF), current);
+        }
+    };
+    if (syscall_io_wait_refused(SyscallIoWait::Descriptor(pipe_fd))) { splice.waits = false; }
+    let mut original: ProcessWaitIdentity = kernel_process_ext2_wait_begin(current);
+    let mut pipe: UnifiedObjectHandle = unified_fd_hold_file(hold);
+    let errno: usize = syscall_splice_blocks(entry, original, pipe, to_pipe, splice);
+    syscall_fd_hold_end(hold);
+    match kernel_process_ext2_wait_complete(original) {
+        ProcessRunningHere::Idle => {
+            unified_call_position_end(process_key, file);
+            return SyscallAction::Unreachable;
+        }
+        ProcessRunningHere::Running(resumed) => {
+            return syscall_splice_end(entry, resumed, file, address, errno, splice);
+        }
+    }
+}
+
+private fn syscall_splice_end(entry: sink FrameRef[frame_process, ExceptionLevel::El0],
+        current: sink ProcessCurrent[process, ProcessState::Running],
+        file: sink Ext2OfdHold[records], address: usize, errno: usize, splice: borrow &SyscallSplice)
+        -> SyscallAction {
+    let mut answer: usize = syscall_partial_answer(splice.moved, errno);
+    if (splice.moved != 0 &&
+        syscall_copy_offset_store(current, file, address, splice.offset) == false) { answer = LINUX_EFAULT; }
+    unified_call_position_end(kernel_syscall_process_key(), file);
+    if (answer == LINUX_EPIPE) {
+        kernel_process_current_signal(current, LINUX_SIGPIPE);
+        if (kernel_process_current_signal_terminates(LINUX_SIGPIPE)) {
+            return kernel_syscall_exit_current_process(current, process_end_signaled(LINUX_SIGPIPE));
+        }
+    }
+    return syscall_finish_wait(current, entry, answer, 0);
+}
+
+// Waits for the pipe once at most, for its first bytes or room, and then moves
+// what there is, as splice_file_to_pipe and splice_from_pipe_next do. The errno
+// that ended it, or 0.
+private fn syscall_splice_blocks(entry: borrow FrameRef[frame_process, ExceptionLevel::El0],
+        original: ProcessWaitIdentity, pipe: UnifiedObjectHandle, to_pipe: bool,
+        splice: &mut SyscallSplice) -> usize !{may_block} {
+    let UnifiedPipeResult::Found(found) = unified_object_pipe(pipe, to_pipe) else {
+        UnifiedPipeResult::Missing => { return LINUX_EBADF; }
+    };
+    let (address, generation, read_end) = found;
+    if (read_end == to_pipe) { return LINUX_EBADF; }
+    while (splice.left != 0) {
+        let PipeTakeResult::Ready(owner) = pipe_take(address, generation) else {
+            PipeTakeResult::Missing => { return LINUX_EBADF; }
+        };
+        if (to_pipe && pipe_reader_gone(pipe_of(owner))) {
+            pipe_put(owner);
+            return LINUX_EPIPE;
+        }
+        let mut ready: usize = pipe_length(pipe_of(owner));
+        if (to_pipe) { ready = pipe_write_amount(pipe_of(owner), splice.left); }
+        if (ready == 0) {
+            if (splice.moved != 0 || (to_pipe == false && pipe_writer_gone(pipe_of(owner)))) {
+                pipe_put(owner);
+                return 0;
+            }
+            if (splice.waits == false) {
+                pipe_put(owner);
+                return LINUX_EAGAIN;
+            }
+            pipe_put_waiting(owner);
+            let ended: usize = syscall_socket_sleep(original);
+            if (ended != 0) { return ended; }
+            continue;
+        }
+        pipe_put(owner);
+        // To a pipe, as much as it has room for now.
+        if (to_pipe && splice.moved == 0) { splice.left = ready; }
+        let (errno, amount, ended) = syscall_splice_block(entry, original,
+            (address, generation), to_pipe, splice);
+        splice.offset = splice.offset + amount;
+        splice.moved = splice.moved + amount;
+        splice.left = splice.left - min(amount, splice.left);
+        if (errno != 0 || ended) { return errno; }
+    }
+    return 0;
+}
+
+// One block: the errno, how much it was, and whether that was the file's last.
+private fn syscall_splice_block(entry: borrow FrameRef[frame_process, ExceptionLevel::El0],
+        original: ProcessWaitIdentity, pipe: (usize, usize), to_pipe: bool,
+        splice: borrow &SyscallSplice) -> (usize, usize, bool) {
+    let Ext2MkdirMutationTake::Acquired(guard) = ext2_mkdir_mutation_take(entry, original) else {
+        Ext2MkdirMutationTake::Refused => { return (LINUX_EAGAIN, 0, true); }
+    };
+    let slot: SyscallSlot[0] = syscall_slot_acquire();
+    let (errno, amount, ended) = syscall_splice_block_with(slot, guard, pipe, to_pipe, splice);
+    syscall_slot_release(slot);
+    kernel_ext2_mutation_give(guard);
+    return (errno, amount, ended);
+}
+
+private fn syscall_splice_block_with(slot: borrow SyscallSlot[0],
+        guard: borrow Ext2MutationGuard[&ext2_mutation_lock], pipe: (usize, usize), to_pipe: bool,
+        splice: borrow &SyscallSplice) -> (usize, usize, bool) {
+    let mut mount: Ext2Mount = match syscall_filesystem_mutating(guard) {
+        SyscallFilesystemReady::Unconfigured => { return (LINUX_EBADF, 0, true); }
+        SyscallFilesystemReady::Configured(found) => { found }
+    };
+    let buffer = syscall_scratch[slot.index].file_buffer as []u8;
+    let limit: usize = min(splice.left, KERNEL_BLOCK_SIZE);
+    if (limit > buffer.len) { return (LINUX_EIO, 0, true); }
+    let staging = buffer[0..<limit];
+    if (to_pipe == false) {
+        zero_fill(staging);
+        return syscall_splice_block_out(guard, &mount, pipe, splice, staging);
+    }
+    match ext2_read_file_chunk(&mount, splice.inode, splice.offset, staging) {
+        Ext2ReadResult::Invalid => { return (LINUX_EIO, 0, true); }
+        Ext2ReadResult::Read(found) => {
+            if (found == 0 || found > staging.len) { return (0, 0, true); }
+            return syscall_splice_block_in(pipe, staging[0..<found]);
+        }
+    }
+}
+
+// Another thread can have used the pipe since the look at it, so that there is
+// less room, or fewer bytes, than there were, or none.
+private fn syscall_splice_block_in(pipe: (usize, usize), bytes: borrow []const u8) -> (usize, usize, bool) {
+    let (address, generation) = pipe;
+    let PipeTakeResult::Ready(owner) = pipe_take(address, generation) else {
+        PipeTakeResult::Missing => { return (LINUX_EBADF, 0, true); }
+    };
+    let wanted: usize = pipe_write_amount(pipe_of(owner), bytes.len);
+    let amount: usize = byte_ring_reserve(&pipe_of(owner).ring, wanted);
+    let put: usize = pipe_bytes_in(pipe_of(owner), bytes, amount);
+    let produced = pipe_produce(owner, put);
+    pipe_put_changed(owner, produced);
+    if (wanted != 0 && amount == 0) { return (LINUX_ENOMEM, 0, true); }
+    return (0, put, false);
+}
+
+// The bytes leave the pipe once the file has them, so the pipe's lock is held
+// across the write, as by Linux's iter_file_splice_write.
+private fn syscall_splice_block_out(guard: borrow Ext2MutationGuard[&ext2_mutation_lock],
+        mount: borrow &Ext2Mount, pipe: (usize, usize), splice: borrow &SyscallSplice, staging: borrow []u8)
+        -> (usize, usize, bool) {
+    let (address, generation) = pipe;
+    let PipeTakeResult::Ready(owner) = pipe_take(address, generation) else {
+        PipeTakeResult::Missing => { return (LINUX_EBADF, 0, true); }
+    };
+    let wanted: usize = min(staging.len, pipe_length(pipe_of(owner)));
+    let amount: usize = pipe_bytes_out(pipe_of(owner), staging, wanted);
+    let mut errno: usize = 0;
+    if (amount != 0 && amount <= staging.len) {
+        errno = ext2_syscall_write_at(mount, guard, splice.inode, splice.offset, staging[0..<amount]);
+    }
+    if (errno != 0) {
+        pipe_put(owner);
+        return (errno, 0, true);
+    }
+    let consumed = pipe_consume(owner, amount);
+    pipe_put_changed(owner, consumed);
+    return (0, amount, false);
+}
+
 must_use variant SyscallPositioned { Refused(usize); Device; File(usize); }
 
 // pread64 and pwrite64 (GitHub issue #2376), in the order of Linux's
@@ -16918,6 +17443,24 @@ fn kernel_syscall_dispatch_action(is_syscall: bool, call: borrow &SyscallCall, f
         let flags: usize = x3;
         let addr: usize = x4;
         return syscall_recvfrom(ext2_reader, frame, current_authority, fd, ubuf, size, flags, addr);
+    }
+
+    if (number == AARCH64_NR_SPLICE) {
+        let fd_in: usize = x0;
+        let off_in: usize = x1;
+        let fd_out: usize = x2;
+        let off_out: usize = x3;
+        let len: usize = x4;
+        return syscall_splice(frame, current_authority, fd_in, off_in, fd_out, off_out, len);
+    }
+
+    if (number == AARCH64_NR_COPY_FILE_RANGE) {
+        let fd_in: usize = x0;
+        let off_in: usize = x1;
+        let fd_out: usize = x2;
+        let off_out: usize = x3;
+        let len: usize = x4;
+        return syscall_copy_file_range(frame, current_authority, fd_in, off_in, fd_out, off_out, len);
     }
 
     if (number == 211) {

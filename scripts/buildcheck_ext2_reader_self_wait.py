@@ -122,6 +122,8 @@ MUTATING_ARMS = {
     "syscall_chown": "fchownat (54) and fchown (55)",
     "syscall_utimensat": "utimensat (88)",
     "syscall_truncate_parked": "truncate (45) to a retained inode",
+    "syscall_copy_file_range": "copy_file_range (285), which is no reader (#2659)",
+    "syscall_splice": "splice (76), which is no reader (#2659)",
     "kernel_syscall_private": "the test root's private calls (0x0100_0000.., "
                               "#1726, #1743): tag 31's deferred-reclaim fixture "
                                    "(#1626), whose try never waits",

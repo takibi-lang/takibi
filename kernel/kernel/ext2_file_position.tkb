@@ -290,6 +290,23 @@ fn ext2_ofd_hold_open(hold: sink Ext2OfdHold[records])
     return result;
 }
 
+// The position of a held file, and a new one, both without the position's lock:
+// copy_file_range and splice do as Linux, which reads f_pos at their start and
+// stores it at their end (GitHub issue #2659).
+fn ext2_ofd_hold_offset(hold: borrow Ext2OfdHold[records]) -> usize {
+    match ext2_position_offset_read(hold.position) {
+        Ext2PositionOffset::Missing => { return 0; }
+        Ext2PositionOffset::Found(offset) => { return offset; }
+    }
+}
+
+fn ext2_ofd_hold_offset_set(hold: borrow Ext2OfdHold[records], offset: usize) {
+    match ext2_position_offset_write(hold.position, offset) {
+        Ext2PositionOffset::Missing => {}
+        Ext2PositionOffset::Found(stored) => {}
+    }
+}
+
 // The position operation retains the OFD's inode reference even if the
 // descriptor table removes or reuses the descriptor while the syscall parks.
 fn ext2_position_operation_snapshot(operation: borrow Ext2PositionOperation[records, key])
