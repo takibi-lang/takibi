@@ -795,10 +795,17 @@ CHECKS = (files, map_file, child, no_child, broken_pipe, all_threads_drop_root,
           lowered_limit, own_descriptors, cpu_timers, awaited_signals,
           terminal, randomness)
 
+# What qemu-aarch64 user mode cannot judge (#3001): an execve there looks for
+# the program on the host, and /proc/self/stat counts no thread.
+NOT_IN_USER_MODE = (thread_probe, thread_count)
+
 
 def main():
     failed = 0
     checks = CHECKS + (host_page,) if sys.argv[1:] else CHECKS
+    if "CPYTHON_CANARY_USER_MODE" in os.environ:
+        print("left out under user mode:", *(check.__name__ for check in NOT_IN_USER_MODE))
+        checks = tuple(check for check in checks if check not in NOT_IN_USER_MODE)
     for check in checks:
         started = time.monotonic()
         try:
