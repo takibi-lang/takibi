@@ -24,9 +24,10 @@
 // change; a limitation that goes stale here is worse than none.
 // - EVERY FIELD IS UNDER THE PIPE'S OWN TaskMutex, through a linear
 //   PipeOwner minted by pipe_take and discharged by pipe_put or the free in
-//   pipe_end_close. The lock is held across the user copy (that is why it is
-//   a TaskMutex, kernel/lib/task_mutex.tkb), so no interrupt handler may
-//   take it, and nothing here is reached from one. A preempted holder and a
+//   pipe_end_close. The lock is held across the user copy, and by splice to
+//   a file across the ext2 write under the mutation lock, which is taken first
+//   (that is why it is a TaskMutex, kernel/lib/task_mutex.tkb), so no interrupt
+//   handler may take it, and nothing here is reached from one. A preempted holder and a
 //   same-core waiter both make progress under preemption: since #1586 the
 //   waiter sleeps instead of spinning (the review at the end, #1626 S5).
 // - WRITERS ARE WOKEN AT PIPE_ATOMIC_BYTES OF ROOM, as Linux wakes them when a
