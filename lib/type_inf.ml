@@ -14817,8 +14817,11 @@ let infer_program_once (prog : Ast.toplevel list) : program_types =
                (* GitHub issue #1159: a private plain field may be
                   guarded_by too; it is then reached only through
                   guarded_ref. A Place without linear content may not. *)
+               (* The resolver has turned Place(T) into a variant here; the
+                  unresolved spelling alone matched nothing (#2988). *)
                (match ty with
-                | Ast.TypeGenericInst ("Place", _)
+                | (Ast.TypeGenericInst ("Place", _) | Ast.TypeVariant ("Place", _, _))
+                  [@catch_all "whether the content is linear is asked of the field"]
                   when not (is_stable_owner_field sname fname) ->
                     raise (TypeError (sloc, Printf.sprintf
                       "guarded_by on '%s.%s': a Place field guarded by a lock \
@@ -15665,8 +15668,9 @@ let infer_program_once (prog : Ast.toplevel list) : program_types =
   let check_exception_target_signature construct loc entry_name key target
       ~want_params ~want_ret =
     match StringMap.find_opt target fenv with
+    (* The declaration pass above refused an undefined target. *)
     | None -> raise (TypeError (loc, Printf.sprintf
-        "%s '%s' %s target '%s' is not defined"
+        "internal: undefined %s '%s' %s target '%s' reached the signature check"
         construct entry_name key target))
     | Some [(_, TFun (pts, rt, _, _))] ->
         if pts <> want_params || rt <> want_ret then

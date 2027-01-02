@@ -98,17 +98,18 @@ unsafe fn mmu_pte_clear(leaf_physical: PhysAddr, index: {0..<USER_LEAF_ENTRY_COU
 must_use variant MmuPteReprotectResult { Absent; Reprotected; }
 
 // New attributes for the same frame: the frame number is kept, and the low
-// ten bits (V R W X U G A D and the two RSW bits) come from `flags`.
+// ten bits (V R W X U G A D and the two RSW bits) come from `attributes`.
 //
-// Unsafe: as mmu_pte_clear, and `flags` are the attributes of a leaf.
+// Unsafe: as mmu_pte_clear.
 unsafe fn mmu_pte_reprotect(leaf_physical: PhysAddr, index: {0..<USER_LEAF_ENTRY_COUNT as usize},
-        flags: usize, asid: usize, va: usize)
+        attributes: UserPteAttributes, asid: usize, va: usize)
         -> MmuPteReprotectResult !{changes_witness_CowMappingLoan} {
     let leaf: usize = phys_to_kernel(leaf_physical);
     // The caller's table.
     let old: usize = unsafe { sv32_entry_read(leaf, index) };
     if (old == 0) { return MmuPteReprotectResult::Absent; }
-    let value: usize = (old & SV32_PTE_PPN_MASK) | (flags & SV32_ENTRY_FLAGS_MASK);
+    let value: usize = (old & SV32_PTE_PPN_MASK) |
+        (user_pte_attribute_bits(attributes) & SV32_ENTRY_FLAGS_MASK);
     // The same frame under other attributes.
     unsafe { sv32_leaf_replace(leaf, index, old, value, va); }
     return MmuPteReprotectResult::Reprotected;

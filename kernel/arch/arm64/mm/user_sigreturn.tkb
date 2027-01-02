@@ -2,6 +2,6 @@
 // sigaction has sa_restorer, and rt_sigaction asks for one.
 //
 // Current limitations (2026-12-24): none known.
-use "kernel/mm/user_protection.tkb";
+use "kernel/arch/arm64/mm/user_pte.tkb";
 
 inline fn user_sigreturn_leaf() -> UserSigreturnLeaf { return UserSigreturnLeaf::Restorer; }

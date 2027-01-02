@@ -7,19 +7,23 @@
 // - ProcessFamilyPart is reached only with the guard of the run lock. A record
 //   view made without the lock, such as the running process's own, cannot
 //   name a field of it.
-// - ProcessFamilyFlags are the three answers that the running process reads of
-//   itself with no lock, on each tick and syscall return. Each is an atomic
-//   cell. A write takes the guard, so the flags change only with the links they
-//   describe; a read takes nothing.
+// - ProcessFamilyFlags are the two answers that the running process reads of
+//   itself with no lock, on each tick and syscall return: its parent state and
+//   whether it has a child. Each is an atomic cell. A write takes the guard, so
+//   they change only with the links they describe; a read takes nothing.
+// - The parent state is one of three values in one word (GitHub issue #2935).
+//   A reader takes no lock and gets one of the three; there is no second word
+//   that a reap could have changed and this one not. Only the functions below
+//   store it, and the reap of a parent is one store.
 //
 // The part is `guarded_by` the run lock, so this file too reaches it only with
 // the guard, or with MachineStopped to copy from it.
 //
 // Current limitations, which nothing here enforces:
 //
-// - A reader that takes no lock can see the flags of two different moments.
-//   Whoever needs has_parent and orphaned together takes the run lock
-//   (GitHub issue #2181).
+// - A reader that takes no lock and loads twice can see two moments: two
+//   calls of process_family_parent_state, or one and has_first_child. Ask the
+//   parent state once and compare what it returned.
 // - The guard does not say which record: a function that has it can name any
 //   process. All records are under that one lock, so this is not a race.
 // - The readers for the debugger trust MachineStopped: a CPU that did not
@@ -28,6 +32,13 @@ use "kernel/kernel/process_run_guard.tkb";
 use "kernel/kernel/process.tkb";
 use "kernel/kernel/wait_status.tkb";
 use "kernel/lib/atomic_word.tkb";
+use "kernel/lib/atomic_enum.tkb";
+
+// Root is what a zeroed record holds: PID 1, the boot context and a record
+// that is no process yet. Linked: the parent handle names the process that
+// will wait for this one. Orphaned (GitHub issue #1310): this process had a
+// parent and it has been reaped, in the hold that took it; nobody will wait.
+enum ProcessParentState: u8 { Root; Linked; Orphaned; }
 
 struct ProcessFamilyPart {
     // Written by the process that makes this one, in the hold that publishes
@@ -57,10 +68,7 @@ struct ProcessFamilyCell {
 }
 
 struct ProcessFamilyFlags {
-    private has_parent: AtomicWord;
-    // GitHub issue #1310: this process had a parent and it has been reaped,
-    // in the hold that took it. has_parent is false, and nobody will wait.
-    private orphaned: AtomicWord;
+    private parent_state: Atomic(ProcessParentState);
     private has_first_child: AtomicWord;
 }
 
@@ -130,28 +138,48 @@ inline fn process_family_set_exit_status(guard: borrow ProcessRunGuard[&schedule
     guarded_ref(guard, cell.part).exit_status = status;
 }
 
-inline fn process_family_has_parent(flags: borrow &ProcessFamilyFlags) -> bool {
-    return atomic_word_load_relaxed(&flags.has_parent) != 0;
-}
-
-inline fn process_family_orphaned(flags: borrow &ProcessFamilyFlags) -> bool {
-    return atomic_word_load_relaxed(&flags.orphaned) != 0;
+// One load, so one answer. No function answers "has a parent" or "is an
+// orphan" alone: two such loads could fall on both sides of a reap and answer
+// neither (GitHub issue #2181).
+inline fn process_family_parent_state(flags: borrow &ProcessFamilyFlags)
+        -> ProcessParentState {
+    let cell: &Atomic(ProcessParentState) = &flags.parent_state;
+    return atomic_enum_load_relaxed(cell);
 }
 
 inline fn process_family_has_first_child(flags: borrow &ProcessFamilyFlags) -> bool {
     return atomic_word_load_relaxed(&flags.has_first_child) != 0;
 }
 
-inline fn process_family_set_has_parent(
+// The transitions of the parent state. Each is at most one store.
+
+// A record that is being made gets its parent.
+inline fn process_family_link_parent(
         guard: borrow ProcessRunGuard[&scheduled_process_run_lock],
-        flags: borrow &ProcessFamilyFlags, value: bool) {
-    atomic_word_store_relaxed(&flags.has_parent, value as usize);
+        flags: borrow &ProcessFamilyFlags) {
+    let cell: &Atomic(ProcessParentState) = &flags.parent_state;
+    atomic_enum_store_relaxed(cell, ProcessParentState::Linked);
 }
 
-inline fn process_family_set_orphaned(
+// The parent is gone, or this is a thread, which nobody waits for. One store:
+// the process is never seen as Root on the way.
+inline fn process_family_orphan(
         guard: borrow ProcessRunGuard[&scheduled_process_run_lock],
-        flags: borrow &ProcessFamilyFlags, value: bool) {
-    atomic_word_store_relaxed(&flags.orphaned, value as usize);
+        flags: borrow &ProcessFamilyFlags) {
+    let cell: &Atomic(ProcessParentState) = &flags.parent_state;
+    atomic_enum_store_relaxed(cell, ProcessParentState::Orphaned);
+}
+
+// A record that is going away leaves its parent: a reap, and a clone that
+// failed. An orphan stays one. The guard excludes the other writers between
+// the load and the store.
+inline fn process_family_unlink_parent(
+        guard: borrow ProcessRunGuard[&scheduled_process_run_lock],
+        flags: borrow &ProcessFamilyFlags) {
+    if (process_family_parent_state(flags) == ProcessParentState::Linked) {
+        let cell: &Atomic(ProcessParentState) = &flags.parent_state;
+        atomic_enum_store_relaxed(cell, ProcessParentState::Root);
+    }
 }
 
 inline fn process_family_set_has_first_child(
@@ -165,8 +193,8 @@ inline fn process_family_set_has_first_child(
 fn process_family_reset(
         guard: borrow ProcessRunGuard[&scheduled_process_run_lock],
         cell: borrow &ProcessFamilyCell, flags: borrow &ProcessFamilyFlags) {
-    process_family_set_has_parent(guard, flags, false);
-    process_family_set_orphaned(guard, flags, false);
+    let parent_state: &Atomic(ProcessParentState) = &flags.parent_state;
+    atomic_enum_store_relaxed(parent_state, ProcessParentState::Root);
     process_family_set_has_first_child(guard, flags, false);
     guarded_ref(guard, cell.part).has_next_sibling = false;
     guarded_ref(guard, cell.part).last_reaped_pid = 0;

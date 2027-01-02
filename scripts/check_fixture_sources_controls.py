@@ -88,13 +88,13 @@ def segment(name: str, data: bytes, end: bool) -> bytes:
     return gzip.compress(out.getvalue() if end else out.getvalue()[:size], mtime=0)
 
 
-def apk(name: str, version: str = "1.2.3-r4", drop: str = "") -> bytes:
+def apk(name: str, version: str = "1.2.3-r4", drop: str = "", arch: str = "") -> bytes:
     info = "".join(line + "\n" for line in (
         "# a comment", f"pkgname = {name}", f"pkgver = {version}", "origin = tool",
         f"commit = {COMMIT}", "license = GPL-2.0-only AND MIT") if not drop or drop not in line)
     return (segment(".SIGN.RSA.key", b"signature", False)
             + segment(".PKGINFO", info.encode(), False)
-            + segment("bin/tool", name.encode(), True))
+            + segment("bin/tool", (name + arch).encode(), True))
 
 
 class World:
@@ -285,6 +285,34 @@ UPSTREAM_CASES = (
 )
 
 
+def both_architectures(root: Path) -> None:
+    """Two packages that Alpine names alike are two files of one directory."""
+    name = "tool-1.2.3-r4.apk"
+    url = BASE.replace("/aarch64/", "/x86_64/") + name
+    world = World()
+    narrow = list(world.pins)
+    data = apk("tool", arch="x86_64")
+    world.web[url] = data
+    world.pins.append((url, hashlib.sha256(data).hexdigest()))
+    manifest = json.loads(world.collect(root / "both"))
+    found = sources.check(root / "both", world.pins, LINKED)[1]
+    expect("both architectures", not found, f"refused: {found}")
+    expect("prefixed x86_64 file",
+           (root / "both" / f"x86_64-{name}").read_bytes() == data
+           and (root / "both" / name).read_bytes() == world.web[BASE + name],
+           f"{sorted((root / 'both').iterdir())}")
+    expect("prefixed x86_64 row",
+           [(p["file"], p["url"]) for p in manifest["packages"] if p["url"] == url]
+           == [(f"x86_64-{name}", url)], f"got {manifest['packages']}")
+    found = sources.unlisted_pins(
+        {"packages": [p for p in manifest["packages"] if p["url"] != url]}, world.pins)
+    expect("x86_64 pin not held by its aarch64 namesake",
+           len(found) == 1 and f"x86_64-{name}" in found[0], f"got {found}")
+    expect("aarch64 names unchanged",
+           not sources.unlisted_pins(manifest, narrow)
+           and sources.package_file(BASE + name) == ("main", name), "an aarch64 name changed")
+
+
 def main() -> int:
     with tempfile.TemporaryDirectory() as raw:
         root = Path(raw)
@@ -361,6 +389,9 @@ def main() -> int:
         pattern = ".*" if "%" in operator else "*."
         got = sources.expand(f"${{v{operator}{pattern}}}", {"v": "a.b.c"})
         expect(f"${{v{operator}}}", got == want, f"expected {want}, got {got}")
+
+    with tempfile.TemporaryDirectory() as raw:
+        both_architectures(Path(raw))
 
     refused("package without an origin", "no usable origin", sources.pkginfo,
             apk("tool", drop="origin"))

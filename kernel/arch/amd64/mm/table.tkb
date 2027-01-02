@@ -15,8 +15,9 @@
 // - One level for another: a branch table (the page directory of a user
 //   window) takes only a leaf table below it, and only a leaf table takes a
 //   leaf.
-// - A leaf word written without amd64_user_leaf, which is why no leaf of this
-//   layer is writable and executable, or global.
+// - A user leaf made from a number: amd64_user_leaf takes a UserLeaf
+//   (user_pte.tkb), and no leaf of this layer is writable and executable, or
+//   global.
 // - A change of a present entry whose caller does not flush: it answers a
 //   linear view, which only the flush here ends. For a leaf the view names the
 //   page, and only the flush of that page takes it.
@@ -53,6 +54,7 @@ use "kernel/lib/atomic_word.tkb";
 use "kernel/lib/phys_addr.tkb";
 use "kernel/arch/@/kernel/syscall.tkb";
 use "kernel/arch/@/mm/phys_map.tkb";
+use "kernel/arch/@/mm/user_pte.tkb";
 use "kernel/arch/@/mm/user_root.tkb";
 
 // The leaf tables that cover the stack window (mm/phys_map.tkb), 2 MiB each.
@@ -154,12 +156,12 @@ fn amd64_leaf_read(table: Amd64LeafTable, index: {0..<512 as usize}) -> usize {
     return unsafe { amd64_entry_load(table.at, index) };
 }
 
-// The leaf for `word`, kernel/mm's form of it (user_pte.tkb): a present one
-// that can be written cannot be executed, as SCTLR_EL1.WXN holds on arm64, and
-// is not global, which would keep it past the load of another root. An entry
-// that is not present grants nothing and keeps its bits; bit 8 is PROT_NONE
-// there.
-fn amd64_user_leaf(word: usize) -> Amd64UserLeaf {
+// The entry for a user leaf (user_pte.tkb): a present one that can be written
+// cannot be executed, as SCTLR_EL1.WXN holds on arm64, and is not global,
+// which would keep it past the load of another root. An entry that is not
+// present grants nothing and keeps its bits; bit 8 is PROT_NONE there.
+fn amd64_user_leaf(user: UserLeaf) -> Amd64UserLeaf {
+    let word: usize = user_leaf_word(&user);
     let mut bits: usize = word;
     if ((word & AMD64_ENTRY_PRESENT) != 0) {
         bits = bits & ~(AMD64_ENTRY_GLOBAL as usize);
@@ -168,6 +170,12 @@ fn amd64_user_leaf(word: usize) -> Amd64UserLeaf {
         }
     }
     let mut leaf: Amd64UserLeaf = { bits };
+    return leaf;
+}
+
+// The entry of a page that is not mapped.
+fn amd64_empty_leaf() -> Amd64UserLeaf {
+    let mut leaf: Amd64UserLeaf = { 0 };
     return leaf;
 }
 

@@ -1,21 +1,26 @@
-no virtio capability: unusable
-common structure at the BAR's end: unusable
-common structure far past the BAR: unusable
-common structure too short: unusable
-common structure misaligned: unusable
-reserved BAR 6: unusable
-reserved BAR 255: unusable
-a BAR the function lacks: unusable
-the upper half of a BAR: unusable
-capability too short: unusable
-capability past the last place: unusable
-notify multiplier past the last place: unusable
-notify without a multiplier: unusable
-notify at an odd address: unusable
-notify of one byte: unusable
-no ISR byte: unusable
-block configuration of 7 bytes: unusable
-BAR the platform does not map: refused
+no virtio capability: unusable, common: no capability
+common structure at the BAR's end: unusable, common: outside its BAR
+common structure far past the BAR: unusable, common: outside its BAR
+common structure too short: unusable, common: too short
+common structure misaligned: unusable, common: misaligned
+reserved BAR 6: unusable, common: BAR number
+reserved BAR 255: unusable, common: BAR number
+a BAR the function lacks: unusable, common: BAR not memory
+the upper half of a BAR: unusable, common: BAR not memory
+capability too short: unusable, common: capability length
+capability past the last place: unusable, common: capability place
+notify multiplier past the last place: unusable, notify: capability place
+notify without a multiplier: unusable, notify: capability length
+notify at an odd address: unusable, notify: misaligned
+notify of one byte: unusable, notify: too short
+no ISR byte: unusable, ISR: too short
+block configuration of 7 bytes: unusable, configuration: too short
+BAR the platform does not map: not mapped, common
+two refused notify capabilities: unusable, notify: BAR number
+BAR past the address space: unusable, common: BAR wraps
+notify the platform does not map: not mapped, notify
+ISR the platform does not map: not mapped, ISR
+configuration the platform does not map: not mapped, configuration
 another virtio device: other
 another vendor: other
 a block device as the network: other
@@ -63,8 +68,9 @@ queue 1: 256
 queue 2: 0
 queue -1: 0
 stray 0 wrong width 0 bad queue 0
-network without MSI-X: no message
-network, table past its BAR: no message
+network without MSI-X: no message, no MSI-X
+network, table past its BAR: no message, broken table
+network, table not mapped: no message, table not mapped
 present: no
 network with a message: attached
 table entry: 0xfee00000 0x00000000 0x00000041 0xfffffffe

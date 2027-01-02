@@ -316,6 +316,61 @@
    "size": 55056,
    "url": "https://dl-cdn.alpinelinux.org/alpine/v3.24/main/aarch64/zlib-1.4-r0.apk",
    "version": "1.4-r0"
+  },
+  {
+   "aports_commit": "6886ccb041fe43c9cf0f1a76ad3d9a1f2a24785c",
+   "aports_directory": "main/busybox",
+   "file": "x86_64-busybox-extras-1.37.0-r35.apk",
+   "license": "GPL-2.0-only",
+   "linked": [],
+   "name": "busybox-extras",
+   "origin": "busybox",
+   "sha256": "3f2c6ed379e58ea4399b8de0551bc316eb0f29c89b3c6012d65b30e2cbd81638",
+   "size": 63095,
+   "url": "https://dl-cdn.alpinelinux.org/alpine/v3.24/main/x86_64/busybox-extras-1.37.0-r35.apk",
+   "version": "1.37.0-r35"
+  },
+  {
+   "aports_commit": "6886ccb041fe43c9cf0f1a76ad3d9a1f2a24785c",
+   "aports_directory": "main/busybox",
+   "file": "x86_64-busybox-static-1.37.0-r35.apk",
+   "license": "GPL-2.0-only",
+   "linked": [
+    {
+     "aports_directory": "main/musl",
+     "reason": "a static program; MUSL_LOCPATH is among its strings",
+     "revision": "inferred"
+    },
+    {
+     "aports_directory": "main/skalibs",
+     "reason": "libutmps calls it for every request and links with -lskarnet",
+     "revision": "inferred"
+    },
+    {
+     "aports_directory": "main/utmps",
+     "reason": "the APKBUILD links libutmps with pkg-config --static; the utmps socket paths are among its strings",
+     "revision": "inferred"
+    }
+   ],
+   "name": "busybox-static",
+   "origin": "busybox",
+   "sha256": "c20eb385b7b283b15141ffbe78c9bbe8684a6fda9c4a28f0c0a9052e1c46d8da",
+   "size": 641825,
+   "url": "https://dl-cdn.alpinelinux.org/alpine/v3.24/main/x86_64/busybox-static-1.37.0-r35.apk",
+   "version": "1.37.0-r35"
+  },
+  {
+   "aports_commit": "8f79d39391b46d6dbf1800fb68b8212a21d5ee2e",
+   "aports_directory": "main/musl",
+   "file": "x86_64-musl-1.2.6-r3.apk",
+   "license": "MIT",
+   "linked": [],
+   "name": "musl",
+   "origin": "musl",
+   "sha256": "e142255d0fa397f14318996bc10378093dcc069dc3dd1b6818c8f28a789c21da",
+   "size": 415466,
+   "url": "https://dl-cdn.alpinelinux.org/alpine/v3.24/main/x86_64/musl-1.2.6-r3.apk",
+   "version": "1.2.6-r3"
   }
  ],
  "sources": [

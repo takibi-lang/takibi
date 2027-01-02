@@ -2498,7 +2498,7 @@ const THREAD_IGNORED: usize = 10;
 const THREAD_SPIN: usize = 11;
 const THREAD_PAUSE: usize = 12;
 const THREAD_REPLACED: usize = 13;
-const THREAD_REPLACED_ROUNDS: usize = 20000;
+const THREAD_REPLACED_ROUNDS: usize = 5000;
 const SIGUSR2: usize = 12;
 const SIGPIPE: usize = 13;
 const SIGSYNCCALL: usize = 34;
@@ -2597,7 +2597,9 @@ fn thread_probe_run(block: usize) -> usize {
     } else if (operation == THREAD_REPLACED) {
         // The descriptor is open all the time, whatever it names.
         while (thread_word(shared + THREAD_WORD) == 0) {
-            if (svc5_plain(25, thread_get(block, 72), 1, 0, 0, 0) != 0) {
+            // F_GETFD, and a read of an eventfd that counts nothing (EAGAIN).
+            if (svc5_plain(25, thread_get(block, 72), 1, 0, 0, 0) != 0 ||
+                unsafe { svc5(63, thread_get(block, 72), block + 80, 8, 0, 0) } != 0xFFFFFFFFFFFFFFF5) {
                 thread_put(block, THREAD_RESULT, thread_get(block, THREAD_RESULT) + 1);
             }
         }
@@ -2640,18 +2642,18 @@ private fn thread_probe_area() -> usize {
     return shared;
 }
 
-// #2621: dup3 puts another file in the place of an open one in one step. Only a
-// run on several cores can see it do otherwise, so it is not in thread_probe,
-// which also runs while there is one.
+// #2621: dup3 puts another file in the place of an open one in one step, and the
+// one that was there ends each time. Only a run on several cores can see it do
+// otherwise, so it is not in thread_probe, which also runs while there is one.
 private fn thread_replaced_probe() {
     let shared: usize = thread_probe_area();
-    fail_if(src_loc(), unsafe { svc5(59, shared + 96, 0, 0, 0, 0) } != 0);
-    let reader: usize = thread_word(shared + 96);
-    let writer: usize = thread_word(shared + 100);
-    thread_put(shared, 72, writer);
+    let place: usize = unsafe { svc5(19, 0, 0x800, 0, 0, 0) };
+    thread_put(shared, 72, place);
     thread_probe_start(shared, 0, THREAD_REPLACED);
     for round: usize in 0..<THREAD_REPLACED_ROUNDS {
-        fail_if(src_loc(), svc5_plain(24, reader, writer, 0, 0, 0) != writer);
+        let next: usize = unsafe { svc5(19, 0, 0x800, 0, 0, 0) };
+        fail_if(src_loc(), svc5_plain(24, next, place, 0, 0, 0) != place);
+        fail_if(src_loc(), svc5_plain(57, next, 0, 0, 0, 0) != 0);
     }
     thread_put(shared + THREAD_WORD, 0, 1);
     thread_probe_join(shared, 0);

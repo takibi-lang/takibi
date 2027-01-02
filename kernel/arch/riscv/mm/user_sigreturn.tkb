@@ -3,7 +3,6 @@
 // (kernel/arch/riscv/kernel/user_sigreturn.S), the same in every process.
 //
 // Current limitations (2026-12-24): none known.
-use "kernel/mm/user_protection.tkb";
 use "kernel/arch/riscv/mm/user_pte.tkb";
 
 extern symbol riscv_user_sigreturn_page;

@@ -65,11 +65,41 @@ private const VIRTIO_PCI_CONFIG_MAPPED: u64 = 8;
 // one; a queue whose notify address lies past this has no doorbell.
 private const VIRTIO_PCI_NOTIFY_MAPPED: u64 = 0x10000;
 
+// A structure of a function. The values are cfg_type's (4.1.4).
+enum VirtioPciPart: u8 {
+    Common = 1;
+    Notify = 2;
+    Isr = 3;
+    Config = 4;
+}
+
+// Which check refused a capability of a structure.
+enum VirtioPciCheck: u8 {
+    NoCapability = 0;       // the function lists none for the structure
+    CapabilityPlace = 1;    // its fields would end past the 256 bytes
+    CapabilityLength = 2;   // cap_len is too short for its fields
+    BarNumber = 3;          // a reserved BAR number
+    BarNotMemory = 4;       // the BAR is no assigned memory range
+    OutsideBar = 5;         // offset and length leave the BAR
+    BarWraps = 6;           // the BAR ends past the address space
+    Misaligned = 7;
+    TooShort = 8;           // the structure cannot hold what it has to
+}
+
+// Why a layout is not complete: the first structure that was not taken, in
+// the order of VirtioPciPart, and the check that refused its first
+// capability.
+struct VirtioPciRefusal {
+    part: VirtioPciPart;
+    check: VirtioPciCheck;
+}
+
 // One structure: a range of physical addresses inside a BAR. No bytes: none
-// was taken, and no window opens on it.
+// was taken, and no window opens on it; `check` then says why.
 struct VirtioPciStructure {
     private base: u64;
     private bytes: u64;
+    private check: VirtioPciCheck;
 }
 
 // The four structures that a modern function offers.
@@ -83,7 +113,7 @@ struct VirtioPciLayout {
 
 must_use variant VirtioPciLayoutResult {
     // A structure is missing: no capability for it, or none that can be used.
-    Incomplete;
+    Incomplete(VirtioPciRefusal);
     Complete(VirtioPciLayout);
 }
 
@@ -106,24 +136,42 @@ must_use variant VirtioPciDoorbell {
     At(usize);
 }
 
+must_use variant VirtioPciFit {
+    Fits;
+    Unfit(VirtioPciCheck);
+}
+
 // Whether a structure of this type, at `offset` for `length` bytes in a BAR
 // that decodes `range`, can be used.
 private fn virtio_pci_structure_fits(kind: u32, range: &PciRange, offset: u64,
-                                     length: u64, config_bytes: u64) -> bool {
+                                     length: u64, config_bytes: u64)
+        -> VirtioPciFit {
     if (offset > range.bytes || length > range.bytes - offset) {
-        return false;
+        return VirtioPciFit::Unfit(VirtioPciCheck::OutsideBar);
     }
-    if (range.base > ~(0 as u64) - range.bytes) { return false; }
+    if (range.base > ~(0 as u64) - range.bytes) {
+        return VirtioPciFit::Unfit(VirtioPciCheck::BarWraps);
+    }
     let at: u64 = range.base + offset;
+    let mut step: u64 = 1;
+    let mut least: u64 = 1;
     if (kind == VIRTIO_PCI_CAP_COMMON) {
-        return (at & 3) == 0 &&
-            length >= (sizeof(VirtioPciCommonRegs) as u64);
+        step = 4;
+        least = sizeof(VirtioPciCommonRegs) as u64;
+    } else if (kind == VIRTIO_PCI_CAP_NOTIFY) {
+        step = 2;
+        least = 2;
+    } else if (kind == VIRTIO_PCI_CAP_DEVICE) {
+        step = 4;
+        if (config_bytes > least) { least = config_bytes; }
     }
-    if (kind == VIRTIO_PCI_CAP_NOTIFY) {
-        return (at & 1) == 0 && length >= 2;
+    if ((at & (step - 1)) != 0) {
+        return VirtioPciFit::Unfit(VirtioPciCheck::Misaligned);
     }
-    if (kind == VIRTIO_PCI_CAP_ISR) { return length >= 1; }
-    return (at & 3) == 0 && length >= config_bytes && length >= 1;
+    if (length < least) {
+        return VirtioPciFit::Unfit(VirtioPciCheck::TooShort);
+    }
+    return VirtioPciFit::Fits;
 }
 
 // Whether the layout has a structure of this type. One that was taken has a
@@ -135,56 +183,116 @@ private fn virtio_pci_taken(layout: &VirtioPciLayout, kind: u32) -> bool {
     return layout.config.bytes != 0;
 }
 
+// Keeps the check that refused the first capability of a structure.
+private fn virtio_pci_refuse(layout: &mut VirtioPciLayout, kind: u32,
+                             check: VirtioPciCheck) {
+    if (kind == VIRTIO_PCI_CAP_COMMON) {
+        if (layout.common.check == VirtioPciCheck::NoCapability) {
+            layout.common.check = check;
+        }
+    } else if (kind == VIRTIO_PCI_CAP_NOTIFY) {
+        if (layout.notify.check == VirtioPciCheck::NoCapability) {
+            layout.notify.check = check;
+        }
+    } else if (kind == VIRTIO_PCI_CAP_ISR) {
+        if (layout.isr.check == VirtioPciCheck::NoCapability) {
+            layout.isr.check = check;
+        }
+    } else {
+        if (layout.config.check == VirtioPciCheck::NoCapability) {
+            layout.config.check = check;
+        }
+    }
+}
+
 // Takes the capability at `register` when it is the first usable one of its
 // type (4.1.4: a driver skips what it cannot use).
 private fn virtio_pci_capability(function: &PciFunction, device: &PciDevice,
                                  register: {0..<64 as usize},
                                  config_bytes: u64,
                                  layout: &mut VirtioPciLayout) {
-    // Sixteen bytes must lie in the 256 where capabilities are.
-    if (register > 60) { return; }
     let head: u32 = pci_config_read(function, register);
     let bytes: u32 = (head >> 16) & 0xFF;
     let kind: u32 = head >> 24;
-    if (bytes < VIRTIO_PCI_CAP_BYTES || kind < VIRTIO_PCI_CAP_COMMON ||
-        kind > VIRTIO_PCI_CAP_DEVICE) {
+    if (kind < VIRTIO_PCI_CAP_COMMON || kind > VIRTIO_PCI_CAP_DEVICE) {
         return;
     }
     if (virtio_pci_taken(layout, kind)) { return; }
+    // Sixteen bytes must lie in the 256 where capabilities are.
+    if (register > 60) {
+        virtio_pci_refuse(layout, kind, VirtioPciCheck::CapabilityPlace);
+        return;
+    }
+    if (bytes < VIRTIO_PCI_CAP_BYTES) {
+        virtio_pci_refuse(layout, kind, VirtioPciCheck::CapabilityLength);
+        return;
+    }
     let bar: u32 = pci_config_read(function, register + 1) & 0xFF;
-    if (bar >= 6) { return; }
+    if (bar >= 6) {
+        virtio_pci_refuse(layout, kind, VirtioPciCheck::BarNumber);
+        return;
+    }
     let offset: u64 = pci_config_read(function, register + 2) as u64;
     let length: u64 = pci_config_read(function, register + 3) as u64;
     let mut multiplier: u32 = 0;
     if (kind == VIRTIO_PCI_CAP_NOTIFY) {
-        if (bytes < VIRTIO_PCI_NOTIFY_CAP_BYTES || register > 59) { return; }
+        if (bytes < VIRTIO_PCI_NOTIFY_CAP_BYTES) {
+            virtio_pci_refuse(layout, kind, VirtioPciCheck::CapabilityLength);
+            return;
+        }
+        if (register > 59) {
+            virtio_pci_refuse(layout, kind, VirtioPciCheck::CapabilityPlace);
+            return;
+        }
         multiplier = pci_config_read(function, register + 4);
     }
     let bar_at: {0..<6 as usize} = bar as {0..<6 as usize};
     match pci_device_bar(device, bar_at) {
         PciBar::Memory(mut range) => {
-            if (virtio_pci_structure_fits(kind, &range, offset, length,
-                                          config_bytes)) {
-                let mut taken: VirtioPciStructure = {
-                    range.base + offset, length };
-                if (kind == VIRTIO_PCI_CAP_COMMON) {
-                    layout.common = taken;
-                } else if (kind == VIRTIO_PCI_CAP_NOTIFY) {
-                    layout.notify = taken;
-                    layout.notify_multiplier = multiplier;
-                } else if (kind == VIRTIO_PCI_CAP_ISR) {
-                    layout.isr = taken;
-                } else {
-                    layout.config = taken;
+            match virtio_pci_structure_fits(kind, &range, offset, length,
+                                            config_bytes) {
+                VirtioPciFit::Unfit(check) => {
+                    virtio_pci_refuse(layout, kind, check);
+                }
+                VirtioPciFit::Fits => {
+                    let mut taken: VirtioPciStructure = {
+                        range.base + offset, length,
+                        VirtioPciCheck::NoCapability };
+                    if (kind == VIRTIO_PCI_CAP_COMMON) {
+                        layout.common = taken;
+                    } else if (kind == VIRTIO_PCI_CAP_NOTIFY) {
+                        layout.notify = taken;
+                        layout.notify_multiplier = multiplier;
+                    } else if (kind == VIRTIO_PCI_CAP_ISR) {
+                        layout.isr = taken;
+                    } else {
+                        layout.config = taken;
+                    }
                 }
             }
         }
-        PciBar::Absent => {}
-        PciBar::UpperHalf => {}
-        PciBar::Io(_) => {}
-        PciBar::Unassigned(_) => {}
-        PciBar::Broken => {}
+        PciBar::Absent => {
+            virtio_pci_refuse(layout, kind, VirtioPciCheck::BarNotMemory);
+        }
+        PciBar::UpperHalf => {
+            virtio_pci_refuse(layout, kind, VirtioPciCheck::BarNotMemory);
+        }
+        PciBar::Io(_) => {
+            virtio_pci_refuse(layout, kind, VirtioPciCheck::BarNotMemory);
+        }
+        PciBar::Unassigned(_) => {
+            virtio_pci_refuse(layout, kind, VirtioPciCheck::BarNotMemory);
+        }
+        PciBar::Broken => {
+            virtio_pci_refuse(layout, kind, VirtioPciCheck::BarNotMemory);
+        }
     }
+}
+
+private fn virtio_pci_incomplete(part: VirtioPciPart, check: VirtioPciCheck)
+        -> VirtioPciLayoutResult {
+    let mut refusal: VirtioPciRefusal = { part, check };
+    return VirtioPciLayoutResult::Incomplete(refusal);
 }
 
 // The function's structures, with a device configuration of `config_bytes`
@@ -205,11 +313,20 @@ fn virtio_pci_layout(function: &PciFunction, device: &PciDevice,
             }
         }
     }
-    if (virtio_pci_taken(&layout, VIRTIO_PCI_CAP_COMMON) == false ||
-        virtio_pci_taken(&layout, VIRTIO_PCI_CAP_NOTIFY) == false ||
-        virtio_pci_taken(&layout, VIRTIO_PCI_CAP_ISR) == false ||
-        virtio_pci_taken(&layout, VIRTIO_PCI_CAP_DEVICE) == false) {
-        return VirtioPciLayoutResult::Incomplete;
+    if (virtio_pci_taken(&layout, VIRTIO_PCI_CAP_COMMON) == false) {
+        return virtio_pci_incomplete(VirtioPciPart::Common,
+                                     layout.common.check);
+    }
+    if (virtio_pci_taken(&layout, VIRTIO_PCI_CAP_NOTIFY) == false) {
+        return virtio_pci_incomplete(VirtioPciPart::Notify,
+                                     layout.notify.check);
+    }
+    if (virtio_pci_taken(&layout, VIRTIO_PCI_CAP_ISR) == false) {
+        return virtio_pci_incomplete(VirtioPciPart::Isr, layout.isr.check);
+    }
+    if (virtio_pci_taken(&layout, VIRTIO_PCI_CAP_DEVICE) == false) {
+        return virtio_pci_incomplete(VirtioPciPart::Config,
+                                     layout.config.check);
     }
     return VirtioPciLayoutResult::Complete(layout);
 }
