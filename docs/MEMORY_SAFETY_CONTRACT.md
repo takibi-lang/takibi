@@ -164,8 +164,7 @@ The linked QEMU and RPi5 compiler call graphs agree on the callers of
 the two bulk copy-out entries. `copy_to_user` is reached from
 `copy_to_user_span`, `syscall_prlimit64_with`, `syscall_syslog_copy`,
 `syscall_terminal_ioctl`, `syscall_pty_ioctl`, `syscall_uname_with`,
-`syscall_getrandom`, `linux_stat_write` and the `getcwd` arm of
-`kernel_syscall_dispatch_action`.
+`syscall_getrandom`, `linux_stat_write` and `syscall_getcwd_with`.
 `copy_to_user_span` is reached from `syscall_buffer_copy`,
 `syscall_read_procfs`, `syscall_ext2_read_chunk`,
 `syscall_link_write`, `syscall_write_sockaddr`,
@@ -251,9 +250,9 @@ checked 256-byte span before its fields and runs on riscv32 only, and one is
 the odd last word of a riscv32 descriptor set (`syscall_select_set_write`). The graph deduplicates calls from the same
 function to the same writer. The kernel build compares this edge count,
 the target agreement and the absence of value references with both
-graphs; it does not check the dispatcher arm tally below. The ordinary dispatcher has four direct
-write calls in three syscall arms: getcwd's `copy_to_user`, getcpu's two
-32-bit stores and sched_getaffinity's user word (#2578). clock_gettime, sysinfo
+graphs; it does not check the dispatcher arm tally below. The ordinary dispatcher has three direct
+write calls in two syscall arms: getcpu's two
+32-bit stores and sched_getaffinity's user word (#2578). getcwd (#2630), clock_gettime, sysinfo
 (#2091), rt_sigprocmask (#2561), rt_sigpending (#2604), wait4 and waitid (#1563) write in functions
 of their own.
 GitHub issue #1563: rt_sigaction's old-action copy-out moved into
@@ -1024,9 +1023,10 @@ fails before reaping. The successful child fixture checks the status,
 all 144 usage bytes and both adjacent eight-byte canaries on Takibi.
 The shared Linux payload checks the status, timeval bounds and canaries.
 
-`getcwd` uses one initialized root pathname for the capacity check,
-output span and returned length. It returns `ERANGE` for capacities
-below two bytes before writing. The userspace file view checks the
+`getcwd` builds the pathname at the end of a path buffer that it zeroes
+first, and one slice of that buffer, its NUL included, serves the capacity
+check, the output span and the returned length (#2630). It returns `ERANGE`
+for a smaller capacity before writing. The userspace file view checks the
 error and untouched buffer at capacities zero and one, and the two
 returned bytes and untouched tail at capacities two and eight.
 `getcpu` writes its

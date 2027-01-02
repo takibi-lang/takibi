@@ -58,10 +58,10 @@
 //   number means the same call in both ABIs is checked by no one.
 // - Purely arithmetic; no shared state.
 
-const SYSCALL_RV32_ENTRIES: usize = 116;
+const SYSCALL_RV32_ENTRIES: usize = 117;
 
 // rv32 number, canonical number; one row per entry.
-let SYSCALL_RV32_TABLE: [u16; 232] = {
+let SYSCALL_RV32_TABLE: [u16; 234] = {
     17, 17,      // getcwd
     19, 19,      // eventfd2
     20, 20,      // epoll_create1
@@ -80,6 +80,7 @@ let SYSCALL_RV32_TABLE: [u16; 232] = {
     46, 46,      // ftruncate64
     48, 48,      // faccessat
     49, 49,      // chdir
+    50, 50,      // fchdir
     56, 56,      // openat
     57, 57,      // close
     59, 59,      // pipe2

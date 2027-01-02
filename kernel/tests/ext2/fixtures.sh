@@ -300,6 +300,10 @@ fixture_symlinks() {
     [ "$(busybox stat -c '%u:%g' /lib/symlink-file)" = "3:4" ] || return 1
     [ "$(busybox stat -L -c '%u:%g' /lib/symlink-file)" = "$file_owner" ] || return 1
     busybox chown -h "$link_owner" /lib/symlink-file || return 1
+    # GitHub issue #2630: a directory is a working directory under its own name,
+    # whatever link led there.
+    [ "$(cd -P /lib/symlink-dir && busybox pwd -P && ./echo from-there)" = "/bin
+from-there" ] || return 1
     [ "$(/lib/symlink-dir/echo through-symlink-dir)" = "through-symlink-dir" ] || return 1
 }
 fixture_symlinks

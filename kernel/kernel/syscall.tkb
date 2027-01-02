@@ -133,6 +133,7 @@ const AARCH64_NR_READLINKAT: usize = 78;
 const AARCH64_NR_NEWFSTATAT: usize = 79;
 const AARCH64_NR_STATX: usize = 291;
 const AARCH64_NR_CHDIR: usize = 49;
+const AARCH64_NR_FCHDIR: usize = 50;
 const AARCH64_NR_GETITIMER: usize = 102;
 const AARCH64_NR_SETITIMER: usize = 103;
 const AARCH64_NR_RT_SIGACTION: usize = 134;
@@ -1012,11 +1013,8 @@ private fn syscall_exec_script_prefix(slot: borrow SyscallSlot[0], path_length: 
     if (interpreter_to > SYSCALL_SCRIPT_LINE_MAX) {
         return SyscallExecFormatResult::NotExecutable;
     }
-    // A relative interpreter name would have to be resolved against a working
-    // directory this kernel does not track. Linux resolves it against the
-    // caller's cwd and reports ENOENT when that fails, which is the same
-    // answer this reaches by a shorter route -- and the same answer a shell
-    // has to act on either way.
+    // A relative interpreter name is ENOENT here, where Linux looks it up from
+    // the caller's working directory.
     let mut interpreter_absolute: bool = false;
     if (interpreter_from < SYSCALL_SCRIPT_LINE_MAX) {
         let position: {0..<SYSCALL_SCRIPT_LINE_MAX as usize} = interpreter_from;
@@ -2154,18 +2152,25 @@ private fn syscall_statfs_with(reader: borrow &SyscallExt2Reader, slot: borrow S
     let path_name_buffer = syscall_scratch[slot.index].path_buffer as [u8; SYSCALL_PATH_MAX..];
     let path_name: []u8 = path_name_buffer[path_name_span.start..<path_name_span.limit];
     let mut procfs: bool = false;
-    match procfs_lookup(path_name) {
-        ProcfsLookupResult::Missing => {
-            match ext2_lookup_path_from(&mount, 2, path_name) {
-                Ext2PathResult::Invalid => { return LINUX_EIO; }
-                Ext2PathResult::NotDirectory => { return LINUX_ENOTDIR; }
-                Ext2PathResult::NotFound => { return LINUX_ENOENT; }
-                Ext2PathResult::Loop => { return LINUX_ELOOP; }
-                Ext2PathResult::TooLong => { return LINUX_ENAMETOOLONG; }
-                Ext2PathResult::Found(found) => { }
-            }
+    let start: usize = match kernel_syscall_path_start(LINUX_AT_FDCWD, path_name_span.start == 1) {
+        SyscallPathStart::Errno(errno) => { return errno; }
+        SyscallPathStart::Inode(inode) => { inode }
+    };
+    if (start == EXT2_ROOT_INODE) {
+        match procfs_lookup(path_name) {
+            ProcfsLookupResult::Missing => {}
+            ProcfsLookupResult::Found(node) => { procfs = true; }
         }
-        ProcfsLookupResult::Found(node) => { procfs = true; }
+    }
+    if (procfs == false) {
+        match ext2_lookup_path_from(&mount, start, path_name) {
+            Ext2PathResult::Invalid => { return LINUX_EIO; }
+            Ext2PathResult::NotDirectory => { return LINUX_ENOTDIR; }
+            Ext2PathResult::NotFound => { return LINUX_ENOENT; }
+            Ext2PathResult::Loop => { return LINUX_ELOOP; }
+            Ext2PathResult::TooLong => { return LINUX_ENAMETOOLONG; }
+            Ext2PathResult::Found(found) => { }
+        }
     }
     let mut counts: Ext2Statfs = { 0, 0, 0, 0, 0, 0 };
     if (procfs == false) {
@@ -2830,15 +2835,17 @@ private fn syscall_copy_path_name(
         SyscallUserStringResult::Unterminated => { return SyscallPathResult::Errno(LINUX_ENAMETOOLONG); }
         SyscallUserStringResult::Terminated(count) => { count }
     };
-    let length: usize = syscall_path_join_slashes(path_view, copied);
+    let mut length: usize = syscall_path_join_slashes(path_view, copied);
+    // The root is `/.`, a name behind a slash as in every absolute path.
+    if (length == 1 && path_view[0] == 0x2F) {
+        path_view[1] = 0x2E;
+        length = 2;
+    }
     if (length < 1 || length >= SYSCALL_PATH_MAX) {
         return SyscallPathResult::Empty;
     }
     if (syscall_path_names_fit(path_view, length) == false) {
         return SyscallPathResult::Errno(LINUX_ENAMETOOLONG);
-    }
-    if (length == 1 && path_view[0] == 0x2F) {
-        path_view[0] = 0x2E;
     }
     if (path_view[0] == 0x2F) {
         if (length < 2) {
@@ -2854,16 +2861,25 @@ private fn syscall_copy_path_name(
 
 // The inode a path walk starts from, as Linux's path_init (fs/namei.c)
 // decides it before it looks at any component: the root for an absolute
-// path or AT_FDCWD (the one cwd is the root), else the directory dirfd
+// path, the working directory for AT_FDCWD, else the directory dirfd
 // names -- EBADF when it is closed, ENOTDIR when it is open on anything
 // else. GitHub issue #1989: openat and newfstatat each had a copy that
 // answered EBADF for both, and readlinkat did not look at dirfd.
 must_use variant SyscallPathStart { Errno(usize); Inode(usize); }
 
+// The working directory (GitHub issue #2630), for an ext2 reader or the holder of its
+// mutation lock: no rmdir ends the directory meanwhile. In one that was removed there
+// is nothing to find.
+private fn syscall_working_directory() -> SyscallPathStart {
+    let inode: usize = kernel_process_current_cwd();
+    if (inode == THREAD_GROUP_CWD_GONE) { return SyscallPathStart::Errno(LINUX_ENOENT); }
+    if (inode == 0) { return SyscallPathStart::Inode(EXT2_ROOT_INODE); }
+    return SyscallPathStart::Inode(inode);
+}
+
 private fn kernel_syscall_path_start(dirfd: usize, absolute: bool) -> SyscallPathStart {
-    if (absolute || dirfd == LINUX_AT_FDCWD) {
-        return SyscallPathStart::Inode(EXT2_ROOT_INODE);
-    }
+    if (absolute) { return SyscallPathStart::Inode(EXT2_ROOT_INODE); }
+    if (dirfd == LINUX_AT_FDCWD) { return syscall_working_directory(); }
     match unified_fd_snapshot(kernel_syscall_process_key(), dirfd) {
         UnifiedFdSnapshot::Missing => { return SyscallPathStart::Errno(LINUX_EBADF); }
         UnifiedFdSnapshot::Found(fields) => {
@@ -9797,8 +9813,15 @@ private fn syscall_unlinkat_under_with(slot: borrow SyscallSlot[0],
         return LINUX_ENOTEMPTY;
     }
     if (root_medium_read_only()) { return LINUX_EROFS; }
-    return
-        ext2_syscall_rmdir(&mount, guard, parent.inode, leaf);
+    let mut removed: usize = 0;
+    match ext2_lookup_directory(&mount, parent.inode, leaf) {
+        Ext2LookupResult::Found(inode) => { removed = inode; }
+        Ext2LookupResult::Invalid => { return LINUX_EIO; }
+        Ext2LookupResult::NotFound => { return LINUX_ENOENT; }
+    }
+    let answer: usize = ext2_syscall_rmdir(&mount, guard, parent.inode, leaf);
+    if (answer == 0) { kernel_process_cwd_removed(removed); }
+    return answer;
 }
 
 // GitHub issue #597: renameat's whole arm, lookup included, under the
@@ -10934,6 +10957,7 @@ private fn syscall_ext2_read_mode(number: usize, fd: usize, flags: usize,
         number == AARCH64_NR_EXECVEAT || number == 48 ||
         number == 439 || number == AARCH64_NR_LISTXATTR ||
         number == AARCH64_NR_LLISTXATTR || number == AARCH64_NR_STATFS || syscall_is_statx(number) ||
+        number == AARCH64_NR_GETCWD || number == AARCH64_NR_CHDIR || number == AARCH64_NR_FCHDIR ||
         (number == 80 && (facts.kind == UnifiedFdKind::OpenFile ||
                           facts.kind == UnifiedFdKind::Directory)) ||
         (number == AARCH64_NR_LSEEK && facts.kind == UnifiedFdKind::OpenFile) ||
@@ -12984,7 +13008,17 @@ private fn syscall_openat_create_under_with(slot: borrow SyscallSlot[0],
 private fn syscall_ext2_page_path_lookup(mount: borrow &Ext2Mount, path: borrow PageOwner[page],
         span: SyscallPathSpan) -> Ext2PathResult {
     let bytes = page_bytes(path);
-    return ext2_lookup_path_from(mount, 2, bytes[span.start..<span.limit]);
+    return syscall_ext2_path_lookup(mount, bytes[span.start..<span.limit], span.start == 1);
+}
+
+// A path that no descriptor goes with, from the root or the working directory, for
+// an ext2 reader or the holder of its mutation lock.
+private fn syscall_ext2_path_lookup(mount: borrow &Ext2Mount, path: borrow []const u8, absolute: bool)
+        -> Ext2PathResult {
+    match kernel_syscall_path_start(LINUX_AT_FDCWD, absolute) {
+        SyscallPathStart::Errno(_) => { return Ext2PathResult::NotFound; }
+        SyscallPathStart::Inode(start) => { return ext2_lookup_path_from(mount, start, path); }
+    }
 }
 
 // The first rank-20 observation only reserves the incarnation. Release it
@@ -13049,7 +13083,7 @@ private fn syscall_ext2_truncate_snapshot(
         let inode_number: usize = ext2_inode_operation_number(operation);
         let bytes = page_bytes(path);
         let same: bool = syscall_ext2_root_path_matches(
-            second, mount, bytes[span.start..<span.limit], inode_number);
+            second, mount, bytes[span.start..<span.limit], span.start == 1, inode_number);
         let mut answer: usize = 0;
         if (same) {
             answer = syscall_ext2_truncate_inode(second, mount, inode_number, length);
@@ -13112,8 +13146,8 @@ private fn syscall_truncate_parked(entry: sink FrameRef[frame_process, Exception
 
 private fn syscall_ext2_root_path_matches(
         namespace: borrow Ext2MutationGuard[&ext2_mutation_lock], mount: borrow &Ext2Mount,
-        path: borrow []const u8, inode: usize) -> bool {
-    match ext2_lookup_path_from(mount, 2, path) {
+        path: borrow []const u8, absolute: bool, inode: usize) -> bool {
+    match syscall_ext2_path_lookup(mount, path, absolute) {
         Ext2PathResult::Invalid => { return false; }
         Ext2PathResult::NotDirectory => { return false; }
         Ext2PathResult::NotFound => { return false; }
@@ -13322,7 +13356,7 @@ private fn syscall_ext2_drain_with_position(
 // length 0 only, through openat O_TRUNC's walk (#1016) and under the
 // mutation guard their caller holds; any other length is EINVAL, which
 // Linux also answers for a negative one. truncate looks the path up as
-// faccessat does, from `/` (the one cwd) or absolutely: a directory is
+// faccessat does, absolutely or from the working directory: a directory is
 // EISDIR, anything else not regular EINVAL, a missing path ENOENT.
 // ftruncate wants an ext2 file open for writing (EINVAL otherwise, as
 // Linux; EBADF for no descriptor at all) and leaves its offset alone.
@@ -13364,7 +13398,7 @@ private fn syscall_truncate_under_with(slot: borrow SyscallSlot[0],
         };
         let path_name_buffer = syscall_scratch[slot.index].path_buffer as [u8; SYSCALL_PATH_MAX..];
         let path_name: []u8 = path_name_buffer[path_name_span.start..<path_name_span.limit];
-        match ext2_lookup_path_from(&mount, 2, path_name) {
+        match syscall_ext2_path_lookup(&mount, path_name, path_name_span.start == 1) {
             Ext2PathResult::Invalid => { return LINUX_EINVAL; }
             Ext2PathResult::NotDirectory => { return LINUX_ENOTDIR; }
             Ext2PathResult::NotFound => { return LINUX_ENOENT; }
@@ -13563,9 +13597,11 @@ private fn syscall_statx(reader: borrow &SyscallExt2Reader, current_authority: b
             }
         }
         if (first[0] == 0) {
-            // The working directory is the root (getcwd).
             if (dirfd == LINUX_AT_FDCWD) {
-                return syscall_fstat_inode(reader, current_authority, buffer, EXT2_ROOT_INODE, true);
+                let SyscallPathStart::Inode(working) = syscall_working_directory() else {
+                    SyscallPathStart::Errno(errno) => { return SyscallAction::Resume(errno); }
+                };
+                return syscall_fstat_inode(reader, current_authority, buffer, working, true);
             }
             return syscall_fstat(reader, current_authority, dirfd, buffer);
         }
@@ -13778,30 +13814,121 @@ private fn syscall_newfstatat(reader: borrow &SyscallExt2Reader, current_authori
 
 private fn syscall_chdir_with(slot: borrow SyscallSlot[0],
         current_authority: borrow ProcessCurrent[process, ProcessState::Running],
-        x0: usize)
+        reader: borrow &SyscallExt2Reader, path: usize) -> usize {
+    let span: SyscallPathSpan = match kernel_syscall_path_name(slot, current_authority, path) {
+        SyscallPathResult::Errno(errno) => { return errno; }
+        SyscallPathResult::Empty => { return LINUX_ENOENT; }
+        SyscallPathResult::Name(found) => { found }
+    };
+    let buffer = syscall_scratch[slot.index].path_buffer as [u8; SYSCALL_PATH_MAX..];
+    let absolute: bool = buffer[0] == 0x2F;
+    let name: []u8 = buffer[span.start..<span.limit];
+    let mut mount: Ext2Mount = match syscall_filesystem_reading(reader) {
+        SyscallFilesystemReady::Unconfigured => { return LINUX_ENOENT; }
+        SyscallFilesystemReady::Configured(found) => { found }
+    };
+    let start: usize = match kernel_syscall_path_start(LINUX_AT_FDCWD, absolute) {
+        SyscallPathStart::Errno(errno) => { return errno; }
+        SyscallPathStart::Inode(inode) => { inode }
+    };
+    match ext2_lookup_path_last_from(&mount, EXT2_ROOT_INODE, start, name, Ext2LastLink::Follow) {
+        Ext2PathResult::Invalid => { return LINUX_EINVAL; }
+        Ext2PathResult::NotDirectory => { return LINUX_ENOTDIR; }
+        Ext2PathResult::NotFound => { return LINUX_ENOENT; }
+        Ext2PathResult::Loop => { return LINUX_ELOOP; }
+        Ext2PathResult::TooLong => { return LINUX_ENAMETOOLONG; }
+        Ext2PathResult::Found(inode) => {
+            if ((ext2_inode_mode(&mount, inode) & 0xF000) != 0x4000) { return LINUX_ENOTDIR; }
+            kernel_process_current_set_cwd(current_authority, inode);
+            return 0;
+        }
+    }
+}
+
+// chdir(path) (GitHub issue #2630).
+private noinline fn syscall_chdir(reader: borrow &SyscallExt2Reader,
+        current_authority: borrow ProcessCurrent[process, ProcessState::Running], path: usize)
         -> SyscallAction {
-    match user_range_check_read(current_authority, x0, 2) {
-        UserReadRangeResult::Fault => { return SyscallAction::Resume(LINUX_EFAULT); }
-        UserReadRangeResult::Ok(range) => {
-            zero_fill(syscall_scratch[slot.index].path_buffer as []u8);
-            let path_view: []u8 = syscall_scratch[slot.index].path_buffer as []u8;
-            if (copy_from_user(range, path_view[0..<2]) &&
-                    (path_view[0] == 0x2F || path_view[0] == 0x2E) &&
-                    path_view[1] == 0) {
-                return SyscallAction::Resume(0);
+    let slot: SyscallSlot[0] = syscall_slot_acquire();
+    let answer: usize = syscall_chdir_with(slot, current_authority, reader, path);
+    syscall_slot_release(slot);
+    return SyscallAction::Resume(answer);
+}
+
+// The caller is an ext2 reader: nobody removes the directory before this names it.
+private noinline fn syscall_fchdir(reader: borrow &SyscallExt2Reader,
+        current_authority: borrow ProcessCurrent[process, ProcessState::Running], fd: usize)
+        -> SyscallAction {
+    match unified_fd_snapshot(kernel_syscall_process_key(), fd) {
+        UnifiedFdSnapshot::Missing => { return SyscallAction::Resume(LINUX_EBADF); }
+        UnifiedFdSnapshot::Found(fields) => {
+            if (fields.kind != UnifiedFdKind::Directory) { return SyscallAction::Resume(LINUX_ENOTDIR); }
+            // A directory of procfs has no inode that a lookup could start at.
+            if (procfs_inode_is_ours(fields.inode)) { return SyscallAction::Resume(LINUX_EACCES); }
+            let mut mount: Ext2Mount = match syscall_filesystem_reading(reader) {
+                SyscallFilesystemReady::Unconfigured => { return SyscallAction::Resume(LINUX_ENOENT); }
+                SyscallFilesystemReady::Configured(found) => { found }
+            };
+            // A removed directory can be open, and its inode is cleared then. Whether
+            // another directory has it by now is not known (#2459).
+            let mut inode: usize = fields.inode;
+            if ((ext2_inode_mode(&mount, inode) & 0xF000) != 0x4000) { inode = THREAD_GROUP_CWD_GONE; }
+            kernel_process_current_set_cwd(current_authority, inode);
+            return SyscallAction::Resume(0);
+        }
+    }
+}
+
+// getcwd(buffer, size): the bytes written, the NUL after the path included.
+private noinline fn syscall_getcwd(reader: borrow &SyscallExt2Reader,
+        current_authority: borrow ProcessCurrent[process, ProcessState::Running],
+        address: usize, size: usize) -> SyscallAction {
+    let slot: SyscallSlot[0] = syscall_slot_acquire();
+    let answer: usize = syscall_getcwd_with(slot, reader, current_authority, address, size);
+    syscall_slot_release(slot);
+    return SyscallAction::Resume(answer);
+}
+
+private fn syscall_getcwd_with(slot: borrow SyscallSlot[0], reader: borrow &SyscallExt2Reader,
+        current_authority: borrow ProcessCurrent[process, ProcessState::Running],
+        address: usize, size: usize) -> usize {
+    let SyscallPathStart::Inode(inode) = syscall_working_directory() else {
+        SyscallPathStart::Errno(errno) => { return errno; }
+    };
+    zero_fill(syscall_scratch[slot.index].path_buffer as []u8);
+    let buffer = syscall_scratch[slot.index].path_buffer as [u8; SYSCALL_PATH_MAX..];
+    // The path ends where the buffer's last byte, its NUL, begins.
+    let room = buffer[0..<SYSCALL_PATH_MAX - 1];
+    let mut length: usize = 0;
+    if (inode != EXT2_ROOT_INODE) {
+        let mut mount: Ext2Mount = match syscall_filesystem_reading(reader) {
+            SyscallFilesystemReady::Unconfigured => { return LINUX_ENOENT; }
+            SyscallFilesystemReady::Configured(found) => { found }
+        };
+        match ext2_directory_path(&mount, inode, room) {
+            Ext2DirectoryPathResult::Gone => { return LINUX_ENOENT; }
+            Ext2DirectoryPathResult::TooLong => { return LINUX_ENAMETOOLONG; }
+            Ext2DirectoryPathResult::Path(count) => { length = count; }
+        }
+    }
+    if (length == 0) {
+        room[SYSCALL_PATH_MAX - 2] = 0x2F;
+        length = 1;
+    }
+    let whole = buffer[0..<SYSCALL_PATH_MAX];
+    let first: usize = SYSCALL_PATH_MAX - 1 - length;
+    if (first > whole.len) { return LINUX_ENAMETOOLONG; }
+    let path: []const u8 = whole[first..<whole.len];
+    if (size < path.len) { return LINUX_ERANGE; }
+    match user_range_check_write(current_authority, address, path.len) {
+        UserWriteRangeResult::Fault => { return LINUX_EFAULT; }
+        UserWriteRangeResult::Ok(range) => {
+            match copy_to_user(current_authority, range, path) {
+                UserWriteResult::Fault => { return LINUX_EFAULT; }
+                UserWriteResult::Written => { return path.len; }
             }
         }
     }
-    return SyscallAction::Resume(LINUX_ENOENT);
-}
-
-private fn syscall_chdir(current_authority: borrow ProcessCurrent[process, ProcessState::Running],
-        x0: usize)
-        -> SyscallAction {
-    let slot: SyscallSlot[0] = syscall_slot_acquire();
-    let action: SyscallAction = syscall_chdir_with(slot, current_authority, x0);
-    syscall_slot_release(slot);
-    return action;
 }
 
 private fn syscall_prlimit64_with(slot: borrow SyscallSlot[0],
@@ -17078,25 +17205,20 @@ fn kernel_syscall_dispatch_action(is_syscall: bool, call: borrow &SyscallCall, f
         return syscall_wait_child(frame, current_authority, false, upid, options, false, stat_addr, ru);
     }
     if (number == AARCH64_NR_GETCWD) {
-        // This kernel exposes only the root cwd. The raw syscall's result
-        // is the initialized byte count, including the terminating NUL.
-        let path: []const u8 = bs"/\0";
-        if (x1 < path.len) {
-            return syscall_finish_current(frame, SyscallAction::Resume(LINUX_ERANGE), current_authority);
-        }
-        match user_range_check_write(current_authority, x0, path.len) {
-            UserWriteRangeResult::Fault => { return syscall_finish_current(frame, SyscallAction::Resume(LINUX_EFAULT), current_authority); }
-            UserWriteRangeResult::Ok(range) => {
-                match copy_to_user(current_authority, range, path) {
-                    UserWriteResult::Fault => { return syscall_finish_current(frame, SyscallAction::Resume(LINUX_EFAULT), current_authority); }
-                    UserWriteResult::Written => {}
-                }
-            }
-        }
-        return syscall_finish_current(frame, SyscallAction::Resume(path.len), current_authority);
+        let buf: usize = x0;
+        let size: usize = x1;
+        return syscall_finish_ext2_reader(ext2_reader, frame,
+            syscall_getcwd(ext2_reader, current_authority, buf, size), current_authority);
     }
     if (number == AARCH64_NR_CHDIR) {
-        return syscall_finish_current(frame, syscall_chdir(current_authority, x0), current_authority);
+        let filename: usize = x0;
+        return syscall_finish_ext2_reader(ext2_reader, frame,
+            syscall_chdir(ext2_reader, current_authority, filename), current_authority);
+    }
+    if (number == AARCH64_NR_FCHDIR) {
+        let fd: usize = x0;
+        return syscall_finish_ext2_reader(ext2_reader, frame,
+            syscall_fchdir(ext2_reader, current_authority, fd), current_authority);
     }
     if (number == AARCH64_NR_SETITIMER) {
         return syscall_finish_current(frame, syscall_setitimer(current_authority, x0, x1, x2), current_authority);
