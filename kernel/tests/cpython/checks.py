@@ -99,7 +99,8 @@ with open(at(other)) as file:
         print(libc.fchownat(file.fileno(), name, 11, 12, flags) and errno.errorcode[ctypes.get_errno()])
 print(owned(other), asked(os.chown, "none", 1, 1), asked(os.fchown, 99, 1, 1), asked(os.chown, "mine/a", 1, 1))
 # Somebody who is not root, and what they make.
-for name, mode in ("written", 0o6777), ("emptied", 0o2666), ("opened", 0o6666), ("kept", 0o6777), ("closed", 0o644):
+for name, mode in (("written", 0o6777), ("emptied", 0o2666), ("opened", 0o6666), ("kept", 0o6777), ("closed", 0o644),
+                   ("copied", 0o6777), ("spliced", 0o6777)):
     os.chmod(at(made(name, 0)), mode)
 with open(at("kept"), "w") as file:
     file.write("by root")
@@ -122,6 +123,14 @@ with open(at("written"), "r+") as file:
 os.truncate(at("emptied"), 0)
 open(at("opened"), "w").close()
 print(owned("emptied")[2], owned("opened")[2], owned("kept")[2])
+# copy_file_range and splice write a file as write does.
+with open(at("kept"), "rb") as source, open(at("copied"), "r+b") as copied:
+    os.copy_file_range(source.fileno(), copied.fileno(), 7)
+reader, writer = os.pipe()
+os.write(writer, b"x")
+with open(at("spliced"), "r+b") as spliced:
+    os.splice(reader, spliced.fileno(), 1)
+print(owned("copied")[2], owned("spliced")[2])
 print(asked(os.utime, "opened"), asked(os.utime, "closed"), asked(os.utime, "opened", (1, 1)))
 os.umask(0o077)
 print(owned(made("group/masked", 0o2770)))
@@ -141,6 +150,7 @@ None EPERM EPERM EPERM None EPERM None None EPERM
 (1000, 1001, '0o2600') (1000, 6, '0o770')
 0o6777 1 None 0o777
 0o666 0o666 0o6777
+0o777 0o777
 None EACCES EPERM
 (1000, 6, '0o700')
 """

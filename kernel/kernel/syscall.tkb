@@ -15592,6 +15592,7 @@ private fn syscall_copy_range_block_with(slot: borrow SyscallSlot[0],
         Ext2ReadResult::Invalid => { return (LINUX_EIO, 0); }
         Ext2ReadResult::Read(found) => {
             if (found == 0 || found > staging.len) { return (0, 0); }
+            if (syscall_drop_set_id(mount, guard, range.output) == false) { return (LINUX_EIO, 0); }
             let errno: usize = ext2_syscall_write_at(mount, guard, range.output, range.to, staging[0..<found]);
             if (errno != 0) { return (errno, 0); }
             return (0, found);
@@ -15875,7 +15876,11 @@ private fn syscall_splice_block_out(guard: borrow Ext2MutationGuard[&ext2_mutati
     let amount: usize = pipe_bytes_out(pipe_of(owner), staging, wanted);
     let mut errno: usize = 0;
     if (amount != 0 && amount <= staging.len) {
-        errno = ext2_syscall_write_at(mount, guard, splice.inode, splice.offset, staging[0..<amount]);
+        if (syscall_drop_set_id(mount, guard, splice.inode) == false) {
+            errno = LINUX_EIO;
+        } else {
+            errno = ext2_syscall_write_at(mount, guard, splice.inode, splice.offset, staging[0..<amount]);
+        }
     }
     if (errno != 0) {
         pipe_put(owner);
