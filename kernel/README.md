@@ -2123,11 +2123,11 @@ run, not a specification.
   there, as Linux's ext2 does, and a
   later add reuses it. A directory can be made in any directory, with `.`,
   `..`, the parent's link count and the group's used-directories count, and
-  removed once it holds only `.` and `..`; a non-empty one is refused and its
+  removed, however many blocks it grew to, once it holds only `.` and `..`; a non-empty one is refused and its
   owner handed back. `..` in a path resolves through each directory's own
   `..` entry. Userspace reaches it through `mkdirat` and `unlinkat`, which
   is BusyBox `mkdir`, `rmdir` and `rm`; `unlinkat` releases a regular file's
-  direct blocks and refuses a symlink or a file reaching an indirect block.
+  blocks and refuses a symlink.
   Path lookup follows fast symlinks in middle and final components, absolute
   or relative, up to Linux's 40 links; a loop is `ELOOP`, a dangling link
   `ENOENT`, and `O_NOFOLLOW`/`AT_SYMLINK_NOFOLLOW`/`readlinkat` act on the
