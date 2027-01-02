@@ -57,6 +57,413 @@ def map_file():
             assert mapped[:4] == b"\x7fELF"
 
 
+OWNERS = """
+import ctypes, errno, os, stat, sys
+
+def at(name):
+    return os.path.join(sys.argv[1], name)
+
+def owned(name):
+    found = os.stat(at(name))
+    return found.st_uid, found.st_gid, oct(stat.S_IMODE(found.st_mode))
+
+def asked(call, name, *arguments):
+    try:
+        call(name if isinstance(name, int) else at(name), *arguments)
+    except OSError as error:
+        return errno.errorcode[error.errno]
+
+def made(name, mode):
+    os.close(os.open(at(name), os.O_CREAT | os.O_EXCL, mode))
+    return name
+
+os.umask(0)
+mine, other, several = made("mine", 0o666), made("other", 0o666), made("several", 0o666)
+os.mkdir(at("group"))
+os.chown(at("group"), 5, 6)
+# The ids of 32 bits, one alone and by a descriptor.
+os.chown(at(mine), 0x12345678, 70000)
+os.chown(at(several), 8, -1)
+with open(at(several)) as file:
+    os.fchown(file.fileno(), -1, 9)
+os.lchown(at(other), 3, 4)
+print(owned(mine), owned(several), owned(other))
+# What a file loses with its owner, and a directory does not.
+for name, mode in (made("both", 0), 0o6755), (made("lock", 0), 0o2644), ("group", 0o6755):
+    os.chmod(at(name), mode)
+    os.chown(at(name), -1, -1)
+    print(owned(name))
+libc = ctypes.CDLL(None, use_errno=True)
+with open(at(other)) as file:
+    for name, flags in (b"", 0), (b"", 0x1000), (b"mine", 1):
+        print(libc.fchownat(file.fileno(), name, 11, 12, flags) and errno.errorcode[ctypes.get_errno()])
+print(owned(other), asked(os.chown, "none", 1, 1), asked(os.fchown, 99, 1, 1), asked(os.chown, "mine/a", 1, 1))
+# Somebody who is not root, and what they make.
+for name, mode in (("written", 0o6777), ("emptied", 0o2666), ("opened", 0o6666), ("kept", 0o6777), ("closed", 0o644),
+                   ("copied", 0o6777), ("spliced", 0o6777)):
+    os.chmod(at(made(name, 0)), mode)
+with open(at("kept"), "w") as file:
+    file.write("by root")
+os.chmod(at("group"), 0o2777)
+os.chmod(at(""), 0o777)
+os.chown(at(mine), 1000, 1001)
+os.setgroups([])
+os.setresgid(1001, 1001, 1001)
+os.setresuid(1000, 1000, 1000)
+os.mkdir(at("group/inner"), 0o700)
+print(owned(made("plain", 0o600)), owned(made("group/file", 0o2770)), owned("group/inner"))
+print(asked(os.chown, mine, 1000, 1001), asked(os.chown, mine, 1000, 6), asked(os.chown, mine, 1, -1),
+      asked(os.chown, other, -1, 12), asked(os.chown, other, -1, -1), asked(os.chmod, other, 0o600),
+      asked(os.chmod, mine, 0o2600), asked(os.utime, mine, (5, 5)), asked(os.utime, other, (5, 5)))
+os.chmod(at("group/file"), 0o2770)
+print(owned(mine), owned("group/file"))
+# What a file loses when somebody writes it, and who may give it the present time.
+with open(at("written"), "r+") as file:
+    print(owned("written")[2], file.write("x"), file.flush(), owned("written")[2])
+os.truncate(at("emptied"), 0)
+open(at("opened"), "w").close()
+print(owned("emptied")[2], owned("opened")[2], owned("kept")[2])
+# copy_file_range and splice write a file as write does.
+with open(at("kept"), "rb") as source, open(at("copied"), "r+b") as copied:
+    os.copy_file_range(source.fileno(), copied.fileno(), 7)
+reader, writer = os.pipe()
+os.write(writer, b"x")
+with open(at("spliced"), "r+b") as spliced:
+    os.splice(reader, spliced.fileno(), 1)
+print(owned("copied")[2], owned("spliced")[2])
+print(asked(os.utime, "opened"), asked(os.utime, "closed"), asked(os.utime, "opened", (1, 1)))
+os.umask(0o077)
+print(owned(made("group/masked", 0o2770)))
+"""
+# What Linux 6 prints for it on ext4.
+OWNERS_PRINT = """\
+(305419896, 70000, '0o666') (8, 9, '0o666') (3, 4, '0o666')
+(0, 0, '0o755')
+(0, 0, '0o2644')
+(5, 6, '0o6755')
+ENOENT
+0
+EINVAL
+(11, 12, '0o666') ENOENT EBADF ENOTDIR
+(1000, 1001, '0o600') (1000, 6, '0o770') (1000, 6, '0o2700')
+None EPERM EPERM EPERM None EPERM None None EPERM
+(1000, 1001, '0o2600') (1000, 6, '0o770')
+0o6777 1 None 0o777
+0o666 0o666 0o6777
+0o777 0o777
+None EACCES EPERM
+(1000, 6, '0o700')
+"""
+
+
+def owners():
+    """chown in its forms, who may, and whose a new file is."""
+    directory = os.path.join(TMP, "owners")
+    os.mkdir(directory)
+    result = subprocess.run([sys.executable, "-B", "-c", OWNERS, directory],
+                            stdout=subprocess.PIPE, text=True, check=True)
+    assert result.stdout == OWNERS_PRINT, result.stdout
+
+
+WORKING = r"""
+import ctypes, errno, os, subprocess, sys, threading
+
+def asked(call, *arguments):
+    try:
+        return call(*arguments)
+    except OSError as error:
+        return errno.errorcode[error.errno]
+
+top = sys.argv[1]
+def here():
+    path = asked(os.getcwd)
+    return path[len(top):] or "." if path.startswith(top) else path
+
+os.makedirs(top + "/one/two")
+os.chdir(top)
+with open("one/file", "w") as file:
+    file.write("found")
+os.chdir("one/../one/./two/")
+print(here(), sorted(os.listdir("../")), open("../file").read(), os.path.samefile(".", top + "/one/two"))
+os.chdir("..")
+os.mkdir("three")
+os.rename("file", "three/moved")
+with open("near", "w") as file:
+    file.write("here")
+print(here(), sorted(os.listdir(".")), open("three/moved").read(), os.access("three/moved", os.R_OK))
+print(asked(os.chdir, "none"), asked(os.chdir, "near"), asked(os.chdir, ""), asked(os.chdir, "near/x"),
+      asked(os.fchdir, 99), asked(os.chdir, "x" * 300), here())
+directory = os.open("three", os.O_RDONLY | os.O_DIRECTORY)
+with open("near") as file:
+    print(asked(os.fchdir, file.fileno()), asked(os.fchdir, directory), here())
+# A thread's is its process's, and a child has its own, which execve keeps.
+thread = threading.Thread(target=os.chdir, args=("..",))
+thread.start()
+thread.join()
+print(here())
+with open("script", "w") as file:
+    file.write("#!/bin/sh\npwd\ncd three && pwd && cat moved\n")
+os.chmod("script", 0o755)
+for command in ["./script"], ["three/../script"], ["/bin/sh", "./script"]:
+    result = subprocess.run(command, stdout=subprocess.PIPE, text=True, check=True)
+    print(result.stdout.replace(top, "").split())
+result = subprocess.run(["/bin/sh", "-c", "pwd"], cwd="three", stdout=subprocess.PIPE, text=True, check=True)
+print(result.stdout.replace(top, "").strip())
+# The root has its own name everywhere, and the other calls start here too.
+os.truncate("script", 0)
+print(os.path.samefile("/", "//."), os.path.samefile("/", "."), os.listdir("/") == os.listdir("."),
+      os.path.getsize(top + "/one/script"), os.statvfs("script").f_bsize == os.statvfs(top).f_bsize,
+      asked(os.truncate, "none", 0), asked(os.statvfs, "none"))
+for root in "/", "//", "/.":
+    os.chdir(root)
+    print(os.getcwd(), end=" ")
+    os.chdir(top + "/one")
+print()
+# A directory that is renamed, and one that is gone, whose inode another one gets.
+os.chdir("three")
+os.rename("../three", "../four")
+print(here())
+os.unlink("moved")
+os.rmdir(top + "/one/four")
+os.mkdir(top + "/five")
+print(here(), asked(os.stat, "x"), asked(os.listdir, "x"), asked(os.mkdir, "x"), asked(open, "x", "w"))
+os.chdir("/")
+print(os.getcwd())
+os.chdir(top + "/five")
+print(here(), os.listdir("."))
+os.mkdir("gone")
+directory = os.open("gone", os.O_RDONLY | os.O_DIRECTORY)
+os.rmdir("gone")
+os.fchdir(directory)
+print(here())
+# An empty path with AT_EMPTY_PATH names the working directory itself.
+os.chdir(top + "/five")
+libc = ctypes.CDLL(None, use_errno=True)
+print(libc.utimensat(-100, b"", (ctypes.c_long * 4)(7, 0, 7, 0), 0x1000), int(os.stat(".").st_mtime))
+"""
+# What Linux 6 prints for it on ext4.
+WORKING_PRINT = """\
+/one/two ['file', 'two'] found True
+/one ['near', 'three', 'two'] found True
+ENOENT ENOTDIR ENOENT ENOTDIR EBADF ENAMETOOLONG /one
+ENOTDIR None /one/three
+/one
+['/one', '/one/three', 'found']
+['/one', '/one/three', 'found']
+['/one', '/one/three', 'found']
+/one/three
+True False False 0 True ENOENT ENOENT
+/ / / 
+/one/four
+ENOENT ENOENT ENOENT ENOENT ENOENT
+/
+/five []
+ENOENT
+0 7
+"""
+
+
+def working_directory():
+    """chdir, fchdir and getcwd, whose they are, and a directory that is renamed or gone."""
+    directory = os.path.join(TMP, "working")
+    os.mkdir(directory)
+    result = subprocess.run([sys.executable, "-B", "-c", WORKING, directory],
+                            stdout=subprocess.PIPE, text=True, check=True)
+    assert result.stdout == WORKING_PRINT, result.stdout
+
+
+
+
+LINKS = '''\
+import ctypes, errno, os, sys
+
+os.chdir("/")
+def at(name):
+    return os.path.join(sys.argv[1], name)
+
+def asked(call, *names, **options):
+    try:
+        return call(*(at(name) for name in names), **options)
+    except OSError as error:
+        return errno.errorcode[error.errno]
+
+def made(target, name):
+    try:
+        os.symlink(target, at(name))
+        return os.readlink(at(name)) == target, os.lstat(at(name)).st_size
+    except OSError as error:
+        return errno.errorcode[error.errno]
+
+def links(*names):
+    return [os.lstat(at(name)).st_nlink for name in names]
+
+os.mkdir(at("d"))
+with open(at("file"), "w") as file:
+    file.write("text")
+# In the inode, in a block, and the targets that are none.
+print(made("file", "near"), made("x" * 59, "a59"), made("x" * 60, "a60"), made("./" * 509 + "file", "long"),
+      made("", "none"), made("file", "near"), made("file", "no/near"), made("file", "slash/"), made("file", "d/"))
+print(open(at("near")).read(), open(at("long")).read(), asked(os.stat, "a59"), asked(os.stat, "a60"))
+print(made("../file", "d/up"), open(at("d/up")).read(), made(at("d"), "way")[0], sorted(os.listdir(at("way"))),
+      open(at("way/up")).read(), os.path.realpath(at("way/up")) == os.path.realpath(at("file")))
+print(made("round", "around"), made("around", "round"), asked(os.stat, "round"), asked(os.listdir, "round/x"))
+# One file with several names, and a symlink with two.
+print(asked(os.link, "file", "d/file"), links("file", "d/file", "d"), os.path.samefile(at("file"), at("d/file")))
+print(asked(os.link, "near", "itself", follow_symlinks=False), os.readlink(at("itself")), links("near", "file"))
+print(asked(os.link, "file", "near"), asked(os.link, "none", "x"), asked(os.link, "d", "x"),
+      asked(os.link, "file", "x/"), asked(os.link, "file", "no/x"), asked(os.link, "file", "file/x"))
+libc = ctypes.CDLL(None, use_errno=True)
+def linkat(fd, old, new, flags):
+    if libc.linkat(fd, old, -100, at(new).encode(), flags) == 0: return 0
+    return errno.errorcode[ctypes.get_errno()]
+print(linkat(-100, at("near").encode(), "followed", 0x400), links("near", "file"), open(at("followed")).read())
+pipe = os.pipe()
+print(linkat(pipe[0], b"", "x", 0x1000), linkat(pipe[0], b"", "file", 0x1000), linkat(-100, b"", "x", 0x1000),
+      linkat(-100, b"", "no/x", 0x1000), linkat(os.open(at("d"), os.O_RDONLY), b"", "file", 0x1000))
+# A slash asks for a directory, and a name has 255 bytes, in a target too.
+print(asked(os.unlink, "near/"), asked(os.unlink, "way/"), asked(os.unlink, "d/"), asked(os.unlink, "none/"),
+      asked(os.rename, "way/", "x"), asked(os.rename, "file", "x/"), asked(os.rename, "none/", "x"),
+      made("y" * 256, "wide"), asked(os.stat, "wide"), asked(os.unlink, "wide"))
+with open(at("file")) as file:
+    print(linkat(file.fileno(), b"", "held", 0x1000), linkat(file.fileno(), b"", "x", 0),
+          linkat(-100, at("file").encode(), "x", 2), linkat(99, b"", "x", 0x1000))
+    for name in "file", "d/file", "followed", "held":
+        os.unlink(at(name))
+    print(os.fstat(file.fileno()).st_nlink, linkat(file.fileno(), b"", "x", 0x1000), file.read())
+# Renamed, renamed over, and gone.
+with open(at("file"), "w") as file:
+    file.write("new")
+os.rename(at("near"), at("nearer"))
+os.replace(at("file"), at("a60"))
+os.replace(at("long"), at("itself"))
+print(os.readlink(at("nearer")), open(at("a60")).read(), len(os.readlink(at("itself"))), asked(os.rmdir, "way"))
+for name in "nearer", "a59", "a60", "itself", "way", "round", "around", "d/up":
+    os.unlink(at(name))
+os.rmdir(at("d"))
+print(os.listdir(sys.argv[1]))
+'''
+# What host Linux prints for it, as root.
+LINKS_PRINT = '''\
+(True, 4) (True, 59) (True, 60) (True, 1022) ENOENT EEXIST ENOENT ENOENT EEXIST
+text text ENOENT ENOENT
+(True, 7) text True ['up'] text True
+(True, 5) (True, 6) ELOOP ELOOP
+None [2, 2, 2] True
+None file [2, 2]
+EEXIST ENOENT EPERM ENOENT ENOENT ENOTDIR
+0 [2, 3] text
+EXDEV EEXIST EPERM ENOENT EEXIST
+ENOTDIR ENOTDIR EISDIR ENOENT ENOTDIR ENOTDIR ENOENT (True, 256) ENAMETOOLONG None
+0 ENOENT EINVAL EBADF
+0 ENOENT text
+file new 1022 ENOTDIR
+[]
+'''
+
+
+def links():
+    """Symlinks and hard links: what they answer, and what is left."""
+    directory = os.path.join(TMP, "links")
+    os.mkdir(directory)
+    result = subprocess.run([sys.executable, "-B", "-c", LINKS, directory],
+                            stdout=subprocess.PIPE, text=True, check=True)
+    assert result.stdout == LINKS_PRINT, result.stdout
+
+
+
+
+def refused(call, *arguments):
+    try:
+        call(*arguments)
+    except OSError as error:
+        return errno.errorcode[error.errno]
+    return None
+
+
+def copy_ranges():
+    """copy_file_range at the files' positions and at others, and what it refuses."""
+    data = bytes(i * 7 & 0xFF for i in range(10_000))
+    path = pathlib.Path(TMP, "ranges")
+    path.write_bytes(data)
+    with open(path, "r+b", 0) as one, open(f"{path}2", "w+b", 0) as two:
+        source, target = one.fileno(), two.fileno()
+        assert os.copy_file_range(source, target, 3000) == 3000
+        assert (one.tell(), two.tell()) == (3000, 3000)
+        assert os.copy_file_range(source, target, 1 << 20, offset_src=5000, offset_dst=3001) == 5000
+        assert (one.tell(), two.tell()) == (3000, 3000)
+        assert os.copy_file_range(source, target, 10, offset_src=10_000) == 0
+        two.seek(0)
+        assert two.read() == data[:3000] + b"\0" + data[5000:]
+        # Two ranges of one file, apart and not.
+        assert os.copy_file_range(source, source, 100, offset_src=0, offset_dst=100) == 100
+        assert path.read_bytes() == data[:100] * 2 + data[200:]
+        # Onto its own end, where what it writes is not read again.
+        assert os.copy_file_range(source, source, 1 << 20, offset_src=0, offset_dst=10_000) == 10_000
+        assert path.read_bytes() == (data[:100] * 2 + data[200:]) * 2
+        path.write_bytes(path.read_bytes()[:10_000])
+        for arguments, wanted in (
+                ((source, source, 100, 0, 99), "EINVAL"), ((source, source, 9_000, 5_000, 0), None),
+                ((source, source, 100, 10_000, 9_999), None), ((source, 99, 1), "EBADF"),
+                ((99, target, 1), "EBADF"),
+                ((source, target, 0), None), ((source, target, 1, -1), "EOVERFLOW"),
+                ((source, target, 1, -5), "EINVAL")):
+            assert refused(os.copy_file_range, *arguments) == wanted, (arguments, wanted)
+        read_only, directory = os.open(path, os.O_RDONLY), os.open(TMP, os.O_RDONLY)
+        into, output = os.pipe()
+        try:
+            assert refused(os.copy_file_range, source, read_only, 1) == "EBADF"
+            assert refused(os.copy_file_range, directory, target, 1) == "EISDIR"
+            assert refused(os.copy_file_range, source, output, 0) == "EINVAL"
+        finally:
+            os.close(into)
+            os.close(output)
+            os.close(read_only)
+            os.close(directory)
+
+
+def splices():
+    """splice from a file to a pipe and back, when it waits, and what it refuses."""
+    data = bytes(i * 7 & 0xFF for i in range(10_000))
+    path = pathlib.Path(TMP, "spliced")
+    path.write_bytes(data)
+    output, into = os.pipe()
+    with open(path, "rb", 0) as one, open(f"{path}2", "w+b", 0) as two:
+        source, target = one.fileno(), two.fileno()
+        assert os.splice(source, into, 3000) == 3000 and one.tell() == 3000
+        assert os.splice(source, into, 1 << 20, offset_src=9_000) == 1000 and one.tell() == 3000
+        assert os.splice(source, into, 5, offset_src=10_000) == 0
+        assert os.splice(output, target, 1000) == 1000 and two.tell() == 1000
+        assert os.splice(output, target, 1 << 20, offset_dst=1001) == 3000 and two.tell() == 1000
+        two.seek(0)
+        assert two.read() == data[:1000] + b"\0" + data[1000:3000] + data[9_000:]
+        late = threading.Timer(0.1, os.write, (into, b"late"))
+        late.start()
+        assert os.splice(output, target, 100, offset_dst=0) == 4
+        late.join()
+        for arguments, wanted in (
+                ((output, target, 1, None, None, os.SPLICE_F_NONBLOCK), "EAGAIN"),
+                ((source, target, 1), "EINVAL"), ((source, into, 1, None, 0), "ESPIPE"),
+                ((output, target, 1, 0), "ESPIPE"), ((into, target, 1), "EBADF"),
+                ((source, output, 1), "EBADF"), ((output, source, 1), "EBADF"), ((99, target, 1), "EBADF"),
+                ((99, target, 0), None), ((source, into, 1, -1), "EINVAL"),
+                ((source, into, 5, (1 << 63) - 1), "EINVAL"),
+                ((source, into, 1, None, None, 16), "EINVAL")):
+            assert refused(os.splice, *arguments) == wanted, (arguments, wanted)
+        # A pipe's worth, and not more, goes into an empty pipe.
+        os.pwrite(target, bytes(100_000), 0)
+        size = fcntl.fcntl(into, fcntl.F_GETPIPE_SZ)
+        assert os.splice(target, into, 1 << 20, offset_src=0) == size
+        assert refused(os.splice, target, into, 1, 0, None, os.SPLICE_F_NONBLOCK) == "EAGAIN"
+        assert os.splice(output, target, 1 << 20, offset_dst=0) == size
+        os.close(into)
+        assert os.splice(output, target, 1) == 0
+        os.close(output)
+        output, into = os.pipe()
+        os.close(output)
+        assert refused(os.splice, source, into, 1) == "EPIPE"
+        os.close(into)
+
+
 def child():
     result = subprocess.run(["/bin/sh", "-c", "read a; echo $a $B; exit 3"], input=b"in\n",
                             capture_output=True, env={"B": "x" * 40000}, check=False)
@@ -824,7 +1231,7 @@ def randomness():
     assert len(os.urandom(64)) == 64 and os.urandom(16) != os.urandom(16)
 
 
-CHECKS = (files, map_file, child, no_child, broken_pipe, all_threads_drop_root,
+CHECKS = (files, owners, working_directory, links, map_file, copy_ranges, splices, child, no_child, broken_pipe, all_threads_drop_root,
           exec_from_thread, threads, thread_probe, thread_children, signals,
           database, file_locks, growing_memory, cpu_clocks, cancelled_thread,
           nonblocking, long_pipe, free_port, loopback, connection_ends,

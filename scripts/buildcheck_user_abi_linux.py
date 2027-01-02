@@ -185,6 +185,8 @@ NOT_IN_UAPI = {
     "LINUX_SOCK_DGRAM": "include/linux/net.h",
     "LINUX_SOCK_MAX": "include/linux/net.h",
     "LINUX_SOMAXCONN": "include/linux/socket.h",
+    "LINUX_SPLICE_F_ALL": "include/linux/splice.h",
+    "LINUX_SPLICE_F_NONBLOCK": "include/linux/splice.h",
     "LINUX_ST_VALID": "include/linux/statfs.h",
     "LINUX_SYSLOG_ACTION_READ_ALL": "include/linux/syslog.h",
     "LINUX_SYSLOG_ACTION_SIZE_BUFFER": "include/linux/syslog.h",

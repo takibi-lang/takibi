@@ -59,8 +59,6 @@ under `kernel/tests/common/ash/` runs `free`, `mount` and `df`.
 | Gap | Applets | Issue |
 | --- | --- | --- |
 | `fchownat`, `fchown` | `chown`, `chgrp`, `cp -a`, `tar x`, `dos2unix`, `unix2dos` | #2632, #2376 |
-| `linkat`, `symlinkat` | `ln`, `link`, `cp -a` | #2628 |
-| Symbolic links longer than 60 bytes | symbolic-link applets | #539 |
 | `mknodat` and FIFO behavior | `mkfifo`, `mknod` | #2121 |
 | `connect`, `getsockname` | `nc`, `wget`, `sendmail`, `pscan`, `whois` | #2380 |
 | UDP sockets and DNS | `nslookup` | #2633 |

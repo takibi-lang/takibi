@@ -108,10 +108,7 @@ if [ -e /lib/ext2-eq.enable ]; then
     # under the same marker, because these 98 directory operations cost
     # seconds per boot and only the comparing lane's postcheck reads it
     # (#1085).
-    # Absolute paths, one per exec: chdir accepts only `/` and `.`, and a
-    # path is at most 255 bytes (kernel/SYSCALLS.md, the syscall path
-    # buffer), so "/grow/" plus a 202-byte name fits. A `cd /grow` was
-    # ENOENT and left /grow empty in one of #968's first lands.
+    # Absolute paths, one per exec.
     g=nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn
     /bin/mkdir /grow 2>/dev/null
     # GitHub issue #1405: each of these 98 execs maps busybox from ext2

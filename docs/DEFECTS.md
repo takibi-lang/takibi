@@ -21,7 +21,7 @@ Each row records where it came from. The periods are not equally complete:
 
 | provenance | rows | dates | meaning |
 | --- | --- | --- | --- |
-| `audit` | 3518 | 2026-10-12 .. 2027-01-02 | a row of a session audit's defect table (complete from 2026-10-11) |
+| `audit` | 3527 | 2026-10-12 .. 2027-01-02 | a row of a session audit's defect table (complete from 2026-10-11) |
 | `issue+commit` | 485 | 2026-08-27 .. 2026-12-27 | reconstructed from a closed issue's Found-by and its closing commit only |
 | `intermittent` | 13 | 2026-09-29 .. 2026-12-09 | a live row of docs/KNOWN_INTERMITTENTS.md (cause not yet known) |
 | `wont-compile` | 11 | 2026-07-04 .. 2026-12-10 | a defect class of docs/wont-compile, enforced by the compiler |
@@ -69,7 +69,7 @@ every total and trend below leaves them out.
 
 | reason | rows |
 | --- | --- |
-| class `worker-slip` (a slip in a worker's own procedure) | 592 |
+| class `worker-slip` (a slip in a worker's own procedure) | 594 |
 | class `not-a-defect` (the row records no defect) | 88 |
 | `duplicate_of` set (a later copy of an earlier row) | 182 |
 
@@ -80,12 +80,12 @@ every total and trend below leaves them out.
 | class | counted rows |
 | --- | --- |
 | compiler | 691 |
-| kernel | 875 |
+| kernel | 880 |
 | linux_user | 28 |
 | model | 56 |
-| test | 615 |
+| test | 616 |
 | tooling | 721 |
-| docs | 129 |
+| docs | 130 |
 | hardware | 14 |
 | other | 36 |
 | worker-slip | 0 |
@@ -98,10 +98,10 @@ every total and trend below leaves them out.
 | type-error | 81 |
 | compiler-lint | 45 |
 | runtime-check | 11 |
-| test | 947 |
+| test | 948 |
 | qemu | 79 |
 | hardware | 69 |
-| review | 1922 |
+| review | 1928 |
 | design | 11 |
 
 ### Prevention rung
@@ -112,8 +112,8 @@ every total and trend below leaves them out.
 | compiler lint | 34 |
 | model check | 74 |
 | build check | 903 |
-| test | 847 |
-| none | 719 |
+| test | 853 |
+| none | 720 |
 
 ## Trends by month (counted rows)
 
@@ -127,7 +127,7 @@ every total and trend below leaves them out.
 | 2026-10 | 147 | 323 | 7 | 23 | 254 | 226 | 48 | 5 | 5 | 0 | 0 | 1038 |
 | 2026-11 | 89 | 165 | 10 | 20 | 127 | 138 | 26 | 0 | 20 | 0 | 0 | 595 |
 | 2026-12 | 419 | 296 | 9 | 13 | 194 | 326 | 39 | 6 | 11 | 0 | 0 | 1313 |
-| 2027-01 | 19 | 30 | 1 | 0 | 20 | 21 | 14 | 0 | 0 | 0 | 0 | 105 |
+| 2027-01 | 19 | 35 | 1 | 0 | 21 | 21 | 15 | 0 | 0 | 0 | 0 | 112 |
 
 ### Found by
 
@@ -139,7 +139,7 @@ every total and trend below leaves them out.
 | 2026-10 | 31 | 11 | 7 | 367 | 31 | 26 | 560 | 5 | 1038 |
 | 2026-11 | 31 | 3 | 2 | 225 | 2 | 0 | 332 | 0 | 595 |
 | 2026-12 | 16 | 24 | 2 | 305 | 32 | 31 | 902 | 1 | 1313 |
-| 2027-01 | 2 | 5 | 0 | 29 | 2 | 2 | 65 | 0 | 105 |
+| 2027-01 | 2 | 5 | 0 | 30 | 2 | 2 | 71 | 0 | 112 |
 
 ### Prevention rung
 
@@ -151,7 +151,7 @@ every total and trend below leaves them out.
 | 2026-10 | 157 | 7 | 33 | 355 | 280 | 206 | 1038 |
 | 2026-11 | 91 | 2 | 18 | 173 | 84 | 227 | 595 |
 | 2026-12 | 309 | 22 | 17 | 340 | 419 | 206 | 1313 |
-| 2027-01 | 13 | 1 | 0 | 13 | 49 | 29 | 105 |
+| 2027-01 | 13 | 1 | 0 | 13 | 55 | 30 | 112 |
 
 ## Root cause (rows written from 2026-12-11)
 
@@ -1604,3 +1604,12 @@ every total and trend below leaves them out.
 | D7618 | 2027-01-02 | tooling | the ext2 fixture image recipes copy files with e2cp and e2mkdir, which give an inode the uid and gid of the user who runs them, so each image differed by who built it | build check | #2994 |
 | D7619 | 2027-01-02 | tooling | e2cp gives a file the mode 0666 less the umask of the builder, so the files with no execute bit in the ext2 fixture images differed between builders | build check | #2994 |
 | D7620 | 2027-01-02 | worker-slip | a worker named a C compiler that is not installed, and the rest of its chained command ran with an unset evidence directory after the built images had been removed | none | #2994 |
+| D7621 | 2027-01-02 | test | a symlink fixture expected owner 0:0 of a file that debugfs had written, but the image files carry the uid of the account that built them | test | #2632,#2994 |
+| D7622 | 2027-01-02 | kernel | chown and utimensat with AT_EMPTY_PATH and AT_FDCWD named the root directory after the merge of two branches: one resolved that pair to the root, the other made the working directory changeable, and git reported no conflict in the function | test | #2630,#2632 |
+| D7623 | 2027-01-02 | docs | the access row of kernel/SYSCALLS.md still said relative paths use the root current directory after chdir was added | none | #2630 |
+| D7624 | 2027-01-02 | kernel | stat and fstat answered a constant st_nlink, 1 for a file and 2 for a directory, instead of the count in the inode | test | #2059 |
+| D7625 | 2027-01-02 | kernel | a symlink with a target over 60 bytes, as host Linux makes one, was refused as an invalid inode, so a path through it answered EIO | test | #539,#2628 |
+| D7626 | 2027-01-02 | kernel | unlink and rename ignored a slash after the name of a file, where Linux answers ENOTDIR | test | #2628,#2629 |
+| D7627 | 2027-01-02 | worker-slip | a draft of the branch added the amd64 link and symlink numbers without adding them to the old-call list of the linux_user table test, which then failed | test | #2628 |
+| D7628 | 2027-01-02 | worker-slip | a draft of the branch added the splice flags without listing them as constants of no uapi header, and the user ABI build check refused the kernel | build check | #2659 |
+| D7629 | 2027-01-02 | kernel | after the merge of two pull requests, copy_file_range and splice wrote a file without taking its set-user-id and set-group-id bits: one had made write and truncate take them, the other added two writers that call the ext2 layer directly, and git reported no conflict | test | #2632,#2659 |

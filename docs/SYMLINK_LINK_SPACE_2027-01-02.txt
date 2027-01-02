@@ -1,0 +1,19 @@
+Space of symlinkat, linkat and symlink removal (pull request #2975), stacked on the branches
+below it in one land: the figures are of this stack against origin/main
+365f1b7b0.
+
+Sizes by llvm-size and llvm-nm, as scripts/space_delta.py takes them. Linked
+images only: no boot was run and no pool sample taken.
+
+base origin/main -> stack
+| | qemu base | qemu change | rpi5 base | rpi5 change |
+| text | 1083652 | 1094796 | 4583028 | 4595180 |
+| data | 5104 | 5104 | 6152 | 6152 |
+| bss | 18530304 | 18530304 | 19034112 | 19021824 |
+| usable_ram_start | 0x412b8000 | 0x412c0000 | 0x1888000 | 0x1888000 |
+data/BSS symbols changed:
+production images (kernel-production.elf):
+| | qemu base | qemu change | rpi5 base | rpi5 change |
+| text | 834496 | 845576 | 4332856 | 4344880 |
+| data | 3424 | 3424 | 4472 | 4472 |
+| bss | 18497536 | 18497536 | 18989056 | 18976768 |

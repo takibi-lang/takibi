@@ -51,6 +51,8 @@ MUTATORS = (
     "ext2_truncate_regular_file",
     "ext2_inode_change",
     "ext2_make_directory_in",
+    "ext2_make_symlink_in",
+    "ext2_link_in",
     "ext2_claim_directory",
     "ext2_unlink_name",
     "ext2_unlink_apply_linked",

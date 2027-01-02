@@ -67,8 +67,8 @@ inline fn linux_stat_write(current: borrow ProcessCurrent[process, ProcessState:
             record.inode = stat.inode as u64;
             record.mode = stat.mode as u32;
             record.links = stat.links as u32;
-            record.uid = 0;
-            record.gid = 0;
+            record.uid = stat.uid;
+            record.gid = stat.gid;
             record.rdev = stat.rdev as u64;
             record.pad1 = 0;
             record.size = stat.size as u64;
