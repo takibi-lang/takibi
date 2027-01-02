@@ -272,9 +272,14 @@ FAMILY_PLANTS = [
          "17 | 23 | 28 | 18 |", "15 | 17 | 23 | 28 | 18 |")},
      b"family: blocked signals wait failed at 9\n"),
     ("write-page", "a page that handlers return to and a program can write",
-     {"kernel/arch/riscv/mm/user_pte.tkb": (
-         "SV32_USER_RX_FLAGS | SV32_USER_DEVICE_BITS);",
-         "0xDF | SV32_USER_DEVICE_BITS);")},
+     # Two changes: a fork makes a leaf's attributes again from what they
+     # decode to (#2828), so the writable word must also survive that.
+     {"kernel/arch/riscv/mm/user_pte.tkb": [
+         ("SV32_USER_RX_FLAGS | SV32_USER_DEVICE_BITS };",
+          "0xDF | SV32_USER_DEVICE_BITS };"),
+         ("attributes.bits = attributes.bits | (pte & SV32_USER_DEVICE_BITS);",
+          "if ((pte & SV32_USER_PERMISSION_MASK) == 0xDF) { attributes.bits = 0xDF; }\n"
+          "    attributes.bits = attributes.bits | (pte & SV32_USER_DEVICE_BITS);")]},
      b"family: default actions kill failed at 5\n"),
     ("any-record", "a frame with a record that no one wrote, taken as good",
      {"kernel/arch/riscv/kernel/signal_frame.tkb": (

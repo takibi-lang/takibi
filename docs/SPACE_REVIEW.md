@@ -5218,3 +5218,106 @@ measured.
 
 Assessment: adopted. No new record, pool, stack or allocation class in an
 arm64 image.
+
+## AMD64 CR4.OSXSAVE cleared at boot (2027-01-01)
+
+Reused evidence for the arm64 and riscv32 images, against the record of the
+AMD64 join (`f9e2a109a`, #2710). The one production source that changes is
+`kernel/arch/amd64/kernel/cpu_control.tkb`, which of the linked kernels only
+the AMD64 boot object lists among its dependencies (each `main.o.facts/deps.d`
+under the QEMU, RPi5 and AMD64 builds). That object was built with the old and
+the new file and read with llvm-size: text grows from 82,609 to 82,625 bytes,
+data stays 0 and BSS stays 399,052. No storage is declared, no page is
+reserved and no allocation changes. No workload was run. The FXSAVE area of
+the same issue adds storage per task and needs its own measurement.
+
+## 2027-01-01 #2870: virtio-pci refusals name their check
+
+Incremental review on the AMD64 join; the 2027-01-01 measurement above is
+reused. `kernel/drivers/virtio_pci_capability.tkb` and
+`virtio_pci_transport.tkb` change the values that attach returns. No kernel
+image compiles them: arm64 reaches the MMIO transport through
+`kernel/arch/arm64/kernel/virtio_bus.tkb`, and the AMD64 boot image uses no
+virtio file. Nothing was measured. On a future x86 image the change adds no
+global: four more one-byte fields in a layout that lives on the attach's stack,
+and none of that is measured until a kernel holds the transport.
+
+Assessment: reuse. No new record, pool, stack or allocation class.
+
+## The mapping bound of fork, pull request #2970 (2027-01-01)
+
+Reused evidence, no new measurement. The bound of a page's mapping count is
+now one static word that only grows (`address_space_most`) instead of a count
+read from the backing pool for each page. No allocation, pool record or page
+accounting changes.
+
+## Descriptor lookups in one hold, pull request #2983 (2027-01-01)
+
+Reused evidence, no new measurement. The lookups pin the open file while they
+hold the descriptor table instead of after. No record, allocation or page
+accounting changes; the changed probe frees each eventfd that it makes.
+
+## The canary's app script, pull request #2968 (2027-01-01)
+
+Reused evidence, no new measurement. The root Makefile gains one prerequisite
+of the CPython canary image; no kernel source changes.
+
+## 2027-01-01 #2135 S2: the ext2 file position fields under their pool's lock (linked images)
+
+Measured with `scripts/space_delta.py` against `6b57dd2cd`. The clause is a
+compiler check only. Both arm64 production images are byte-identical to the
+base's, and the text, data and BSS of `kernel.elf` are unchanged.
+
+Assessment: adopted. No storage or allocation behavior changes.
+
+## 2027-01-01 #2135 S2: the ext2 inode record fields under their pool's lock (linked images)
+
+Measured with `scripts/space_delta.py` against the parent commit. Text, data,
+BSS and `usable_ram_start` of `kernel.elf` and of the production images do not
+change, and no data or read-only symbol changes size. The production image
+bytes differ. In the QEMU object two functions change:
+`ext2_inode_reference_add` and `ext2_inode_ofd_get_with`, because the former
+now takes the pool guard in two argument registers (23 instructions for 22, 72
+for 70). No workload was run, no image was booted for measurement, and riscv32
+image sizes were not measured.
+
+Assessment: adopted. No storage or allocation behavior changes.
+
+## 2027-01-01 #2135 S2: the address space backing and socket name fields under their locks (linked images)
+
+Measured with `scripts/space_delta.py` against 7ed106a33. The text of the QEMU
+`kernel.elf` and `kernel-production.elf` grows by 56 bytes and that of the RPi5
+images by 40 bytes. Data, BSS and `usable_ram_start` do not change, and no data
+or read-only symbol changes size. The production image bytes differ. The growth
+is expected from the one new lock hold in each of `unified_socket_create` and
+`unified_socket_accepted`; the functions were not compared one by one. No
+workload was run, no image was booted for measurement, the added hold was not
+timed and riscv32 image sizes were not measured.
+
+Assessment: adopted. No storage or allocation behavior changes.
+
+## 2027-01-01 #2935, #2934: one word of parent state, and the profile mode in its own file (linked images)
+
+Measured with `scripts/space_delta.py` against the branch's base, `a0881707a`.
+The text of `kernel.elf` grows by 428 bytes on QEMU and 460 bytes on RPi5; that
+of `kernel-production.elf` by 428 and 492 bytes. Data and `usable_ram_start` do
+not change. BSS does not change, except that the RPi5 production image's is
+8,192 bytes smaller; no data or read-only symbol of `kernel.elf` changes size.
+The growth was not attributed function by function. The two words of parent
+state become one byte and one word, so by the layout rules the record keeps its
+size; that was read from the declaration, not measured. No workload was run, no
+image was booted for measurement, the added compare-and-swaps were not timed and
+riscv32 image sizes were not measured.
+
+Assessment: adopted. No new record, pool, stack or allocation class.
+
+## 2027-01-01 #2936: wait4's known-child question in its own function (linked images)
+
+Measured with `scripts/space_delta.py` against the branch's base, `62aabda6e`.
+The text of `kernel.elf` and of `kernel-production.elf` grows by 56 bytes on
+QEMU and on RPi5. Data, BSS and `usable_ram_start` do not change, and no data or
+read-only symbol of `kernel.elf` changes size. The growth was not attributed
+function by function. No workload was run, no image was booted for measurement
+and riscv32 image sizes were not measured.
+
+Assessment: adopted. No storage or allocation behavior changes.

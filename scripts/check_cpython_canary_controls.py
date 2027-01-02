@@ -4,13 +4,14 @@
 kernelcheck-dma-qemu shows that a good run passes, and nothing else shows that a
 bad one fails. Without a guest this plants: a QEMU log whose
 syscalls interleave, block and fault; commands that fail in each way; a console
-on which a command ends; a
+on which a command ends; a page that nobody asked the host's server for; a
 package that does not have its sha256; a .pyc that does not match its source;
 and a small tree, whose image must come out the same twice.
 """
 
 from argparse import Namespace
 import contextlib
+import http.client
 import io
 from pathlib import Path
 import re
@@ -163,6 +164,33 @@ def check_follow(directory):
         expect("its prompt is seen", console.timeouts, 0)
 
 
+def check_pages(directory):
+    page = directory / "pages" / canary.PAGE[1:]
+    page.parent.mkdir(parents=True)
+    page.write_bytes(b"page\n" * 20000)
+    command = canary.usual_commands(directory / "pages")[-1]
+    expect("a page that nobody asked for", command.problem(0, "checks: 2 of 2 ok"),
+           "exit status 0, but the host server was asked for []")
+
+    def ask(path):
+        connection = http.client.HTTPConnection(canary.LOOPBACK, command.pages.server_port)
+        with contextlib.closing(connection):
+            connection.request("GET", path)
+            return connection.getresponse().read()
+    expect("the page", ask(canary.PAGE), page.read_bytes())
+    expect("the page was asked for", command.problem(0, "checks: 2 of 2 ok"), None)
+    with contextlib.redirect_stderr(io.StringIO()):
+        ask("/other")
+    expect("another page is not the page",
+           "GET /other HTTP/1.1" in command.problem(0, "checks: 2 of 2 ok"), True)
+    try:
+        canary.socket.create_connection(command.pages.closed.getsockname())
+        refused = False
+    except ConnectionRefusedError:
+        refused = True
+    expect("the other port is closed", refused, True)
+
+
 def small_tree(symbolic):
     tree = image.Tree()
     tree.directory("lib")
@@ -260,6 +288,7 @@ def main() -> int:
         check_verdicts(log)
         with contextlib.redirect_stdout(io.StringIO()):
             check_follow(directory)
+        check_pages(directory)
         check_image(directory)
         check_pyc()
         check_fetch(directory)

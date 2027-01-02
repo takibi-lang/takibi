@@ -1,6 +1,7 @@
 use "kernel/arch/@/kernel/cpu_stop_extern.tkb";
 use "kernel/arch/@/mm/mmu.tkb";
 use "kernel/arch/@/mm/table.tkb";
+use "kernel/arch/@/mm/user_pte.tkb";
 use "kernel/arch/@/mm/stack_slot.tkb";
 use "kernel/lib/stack_window.tkb";
 use "kernel/platform/pc/mmu_layout.tkb";
@@ -70,8 +71,10 @@ unsafe fn mmu_pte_update(leaf_physical: PhysAddr,
     let number: usize = virtual_page;
     let index: usize = number % USER_LEAF_ENTRY_COUNT;
     let va: usize = USER_TEXT_VA + virtual_page * PAGE_SIZE;
+    // The word the permit names as a leaf again (user_pte.tkb).
+    let mut leaf_entry: UserLeaf = user_pte_leaf_of(value);
     // The caller's table; `va` is what its entry `index` maps.
-    unsafe { mmu_pte_write(leaf_physical, index, value, va); }
+    unsafe { mmu_pte_write(leaf_physical, index, leaf_entry, va); }
 }
 
 // The process kernel stacks (mm/stack_slot.tkb): the stack's address comes

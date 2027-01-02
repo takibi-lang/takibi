@@ -107,9 +107,15 @@ struct AddressSpaceBacking {
     private leaf_table_head_generation: usize;
     // GitHub issue #2372: the handle of the image record (process_image.tkb
     // owns its pool), 0 for none. Both words are read and written in one hold
-    // of the pool's lock, because /proc reads them from another CPU.
-    private image_address: usize;
-    private image_generation: usize;
+    // of the pool's lock, because /proc reads them from another CPU, and
+    // `guarded_by` asks for that hold (GitHub issue #2135). The other words
+    // have no clause: `tables` is read with no lock while an install writes
+    // the number under the ASID lock, and the list of leaf tables is written
+    // by whoever has the root alone or holds its maps, which no type of one
+    // index says. A pin therefore still gives a writable view of the record
+    // (rule S2 of docs/MEMORY_MODEL.md).
+    private image_address: usize guarded_by(address_space_backing_pool);
+    private image_generation: usize guarded_by(address_space_backing_pool);
     private maps: TaskMutex;
 }
 
@@ -120,6 +126,9 @@ struct AddressSpaceBacking {
 // pin (address_space_backing_read/_write), so no pointer to it outlives
 // the access and none is handed out.
 private let mut address_space_backing_pool: RegionPool(AddressSpaceBacking);
+// The most address spaces that have existed at once, root 0's included. It
+// only grows, under the pool's lock.
+let mut address_space_most: AtomicWord = atomic_word_initial(1);
 
 // One page per chunk: a backing is five words.
 const ADDRESS_SPACE_BACKING_CHUNK_PAGES: usize = 1;
@@ -210,10 +219,7 @@ private fn address_space_install_here(evidence: borrow AddressSpaceBackingExists
 // backing is a static rather than a pool allocation -- it is created with
 // the MMU off, before any allocator -- so it is counted separately and not
 // forgotten.
-//
-// This is the number a physical page's mapping refcount is bounded by: a
-// page can be mapped into an address space at most once, so it cannot be
-// mapped into more address spaces than exist.
+#[test_only]
 fn address_space_live_count() -> usize {
     let guard = address_space_backing_pool_lock(&address_space_backing_pool);
     let live: usize = region_pool_live_count(guard);
@@ -222,10 +228,7 @@ fn address_space_live_count() -> usize {
 }
 
 // GitHub issue #406: one MORE live address space, for a probe that needs
-// the mapping bound to move. Plain usizes in and out so
-// kernel/mm/page.tkb -- parsed before this file, and the home of the probe
-// because it needs the allocator's own metadata -- can call it: a function
-// resolves regardless of file order, a type does not.
+// the mapping bound to move.
 #[test_only]
 fn address_space_probe_root_acquire() -> usize {
     let mut slot: ProcessSlot = scheduled_process_probe_slot_acquire();
@@ -246,6 +249,45 @@ fn address_space_probe_root_acquire() -> usize {
 #[test_only]
 fn address_space_probe_root_release(word: usize) {
     scheduled_process_probe_slot_release_word(word);
+}
+
+// GitHub issue #295 boundary test, reworked by issues #406 and #2261: a count
+// at the bound is refused and stays, one below it is retained, and with a bound
+// one higher the retain that was just refused is allowed. The count is written
+// directly, because the boundary is the point and not how it is reached. And
+// the bound has to follow the address spaces, and not fall when they go.
+#[test_only]
+fn page_mapping_ref_ceiling_probe() -> bool {
+    let first: usize = address_space_probe_root_acquire();
+    let second: usize = address_space_probe_root_acquire();
+    let most: usize = atomic_word_load(&address_space_most);
+    let live: usize = address_space_live_count();
+    address_space_probe_root_release(second);
+    address_space_probe_root_release(first);
+    if (first == 0 || second == 0 || live < 3 || most < live ||
+        atomic_word_load(&address_space_most) < most) { return false; }
+    match page_alloc(PageOwnerTag::UserPage) {
+        PageAllocResult::OutOfMemory => { return false; }
+        PageAllocResult::Allocated(owner) => {
+            let physical: usize = page_physical_address(owner) as usize;
+            page_mapping_refcount_set_probe(owner, most - 1);
+            let below: bool = address_space_probe_retains(physical, 0);
+            let at: bool = address_space_probe_retains(physical, 0);
+            let kept: bool = page_mapping_refcount_physical(physical as PhysAddr) == most;
+            let higher: bool = address_space_probe_retains(physical, 1);
+            page_free(owner);
+            return below && at == false && kept && higher;
+        }
+    }
+}
+
+#[test_only]
+private fn address_space_probe_retains(physical: usize, more: usize) -> bool {
+    match page_mapping_retain_count(physical, &address_space_most, more) {
+        PageMappingRetainCount::Retained => { return true; }
+        PageMappingRetainCount::NotMapped => { return false; }
+        PageMappingRetainCount::RefCeilingReached => { return false; }
+    }
 }
 
 #[test_only]
@@ -445,6 +487,8 @@ private fn address_space_backing_make_live(
     region_slot_zero(fresh);
     let guard = address_space_backing_pool_lock(&address_space_backing_pool);
     let mut handle: RegionHandle(AddressSpaceBacking) = region_give(guard, fresh);
+    let live: usize = region_pool_live_count(guard) + 1;
+    if (live > atomic_word_load(&address_space_most)) { atomic_word_store(&address_space_most, live); }
     address_space_backing_pool_unlock(guard);
     return handle;
 }
@@ -516,7 +560,7 @@ private fn address_space_backing_read_existing(root: AddressSpaceRoot)
 
 // Shared value copy while either the pin or the stopped inspection is
 // borrowed. No payload pointer or live authority escapes this function.
-private fn address_space_backing_copy(backing: borrow &mut AddressSpaceBacking)
+private fn address_space_backing_copy(backing: borrow &AddressSpaceBacking)
         -> AddressSpaceTables {
     let mut value: AddressSpaceTables = backing.tables;
     return value;
@@ -542,7 +586,7 @@ private fn address_space_backing_read_checked(root: AddressSpaceRoot)
             return AddressSpaceBackingReady::Missing;
         }
         RegionPinned(AddressSpaceBacking)::Pinned(pin) => {
-            let backing: &mut AddressSpaceBacking = region_pin_record(pin);
+            let backing: &AddressSpaceBacking = region_pin_record(pin);
             value = address_space_backing_copy(backing);
             address_space_backing_unpin(pin);
             return address_space_backing_exists(slot, root, value);
@@ -621,12 +665,12 @@ private fn address_space_image_words_exchange(root: AddressSpaceRoot, take: bool
             return words;
         }
     };
-    let backing: &mut AddressSpaceBacking = region_pin_record(pin);
-    words.address = backing.image_address;
-    words.generation = backing.image_generation;
+    let backing: &AddressSpaceBacking = region_pin_record(pin);
+    words.address = guarded_ref(guard, backing.image_address);
+    words.generation = guarded_ref(guard, backing.image_generation);
     if (take) {
-        backing.image_address = 0;
-        backing.image_generation = 0;
+        guarded_ref(guard, backing.image_address) = 0;
+        guarded_ref(guard, backing.image_generation) = 0;
     }
     address_space_backing_pool_unlock(guard);
     address_space_backing_unpin(pin);
@@ -646,9 +690,9 @@ fn address_space_set_image_words(root: AddressSpaceRoot, words: ProcessPoolHandl
             return false;
         }
     };
-    let backing: &mut AddressSpaceBacking = region_pin_record(pin);
-    backing.image_address = words.address;
-    backing.image_generation = words.generation;
+    let backing: &AddressSpaceBacking = region_pin_record(pin);
+    guarded_ref(guard, backing.image_address) = words.address;
+    guarded_ref(guard, backing.image_generation) = words.generation;
     address_space_backing_pool_unlock(guard);
     address_space_backing_unpin(pin);
     return true;
@@ -671,9 +715,9 @@ fn address_space_image_words_stopped(stopped: borrow MachineStopped[&kernel_worl
         RegionInspectionProbe(AddressSpaceBacking)::Busy => { return AddressSpaceImageStopped::Busy; }
         RegionInspectionProbe(AddressSpaceBacking)::Stale => { return AddressSpaceImageStopped::Stale; }
         RegionInspectionProbe(AddressSpaceBacking)::Inspected(inspected) => {
-            let backing = region_inspection_record(inspected);
-            words.address = backing.image_address;
-            words.generation = backing.image_generation;
+            let backing: &AddressSpaceBacking = region_inspection_record(inspected);
+            words.address = stopped_read(stopped, backing.image_address);
+            words.generation = stopped_read(stopped, backing.image_generation);
             region_inspection_drop(inspected);
             return AddressSpaceImageStopped::Words(words);
         }
@@ -787,7 +831,7 @@ fn address_space_l1_physical(root: AddressSpaceRoot) -> PhysAddr {
             return PhysAddr::None;
         }
         RegionPinned(AddressSpaceBacking)::Pinned(pin) => {
-            let backing: &mut AddressSpaceBacking = region_pin_record(pin);
+            let backing: &AddressSpaceBacking = region_pin_record(pin);
             let mut physical: PhysAddr = PhysAddr::None;
             if (backing.tables.live) { physical = backing.tables.l1_physical; }
             address_space_backing_unpin(pin);
@@ -1534,7 +1578,7 @@ private fn address_space_leaf_table_head(root: AddressSpaceRoot) -> ProcessPoolH
             return empty;
         }
     };
-    let backing = region_pin_record(pin);
+    let backing: &AddressSpaceBacking = region_pin_record(pin);
     let mut words: ProcessPoolHandleWords = {
         backing.leaf_table_head_address, backing.leaf_table_head_generation };
     address_space_backing_unpin(pin);
@@ -1552,7 +1596,7 @@ private fn address_space_leaf_table_set_head(root: AddressSpaceRoot, words: Proc
         address_space_backing_pin(&address_space_backing_pool, root) else {
         RegionPinned(AddressSpaceBacking)::Stale => { kernel_invariant_stop(); return; }
     };
-    let backing = region_pin_record(pin);
+    let backing: &mut AddressSpaceBacking = region_pin_record(pin);
     backing.leaf_table_head_address = words.address;
     backing.leaf_table_head_generation = words.generation;
     address_space_backing_unpin(pin);
@@ -1604,6 +1648,10 @@ private fn address_space_leaf_table_link(
     return head;
 }
 
+// The permit names the value that mmu_pte_update writes, and only this file
+// makes one. The value is a usize, read from a UserLeaf at each of the three
+// places that make a permit (GitHub issue #2828): that is not typed, since a
+// static index names a usize or an address and not a struct's content.
 private affine view LeafInstall[root_storage: addr, root_address: usize, root_generation: usize,
                                 virtual_page: usize, descriptor: usize];
 
@@ -1777,20 +1825,16 @@ fn address_space_pte_is_writable(pte: usize) -> bool {
     return user_pte_protection(pte) == UserPteProtection::RwXn;
 }
 
-fn address_space_pte_cow_value(pte: usize) -> usize {
-    return user_pte_make_cow(pte);
-}
-
 // Installs the first mapping of a freshly allocated page. PageOwner stays
 // linear until the fallible lazy leaf-table allocation has succeeded; after that
 // point page.tkb records one runtime mapping reference for the PTE.
 inline fn address_space_map_page_ordinary(root: AddressSpaceRoot, index: usize,
                           page: sink PageOwner[page_id],
-                          flags: usize) -> AddressSpacePteWriteResult
+                          attributes: UserPteAttributes) -> AddressSpacePteWriteResult
         requires init(page_bytes(page)[0..<PAGE_SIZE]) {
     let reservation = page_allocation_ordinary();
     let mut slots: AddressSpaceLeafTableExecSlots[0] = address_space_leaf_table_slots_ordinary();
-    let result = address_space_map_page(root, index, page, flags, reservation, slots);
+    let result = address_space_map_page(root, index, page, attributes, reservation, slots);
     address_space_leaf_table_slots_ordinary_end(slots);
     page_allocation_ordinary_end(reservation);
     return result;
@@ -1798,14 +1842,16 @@ inline fn address_space_map_page_ordinary(root: AddressSpaceRoot, index: usize,
 
 inline fn address_space_map_page(root: AddressSpaceRoot, index: usize,
                           page: sink PageOwner[page_id],
-                          flags: usize, reservation: borrow PageReservation[mode],
+                          attributes: UserPteAttributes,
+                          reservation: borrow PageReservation[mode],
                           slots: borrow mut AddressSpaceLeafTableExecSlots[process]) -> AddressSpacePteWriteResult
         requires init(page_bytes(page)[0..<PAGE_SIZE]) {
     let slot: usize = root.backing.address;
     let physical: PhysAddr = page_physical_address(page);
     let address: usize = root.backing.address;
     let generation: usize = root.backing.generation;
-    let value: usize = user_pte_compose(physical, flags);
+    let mut leaf_entry: UserLeaf = user_pte_leaf(physical, attributes);
+    let value: usize = user_leaf_word(&leaf_entry);
     let permit = address_space_leaf_install_permit(&root, address, generation, index, value);
     match address_space_pte_write(&root, address, generation, index, value, permit,
                                   reservation, slots) {
@@ -1881,7 +1927,7 @@ private fn address_space_resolve_cow(root: AddressSpaceRoot, index: usize) -> bo
     if (page_mapping_refcount_cow(loan, old_pte) == 1) {
         cow_mapping_loan_end(loan);
         let write_result = address_space_reprotect_leaf(
-                root, index, user_protection_pte_flags(UserProtection::RwXn));
+                root, index, user_pte_attributes(UserProtection::RwXn));
         match write_result {
             AddressSpacePteWriteResult::Invalid => { return false; }
             AddressSpacePteWriteResult::OutOfMemory => { return false; }
@@ -1905,7 +1951,7 @@ private fn address_space_resolve_cow(root: AddressSpaceRoot, index: usize) -> bo
                 return false;
             }
             cow_mapping_loan_end(loan);
-            match address_space_map_page_ordinary(root, index, page, user_protection_pte_flags(UserProtection::RwXn)) {
+            match address_space_map_page_ordinary(root, index, page, user_pte_attributes(UserProtection::RwXn)) {
                 AddressSpacePteWriteResult::Invalid => { return false; }
                 AddressSpacePteWriteResult::OutOfMemory => { return false; }
                 AddressSpacePteWriteResult::Written => {
@@ -1919,9 +1965,10 @@ private fn address_space_resolve_cow(root: AddressSpaceRoot, index: usize) -> bo
 }
 
 // Reprotect the frame already mapped at this leaf. The attributes
-// supplied by the caller cannot substitute a different physical address.
+// supplied by the caller name no physical address.
 fn address_space_reprotect_leaf(root: AddressSpaceRoot, index: usize,
-        flags: usize) -> AddressSpacePteWriteResult !{changes_witness_CowMappingLoan} {
+        attributes: UserPteAttributes)
+        -> AddressSpacePteWriteResult !{changes_witness_CowMappingLoan} {
     if (index >= USER_SPACE_PAGE_COUNT) {
         return AddressSpacePteWriteResult::Invalid;
     }
@@ -1935,7 +1982,7 @@ fn address_space_reprotect_leaf(root: AddressSpaceRoot, index: usize,
     let entry: usize = index % USER_LEAF_ENTRY_COUNT;
     let va: usize = USER_TEXT_VA + index * PAGE_SIZE;
     // The leaf table that this root links for the page, and the root's number.
-    match unsafe { mmu_pte_reprotect(leaf_table, entry, flags, backing.asid, va) } {
+    match unsafe { mmu_pte_reprotect(leaf_table, entry, attributes, backing.asid, va) } {
         MmuPteReprotectResult::Absent => { return AddressSpacePteWriteResult::Invalid; }
         MmuPteReprotectResult::Reprotected => { return AddressSpacePteWriteResult::Written; }
     }
@@ -1944,14 +1991,15 @@ fn address_space_reprotect_leaf(root: AddressSpaceRoot, index: usize,
 // A new leaf for an existing frame spends its separately retained
 // reference. A failed install gives the same reference back.
 inline fn address_space_map_retained(root: AddressSpaceRoot, index: usize,
-        physical: usize @ frame, flags: usize,
+        physical: usize @ frame, attributes: UserPteAttributes,
         retained: sink RetainedUserMapping[frame])
         -> AddressSpacePteWriteResult !{changes_witness_CowMappingLoan} {
     let reservation = page_allocation_ordinary();
     let mut slots: AddressSpaceLeafTableExecSlots[0] = address_space_leaf_table_slots_ordinary();
     let address: usize = root.backing.address;
     let generation: usize = root.backing.generation;
-    let value: usize = user_pte_compose(physical as PhysAddr, flags);
+    let mut leaf_entry: UserLeaf = user_pte_leaf(physical as PhysAddr, attributes);
+    let value: usize = user_leaf_word(&leaf_entry);
     let permit = address_space_leaf_install_permit(&root, address, generation, index, value);
     let result = address_space_pte_write(&root, address, generation, index, value, permit,
                                          reservation, slots);
@@ -1981,20 +2029,19 @@ inline fn address_space_map_retained(root: AddressSpaceRoot, index: usize,
 fn address_space_map_device(root: AddressSpaceRoot, index: usize,
         frame: UserDeviceFrame, writable: bool) -> AddressSpacePteWriteResult {
     let physical: PhysAddr = user_device_frame_physical(frame);
-    match user_device_pte_flags(writable) {
-        UserDevicePteFlags::NoMemoryType => { return AddressSpacePteWriteResult::Invalid; }
-        UserDevicePteFlags::Flags(flags) => {
+    match user_device_leaf(physical, writable) {
+        UserDeviceLeaf::NoMemoryType => { return AddressSpacePteWriteResult::Invalid; }
+        UserDeviceLeaf::Leaf(leaf_entry) => {
             if (page_physical_is_managed(physical)) {
                 return AddressSpacePteWriteResult::Invalid;
             }
-            return address_space_device_leaf_write(root, index,
-                                                   user_pte_compose(physical, flags));
+            return address_space_device_leaf_write(root, index, leaf_entry);
         }
     }
 }
 
 private fn address_space_device_leaf_write(root: AddressSpaceRoot, index: usize,
-        value: usize) -> AddressSpacePteWriteResult {
+        leaf_entry: UserLeaf) -> AddressSpacePteWriteResult {
     // A leaf that is there may hold a reference, which would be lost.
     if (address_space_pte_read(root, index) != 0) {
         return AddressSpacePteWriteResult::Invalid;
@@ -2004,6 +2051,7 @@ private fn address_space_device_leaf_write(root: AddressSpaceRoot, index: usize,
         address_space_leaf_table_slots_ordinary();
     let address: usize = root.backing.address;
     let generation: usize = root.backing.generation;
+    let value: usize = user_leaf_word(&leaf_entry);
     let permit = address_space_leaf_install_permit(&root, address, generation, index, value);
     let result = address_space_pte_write(&root, address, generation, index, value,
                                          permit, reservation, slots);
@@ -2025,11 +2073,12 @@ fn address_space_map_sigreturn(root: AddressSpaceRoot, index: usize)
 }
 
 // GitHub issue #1563: a fork gives the child the parent's device leaf `pte` as
-// it is, as Linux does with a shared mapping. There is no reference to count.
+// it decodes, as Linux does with a shared mapping. There is no reference to count.
 fn address_space_copy_device(dest: AddressSpaceRoot, index: usize,
         pte: usize) -> AddressSpacePteWriteResult {
     if (user_pte_is_device(pte) == false) { return AddressSpacePteWriteResult::Invalid; }
-    return address_space_device_leaf_write(dest, index, pte);
+    return address_space_device_leaf_write(dest, index,
+        user_pte_leaf(user_pte_physical(pte), user_pte_attributes_of(pte)));
 }
 
 fn address_space_pte_is_shared(pte: usize) -> bool {
@@ -2056,13 +2105,13 @@ fn address_space_replace_with_zero(
             UserPteProtection::Invalid => { return false; }
         }
     }
-    let flags: usize = user_protection_pte_flags(protection);
+    let mut attributes: UserPteAttributes = user_pte_attributes(protection);
     match page_alloc(PageOwnerTag::UserPage) {
         PageAllocResult::OutOfMemory => { return false; }
         PageAllocResult::Allocated(page) => {
             let bytes = page_bytes(page);
             zero_fill(bytes[0..<4096]);
-            match address_space_map_page_ordinary(root, index, page, flags) {
+            match address_space_map_page_ordinary(root, index, page, attributes) {
                 AddressSpacePteWriteResult::Invalid => { return false; }
                 AddressSpacePteWriteResult::OutOfMemory => { return false; }
                 AddressSpacePteWriteResult::Written => {
@@ -2623,7 +2672,7 @@ fn process_address_space_probe_map(
         root: AddressSpaceRoot, index: usize, page: sink PageOwner[page_id]) -> bool {
     let bytes = page_bytes(page);
     zero_fill(bytes[0..<4096]);
-    match address_space_map_page_ordinary(root, index, page, user_protection_pte_flags(UserProtection::RwXn)) {
+    match address_space_map_page_ordinary(root, index, page, user_pte_attributes(UserProtection::RwXn)) {
         AddressSpacePteWriteResult::Invalid => {
             return false;
         }
@@ -3074,7 +3123,7 @@ unsafe fn mmu_pte_update(leaf_physical: PhysAddr,
 unsafe fn mmu_pte_clear(leaf_physical: PhysAddr, index: {0..<USER_LEAF_ENTRY_COUNT as usize},
         asid: usize, va: usize) !{changes_witness_CowMappingLoan};
 unsafe fn mmu_pte_reprotect(leaf_physical: PhysAddr, index: {0..<USER_LEAF_ENTRY_COUNT as usize},
-        flags: usize, asid: usize, va: usize)
+        attributes: UserPteAttributes, asid: usize, va: usize)
         -> MmuPteReprotectResult !{changes_witness_CowMappingLoan};
 
 // The process kernel stacks.
@@ -3089,16 +3138,19 @@ fn mmu_process_stack_readable(stopped: borrow MachineStopped[&kernel_world_stop]
 fn mmu_process_stack_cache_pages(run: borrow StackBacking[run_id]) -> usize;
 fn mmu_process_stack_layout_ok(run: borrow StackBacking[run_id]) -> bool;
 
-// The leaf entry encodings.
-fn user_protection_pte_flags(protection: UserProtection) -> usize;
-fn user_pte_compose(physical: PhysAddr, flags: usize) -> usize;
+// The leaf entry encodings, and the types of what a table write takes
+// (user_pte.tkb, GitHub issue #2828).
+fn user_pte_attributes(protection: UserProtection) -> UserPteAttributes;
+fn user_pte_none_attributes() -> UserPteAttributes;
+fn user_pte_cow_attributes() -> UserPteAttributes;
+fn user_pte_shared_attributes(attributes: UserPteAttributes) -> UserPteAttributes;
+fn user_pte_attributes_of(pte: usize) -> UserPteAttributes;
+fn user_pte_leaf(physical: PhysAddr, attributes: UserPteAttributes) -> UserLeaf;
+fn user_leaf_word(leaf: borrow &UserLeaf) -> usize;
 fn user_pte_physical(pte: usize) -> PhysAddr;
 fn user_pte_protection(pte: usize) -> UserPteProtection;
-fn user_pte_none_flags() -> usize;
 fn user_pte_is_cow(pte: usize) -> bool;
-fn user_pte_make_cow(pte: usize) -> usize;
 fn user_pte_is_shared(pte: usize) -> bool;
-fn user_pte_make_shared(pte: usize) -> usize;
-fn user_device_pte_flags(writable: bool) -> UserDevicePteFlags;
+fn user_device_leaf(physical: PhysAddr, writable: bool) -> UserDeviceLeaf;
 fn user_pte_is_device(pte: usize) -> bool;
 fn user_sigreturn_leaf() -> UserSigreturnLeaf;

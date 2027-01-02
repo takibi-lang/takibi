@@ -276,7 +276,7 @@ A process can map the whole pages that hold the picture and no other:
 has checked against the window, and `address_space_map_device` maps nothing
 else and refuses a frame the page allocator manages. Such a leaf holds no
 mapping reference. Its memory type is the architecture's business
-(`user_device_pte_flags`): an Sv32 leaf has none, the physical address decides,
+(`user_device_leaf`): an Sv32 leaf has none, the physical address decides,
 and the takibi-hardware SoC has no cache in front of the framebuffer window;
 arm64 has no encoding for it yet and refuses.
 
@@ -625,6 +625,18 @@ kernel's ext2 image. Explicit paths such as `/bin/sleep` name host programs.
 Read `SYSCALLS.md` when comparing results: the maintained kernel implements a
 deliberate subset, so a difference is not automatically a defect.
 
+The x86_64 build of the same package runs natively on an x86_64 host, as the
+baseline for the AMD64 kernel:
+
+```bash
+make kernel/build/user/x86_64/busybox-static
+scripts/busybox_reference.sh --x86-64 /path/to/probe.sh
+```
+
+`make kernel/build/user/x86_64/ext2.img` builds the small AMD64 root: the
+pinned BusyBox, BusyBox Extras and musl loader, the interactive `inittab`
+and `/etc`. No kernel reads it yet.
+
 ### CPython canary
 
 `make cpython-canary-qemu` runs Alpine's unmodified CPython on the production
@@ -635,13 +647,17 @@ make cpython-canary-qemu
 ```
 
 It builds `_build/cpython-canary/ext2.img` from pinned packages, types
-`python3 -B -c 'print(42)'`, `python3 -B -m pip --version` and
-`python3 -B /canary/checks.py` into the shell, and ends with a PASS or FAIL line and the missing syscalls, also when CPython
+`python3 -B -c 'print(42)'`, `python3 -B -m pip --version`,
+`python3 -B /canary/checks.py` and `python3 -B /canary/app.py` into the shell, and ends with a PASS or FAIL line and the missing syscalls, also when CPython
 fails. The report also lists each `EINVAL` and `ENOSYS` the kernel answered and
-the last syscalls of a failed command. It distinguishes a command that is hung
-(no new syscall and no output for 300 s) from one that is slow (still active
-at its limit of 1800 s). The files are in `_build/cpython-canary-qemu/`;
-`syscalls.txt` there holds every call of the boot.
+the last syscalls of a failed command. One of the checks fetches a file from an
+HTTP server that the runner has on the host's loopback, which the guest sees as
+192.168.20.1 through QEMU's user network, and compares it with its own. The
+runner distinguishes a command that is hung (no new syscall and no output for
+300 s) from one that is slow (still active at its limit of 1800 s). The files are in `_build/cpython-canary-qemu/`;
+`syscalls.txt` there holds every call of the boot. `app.py` is the app script of
+#1711, ten times in a row, and a local wheel that `pip install` installs (#2383);
+`kernelcheck-dma-qemu`, which runs the others in every land, leaves it out.
 
 - `make cpython-canary-host` runs the same commands under `qemu-aarch64` user
   mode in the unpacked tree, without a kernel. A failure there is a fault of

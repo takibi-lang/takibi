@@ -172,9 +172,14 @@ use comes from the guard, not from the `&T`.
 
 **B9. Borrowing the inside of an authority uses the authority.** `region_at`,
 `guarded_ref` and the pool record functions follow B1 to B6 like any other
-borrow. So a guard may not be passed to a call, even as `borrow`, while a
-writable view of what it protects is live: the callee could make a second
-view. Two `region_at` calls with different constant keys give different places,
+borrow. A guard may be passed to a call while a writable view of what it
+protects is live. The call is judged by the places that the callee, or a
+function that it calls, accesses: it is refused when one of them may be the
+place of the view (B5). So a callee that takes the guard and does not touch
+that place is accepted, and one that makes a second view of it is not. The
+accesses of functions that call each other are followed until nothing changes.
+A function value cannot take a guard, and what an `extern fn` or code inside
+`unsafe` does is not followed. Two `region_at` calls with different constant keys give different places,
 as two constant indices do (B5). With any other keys they may overlap. A view
 that a function returns as `&guarded_ref(g, r.f)` overlaps the field `f` of
 every record of that struct under that guard, because nothing shows that two
@@ -268,6 +273,16 @@ guard of that lock, or copied with `stopped_read`. The parts that only the
 running process or the owner of a record uses, the identity and its own backing,
 are `guarded_by(ProcessCurrent[self, phase], ScheduledProcessOwner[self])`:
 reached through one of the two, of the record that the reference names.
+
+The offset, the count of operations and the detached mark of an ext2 open file
+description are `guarded_by` the lock of their pool, so each read and write of
+them asks for that pool's guard.
+So are the reference counts, the chain links and the reclaim and cleanup marks
+of an ext2 inode record.
+And so is the handle of the image record in an address space's backing; its
+translation tables and its list of leaf tables carry no clause.
+A socket's name, its two options and its mark of a lent port are `guarded_by`
+the lock of the object reference counts.
 
 ## 6. Per-CPU data
 
@@ -630,7 +645,7 @@ Counts are from text searches at 27230cc5 and are approximate.
 | `slice_copy` within one buffer, about 14 | legal: all have constant ranges that do not overlap |
 | Packet headers, 14 functions | legal: the header view is made again after the slice below it was used, mostly for a checksum |
 | `syscall_scratch`, 10 functions | legal: each splits one buffer of the call's own slot into parts that do not overlap, or reads what it needs before the next slice |
-| A run-lock guard passed beside a writable view it protects, 9 calls | **not legal as written** (B9). Their callees do not use the guard. It stays until a parameter can say which lock its view came from (section 11) |
+| A run-lock guard passed beside a writable view it protects, 9 calls | legal (B9): their callees do not access the place of the view |
 | Raw pointer parameters, 188 | legal; each access through one needs `unsafe` |
 
 ### Records reached through a pin or a witness
@@ -655,8 +670,8 @@ It is not only a matter of form. `kernel_process_is_child` read `has_parent`
 and then `orphaned` of its own record with no lock, while
 `kernel_process_orphan_children` on another core clears the first and then sets
 the second. A reader between them saw neither, and an exiting child was then
-handled as process 1. It reads the pair under the run lock since #2181; its
-comment lists the reads of the pair that still take no lock, and why.
+handled as process 1. Since #2935 the two are one word with one load and one
+store (`ProcessParentState`), so there is no pair to read.
 
 What the rules already fix: a pin or witness gives `&T` (S2), cells are used
 through it, and `&mut` covers only what a lock or an owner protects. What is
@@ -680,7 +695,7 @@ still let some programs through; they are in the issue tracker, not here.
 | B5, B6 what may overlap, conflicts in a call | enforced: only the four forms count as apart. For form 4 both sides are cut at one value of `k`, also across the turns of a loop | `lib/ir_borrow.ml`; Alcotest group `ir-borrow` |
 | B7 no stored references | enforced for fields, globals, array elements and tuples. A slice from a mutable global that holds a slice, also one inside a value copied from it, is not used beside another borrow unless both are read-only | - |
 | B8 no write through a shared borrow | enforced outside `unsafe`: a `&T` becomes a `*T` only by a written cast in `unsafe`, and a write through a `*T` needs `unsafe`. Inside `unsafe` a write through a pointer made from `&T` is not refused. A string literal is a `*u8` without a mark, so there only the write is marked | `lib/types.ml`, `lib/type_inf.ml`, Alcotest groups `shared-to-raw` and `raw-write`; a pointer type that only reads #2583 |
-| B9 `region_at`, `guarded_ref`, records | partly: two `&mut` to one slot or pin, and two writable slices from one `borrow` through `P_S_bytes` or `dma_cpu_slice`, are rejected unless a form of B5 shows them apart; so are two results of a function that returns `&guarded_ref(g, r.f)`, also for two records, and beside one an access to `q.f` through any reference and a call that accesses it under the guard. A guard given to a call while a view is live compiles, if the call does not borrow the record too and does not access the guarded field that the view was made from. A parameter cannot say which lock its view came from: `@ lock` on a parameter is the pointer's own address | #2135; notation open |
+| B9 `region_at`, `guarded_ref`, records | partly: two `&mut` to one slot or pin, and two writable slices from one `borrow` through `P_S_bytes` or `dma_cpu_slice`, are rejected unless a form of B5 shows them apart; so are two results of a function that returns `&guarded_ref(g, r.f)`, also for two records, and beside one an access to `q.f` through any reference and a call that accesses it under the guard. A guard given to a call while a view of a guarded field is live compiles, if the call does not borrow the record too and does not access that field, as B9 says | #2135 |
 | E1, E2, E3 order | holds in the generated code: an indexed place evaluates its base, then the index, then the assigned value. The bounds check of `base[i] = e` runs after `e`, on the base and the index already evaluated. The initialization, ownership, handle and lock checks walk the operands in this order (`Ast.operands`) and judge each when its operation runs (#2256) | code generation; `linux_user/index_base_order`; Alcotest group `operand-order` |
 | E4 reserved arguments | partly: consuming the owner, guard or witness that an earlier argument depends on is rejected, and so is a write or a second exclusive borrow of a place that may overlap: `put(&v, set(&v, 6))` | `lib/ir_borrow.ml`; the rest #2135, #2136 |
 | S1 no plain globals | enforced in every program that the `takibi` command compiles, with no flag to turn it off: a mutable global whose class is `none`, or a `scratch` one without `owned_by`, is refused unless every use of it is inside `unsafe`. One kernel global has that form, `address_space_backing_root0`, and a build check refuses another. The compiler's own unit tests meet it too, except those that test/plain_global_tests.tsv names, a list that only shrinks and is emptied with the syntax edition (#1009) | #2551 |
@@ -725,8 +740,7 @@ Settled while writing:
 
 Open:
 
-- **The notation for a parameter that must be a view under a given lock**, or
-  a guard of a lock in another record than the data. A guard of a lock in the
+- **The notation for a guard of a lock in another record than the data.** A guard of a lock in the
   same record is `guards(S.lock)` at its type. That each field is declared,
   and that pipes and sockets are split, is decided (#2135). A field beside its
   lock is declared `guarded_by(lock)`; until its record uses that, the field is

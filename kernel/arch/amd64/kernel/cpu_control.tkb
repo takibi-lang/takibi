@@ -11,13 +11,19 @@
 // FSGSBASE stays off: the generated exception entry takes a GS base in the
 // kernel half to be the kernel's (SPEC.md), and with it a program could write
 // one (GitHub issue #2761).
+// The vector state of a program is SSE's alone, saved with FXSAVE (GitHub
+// issue #2710): OSFXSR is set, and OSXSAVE is cleared whatever the firmware
+// left, so that an AVX instruction raises #UD instead of using register halves
+// that nothing saves.
 //
-// Current limitations (2026-12-28). Keep this list current as call sites
+// Current limitations (2027-01-01). Keep this list current as call sites
 // change.
 // - Written to QEMU's CPU only. linux_user/amd64_tables and the boot path
 //   (`make amd64-boot-qemu`) are the callers.
 // - Nothing clears RFLAGS.AC: a firmware that left it set would leave SMAP's
 //   window open.
+// - EFER.FFXSR keeps what the firmware left. Set, FXSAVE in ring 0 leaves the
+//   XMM registers out (an AMD feature).
 // - Bits that are not named here keep what the firmware left.
 
 private const AMD64_CR0_NE: usize = 0x20;
@@ -26,7 +32,9 @@ private const AMD64_CR0_NW: usize = 0x20000000;
 private const AMD64_CR0_CD: usize = 0x40000000;
 private const AMD64_CR4_PAE: usize = 0x20;
 private const AMD64_CR4_PGE: usize = 0x80;
+private const AMD64_CR4_OSFXSR: usize = 0x200;
 private const AMD64_CR4_FSGSBASE: usize = 0x10000;
+private const AMD64_CR4_OSXSAVE: usize = 0x40000;
 private const AMD64_CR4_SMEP: usize = 0x100000;
 private const AMD64_CR4_SMAP: usize = 0x200000;
 private const AMD64_EFER_NXE: usize = 0x800;
@@ -65,8 +73,9 @@ fn amd64_cr4_before_tables(cr4: usize) -> usize {
 
 // Written after, when no page that ring 3 may reach is mapped any more.
 fn amd64_cr4_for_kernel(cr4: usize, features: &Amd64CpuFeatures) -> usize {
-    let mut value: usize = (cr4 | AMD64_CR4_PAE | AMD64_CR4_PGE) &
-        ~(AMD64_CR4_FSGSBASE);
+    let mut value: usize = (cr4 | AMD64_CR4_PAE | AMD64_CR4_PGE |
+                            AMD64_CR4_OSFXSR) &
+        ~(AMD64_CR4_FSGSBASE | AMD64_CR4_OSXSAVE);
     if (features.smep) { value = value | AMD64_CR4_SMEP; }
     if (features.smap) { value = value | AMD64_CR4_SMAP; }
     return value;

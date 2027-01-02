@@ -1,6 +1,7 @@
 use "kernel/arch/@/arch.tkb";
 use "kernel/kernel/stack_symbols.tkb";
 use "kernel/arch/@/mm/phys_map.tkb";
+use "kernel/arch/@/mm/user_pte.tkb";
 module arch;  // #1008: the arch privacy module, listed by kernel/arch/arm64/arch.tkb
 
 // The architecture layer operates only on resolved physical addresses and
@@ -158,15 +159,16 @@ must_use variant MmuPteReprotectResult { Absent; Reprotected; }
 
 // Change attributes without supplying another physical frame.
 //
-// Unsafe: as mmu_pte_clear, and `flags` are the attributes of a leaf.
+// Unsafe: as mmu_pte_clear.
 unsafe fn mmu_pte_reprotect(l3_physical: PhysAddr, index: {0..<MMU_TABLE_ENTRY_COUNT as usize},
-        flags: usize, asid: usize, va: usize)
+        attributes: UserPteAttributes, asid: usize, va: usize)
         -> MmuPteReprotectResult !{changes_witness_CowMappingLoan} {
     let l3: usize = phys_to_kernel(l3_physical);
     // The caller's table.
     let old: usize = unsafe { mmu_table_entry_read(l3, index) };
     if (old == 0) { return MmuPteReprotectResult::Absent; }
-    let value: usize = (old & USER_PAGE_PHYS_MASK) | (flags & ~(USER_PAGE_PHYS_MASK as usize));
+    let value: usize = (old & USER_PAGE_PHYS_MASK) |
+        (user_pte_attribute_bits(attributes) & ~(USER_PAGE_PHYS_MASK as usize));
     // The same frame under other attributes.
     unsafe { mmu_pte_replace(l3, index, old, value, asid, va); }
     return MmuPteReprotectResult::Reprotected;

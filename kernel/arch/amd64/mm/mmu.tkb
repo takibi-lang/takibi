@@ -91,26 +91,26 @@ unsafe fn mmu_pte_read(leaf_physical: PhysAddr,
 }
 
 private fn amd64_mmu_leaf_change(table: Amd64LeafTable,
-        index: {0..<USER_LEAF_ENTRY_COUNT as usize}, value: usize,
+        index: {0..<USER_LEAF_ENTRY_COUNT as usize}, word: Amd64UserLeaf,
         va: usize @ page) {
-    match amd64_leaf_set(table, index, amd64_user_leaf(value), va) {
+    match amd64_leaf_set(table, index, word, va) {
         Amd64LeafChange::Clean => {}
         Amd64LeafChange::Stale(stale) => { amd64_flush_page(stale, va); }
     }
 }
 
-// What mmu_pte_update does to the tables: `value` becomes the entry that maps
+// What mmu_pte_update does to the tables: `leaf` becomes the entry that maps
 // `va`, and the old translation is gone when this returns.
 //
 // Unsafe: the caller shows that `leaf_physical` is a live leaf table which
-// nobody else writes now, that its entry `index` maps `va`, and that `value`
+// nobody else writes now, that its entry `index` maps `va`, and that `leaf`
 // is right for that entry.
 unsafe fn mmu_pte_write(leaf_physical: PhysAddr,
-        index: {0..<USER_LEAF_ENTRY_COUNT as usize}, value: usize, va: usize)
+        index: {0..<USER_LEAF_ENTRY_COUNT as usize}, leaf: UserLeaf, va: usize)
         !{changes_witness_CowMappingLoan} {
     // The caller's condition, passed on.
     let mut table: Amd64LeafTable = unsafe { amd64_leaf_table_at(leaf_physical) };
-    amd64_mmu_leaf_change(table, index, value, va);
+    amd64_mmu_leaf_change(table, index, amd64_user_leaf(leaf), va);
 }
 
 // The completed flush is the lifetime boundary: the page may be released once
@@ -123,23 +123,23 @@ unsafe fn mmu_pte_clear(leaf_physical: PhysAddr,
         !{changes_witness_CowMappingLoan} {
     // The caller's condition, passed on.
     let mut table: Amd64LeafTable = unsafe { amd64_leaf_table_at(leaf_physical) };
-    amd64_mmu_leaf_change(table, index, 0, va);
+    amd64_mmu_leaf_change(table, index, amd64_empty_leaf(), va);
 }
 
 // Change attributes without supplying another physical frame. The word is
 // composed again, since an entry that is not present holds its frame inverted.
 //
-// Unsafe: as mmu_pte_clear, and `flags` are the attributes of a leaf.
+// Unsafe: as mmu_pte_clear.
 unsafe fn mmu_pte_reprotect(leaf_physical: PhysAddr,
-        index: {0..<USER_LEAF_ENTRY_COUNT as usize}, flags: usize,
-        asid: usize, va: usize)
+        index: {0..<USER_LEAF_ENTRY_COUNT as usize},
+        attributes: UserPteAttributes, asid: usize, va: usize)
         -> MmuPteReprotectResult !{changes_witness_CowMappingLoan} {
     // The caller's condition, passed on.
     let mut table: Amd64LeafTable = unsafe { amd64_leaf_table_at(leaf_physical) };
     let old: usize = amd64_leaf_read(table, index);
     if (old == 0) { return MmuPteReprotectResult::Absent; }
     amd64_mmu_leaf_change(table, index,
-        user_pte_compose(user_pte_physical(old), flags), va);
+        amd64_user_leaf(user_pte_leaf(user_pte_physical(old), attributes)), va);
     return MmuPteReprotectResult::Reprotected;
 }
 

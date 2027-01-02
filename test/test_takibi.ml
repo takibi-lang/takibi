@@ -22875,6 +22875,37 @@ let codegen_tests = [
        Alcotest.(check bool) "a primitive" true
          (contains_substring (ret "primitive") "ret i64 0"));
 
+  Alcotest.test_case
+    "alignof or contains_stable_owner alone initializes a global (issue #2990)"
+    `Quick
+    (fun () ->
+       with_codegen_target "aarch64-none-elf" @@ fun () ->
+       ignore (gen_codegen
+         "linear struct SoHandle[a: usize] { private s: usize; private g: usize @ a; }
+          struct SoHolder { private mutex: i32; private link: Place(exists a: usize. SoHandle[a]); }
+          struct SoBoth { a: usize; b: usize; }
+          let so_align: usize = alignof(u32);
+          let so_held: usize = contains_stable_owner(SoHolder);
+          let so_wrapped: usize = unsafe { alignof(u64) };
+          let so_record: SoBoth = { alignof(u16), contains_stable_owner(usize) };
+          let so_table: [usize; 2] = { alignof(u8), contains_stable_owner(SoHolder) };
+          fn so_use() -> usize {
+              return so_align + so_held + so_wrapped + so_record.b + so_table[1]; }");
+       let ir = Llvm.string_of_llmodule !Llvm_gen.the_module in
+       List.iter (fun line ->
+         if not (contains_substring ir line) then
+           Alcotest.failf "no %s in:\n%s" line ir)
+         [ "@so_align = constant i64 4"; "@so_held = constant i64 1";
+           "@so_wrapped = constant i64 8"; "{ i64 2, i64 0 }";
+           "[i64 1, i64 1]" ]);
+
+  (* The initializers that the common IR takes and code generation does not
+     fold end here (GitHub issues #186, #2990). *)
+  Alcotest.test_case "a global initializer does not fold a byte-order cast" `Quick
+    (expect_codegen_error "global initializer: unsupported constant expression"
+       "let so_wire: u32be = (2048 as u32) as u32be;
+        fn so_use() -> u32be { return so_wire; }");
+
   (* GitHub issue #362: a struct's own `align(N)` used to survive being a
      variable or an array element but not being EMBEDDED -- LLVM takes a
      struct type's alignment from its members and has nowhere to record a
@@ -48508,7 +48539,37 @@ let guards_clause_tests =
            (local_base ^ String.concat "\n" functions ^ "\n" ^ text)))
       [ "the reaching function first", functions;
         "the reaching function last", List.rev functions ] in
-  cycle "a write further round a cycle" "is written by this call while the exclusive borrow" writes
+  (* GitHub issue #2135, rule B9: a guard may be passed beside a writable view
+     of what it protects. The call is judged by the places the callee
+     accesses. [part] gives the view of [x]; [f] holds it over the call. *)
+  let beside body =
+    local_base ^ body in
+  let held callee call =
+    beside (callee ^ "\nfn f(c: &Two2509 @ i, d: &Two2509 @ i) -> usize { let g = ta2509(c);
+      let a = part2509(g, c); " ^ call ^ " let m = a.b; ga2509(c, g); return m; }") in
+  let takes name callee call = Alcotest.test_case ("#2135 B9: " ^ name) `Quick
+    (expect_codegen_ok (held callee call)) in
+  let refuses name callee call = Alcotest.test_case ("#2135 B9: " ^ name) `Quick
+    (expect_type_error "is written by this call while the exclusive borrow"
+       (held callee call)) in
+  let put = "fn put(g: borrow GA2509[i], c: &Two2509 @ i) { guarded_ref(g, c.x).b = 1; }" in
+  [
+    takes "a callee that takes the guard and accesses nothing"
+      "fn look(g: borrow GA2509[i]) {}" "look(g);";
+    takes "a callee that writes through the view it is given"
+      "fn look(g: borrow GA2509[i], r: borrow &mut Rec2509) { r.b = 3; }" "look(g, a);";
+    Alcotest.test_case "#2135 B9: a callee that writes after the view's last use" `Quick
+      (expect_codegen_ok (beside (put ^ "\nfn f(c: &Two2509 @ i) -> usize { let g = ta2509(c);
+         let a = part2509(g, c); let n = a.a; put(g, c); ga2509(c, g); return n; }")));
+    refuses "a callee that writes the field" put "put(g, c);";
+    refuses "a callee that writes it two calls down"
+      (put ^ "\nfn mid(g: borrow GA2509[i], c: &Two2509 @ i) { put(g, c); }") "mid(g, c);";
+    refuses "a callee that writes the field of another record" put "put(g, d);";
+    refuses "a callee that writes the field while it holds the view"
+      (put ^ "\nfn inner(g: borrow GA2509[i], c: &Two2509 @ i, r: borrow &mut Rec2509) { put(g, c); r.a = 2; }")
+      "inner(g, c, a);";
+  ]
+  @ cycle "a write further round a cycle" "is written by this call while the exclusive borrow" writes
     "fn f(c: &Two2509 @ i) -> usize { let g = ta2509(c); let a = part2509(g, c);
        x(g, c, 5); let m = a.b; ga2509(c, g); return m; }"
   @ cycle "a place returned further round a cycle" "is written here while the exclusive borrow" returns
@@ -55938,7 +55999,3253 @@ module Plain_globals = struct
   ]
 end
 
+(* GitHub issue #2866: a file of tests that no dune stanza names never runs, and
+   nothing says so; two did not for three weeks. *)
+let test_file_tests = [
+  Alcotest.test_case "every test file here is built and run by a dune stanza" `Quick
+    (fun () ->
+      let dir = Filename.dirname Sys.executable_name in
+      let dune = In_channel.with_open_bin (Filename.concat dir "dune")
+          In_channel.input_all in
+      let files = Sys.readdir dir |> Array.to_list
+        |> List.filter (fun f -> Filename.check_suffix f ".ml") in
+      Alcotest.(check (list string)) "test files without a stanza" []
+        (List.filter (fun f ->
+          not (contains_substring dune
+            (Printf.sprintf "(modules %s)" (Filename.remove_extension f)))) files
+         |> List.sort compare));
+]
+
+(* BEGIN rejection cases *)
+(* GitHub issue #2866: one program for each compile error that no other test
+   made the compiler report, found by scripts/rejection_sites.py. The
+   fragment is part of the message of the refusal the program is written for,
+   so switching that refusal off fails the case. *)
+let rejection_cases = [
+  ("monomorphize: array size expression: division by zero",
+   None,
+   "array size expression: division by zero",
+   {tkb|generic struct S(N: usize) { d: [u8; N / 0]; }
+fn main() { let s: S(1); }
+|tkb});
+  ("monomorphize: global address '&nope' must name a global let declaration",
+   None,
+   "global address '&nope' must name a global let declaration",
+   {tkb|linear struct O[a: addr] { private x: usize; }
+generic struct S(T: type) { d: T; }
+fn f(x: S(O[&nope])) {}
+|tkb});
+  ("monomorphize: an indexed generic type argument requires concrete static arguments",
+   None,
+   "an indexed generic type argument requires concrete static arguments",
+   {tkb|linear struct O[a: usize] { private x: usize; }
+generic struct S(T: type) { d: *T; }
+fn f(x: *S(O[n])) {}
+|tkb});
+  ("monomorphize: generic value argument 'M' is not a known compile-time integer constant",
+   None,
+   "generic value argument 'M' is not a known compile-time integer constant",
+   {tkb|fn z(T: type, x: T) -> usize { return sizeof(T); }
+generic struct S(N: usize) { d: [u8; N]; }
+fn f() { let s: S(M); }
+|tkb});
+  ("protocol_decl: duplicate protocol 'Pkt'",
+   None,
+   "duplicate protocol 'Pkt'",
+   {tkb|private region let mut packet: [u8; 64] align(64);
+protocol Pkt[inst: usize] retains region(u8)[b, PKT] txrx {
+  state Free access write;
+  state RxPosted[req] device;
+  state Filled access write;
+  state TxPosted[req] device access read;
+  init Free;
+  transition post_rx(Free) rx -> RxPosted[fresh req];
+  observe rx_done(RxPosted[req]) -> Received[req] completes | NotYet;
+  transition fill(RxPosted[req], Received[req]) -> Filled;
+  transition post_tx(Filled) tx -> TxPosted[fresh req];
+  observe tx_done(TxPosted[req]) -> Sent[req] completes | Pending;
+  transition sent(TxPosted[req], Sent[req]) -> Free;
+  property disjoint;
+  model cells 2;
+}
+protocol Pkt[inst: usize] retains region(u8)[b, PKT] txrx {
+  state Free access write;
+  state RxPosted[req] device;
+  state Filled access write;
+  state TxPosted[req] device access read;
+  init Free;
+  transition post_rx(Free) rx -> RxPosted[fresh req];
+  observe rx_done(RxPosted[req]) -> Received[req] completes | NotYet;
+  transition fill(RxPosted[req], Received[req]) -> Filled;
+  transition post_tx(Filled) tx -> TxPosted[fresh req];
+  observe tx_done(TxPosted[req]) -> Sent[req] completes | Pending;
+  transition sent(TxPosted[req], Sent[req]) -> Free;
+  property disjoint;
+  model cells 2;
+}
+fn main() {}
+|tkb});
+  ("protocol_decl: protocol 'Pkt' must retain region(T)[base, length]",
+   None,
+   "protocol 'Pkt' must retain region(T)[base, length]",
+   {tkb|private region let mut packet: [u8; 64] align(64);
+protocol Pkt[inst: usize] retains region(u8)[b] txrx {
+  state Free access write;
+  state RxPosted[req] device;
+  state Filled access write;
+  state TxPosted[req] device access read;
+  init Free;
+  transition post_rx(Free) rx -> RxPosted[fresh req];
+  observe rx_done(RxPosted[req]) -> Received[req] completes | NotYet;
+  transition fill(RxPosted[req], Received[req]) -> Filled;
+  transition post_tx(Filled) tx -> TxPosted[fresh req];
+  observe tx_done(TxPosted[req]) -> Sent[req] completes | Pending;
+  transition sent(TxPosted[req], Sent[req]) -> Free;
+  property disjoint;
+  model cells 2;
+}
+fn main() {}
+|tkb});
+  ("protocol_decl: state 'RxPosted' parameter 'req' cannot be fresh",
+   None,
+   "state 'RxPosted' parameter 'req' cannot be fresh",
+   {tkb|private region let mut packet: [u8; 64] align(64);
+protocol Pkt[inst: usize] retains region(u8)[b, PKT] txrx {
+  state Free access write;
+  state RxPosted[fresh req] device;
+  state Filled access write;
+  state TxPosted[req] device access read;
+  init Free;
+  transition post_rx(Free) rx -> RxPosted[fresh req];
+  observe rx_done(RxPosted[req]) -> Received[req] completes | NotYet;
+  transition fill(RxPosted[req], Received[req]) -> Filled;
+  transition post_tx(Filled) tx -> TxPosted[fresh req];
+  observe tx_done(TxPosted[req]) -> Sent[req] completes | Pending;
+  transition sent(TxPosted[req], Sent[req]) -> Free;
+  property disjoint;
+  model cells 2;
+}
+fn main() {}
+|tkb});
+  ("protocol_decl: protocol 'Pkt' declares no state",
+   None,
+   "protocol 'Pkt' declares no state",
+   {tkb|private region let mut packet: [u8; 64] align(64);
+protocol Pkt[inst: usize] retains region(u8)[b, PKT] txrx {
+  property disjoint;
+  model cells 2;
+}
+fn main() {}
+|tkb});
+  ("protocol_decl: initial state 'RxPosted' cannot take parameters",
+   None,
+   "initial state 'RxPosted' cannot take parameters",
+   {tkb|private region let mut packet: [u8; 64] align(64);
+protocol Pkt[inst: usize] retains region(u8)[b, PKT] txrx {
+  state Free access write;
+  state RxPosted[req] device;
+  state Filled access write;
+  state TxPosted[req] device access read;
+  init RxPosted;
+  transition post_rx(Free) rx -> RxPosted[fresh req];
+  observe rx_done(RxPosted[req]) -> Received[req] completes | NotYet;
+  transition fill(RxPosted[req], Received[req]) -> Filled;
+  transition post_tx(Filled) tx -> TxPosted[fresh req];
+  observe tx_done(TxPosted[req]) -> Sent[req] completes | Pending;
+  transition sent(TxPosted[req], Sent[req]) -> Free;
+  property disjoint;
+  model cells 2;
+}
+fn main() {}
+|tkb});
+  ("protocol_decl: protocol 'Pkt' has more than one 'init' state",
+   None,
+   "protocol 'Pkt' has more than one 'init' state",
+   {tkb|private region let mut packet: [u8; 64] align(64);
+protocol Pkt[inst: usize] retains region(u8)[b, PKT] txrx {
+  state Free access write;
+  state RxPosted[req] device;
+  state Filled access write;
+  state TxPosted[req] device access read;
+  init Free;
+  init Filled;
+  transition post_rx(Free) rx -> RxPosted[fresh req];
+  observe rx_done(RxPosted[req]) -> Received[req] completes | NotYet;
+  transition fill(RxPosted[req], Received[req]) -> Filled;
+  transition post_tx(Filled) tx -> TxPosted[fresh req];
+  observe tx_done(TxPosted[req]) -> Sent[req] completes | Pending;
+  transition sent(TxPosted[req], Sent[req]) -> Free;
+  property disjoint;
+  model cells 2;
+}
+fn main() {}
+|tkb});
+  ("protocol_decl: an observed state cannot take a fresh parameter",
+   None,
+   "an observed state cannot take a fresh parameter",
+   {tkb|private region let mut packet: [u8; 64] align(64);
+protocol Pkt[inst: usize] retains region(u8)[b, PKT] txrx {
+  state Free access write;
+  state RxPosted[req] device;
+  state Filled access write;
+  state TxPosted[req] device access read;
+  init Free;
+  transition post_rx(Free) rx -> RxPosted[fresh req];
+  observe rx_done(RxPosted[fresh req]) -> Received[req] completes | NotYet;
+  transition fill(RxPosted[req], Received[req]) -> Filled;
+  transition post_tx(Filled) tx -> TxPosted[fresh req];
+  observe tx_done(TxPosted[req]) -> Sent[req] completes | Pending;
+  transition sent(TxPosted[req], Sent[req]) -> Free;
+  property disjoint;
+  model cells 2;
+}
+fn main() {}
+|tkb});
+  ("protocol_decl: unsupported outcome modifier 'completes'",
+   None,
+   "unsupported outcome modifier 'completes'",
+   {tkb|private region let mut packet: [u8; 64] align(64);
+protocol Pkt[inst: usize] retains region(u8)[b, PKT] txrx {
+  state Free access write;
+  state RxPosted[req] device;
+  state Filled access write;
+  state TxPosted[req] device access read;
+  init Free;
+  transition post_rx(Free) rx -> RxPosted[fresh req];
+  observe rx_done(RxPosted[req]) -> Received[req] completes completes | NotYet;
+  transition fill(RxPosted[req], Received[req]) -> Filled;
+  transition post_tx(Filled) tx -> TxPosted[fresh req];
+  observe tx_done(TxPosted[req]) -> Sent[req] completes | Pending;
+  transition sent(TxPosted[req], Sent[req]) -> Free;
+  property disjoint;
+  model cells 2;
+}
+fn main() {}
+|tkb});
+  ("protocol_decl: outcome 'Free' has the name of a state",
+   None,
+   "outcome 'Free' has the name of a state",
+   {tkb|private region let mut packet: [u8; 64] align(64);
+protocol Pkt[inst: usize] retains region(u8)[b, PKT] txrx {
+  state Free access write;
+  state RxPosted[req] device;
+  state Filled access write;
+  state TxPosted[req] device access read;
+  init Free;
+  transition post_rx(Free) rx -> RxPosted[fresh req];
+  observe rx_done(RxPosted[req]) -> Received[req] completes | Free;
+  transition fill(RxPosted[req], Received[req]) -> Filled;
+  transition post_tx(Filled) tx -> TxPosted[fresh req];
+  observe tx_done(TxPosted[req]) -> Sent[req] completes | Pending;
+  transition sent(TxPosted[req], Sent[req]) -> Free;
+  property disjoint;
+  model cells 2;
+}
+fn main() {}
+|tkb});
+  ("protocol_decl: outcome 'Received' takes 1 argument(s), given 0",
+   None,
+   "outcome 'Received' takes 1 argument(s), given 0",
+   {tkb|private region let mut packet: [u8; 64] align(64);
+protocol Pkt[inst: usize] retains region(u8)[b, PKT] txrx {
+  state Free access write;
+  state RxPosted[req] device;
+  state Filled access write;
+  state TxPosted[req] device access read;
+  init Free;
+  transition post_rx(Free) rx -> RxPosted[fresh req];
+  observe rx_done(RxPosted[req]) -> Received[req] completes | NotYet;
+  transition fill(RxPosted[req], Received) -> Filled;
+  transition post_tx(Filled) tx -> TxPosted[fresh req];
+  observe tx_done(TxPosted[req]) -> Sent[req] completes | Pending;
+  transition sent(TxPosted[req], Sent[req]) -> Free;
+  property disjoint;
+  model cells 2;
+}
+fn main() {}
+|tkb});
+  ("protocol_decl: witness argument 'other' is not bound by the input state",
+   None,
+   "witness argument 'other' is not bound by the input state",
+   {tkb|private region let mut packet: [u8; 64] align(64);
+protocol Pkt[inst: usize] retains region(u8)[b, PKT] txrx {
+  state Free access write;
+  state RxPosted[req] device;
+  state Filled access write;
+  state TxPosted[req] device access read;
+  init Free;
+  transition post_rx(Free) rx -> RxPosted[fresh req];
+  observe rx_done(RxPosted[req]) -> Received[req] completes | NotYet;
+  transition fill(RxPosted[req], Received[other]) -> Filled;
+  transition post_tx(Filled) tx -> TxPosted[fresh req];
+  observe tx_done(TxPosted[req]) -> Sent[req] completes | Pending;
+  transition sent(TxPosted[req], Sent[req]) -> Free;
+  property disjoint;
+  model cells 2;
+}
+fn main() {}
+|tkb});
+  ("protocol_decl: fresh parameter 'req' shadows an input parameter",
+   None,
+   "fresh parameter 'req' shadows an input parameter",
+   {tkb|private region let mut packet: [u8; 64] align(64);
+protocol Pkt[inst: usize] retains region(u8)[b, PKT] txrx {
+  state Free access write;
+  state RxPosted[req] device;
+  state Filled access write;
+  state TxPosted[req] device access read;
+  init Free;
+  transition post_rx(Free) rx -> RxPosted[fresh req];
+  observe rx_done(RxPosted[req]) -> Received[req] completes | NotYet;
+  transition fill(RxPosted[req], Received[req]) -> RxPosted[fresh req];
+  transition post_tx(Filled) tx -> TxPosted[fresh req];
+  observe tx_done(TxPosted[req]) -> Sent[req] completes | Pending;
+  transition sent(TxPosted[req], Sent[req]) -> Free;
+  property disjoint;
+  model cells 2;
+}
+fn main() {}
+|tkb});
+  ("protocol_decl: unsupported transition modifier 'bogus'",
+   None,
+   "unsupported transition modifier 'bogus'",
+   {tkb|private region let mut packet: [u8; 64] align(64);
+protocol Pkt[inst: usize] retains region(u8)[b, PKT] txrx {
+  state Free access write;
+  state RxPosted[req] device;
+  state Filled access write;
+  state TxPosted[req] device access read;
+  init Free;
+  transition post_rx(Free) rx bogus -> RxPosted[fresh req];
+  observe rx_done(RxPosted[req]) -> Received[req] completes | NotYet;
+  transition fill(RxPosted[req], Received[req]) -> Filled;
+  transition post_tx(Filled) tx -> TxPosted[fresh req];
+  observe tx_done(TxPosted[req]) -> Sent[req] completes | Pending;
+  transition sent(TxPosted[req], Sent[req]) -> Free;
+  property disjoint;
+  model cells 2;
+}
+fn main() {}
+|tkb});
+  ("protocol_decl: protocol 'Pkt' declares no property",
+   None,
+   "protocol 'Pkt' declares no property",
+   {tkb|private region let mut packet: [u8; 64] align(64);
+protocol Pkt[inst: usize] retains region(u8)[b, PKT] txrx {
+  state Free access write;
+  state RxPosted[req] device;
+  state Filled access write;
+  state TxPosted[req] device access read;
+  init Free;
+  transition post_rx(Free) rx -> RxPosted[fresh req];
+  observe rx_done(RxPosted[req]) -> Received[req] completes | NotYet;
+  transition fill(RxPosted[req], Received[req]) -> Filled;
+  transition post_tx(Filled) tx -> TxPosted[fresh req];
+  observe tx_done(TxPosted[req]) -> Sent[req] completes | Pending;
+  transition sent(TxPosted[req], Sent[req]) -> Free;
+  
+  model cells 2;
+}
+fn main() {}
+|tkb});
+  ("protocol_decl: unsupported model bound 'depth'",
+   None,
+   "unsupported model bound 'depth'",
+   {tkb|private region let mut packet: [u8; 64] align(64);
+protocol Pkt[inst: usize] retains region(u8)[b, PKT] txrx {
+  state Free access write;
+  state RxPosted[req] device;
+  state Filled access write;
+  state TxPosted[req] device access read;
+  init Free;
+  transition post_rx(Free) rx -> RxPosted[fresh req];
+  observe rx_done(RxPosted[req]) -> Received[req] completes | NotYet;
+  transition fill(RxPosted[req], Received[req]) -> Filled;
+  transition post_tx(Filled) tx -> TxPosted[fresh req];
+  observe tx_done(TxPosted[req]) -> Sent[req] completes | Pending;
+  transition sent(TxPosted[req], Sent[req]) -> Free;
+  property disjoint;
+  model depth 2;
+}
+fn main() {}
+|tkb});
+  ("protocol_decl: protocol 'Pkt' has more than one model bound",
+   None,
+   "protocol 'Pkt' has more than one model bound",
+   {tkb|private region let mut packet: [u8; 64] align(64);
+protocol Pkt[inst: usize] retains region(u8)[b, PKT] txrx {
+  state Free access write;
+  state RxPosted[req] device;
+  state Filled access write;
+  state TxPosted[req] device access read;
+  init Free;
+  transition post_rx(Free) rx -> RxPosted[fresh req];
+  observe rx_done(RxPosted[req]) -> Received[req] completes | NotYet;
+  transition fill(RxPosted[req], Received[req]) -> Filled;
+  transition post_tx(Filled) tx -> TxPosted[fresh req];
+  observe tx_done(TxPosted[req]) -> Sent[req] completes | Pending;
+  transition sent(TxPosted[req], Sent[req]) -> Free;
+  property disjoint;
+  model cells 2;
+  model cells 2;
+}
+fn main() {}
+|tkb});
+  ("type_inf: cannot use integer literal 1 where SrcLoc is expected; only src_loc()",
+   None,
+   "cannot use integer literal 1 where SrcLoc is expected; only src_loc()",
+   {tkb|fn f() { let s: SrcLoc = 1; }
+|tkb});
+  ("type_inf: cannot cast erased view 'V': views have no runtime representation",
+   None,
+   "cannot cast erased view 'V': views have no runtime representation",
+   {tkb|linear view V;
+fn f(v: borrow V) { let x = v as usize; }
+|tkb});
+  ("type_inf: cannot cast indexed owner 'O': use its declaring module's",
+   None,
+   "cannot cast indexed owner 'O': use its declaring module's",
+   {tkb|linear struct O[n: usize] { x: usize; }
+fn f(o: borrow O[n]) { let x = o as usize; }
+|tkb});
+  ("type_inf: cannot cast variant 'W': inspect it with match",
+   None,
+   "cannot cast variant 'W': inspect it with match",
+   {tkb|variant W { A; B; }
+fn f(w: W) { let x = w as usize; }
+|tkb});
+  ("type_inf: cannot add two pointers",
+   None,
+   "cannot add two pointers",
+   {tkb|fn f(p: *u8, q: *u8) { unsafe { let x = p + q; } }
+|tkb});
+  ("type_inf: erased views cannot be operands of runtime operators",
+   None,
+   "erased views cannot be operands of runtime operators",
+   {tkb|linear view V;
+fn f(v: borrow V) { let x = ~v; }
+|tkb});
+  ("type_inf: cannot cast &A to &mut A: cannot unify &A with &mut A",
+   None,
+   "cannot cast &A to &mut A: cannot unify &A with &mut A",
+   {tkb|struct A { x: usize; }
+struct B { x: usize; }
+fn f(r: &A) { let s = r as &mut A; }
+|tkb});
+  ("type_inf: cannot cast *A to &B: &/&mut can only be cast from a raw pointer to the",
+   None,
+   "cannot cast *A to &B: &/&mut can only be cast from a raw pointer to the",
+   {tkb|struct A { x: usize; }
+struct B { x: usize; }
+fn f(p: *A) { unsafe { let s = p as &B; } }
+|tkb});
+  ("type_inf: cannot cast unproven *u8 to *align(8) u8; use `&x` on an align(8)",
+   None,
+   "cannot cast unproven *u8 to *align(8) u8; use `&x` on an align(8)",
+   {tkb|fn f(p: *u8) { let s = p as *align(8) u8; }
+|tkb});
+  ("type_inf: Unknown variant 'B' of enum 'E'",
+   None,
+   "Unknown variant 'B' of enum 'E'",
+   {tkb|enum E { A; }
+fn f() { let x = E::B; }
+|tkb});
+  ("type_inf: unknown enum or variant 'Nope'",
+   None,
+   "unknown enum or variant 'Nope'",
+   {tkb|fn f() { let v = Nope::A; }
+|tkb});
+  ("type_inf: unknown case 'V::B'",
+   None,
+   "unknown case 'V::B'",
+   {tkb|variant V { A; }
+fn f() { let x = V::B; }
+|tkb});
+  ("type_inf: variant case 'V::B' requires a payload",
+   None,
+   "variant case 'V::B' requires a payload",
+   {tkb|variant V { A; B(usize); }
+fn f() { let x = V::B; }
+|tkb});
+  ("type_inf: unknown variant 'Nope'",
+   None,
+   "unknown variant 'Nope'",
+   {tkb|fn f() { let x = Nope::A(1); }
+|tkb});
+  ("type_inf: variant case 'V::A' has no payload",
+   None,
+   "variant case 'V::A' has no payload",
+   {tkb|variant V { A; B(usize); }
+fn f() { let x = V::A(1); }
+|tkb});
+  ("type_inf: field_take expects one argument: field_take(holder.field)",
+   None,
+   "field_take expects one argument: field_take(holder.field)",
+   {tkb|linear opaque struct Token;
+private linear struct Holder[k: usize] { private id: usize @ k; private a: *Token; }
+fn f(h: sink Holder[k]) { let old = field_take(h.a, h.a); }
+|tkb});
+  ("type_inf: field_take takes a field of a local holder: field_take(holder.field)",
+   None,
+   "field_take takes a field of a local holder: field_take(holder.field)",
+   {tkb|linear opaque struct Token;
+private linear struct Holder[k: usize] { private id: usize @ k; private a: *Token; }
+fn f() { let mut x: usize; let old = field_take(x); }
+|tkb});
+  ("type_inf: publish_copy copies 'R' into 'Q': the operands must have the same",
+   None,
+   "publish_copy copies 'R' into 'Q': the operands must have the same",
+   {tkb|struct publish R { seq: usize; v: usize; }
+struct publish Q { seq: usize; v: usize; }
+fn f(a: &R, b: &mut Q) { publish_copy(a, b); }
+|tkb});
+  ("type_inf: staged publish_copy requires direct addresses with separate storage",
+   None,
+   "staged publish_copy requires direct addresses with separate storage",
+   {tkb|struct publish R { seq: usize; v: usize; }
+struct Box { r: R; }
+fn f(a: *Box, b: &mut R, c: &mut R) { unsafe { let n = publish_copy(&a.r, b, c); } }
+|tkb});
+  ("type_inf: publish_begin expects one argument: publish_begin(&record)",
+   None,
+   "publish_begin expects one argument: publish_begin(&record)",
+   {tkb|struct publish R { seq: usize; v: usize; }
+private let mut g: R;
+fn f() { publish_begin(); }
+|tkb});
+  ("type_inf: publish_abandon expects one argument: publish_abandon(token)",
+   None,
+   "publish_abandon expects one argument: publish_abandon(token)",
+   {tkb|struct publish R { seq: usize; v: usize; }
+private let mut g: R;
+fn f() { publish_abandon(); }
+|tkb});
+  ("type_inf: publish_copy expects a source and destination, with optional scratch",
+   None,
+   "publish_copy expects a source and destination, with optional scratch",
+   {tkb|struct publish R { seq: usize; v: usize; }
+private let mut g: R;
+fn f() { publish_copy(1); }
+|tkb});
+  ("type_inf: dma_cpu_slice for 'Buf' requires its CPU authority token",
+   None,
+   "dma_cpu_slice for 'Buf' requires its CPU authority token",
+   {tkb|struct no_copy TaskMutex { private word: usize; } struct no_copy SpinLock { private word: usize; }
+struct dma_fixed Buf { private bytes: [u8; 64]; }
+private let mut buf: Buf align(64);
+fn f(x: usize) { let s = dma_cpu_slice(x, Buf); }
+|tkb});
+  ("type_inf: dma_cpu_slice requires a registered fixed DMA record type, got 'Nope'",
+   None,
+   "dma_cpu_slice requires a registered fixed DMA record type, got 'Nope'",
+   {tkb|fn f(x: usize) { let s = dma_cpu_slice(x, Nope); }
+|tkb});
+  ("type_inf: dma_cpu_slice expects a CPU token and a fixed DMA record type",
+   None,
+   "dma_cpu_slice expects a CPU token and a fixed DMA record type",
+   {tkb|fn f(x: usize) { let s = dma_cpu_slice(x); }
+|tkb});
+  ("type_inf: io_read_span expects a byte slice",
+   None,
+   "io_read_span expects a byte slice",
+   {tkb|fn f(x: usize) { let s = io_read_span(x); }
+|tkb});
+  ("type_inf: io_span_length expects an I/O span",
+   None,
+   "io_span_length expects an I/O span",
+   {tkb|fn f(x: usize) { let n = io_span_length(x); }
+|tkb});
+  ("type_inf: io_span_end expects an I/O span",
+   None,
+   "io_span_end expects an I/O span",
+   {tkb|fn f(x: usize) { let n = io_span_end(x); }
+|tkb});
+  ("type_inf: invalid arguments to io_span_length",
+   None,
+   "invalid arguments to io_span_length",
+   {tkb|fn f() { let s = io_span_length(); }
+|tkb});
+  ("type_inf: dma_device_span requires a registered fixed DMA record type, got 'Buf'",
+   None,
+   "dma_device_span requires a registered fixed DMA record type, got 'Buf'",
+   {tkb|fn f(x: usize) { let s = dma_device_span(x, Buf, -1, 4); }
+|tkb});
+  ("type_inf: dma_device_span expects a device token, a fixed DMA record type, an",
+   None,
+   "dma_device_span expects a device token, a fixed DMA record type, an",
+   {tkb|fn f(x: usize) { let s = dma_device_span(x); }
+|tkb});
+  ("type_inf: dma_begin_rx for 'Buf' requires its CPU authority token",
+   None,
+   "dma_begin_rx for 'Buf' requires its CPU authority token",
+   {tkb|struct no_copy TaskMutex { private word: usize; } struct no_copy SpinLock { private word: usize; }
+struct dma_fixed Buf { private bytes: [u8; 64]; }
+private let mut buf: Buf align(64);
+fn f(x: usize) { let s = dma_begin_rx(x, Buf); }
+|tkb});
+  ("type_inf: dma_begin_rx requires a registered fixed DMA record type, got 'Nope'",
+   None,
+   "dma_begin_rx requires a registered fixed DMA record type, got 'Nope'",
+   {tkb|fn f(x: usize) { let s = dma_begin_rx(x, Nope); }
+|tkb});
+  ("type_inf: dma_begin_rx expects an authority token and a fixed DMA record type",
+   None,
+   "dma_begin_rx expects an authority token and a fixed DMA record type",
+   {tkb|fn f(x: usize) { let s = dma_begin_rx(x); }
+|tkb});
+  ("type_inf: dma_prepare_rx expects a raw pointer as its first argument",
+   None,
+   "dma_prepare_rx expects a raw pointer as its first argument",
+   {tkb|fn f(x: usize) { unsafe { dma_prepare_rx(x, 4); } }
+|tkb});
+  ("type_inf: dma_prepare_rx expects two arguments: dma_prepare_rx(ptr, len)",
+   None,
+   "dma_prepare_rx expects two arguments: dma_prepare_rx(ptr, len)",
+   {tkb|fn f(x: usize) { unsafe { dma_prepare_rx(x); } }
+|tkb});
+  ("type_inf: stopped_read expects a bare stop authority and a place:",
+   None,
+   "stopped_read expects a bare stop authority and a place:",
+   {tkb|fn f(x: usize) { let t = stopped_read(x); }
+|tkb});
+  ("type_inf: stopped_store follows inline struct/array fields only",
+   None,
+   "stopped_store follows inline struct/array fields only",
+   {tkb|struct cpu_authority Cpu { private id: {0..<4 as usize}; }
+linear struct MachineStopped[stop: addr] { private mask: usize; }
+linear struct Other[stop: addr] { private mask: usize; }
+struct per_cpu Row { private word: usize; private bytes: []u8; }
+private let mut store: [Row; 4];
+private let controller: usize = 0;
+struct I { n: usize; }
+struct per_cpu Row3 { private s: []I; }
+private let mut st3: [Row3; 4];
+fn f(stopped: borrow MachineStopped[&controller], core: {0..<4 as usize}) { stopped_store(stopped, st3[core].s.len, 1); }
+|tkb});
+  ("type_inf: stopped_store expects a bare borrowed stop, an inline place, and a value",
+   None,
+   "stopped_store expects a bare borrowed stop, an inline place, and a value",
+   {tkb|fn f(x: usize) { stopped_store(x, x); }
+|tkb});
+  ("type_inf: checked usize builtins require `variant CheckedUsize { Value(usize);",
+   None,
+   "checked usize builtins require `variant CheckedUsize { Value(usize);",
+   {tkb|variant CheckedUsize { Value(u32); Overflow; }
+fn f() { match checked_add_usize(1, 2) { CheckedUsize::Value(v) => {} CheckedUsize::Overflow => {} } }
+|tkb});
+  ("type_inf: checked_add_usize expects two usize arguments: checked_add_usize(left,",
+   None,
+   "checked_add_usize expects two usize arguments: checked_add_usize(left,",
+   {tkb|variant CheckedUsize { Value(usize); Overflow; }
+fn f() { match checked_add_usize(1) { CheckedUsize::Value(v) => {} CheckedUsize::Overflow => {} } }
+|tkb});
+  ("type_inf: zero_fill needs a writable slice, not a read-only one",
+   None,
+   "zero_fill needs a writable slice, not a read-only one",
+   {tkb|fn f(a: []u8) { zero_fill(a); }
+fn g(a: []const u8) { zero_fill(a); }
+|tkb});
+  ("type_inf: slice_eq expects 2 arguments: slice_eq(a, b)",
+   None,
+   "slice_eq expects 2 arguments: slice_eq(a, b)",
+   {tkb|fn f(a: []u8) { let x = slice_eq(a); }
+|tkb});
+  ("type_inf: min expects 2 arguments: min(a, b)",
+   None,
+   "min expects 2 arguments: min(a, b)",
+   {tkb|fn f() { let x = min(1); }
+|tkb});
+  ("type_inf: 'x' is not a function or function pointer",
+   None,
+   "'x' is not a function or function pointer",
+   {tkb|linear view V;
+linear struct O[n: usize] { x: usize; }
+variant W { A; B; }
+linear opaque struct T;
+fn f() { let x: usize = 1; x(); }
+|tkb});
+  ("type_inf: cannot assign to borrowed value 'x'; use `borrow mut` for scoped",
+   None,
+   "cannot assign to borrowed value 'x'; use `borrow mut` for scoped",
+   {tkb|fn f(x: borrow *u8, y: *u8) { x = y; }
+|tkb});
+  ("type_inf: cannot write through a shared reference '&P'; declare it '&mut ...'",
+   None,
+   "cannot write through a shared reference '&P'; declare it '&mut ...'",
+   {tkb|struct P { a: usize; }
+fn f(r: &P, q: &P) { *r = *q; }
+|tkb});
+  ("type_inf: cannot store a linear value into an array/slice element: it would",
+   None,
+   "cannot store a linear value into an array/slice element: it would",
+   {tkb|linear view V;
+linear struct O[n: usize] { x: usize; }
+variant W { A; B; }
+linear opaque struct T;
+fn f(a: []*T, v: sink *T) { a[0] = v; }
+|tkb});
+  ("type_inf: field access '.a' on non-struct type 'usize'",
+   None,
+   "field access '.a' on non-struct type 'usize'",
+   {tkb|linear view V;
+linear struct O[n: usize] { x: usize; }
+variant W { A; B; }
+linear opaque struct T;
+fn f(x: usize) { let p = x.a; x.a = 1; }
+|tkb});
+  ("type_inf: no field 'b' in struct 'S'",
+   None,
+   "no field 'b' in struct 'S'",
+   {tkb|linear view V;
+linear struct O[n: usize] { x: usize; }
+variant W { A; B; }
+linear opaque struct T;
+struct S { a: usize; }
+fn f(s: &mut S) { s.b = 1; }
+|tkb});
+  ("type_inf: cannot take the address of variant 'w': an alias would escape payload",
+   None,
+   "cannot take the address of variant 'w': an alias would escape payload",
+   {tkb|linear view V;
+linear struct O[n: usize] { x: usize; }
+variant W { A; B; }
+linear opaque struct T;
+fn f(w: W) { let p = &w; }
+|tkb});
+  ("type_inf: field address '.a' on non-struct type 'usize'",
+   None,
+   "field address '.a' on non-struct type 'usize'",
+   {tkb|linear view V;
+linear struct O[n: usize] { x: usize; }
+variant W { A; B; }
+linear opaque struct T;
+fn f(x: usize) { let p = &x.a; }
+|tkb});
+  ("type_inf: reborrow requires a pointer or reference",
+   None,
+   "reborrow requires a pointer or reference",
+   {tkb|linear view V;
+linear struct O[n: usize] { x: usize; }
+variant W { A; B; }
+linear opaque struct T;
+fn f(x: usize) { let p = &*x; }
+|tkb});
+  ("type_inf: guarded_ref expects a bare guard binding and a field:",
+   None,
+   "guarded_ref expects a bare guard binding and a field:",
+   {tkb|linear view V;
+linear struct O[n: usize] { x: usize; }
+variant W { A; B; }
+linear opaque struct T;
+struct S { a: usize; m: usize; }
+fn f(x: usize) { let r = guarded_ref(x, x); }
+|tkb});
+  ("type_inf: arm type 'F' does not match discriminant 'E'",
+   None,
+   "arm type 'F' does not match discriminant 'E'",
+   {tkb|enum E: u8 { A; B; }
+fn f(n: u8) { match n as E { F::A => {} _ => {} miss => {} } }
+|tkb});
+  ("type_inf: unknown variant 'E::Z'",
+   None,
+   "unknown variant 'E::Z'",
+   {tkb|enum E: u8 { A; B; }
+fn f(n: u8) { match n as E { E::Z => {} _ => {} miss => {} } }
+|tkb});
+  ("type_inf: unknown variant 'E::Z' (2)",
+   None,
+   "unknown variant 'E::Z'",
+   {tkb|enum E: u8 { A; B; }
+fn f(x: E) { match x { E::Z => {} _ => {} } }
+|tkb});
+  ("type_inf: arm type 'W' does not match discriminant 'V'",
+   None,
+   "arm type 'W' does not match discriminant 'V'",
+   {tkb|variant V { A; B(usize); }
+variant W { A; B(usize); }
+fn f(x: V) { match x { W::A => {} _ => {} } }
+|tkb});
+  ("type_inf: unknown case 'V::Z'",
+   None,
+   "unknown case 'V::Z'",
+   {tkb|variant V { A; B(usize); }
+fn f(x: V) { match x { V::Z => {} _ => {} } }
+|tkb});
+  ("type_inf: variant case 'V::A' has no payload (2)",
+   None,
+   "variant case 'V::A' has no payload",
+   {tkb|variant V { A; B(usize); }
+fn f(x: V) { match x { V::A(y) => {} V::B(n) => {} } }
+|tkb});
+  ("type_inf: variant case 'V::B' must bind its payload",
+   None,
+   "variant case 'V::B' must bind its payload",
+   {tkb|variant V { A; B(usize); }
+fn f(x: V) { match x { V::B => {} V::A => {} } }
+|tkb});
+  ("type_inf: integer literal match arm cannot be used against a byte-slice",
+   None,
+   "integer literal match arm cannot be used against a byte-slice",
+   {tkb|fn f(x: []const u8) { match x { 1 => {} _ => {} } }
+|tkb});
+  ("type_inf: 'C' shadows a global constant of the same name (constant names are",
+   None,
+   "'C' shadows a global constant of the same name (constant names are",
+   {tkb|const C: usize = 1;
+variant V { A; B(usize); }
+fn f(x: V) { match x { V::A => {} V::B(C) => {} } }
+|tkb});
+  ("type_inf: per_cpu struct 'S' needs a cpu_authority struct to index it",
+   None,
+   "per_cpu struct 'S' needs a cpu_authority struct to index it",
+   {tkb|linear struct MachineStopped[stop: addr] { private owner: usize; }
+struct A { n: usize; }
+struct per_cpu S { a: A; }
+let mut g: [S; 2];
+fn f(s: borrow MachineStopped[k]) -> usize { let y: usize = stopped_read(s, g[0].a); return y; }
+|tkb});
+  ("type_inf: exception_entry 'e' frame 'Nope' is not a known struct",
+   Some "aarch64-none-elf",
+   "exception_entry 'e' frame 'Nope' is not a known struct",
+   exc_frame_src ^ {tkb|fn d(sp: usize) -> usize !{exception} { return sp; }
+exception_entry e { frame: Nope; dispatch: d; }
+|tkb});
+  ("type_inf: struct dma_fixed 'Buf' requires one nonempty fixed array field",
+   None,
+   "struct dma_fixed 'Buf' requires one nonempty fixed array field",
+   {tkb|struct no_copy TaskMutex { private word: usize; } struct no_copy SpinLock { private word: usize; }
+struct dma_fixed Buf { a: usize; b: usize; }
+private let mut buf: Buf align(64);
+fn f(d: *BufCpu) { let s = dma_begin_rx(d, Buf); }
+|tkb});
+  ("type_inf: struct dma_fixed 'Buf' requires one private mutable aligned global",
+   None,
+   "struct dma_fixed 'Buf' requires one private mutable aligned global",
+   {tkb|struct dma_fixed Buf { private bytes: [Nope; 4]; }
+private let mut buf: Buf;
+|tkb});
+  ("type_inf: static sort 'S' is not addr, a primitive integer, or an exhaustive enum",
+   None,
+   "static sort 'S' is not addr, a primitive integer, or an exhaustive enum",
+   {tkb|struct S { a: usize; }
+struct Own[s: S] { x: usize; }
+fn f() {}
+|tkb});
+  ("type_inf: static sort must be addr, a primitive integer, or an exhaustive enum,",
+   None,
+   "static sort must be addr, a primitive integer, or an exhaustive enum,",
+   {tkb|struct Own[s: u16be] { x: usize; }
+fn f() {}
+|tkb});
+  ("type_inf: singleton '@' requires an integer or pointer runtime type, got S",
+   None,
+   "singleton '@' requires an integer or pointer runtime type, got S",
+   {tkb|struct S { a: usize; }
+fn f(x: S @ n) {}
+|tkb});
+  ("type_inf: unknown static enum case 'E::Z'",
+   None,
+   "unknown static enum case 'E::Z'",
+   {tkb|enum E { A; B; }
+linear struct Own[s: E] { x: usize; }
+fn f(o: borrow Own[E::Z]) {}
+|tkb});
+  ("type_inf: static enum case 'E::A' cannot be used where an integer sort is required",
+   None,
+   "static enum case 'E::A' cannot be used where an integer sort is required",
+   {tkb|enum E { A; B; }
+linear struct Own[s: usize] { x: usize; }
+fn f(o: borrow Own[E::A]) {}
+|tkb});
+  ("type_inf: static name 'n' is used with inconsistent static sorts",
+   None,
+   "static name 'n' is used with inconsistent static sorts",
+   {tkb|linear struct Own[s: usize] { x: usize; }
+linear struct Tag[a: addr] { x: usize; }
+fn f(o: borrow Own[n], t: borrow Tag[n]) {}
+|tkb});
+  ("type_inf: borrow is only valid on a reference, raw/aligned pointer, slice,",
+   None,
+   "borrow is only valid on a reference, raw/aligned pointer, slice,",
+   {tkb|fn f(x: borrow usize) {}
+|tkb});
+  ("type_inf: borrow mut is only valid on an affine/linear indexed runtime owner",
+   None,
+   "borrow mut is only valid on an affine/linear indexed runtime owner",
+   {tkb|linear struct Own[s: usize] { x: usize; }
+fn f(x: borrow mut usize) {}
+|tkb});
+  ("type_inf: stable owner containers cannot be passed by value; pass a pointer to",
+   None,
+   "stable owner containers cannot be passed by value; pass a pointer to",
+   {tkb|linear view P;
+struct S { private value: Place(P); }
+fn f(s: S) {}
+|tkb});
+  ("type_inf: a variant must be the entire function parameter type in Slice 3",
+   None,
+   "a variant must be the entire function parameter type in Slice 3",
+   {tkb|linear view V;
+linear struct O[n: usize] { x: usize; }
+variant W { A; B; }
+linear opaque struct T;
+fn f(p: *W, v: W) { unsafe { *p = v; } }
+|tkb});
+  ("type_inf: a tuple cannot live behind a pointer or inside an array/slice: tuples",
+   None,
+   "a tuple cannot live behind a pointer or inside an array/slice: tuples",
+   {tkb|fn f(x: *(usize, usize)) {}
+|tkb});
+  ("type_inf: borrow/sink is only valid in function parameter types",
+   None,
+   "borrow/sink is only valid in function parameter types",
+   {tkb|struct S { a: borrow *usize; }
+|tkb});
+  ("type_inf: an erased view cannot live inside a runtime container or function",
+   None,
+   "an erased view cannot live inside a runtime container or function",
+   {tkb|linear view V;
+fn f(x: usize) -> *V { return 0; }
+|tkb});
+  ("type_inf: a variant cannot live inside another runtime container in Slice 3",
+   None,
+   "a variant cannot live inside another runtime container in Slice 3",
+   {tkb|variant W { A; B; }
+fn f(x: usize) -> *W { return 0; }
+|tkb});
+  ("type_inf: an existential let binding must package an indexed runtime owner,",
+   None,
+   "an existential let binding must package an indexed runtime owner,",
+   {tkb|linear struct Own[n: usize] { x: usize; }
+fn f() { let x: exists n: usize. usize = 1; }
+|tkb});
+  ("type_inf: unknown erased view 'Nope'",
+   None,
+   "unknown erased view 'Nope'",
+   {tkb|fn f() { let v = view Nope; }
+|tkb});
+  ("type_inf: stable owner container storage must be a private mutable global, not a",
+   None,
+   "stable owner container storage must be a private mutable global, not a",
+   {tkb|linear view P;
+struct S { private value: Place(P); }
+fn f() { let x: S; }
+|tkb});
+  ("type_inf: pointer return annotation '@ E::A': a region annotation must name a",
+   None,
+   "pointer return annotation '@ E::A': a region annotation must name a",
+   {tkb|enum E { A; }
+linear struct Own[n: usize] { x: usize; }
+fn f(o: borrow Own[n]) -> *usize @ E::A { return 0; }
+|tkb});
+  ("type_inf: stable owner containers cannot be returned by value",
+   None,
+   "stable owner containers cannot be returned by value",
+   {tkb|linear view P;
+struct S { private value: Place(P); }
+fn f() -> S {}
+|tkb});
+  ("type_inf: stable owner containers cannot be returned by value (2)",
+   None,
+   "stable owner containers cannot be returned by value",
+   {tkb|linear view P;
+struct S { private value: Place(P); }
+extern fn f() -> S;
+|tkb});
+  ("type_inf: stable owner container global 'g' must be mutable",
+   None,
+   "stable owner container global 'g' must be mutable",
+   {tkb|linear view P;
+struct S { private value: Place(P); }
+private let g: S;
+|tkb});
+  ("type_inf: stable owner container global 'g' must use zero-initialized storage",
+   None,
+   "stable owner container global 'g' must use zero-initialized storage",
+   {tkb|linear view P;
+struct S { private value: Place(P); }
+private let mut g: S = 0;
+|tkb});
+  ("type_inf: global 'g' cannot contain stable owner storage inside another value",
+   None,
+   "global 'g' cannot contain stable owner storage inside another value",
+   {tkb|linear view P;
+struct S { private value: Place(P); }
+let mut g: [[S; 2]; 2];
+|tkb});
+  ("type_inf: global 'g' cannot hold a singleton value in Slice 1",
+   None,
+   "global 'g' cannot hold a singleton value in Slice 1",
+   {tkb|let g: usize @ 3 = 3;
+|tkb});
+  ("type_inf: indexed owner field 'O.z' cannot nest a singleton inside storage",
+   None,
+   "indexed owner field 'O.z' cannot nest a singleton inside storage",
+   {tkb|linear struct O[n: usize] { x: usize; y: usize @ n; z: [usize @ n; 2]; }
+|tkb});
+  ("type_inf: variant payload 'V::A' cannot contain stable owner storage",
+   None,
+   "variant payload 'V::A' cannot contain stable owner storage",
+   {tkb|linear view P;
+struct S { private value: Place(P); }
+variant V { A(S); }
+|tkb});
+  ("type_inf: variant payload 'V::A' cannot be an indexed owner struct; aggregate",
+   None,
+   "variant payload 'V::A' cannot be an indexed owner struct; aggregate",
+   {tkb|linear struct O[n: usize] { x: usize; }
+variant V { A(O); }
+|tkb});
+  ("type_inf: variant payload 'V::A' cannot be an array in Slice 3; pass a slice or",
+   None,
+   "variant payload 'V::A' cannot be an array in Slice 3; pass a slice or",
+   {tkb|variant V { A([usize; 2]); }
+|tkb});
+  ("type_inf: existential payload 'V::A' must package an indexed runtime owner,",
+   None,
+   "existential payload 'V::A' must package an indexed runtime owner,",
+   {tkb|variant V { A(exists n: usize. usize); }
+|tkb});
+  ("type_inf: exception_entry 'e' is missing required key 'frame'",
+   Some "aarch64-none-elf",
+   "exception_entry 'e' is missing required key 'frame'",
+   exc_frame_src ^ {tkb|fn d(sp: usize) -> usize !{exception} { return sp; }
+exception_entry e { dispatch: d; }
+|tkb});
+  ("type_inf: exception_entry 'e' dispatch target 'S' is a struct, not a function",
+   Some "aarch64-none-elf",
+   "exception_entry 'e' dispatch target 'S' is a struct, not a function",
+   exc_frame_src ^ {tkb|struct S { a: usize; }
+exception_entry e { frame: ExcFrame; dispatch: S; }
+|tkb});
+  ("type_inf: exception_entry 'e' dispatch target 'nope' is not defined",
+   Some "aarch64-none-elf",
+   "exception_entry 'e' dispatch target 'nope' is not defined",
+   exc_frame_src ^ {tkb|exception_entry e { frame: ExcFrame; dispatch: nope; }
+|tkb});
+  ("type_inf: exception_restore 'r' after_switch target 'S' is a struct, not a",
+   Some "aarch64-none-elf",
+   "exception_restore 'r' after_switch target 'S' is a struct, not a",
+   exc_frame_src ^ {tkb|struct S { a: usize; }
+exception_restore r { frame: ExcFrame; after_switch: S; }
+|tkb});
+  ("type_inf: loan_transfer functions cannot be used as runtime function pointers",
+   None,
+   "loan_transfer functions cannot be used as runtime function pointers",
+   {tkb|private fn t(x: usize) !{loan_transfer} {}
+fn f() { let p = t; }
+|tkb});
+  ("types: cannot pass unproven u16be where {0..<5} is required; use if (v >= 0 &&",
+   None,
+   "cannot pass unproven u16be where {0..<5} is required; use if (v >= 0 &&",
+   {tkb|fn g(x: usize) {}
+fn f(p: u16be) { let y: {0..<5 as u16be} = p; g(y); }
+|tkb});
+  ("types: cannot use a wire-endian {..<.. as u16be} value as a plain integer",
+   None,
+   "cannot use a wire-endian {..<.. as u16be} value as a plain integer",
+   {tkb|fn f(p: {0..<5 as u16be}) { let y: usize = p; }
+|tkb});
+  ("types: cannot use a wire-endian {..<.. as u32be} value as a plain integer",
+   None,
+   "cannot use a wire-endian {..<.. as u32be} value as a plain integer",
+   {tkb|fn g(x: usize) {}
+fn f(y: {0..<5 as u32be}) { g(y); }
+|tkb});
+  ("types: tuple arity mismatch: (",
+   None,
+   "tuple arity mismatch: (",
+   {tkb|fn f() { let x: (usize, usize) = (1, 2, 3); }
+|tkb});
+  ("types: view type mismatch: W vs V",
+   None,
+   "view type mismatch: W vs V",
+   {tkb|linear view V;
+linear view W;
+fn g(o: borrow V) {}
+fn f(o: borrow W) { g(o); }
+|tkb});
+  ("types: variant type mismatch: B vs A",
+   None,
+   "variant type mismatch: B vs A",
+   {tkb|variant A { X; }
+variant B { X; }
+fn g(o: A) {}
+fn f(o: B) { g(o); }
+|tkb});
+  ("types: infinite type: ",
+   None,
+   "infinite type: ",
+   {tkb|fn f() { let mut a; let t = (a, 1); a = t; }
+|tkb});
+  ("types: 'type' is only valid as a generic parameter's declared type; generics",
+   None,
+   "'type' is only valid as a generic parameter's declared type; generics",
+   {tkb|struct S { a: type; }
+|tkb});
+]
+
+let rejection_tests =
+  List.map (fun (name, target, fragment, src) ->
+    Alcotest.test_case name `Quick (fun () ->
+      match target with
+      | None -> expect_type_error fragment src ()
+      | Some triple ->
+          Target_info.configure ~pointer_bits:64 triple;
+          Fun.protect ~finally:Target_info.reset
+            (expect_type_error fragment src)))
+    rejection_cases
+(* END rejection cases *)
+
+(* BEGIN rejection cases by pass *)
+(* GitHub issue #2988: more programs for compile errors that no other test
+   made the compiler report, with the pass that has to refuse each. As in
+   rejection_cases, the fragment is part of the message of that refusal. *)
+type rejection_pass =
+  | Inferred            (* type inference and the checks on the common IR *)
+  | For_target of string
+  | With_regions        (* with the region built-ins *)
+  | To_code             (* through code generation *)
+  | External_entry of string (* through code generation, with this external entry *)
+  | In_policy_file      (* the program is an execution-model policy file *)
+  | As_device_file      (* a device protocol's file, through code generation *)
+  | As_device_user      (* a program that uses the device protocol of these tests *)
+  | In_protocol of string (* this text of the device protocol is replaced *)
+  | After_file of string (* a second file; this one is declared first *)
+let rejection_cases_by_pass = [
+  ("projected_lock: projected lock: recursive lock primitive",
+   Inferred,
+   "projected lock: recursive lock primitive",
+   atomic_word_fixture ^ {tkb|struct no_copy Mutex { private word: AtomicWord lockword(0, 1); }
+fn lock_cell(m: &Mutex @ address) !{locks, acquires(m)} {
+    lock_cell(m);
+}
+|tkb});
+  ("projected_lock: projected lock: the declared lock cell cannot be copied or cast",
+   Inferred,
+   "projected lock: the declared lock cell cannot be copied or cast",
+   atomic_word_fixture ^ {tkb|struct no_copy Mutex { private word: AtomicWord lockword(0, 1); }
+fn lock_cell(m: &Mutex @ address) !{locks, acquires(m)} {
+    let x = &m.word as usize;
+    while (atomic_word_compare_exchange(&m.word, 0, 1) == false) {}
+}
+|tkb});
+  ("projected_lock: projected lock: assignment in a lock primitive must name a local",
+   Inferred,
+   "projected lock: assignment in a lock primitive must name a local",
+   atomic_word_fixture ^ {tkb|struct no_copy Mutex { private word: AtomicWord lockword(0, 1); }
+struct G { other: usize; }
+fn lock_cell(m: &Mutex @ address, g: &mut G) !{locks, acquires(m)} {
+    g.other = 1;
+    while (atomic_word_compare_exchange(&m.word, 0, 1) == false) {}
+}
+|tkb});
+  ("projected_lock: projected lock: operation uses another lock cell",
+   Inferred,
+   "projected lock: operation uses another lock cell",
+   atomic_word_fixture ^ {tkb|struct no_copy Mutex { private word: AtomicWord lockword(0, 1); }
+struct no_copy Other { private word: AtomicWord; }
+fn lock_cell(m: &Mutex @ address, other: &Other) !{locks, acquires(m)} {
+    atomic_word_store(&other.word, 0);
+    while (atomic_word_compare_exchange(&m.word, 0, 1) == false) {}
+}
+|tkb});
+  ("projected_lock: projected lock: unresolved lock forwarding",
+   Inferred,
+   "projected lock: unresolved lock forwarding",
+   atomic_word_fixture ^ {tkb|struct no_copy Mutex { private word: AtomicWord lockword(0, 1); }
+fn helper(m: &Mutex @ address, n: usize) {}
+fn lock_cell(m: &Mutex @ address) !{locks, acquires(m)} {
+    helper(m, 1 + 1);
+    while (atomic_word_compare_exchange(&m.word, 0, 1) == false) {}
+}
+|tkb});
+  ("projected_lock: projected lock: call in a lock primitive needs a checked direct body",
+   Inferred,
+   "projected lock: call in a lock primitive needs a checked direct body",
+   atomic_word_fixture ^ {tkb|struct no_copy Mutex { private word: AtomicWord lockword(0, 1); }
+fn helper(m: &Mutex @ address) {}
+fn lock_cell(m: &Mutex @ address) !{locks, acquires(m)} {
+    let h = helper;
+    h(m);
+    while (atomic_word_compare_exchange(&m.word, 0, 1) == false) {}
+}
+|tkb});
+  ("projected_lock: projected lock: expression is outside the projected lock primitive rule",
+   Inferred,
+   "projected lock: expression is outside the projected lock primitive rule",
+   atomic_word_fixture ^ {tkb|struct no_copy Mutex { private word: AtomicWord lockword(0, 1); }
+fn lock_cell(m: &Mutex @ address) !{locks, acquires(m)} {
+    let x = sizeof(usize);
+    while (atomic_word_compare_exchange(&m.word, 0, 1) == false) {}
+}
+|tkb});
+  ("projected_lock: projected lock: statement is outside the projected lock primitive rule",
+   Inferred,
+   "projected lock: statement is outside the projected lock primitive rule",
+   atomic_word_fixture ^ {tkb|struct no_copy Mutex { private word: AtomicWord lockword(0, 1); }
+fn lock_cell(m: &Mutex @ address) !{locks, acquires(m)} {
+    for i: usize in 0..<1 {}
+    while (atomic_word_compare_exchange(&m.word, 0, 1) == false) {}
+}
+|tkb});
+  ("projected_lock: projected lock: owns_lock needs an indexed pin field",
+   With_regions,
+   "projected lock: owns_lock needs an indexed pin field",
+   atomic_word_fixture ^ {tkb|struct no_copy ProofMutex { private word: AtomicWord lockword(0, 1); }
+struct ProofRecord { mutex: ProofMutex; other: usize; }
+linear struct ProofOwner[p: addr, k: usize] {
+    private pin: usize owns_lock(region_pin_record, mutex);
+}
+fn keep(pin: sink RegionPin(ProofRecord)[p,k]) -> RegionPin(ProofRecord)[p,k] { return pin; }
+|tkb});
+  ("projected_lock: projected lock: owns_lock projection needs a field with a declared",
+   With_regions,
+   "projected lock: owns_lock projection needs a field with a declared lockword",
+   atomic_word_fixture ^ {tkb|struct no_copy ProofMutex { private word: AtomicWord lockword(0, 1); }
+struct ProofRecord { mutex: ProofMutex; other: usize; }
+linear struct ProofOwner[p: addr, k: usize] {
+    private pin: RegionPin(ProofRecord)[p,k] owns_lock(region_pin_record, other);
+}
+fn keep(pin: sink RegionPin(ProofRecord)[p,k]) -> RegionPin(ProofRecord)[p,k] { return pin; }
+|tkb});
+  ("projected_lock: projected lock: owns_lock needs an exact generated region pin projection",
+   With_regions,
+   "projected lock: owns_lock needs an exact generated region pin projection",
+   atomic_word_fixture ^ {tkb|struct no_copy ProofMutex { private word: AtomicWord lockword(0, 1); }
+struct ProofRecord { mutex: ProofMutex; other: usize; }
+linear struct ProofOwner[p: addr, k: usize] {
+    private pin: RegionPin(ProofRecord)[p,k] owns_lock(elsewhere, mutex);
+}
+fn keep(pin: sink RegionPin(ProofRecord)[p,k]) -> RegionPin(ProofRecord)[p,k] { return pin; }
+|tkb});
+  ("projected_lock: projected lock: checked lock transition requires the locks effect",
+   Inferred,
+   "projected lock: checked lock transition requires the locks effect",
+   atomic_word_fixture ^ {tkb|struct no_copy Mutex { private word: AtomicWord lockword(0, 1); }
+fn lock_cell(m: &Mutex @ address) !{acquires(m)} {
+    while (atomic_word_compare_exchange(&m.word, 0, 1) == false) {}
+}
+|tkb});
+  ("projected_lock: projected lock: lock transition needs no value result",
+   Inferred,
+   "projected lock: lock transition needs no value result",
+   atomic_word_fixture ^ {tkb|struct no_copy Mutex { private word: AtomicWord lockword(0, 1); }
+fn lock_cell(m: &Mutex @ address) -> usize !{locks, acquires(m)} {
+    while (atomic_word_compare_exchange(&m.word, 0, 1) == false) {}
+    return 1;
+}
+|tkb});
+  ("projected_lock: projected lock: lock transition parameter does not exist",
+   Inferred,
+   "projected lock: lock transition parameter does not exist",
+   atomic_word_fixture ^ {tkb|struct no_copy Mutex { private word: AtomicWord lockword(0, 1); }
+fn lock_cell(m: &Mutex @ address) !{locks, acquires(zz)} {
+    while (atomic_word_compare_exchange(&m.word, 0, 1) == false) {}
+}
+|tkb});
+  ("projected_lock: projected lock: lock transition parameter needs a declared lockword",
+   Inferred,
+   "projected lock: lock transition parameter needs a declared lockword",
+   atomic_word_fixture ^ {tkb|struct no_copy Mutex { private word: AtomicWord lockword(0, 1); }
+fn lock_cell(m: &Mutex @ address, n: usize) !{locks, acquires(n)} {
+    while (atomic_word_compare_exchange(&m.word, 0, 1) == false) {}
+}
+|tkb});
+  ("projected_lock: projected lock: a projected lock operation cannot escape as a function",
+   Inferred,
+   "projected lock: a projected lock operation cannot escape as a function value",
+   atomic_word_fixture ^ {tkb|struct no_copy Mutex { private word: AtomicWord lockword(0, 1); }
+fn lock_cell(m: &Mutex @ address) !{locks, acquires(m)} {
+    while (atomic_word_compare_exchange(&m.word, 0, 1) == false) {}
+}
+fn f() { let g = lock_cell; }
+|tkb});
+  ("projected_lock: projected lock: projected lock obligation escapes or reaches an",
+   With_regions,
+   "projected lock: projected lock obligation escapes or reaches an unmatched exit",
+   projected_lock_fixture ^ {tkb|fn wrong(pin: borrow RegionPin(ProofRecord)[p,k]) !{locks} {
+    lock_cell(&region_pin_record(pin).mutex);
+}
+|tkb});
+  ("projected_lock: projected lock: lock already held for this pin",
+   With_regions,
+   "projected lock: lock already held for this pin",
+   projected_lock_fixture ^ {tkb|fn wrong(pin: sink RegionPin(ProofRecord)[p,k]) -> RegionPin(ProofRecord)[p,k] !{locks} {
+    lock_cell(&region_pin_record(pin).mutex);
+    lock_cell(&region_pin_record(pin).mutex);
+    unlock_cell(&region_pin_record(pin).mutex);
+    return pin;
+}
+|tkb});
+  ("projected_lock: projected lock: transition requires the current pin's declared lock",
+   With_regions,
+   "projected lock: transition requires the current pin's declared lock projection",
+   projected_lock_fixture ^ {tkb|fn wrong(m: &ProofMutex @ address) !{locks} { lock_cell(m); unlock_cell(m); }
+|tkb});
+  ("projected_lock: projected lock: owner construction needs the same live pin's held lock",
+   With_regions,
+   "projected lock: owner construction needs the same live pin's held lock",
+   projected_lock_fixture ^ {tkb|fn wrong(pin: sink RegionPin(ProofRecord)[p,k], n: usize) -> ProofOwner[p,k] !{locks} {
+    let mut o: ProofOwner[p,k] = { pin };
+    return o;
+}
+|tkb});
+  ("projected_lock: projected lock: a projected owner pin must be borrowed or moved into a",
+   With_regions,
+   "projected lock: a projected owner pin must be borrowed or moved into a local obligation",
+   projected_lock_fixture ^ {tkb|fn keep(pin: sink RegionPin(ProofRecord)[p,k]) -> RegionPin(ProofRecord)[p,k] { return pin; }
+fn wrong(o: sink ProofOwner[p,k]) -> RegionPin(ProofRecord)[p,k] !{locks} {
+    return keep(o.pin);
+}
+|tkb});
+  ("projected_lock: projected lock: a short-circuit path changes the lock obligation",
+   With_regions,
+   "projected lock: a short-circuit path changes the lock obligation",
+   projected_lock_fixture ^ {tkb|fn use_owner(o: sink ProofOwner[p,k]) -> bool !{locks} {
+    let pin = o.pin;
+    unlock_cell(&region_pin_record(pin).mutex);
+    match region_unpin(pin) {
+        RegionUnpin(ProofRecord)::Unpinned => {}
+        RegionUnpin(ProofRecord)::Last(slot) => { region_slot_abandon(slot); }
+    }
+    return true;
+}
+fn wrong(pin: sink RegionPin(ProofRecord)[p,k], c: bool) !{locks} {
+    lock_cell(&region_pin_record(pin).mutex);
+    if (c && use_owner(mint(pin))) {}
+}
+|tkb});
+  ("projected_lock: projected lock: branches disagree on the projected lock obligation",
+   With_regions,
+   "projected lock: branches disagree on the projected lock obligation",
+   projected_lock_fixture ^ {tkb|fn wrong(pin: sink RegionPin(ProofRecord)[p,k], c: bool) -> RegionPin(ProofRecord)[p,k] !{locks} {
+    if (c) { lock_cell(&region_pin_record(pin).mutex); }
+    return pin;
+}
+|tkb});
+  ("projected_lock: projected lock: owner construction is outside checked control flow",
+   With_regions,
+   "projected lock: owner construction is outside checked control flow",
+   projected_lock_fixture ^ {tkb|fn wrong(pin: sink RegionPin(ProofRecord)[p,k]) -> ProofOwner[p,k] !{locks} {
+    lock_cell(&region_pin_record(pin).mutex);
+    return mint(pin);
+    let mut o: ProofOwner[p,k] = { pin };
+}
+|tkb});
+  ("projected_lock_decl: a function can declare one projected lock transition",
+   Inferred,
+   "a function can declare one projected lock transition",
+   atomic_word_fixture ^ {tkb|struct no_copy Mutex { private word: AtomicWord lockword(0, 1); }
+fn lock_cell(m: &Mutex @ address) !{locks, acquires(m), releases(m)} {
+    while (atomic_word_compare_exchange(&m.word, 0, 1) == false) {}
+}
+|tkb});
+  ("type_inf: cannot store an erased view through a pointer",
+   Inferred,
+   "cannot store an erased view through a pointer",
+   {tkb|linear view V;
+fn f(v: sink V) { let mut x; let p = &x; unsafe { *p = v; } }
+|tkb});
+  ("type_inf: cannot store a variant through a pointer",
+   Inferred,
+   "cannot store a variant through a pointer",
+   {tkb|variant R { A; B; }
+fn f(v: R) { let mut x; let p = &x; unsafe { *p = v; } }
+|tkb});
+  ("type_inf: cannot store a tuple through a pointer",
+   Inferred,
+   "cannot store a tuple through a pointer",
+   {tkb|fn f(v: (usize, usize)) { let mut x; let p = &x; unsafe { *p = v; } }
+|tkb});
+  ("type_inf: cannot store a linear value through a pointer",
+   Inferred,
+   "cannot store a linear value through a pointer",
+   {tkb|linear opaque struct Tok;
+fn f(v: sink *Tok) { let mut x; let p = &x; unsafe { *p = v; } }
+|tkb});
+  ("type_inf: cannot store an indexed owner through a pointer",
+   Inferred,
+   "cannot store an indexed owner through a pointer",
+   {tkb|affine struct Own[u: usize] { private x: usize; }
+fn f(v: sink Own[u]) { let mut x; let p = &x; unsafe { *p = v; } }
+|tkb});
+  ("type_inf: cannot store an erased view into an array/slice element",
+   Inferred,
+   "cannot store an erased view into an array/slice element",
+   {tkb|linear view V;
+fn f(v: sink V) { let mut x; let p = &x; unsafe { p[0] = v; } }
+|tkb});
+  ("type_inf: cannot store a variant into an array/slice element",
+   Inferred,
+   "cannot store a variant into an array/slice element",
+   {tkb|variant R { A; B; }
+fn f(v: R) { let mut x; let p = &x; unsafe { p[0] = v; } }
+|tkb});
+  ("type_inf: cannot store a tuple into an array/slice element",
+   Inferred,
+   "cannot store a tuple into an array/slice element",
+   {tkb|fn f(v: (usize, usize)) { let mut x; let p = &x; unsafe { p[0] = v; } }
+|tkb});
+  ("type_inf: cannot store an indexed owner into an array/slice element",
+   Inferred,
+   "cannot store an indexed owner into an array/slice element",
+   {tkb|affine struct Own[u: usize] { private x: usize; }
+fn f(v: sink Own[u]) { let mut x; let p = &x; unsafe { p[0] = v; } }
+|tkb});
+  ("type_inf: cannot store a linear value into a struct field",
+   Inferred,
+   "cannot store a linear value into a struct field",
+   {tkb|linear struct Lin[u: usize] { private x: usize; }
+linear struct S[a: usize] { f: exists n: usize. Lin[n]; }
+fn f(s: sink S[a], v: sink Lin[u]) -> S[a] { let mut t = s; t.f = v; return t; }
+|tkb});
+  ("type_inf: place_take expects",
+   Inferred,
+   "place_take expects",
+   {tkb|linear view G[lock: addr];
+private let lk: i32 = 0;
+fn take() -> G[&lk] { return unsafe { view G[&lk] }; }
+fn give(g: sink G[lock]) {}
+linear struct Pin[p: usize] { id: usize @ p; }
+struct Rec {
+    private count: usize guarded_by(lk);
+    private pin: Place(Pin[self]) guarded_by(lk);
+}
+private let mut recs: [Rec; 4];
+fn f() { let g = take(); place_take(g); give(g); }
+|tkb});
+  ("type_inf: place_is_full guard must be a bare",
+   Inferred,
+   "place_is_full guard must be a bare",
+   {tkb|linear view G[lock: addr];
+private let lk: i32 = 0;
+fn take() -> G[&lk] { return unsafe { view G[&lk] }; }
+fn give(g: sink G[lock]) {}
+linear struct Pin[p: usize] { id: usize @ p; }
+struct Rec {
+    private count: usize guarded_by(lk);
+    private pin: Place(Pin[self]) guarded_by(lk);
+}
+private let mut recs: [Rec; 4];
+fn f() { let g = take(); let b = place_is_full(take(), recs[0].pin); give(g); }
+|tkb});
+  ("type_inf: place_is_full target must be a struct field",
+   Inferred,
+   "place_is_full target must be a struct field",
+   {tkb|linear view G[lock: addr];
+private let lk: i32 = 0;
+fn take() -> G[&lk] { return unsafe { view G[&lk] }; }
+fn give(g: sink G[lock]) {}
+linear struct Pin[p: usize] { id: usize @ p; }
+struct Rec {
+    private count: usize guarded_by(lk);
+    private pin: Place(Pin[self]) guarded_by(lk);
+}
+private let mut recs: [Rec; 4];
+fn f() { let g = take(); let n: usize = 0; let b = place_is_full(g, n.pin); give(g); }
+|tkb});
+  ("type_inf: place_is_full needs a guarded_by place",
+   Inferred,
+   "place_is_full needs a guarded_by place",
+   {tkb|linear view G[lock: addr];
+private let lk: i32 = 0;
+fn take() -> G[&lk] { return unsafe { view G[&lk] }; }
+fn give(g: sink G[lock]) {}
+linear struct Pin[p: usize] { id: usize @ p; }
+struct Rec {
+    private count: usize;
+    private pin: Place(Pin[self]) guarded_by(lk);
+}
+fn f(r: &mut Rec) { let g = take(); let b = place_is_full(g, r.count); give(g); }
+|tkb});
+  ("type_inf: place_is_full expects 2 arguments",
+   Inferred,
+   "place_is_full expects 2 arguments",
+   {tkb|linear view G[lock: addr];
+private let lk: i32 = 0;
+fn take() -> G[&lk] { return unsafe { view G[&lk] }; }
+fn give(g: sink G[lock]) {}
+linear struct Pin[p: usize] { id: usize @ p; }
+struct Rec {
+    private count: usize guarded_by(lk);
+    private pin: Place(Pin[self]) guarded_by(lk);
+}
+private let mut recs: [Rec; 4];
+fn f() { let g = take(); let b = place_is_full(g); give(g); }
+|tkb});
+  ("type_inf: guard must be a bare linear guard binding",
+   Inferred,
+   "guard must be a bare linear guard binding",
+   {tkb|linear view G[lock: addr];
+private let lk: i32 = 0;
+fn take() -> G[&lk] { return unsafe { view G[&lk] }; }
+fn give(g: sink G[lock]) {}
+linear struct Pin[p: usize] { id: usize @ p; }
+struct Rec {
+    private count: usize guarded_by(lk);
+    private pin: Place(Pin[self]) guarded_by(lk);
+}
+private let mut recs: [Rec; 4];
+fn f() { let g = take(); let r = place_take(take(), recs[0].pin); give(g); }
+|tkb});
+  ("type_inf: target must be a struct field",
+   Inferred,
+   "target must be a struct field",
+   {tkb|linear view G[lock: addr];
+private let lk: i32 = 0;
+fn take() -> G[&lk] { return unsafe { view G[&lk] }; }
+fn give(g: sink G[lock]) {}
+linear struct Pin[p: usize] { id: usize @ p; }
+struct Rec {
+    private count: usize guarded_by(lk);
+    private pin: Place(Pin[self]) guarded_by(lk);
+}
+private let mut recs: [Rec; 4];
+fn f() { let g = take(); let n: usize = 0; let r = place_take(g, n.pin); give(g); }
+|tkb});
+  ("type_inf: is not a place; place_take requires",
+   Inferred,
+   "is not a place; place_take requires",
+   {tkb|linear view G[lock: addr];
+private let lk: i32 = 0;
+fn take() -> G[&lk] { return unsafe { view G[&lk] }; }
+fn give(g: sink G[lock]) {}
+linear struct Pin[p: usize] { id: usize @ p; }
+struct Rec {
+    private count: usize guarded_by(lk);
+    private pin: Place(Pin[self]) guarded_by(lk);
+}
+private let mut recs: [Rec; 4];
+fn f() { let g = take(); let r = place_take(g, recs[0].count); give(g); }
+|tkb});
+  ("type_inf: second argument must be a guarded_by place field",
+   Inferred,
+   "second argument must be a guarded_by place field",
+   {tkb|linear view G[lock: addr];
+private let lk: i32 = 0;
+fn take() -> G[&lk] { return unsafe { view G[&lk] }; }
+fn give(g: sink G[lock]) {}
+linear struct Pin[p: usize] { id: usize @ p; }
+struct Rec {
+    private count: usize guarded_by(lk);
+    private pin: Place(Pin[self]) guarded_by(lk);
+}
+private let mut recs: [Rec; 4];
+fn f() { let g = take(); let n: usize = 0; let r = place_take(g, n); give(g); }
+|tkb});
+  ("type_inf: a variant cannot be nested below",
+   Inferred,
+   "a variant cannot be nested below",
+   {tkb|variant R { A; B; }
+fn f() { let t = ((R::A, 1), 2); }
+|tkb});
+  ("type_inf: a stable owner container cannot be nested in a runtime tuple",
+   Inferred,
+   "a stable owner container cannot be nested in a runtime tuple",
+   {tkb|linear view G[lock: addr];
+linear struct Run[run: usize] { id: usize @ run; }
+struct Cell {
+    private mutex: i32;
+    private value: Place(exists run: usize. Run[run]);
+}
+private let mut cell: Cell;
+fn f() { let t = (unsafe { cell }, 1); }
+|tkb});
+  ("type_inf: guard must be a bare linear guard binding (2)",
+   Inferred,
+   "guard must be a bare linear guard binding",
+   {tkb|linear view G[lock: addr];
+linear struct Run[run: usize] { id: usize @ run; }
+struct Cell {
+    private mutex: i32;
+    private value: Place(exists run: usize. Run[run]);
+}
+fn lock(m: *i32 @ l) -> G[l] { return unsafe { view G[l] }; }
+fn unlock(g: sink G[l], m: *i32 @ l) {}
+fn f(cell: &mut Cell) { let g = lock(&cell.mutex); let r = place_take(lock(&cell.mutex), &cell.mutex, cell.value); unlock(g, &cell.mutex); }
+|tkb});
+  ("type_inf: is not a place; place_take requires (2)",
+   Inferred,
+   "is not a place; place_take requires",
+   {tkb|linear view G[lock: addr];
+linear struct Run[run: usize] { id: usize @ run; }
+struct Cell {
+    private mutex: i32;
+    private value: Place(exists run: usize. Run[run]);
+    private n: usize;
+}
+fn lock(m: *i32 @ l) -> G[l] { return unsafe { view G[l] }; }
+fn unlock(g: sink G[l], m: *i32 @ l) {}
+fn f(cell: &mut Cell) { let g = lock(&cell.mutex); let r = place_take(g, &cell.mutex, cell.n); unlock(g, &cell.mutex); }
+|tkb});
+  ("type_inf: second argument must be the address of a mutex field",
+   Inferred,
+   "second argument must be the address of a mutex field",
+   {tkb|linear view G[lock: addr];
+linear struct Run[run: usize] { id: usize @ run; }
+struct Cell {
+    private mutex: i32;
+    private value: Place(exists run: usize. Run[run]);
+}
+fn lock(m: *i32 @ l) -> G[l] { return unsafe { view G[l] }; }
+fn unlock(g: sink G[l], m: *i32 @ l) {}
+fn f(cell: &mut Cell) { let g = lock(&cell.mutex); let m = &cell.mutex; let r = place_take(g, m, cell.value); unlock(g, &cell.mutex); }
+|tkb});
+  ("type_inf: third argument must be a stable struct field",
+   Inferred,
+   "third argument must be a stable struct field",
+   {tkb|linear view G[lock: addr];
+linear struct Run[run: usize] { id: usize @ run; }
+struct Cell {
+    private mutex: i32;
+    private value: Place(exists run: usize. Run[run]);
+}
+fn lock(m: *i32 @ l) -> G[l] { return unsafe { view G[l] }; }
+fn unlock(g: sink G[l], m: *i32 @ l) {}
+fn f(cell: &mut Cell) { let g = lock(&cell.mutex); let n: usize = 0; let r = place_take(g, &cell.mutex, n); unlock(g, &cell.mutex); }
+|tkb});
+  ("type_inf: unknown struct type",
+   Inferred,
+   "unknown struct type",
+   {tkb|linear opaque struct Tok;
+fn f(p: *Tok) { unsafe { p.x = 1; } }
+|tkb});
+  ("type_inf: unknown struct type (2)",
+   Inferred,
+   "unknown struct type",
+   {tkb|linear opaque struct Tok;
+fn f(p: *Tok) -> usize { return unsafe { p.x }; }
+|tkb});
+  ("type_inf: unknown struct type (3)",
+   Inferred,
+   "unknown struct type",
+   {tkb|linear opaque struct Tok;
+fn f(p: *Tok) { let q = unsafe { &p.x }; }
+|tkb});
+  ("type_inf: cannot be assigned through a field without CPU authority",
+   Inferred,
+   "cannot be assigned through a field without CPU authority",
+   {tkb|struct no_copy TaskMutex { private word: usize; } struct no_copy SpinLock { private word: usize; }
+struct dma_fixed S { private bytes: [u8; 1088]; }
+private let mut s_g: S align(64);
+fn f(p: &mut S) { p.bytes = p.bytes; }
+|tkb});
+  ("type_inf: has no known byte extent",
+   Inferred,
+   "has no known byte extent",
+   {tkb|struct no_copy TaskMutex { private word: usize; } struct no_copy SpinLock { private word: usize; }
+struct dma_fixed S { private bytes: [E; 16]; }
+private let mut s_g: S align(64);
+struct E { a: u8; }
+|tkb});
+  ("type_inf: has no cache-maintenance contract on this target",
+   For_target "riscv64-unknown-none-elf",
+   "has no cache-maintenance contract on this target",
+   {tkb|struct no_copy TaskMutex { private word: usize; } struct no_copy SpinLock { private word: usize; }
+struct dma_fixed S { private bytes: [u8; 1088]; }
+private let mut s_g: S align(64);
+|tkb});
+  ("type_inf: expects a DmaDeviceSpan",
+   Inferred,
+   "expects a DmaDeviceSpan",
+   {tkb|struct no_copy TaskMutex { private word: usize; } struct no_copy SpinLock { private word: usize; }
+struct dma_fixed S { private bytes: [u8; 1088]; }
+private let mut s_g: S align(64);
+fn f() -> usize { return dma_span_length(5); }
+|tkb});
+  ("type_inf: expects one DmaDeviceSpan",
+   Inferred,
+   "expects one DmaDeviceSpan",
+   {tkb|struct no_copy TaskMutex { private word: usize; } struct no_copy SpinLock { private word: usize; }
+struct dma_fixed S { private bytes: [u8; 1088]; }
+private let mut s_g: S align(64);
+fn f() -> usize { return dma_span_length(5, 6); }
+|tkb});
+  ("type_inf: must be exchanged at its compiler-created global place",
+   Inferred,
+   "must be exchanged at its compiler-created global place",
+   {tkb|struct no_copy TaskMutex { private word: usize; } struct no_copy SpinLock { private word: usize; }
+struct dma_fixed S { private bytes: [u8; 64]; }
+private let mut s_g: S align(64);
+linear view G[lock: addr];
+fn lock(m: &SpinLock @ l) -> G[l] { return unsafe { view G[l] }; }
+fn unlock(g: sink G[l]) {}
+fn f(c: &mut SSlot) { let g = lock(&c.mutex); let r = place_take(g, &c.mutex, c.value); unlock(g); }
+|tkb});
+  ("type_inf: requires a private array field",
+   Inferred,
+   "requires a private array field",
+   {tkb|struct no_copy TaskMutex { private word: usize; } struct no_copy SpinLock { private word: usize; }
+struct dma_fixed S { bytes: [u8; 64]; }
+|tkb});
+  ("type_inf: is not an indexed runtime struct",
+   Inferred,
+   "is not an indexed runtime struct",
+   {tkb|struct S { x: usize; }
+fn f(o: &mut S[0]) {}
+|tkb});
+  ("type_inf: scoped callbacks permit borrowed indexed owners",
+   Inferred,
+   "scoped callbacks permit borrowed indexed owners",
+   {tkb|linear struct O[p: usize] { private x: usize; }
+fn f(cb: fn !{}(borrow O[p], O[q]) -> void) {}
+|tkb});
+  ("type_inf: scoped callbacks cannot return ownership or authority",
+   Inferred,
+   "scoped callbacks cannot return ownership or authority",
+   {tkb|linear struct O[p: usize] { private x: usize; }
+fn f(cb: fn !{}(borrow O[p]) -> O[p]) {}
+|tkb});
+  ("type_inf: an owner prefix invariant cannot be mutably borrowed",
+   Inferred,
+   "an owner prefix invariant cannot be mutably borrowed",
+   {tkb|linear struct Owner[p: addr] { private x: usize; }
+linear struct Packet[p: addr] { private owner: Owner[p]; private len: usize; } requires init(bytes(owner)[0..<len])
+fn f(k: borrow mut Packet[p]) {}
+|tkb});
+  ("type_inf: must wrap the entire function parameter type",
+   Inferred,
+   "must wrap the entire function parameter type",
+   {tkb|struct S { x: usize; }
+fn f(t: (&S, usize)) {}
+|tkb});
+  ("type_inf: duplicate existential",
+   Inferred,
+   "duplicate existential",
+   {tkb|linear struct O[p: usize] { private x: usize; }
+variant R { G(exists n: usize. O[n]); N; }
+fn f() { let o: exists n: usize. exists n: usize. O[n]; }
+|tkb});
+  ("type_inf: stable owner container storage must be a private mutable global",
+   Inferred,
+   "stable owner container storage must be a private mutable global",
+   {tkb|linear struct Run[run: usize] { id: usize @ run; }
+struct Cell { private mutex: i32; private value: Place(exists run: usize. Run[run]); }
+variant R { A; B; }
+fn f(r: R) { let mut c: Cell = match r { R::A => { 1 } R::B => { 2 } }; }
+|tkb});
+  ("type_inf: an owner prefix field must hold an indexed linear owner",
+   Inferred,
+   "an owner prefix field must hold an indexed linear owner",
+   {tkb|linear struct Packet[p: addr] { private owner: usize; private len: usize; } requires init(bytes(owner)[0..<len])
+|tkb});
+  ("type_inf: an owner prefix extent field must have type usize",
+   Inferred,
+   "an owner prefix extent field must have type usize",
+   {tkb|linear struct Owner[p: addr] { private x: usize; }
+linear struct Packet[p: addr] { private owner: Owner[p]; private len: u8; } requires init(bytes(owner)[0..<len])
+|tkb});
+  ("type_inf: cannot contain stable owner storage",
+   Inferred,
+   "cannot contain stable owner storage",
+   {tkb|linear struct Run[run: usize] { id: usize @ run; }
+struct Cell { private mutex: i32; private value: Place(exists run: usize. Run[run]); }
+linear struct W[a: usize] { private c: Cell; }
+|tkb});
+  ("type_inf: cannot hold a nested linear value",
+   Inferred,
+   "cannot hold a nested linear value",
+   {tkb|linear opaque struct Tok;
+linear struct W[a: usize] { private c: *[*Tok; 2]; }
+|tkb});
+  ("type_inf: cannot hold a tuple",
+   Inferred,
+   "cannot hold a tuple",
+   {tkb|linear struct W[a: usize] { private c: *[(usize, usize); 2]; }
+|tkb});
+  ("type_inf: must declare at least one case",
+   Inferred,
+   "must declare at least one case",
+   {tkb|variant V { }
+|tkb});
+  ("type_inf: is not in scope",
+   Inferred,
+   "is not in scope",
+   {tkb|linear struct O[p: usize] { private x: usize; }
+let x: usize = sizeof(O[q]);
+|tkb});
+  ("type_inf: authority-derived guard returns require a linear indexed owner or view",
+   Inferred,
+   "authority-derived guard returns require a linear indexed owner or view",
+   {tkb|struct S { x: usize; }
+affine struct A[p: addr] { private x: usize; }
+fn f(g: borrow A[p]) -> A[p] @ p { return g; }
+|tkb});
+  ("type_inf: not a global address",
+   Inferred,
+   "not a global address",
+   {tkb|linear struct G[p: addr] { private x: usize; }
+struct W { x: usize; }
+private let w: W = { 1 };
+fn f(g: borrow G[&w]) -> G[&w] @ &w { return { 1 }; }
+|tkb});
+  ("type_inf: require a Takibi function body",
+   Inferred,
+   "require a Takibi function body",
+   {tkb|linear struct G[p: addr] { private x: usize; }
+extern fn f(g: borrow G[p]) -> G[p] @ p;
+|tkb});
+  ("type_inf: a Place field guarded by a lock holds linear content",
+   Inferred,
+   "a Place field guarded by a lock holds linear content",
+   {tkb|struct no_copy SpinLock { private word: usize; }
+private let mut lk: SpinLock;
+struct Cell { private value: Place(usize) guarded_by(lk); }
+fn f() { let p = unsafe { &lk }; }
+|tkb});
+  ("type_inf: tail cannot use before, after_switch, or dispatch_stack",
+   For_target "aarch64-none-elf",
+   "tail cannot use before, after_switch, or dispatch_stack",
+   exc_frame_src ^ {tkb|extern fn tail_target();
+extern symbol other_stack;
+fn my_before() {}
+exception_entry e { frame: ExcFrame; tail: tail_target; before: my_before; }
+|tkb});
+  ("type_inf: is not defined",
+   Inferred,
+   "is not defined",
+   exc_frame_src ^ {tkb|const SHIFT: usize = 12;
+fn d(sp: usize) -> usize !{exception} { return sp; }
+exception_entry e { frame: ExcFrame; dispatch: d; stack_guard_shift: SHIFT; stack_guard_stack: nope; stack_guard_handler: d; }
+|tkb});
+  ("type_inf: is overloaded, which a raw branch cannot resolve",
+   For_target "aarch64-none-elf",
+   "is overloaded, which a raw branch cannot resolve",
+   exc_frame_src ^ {tkb|fn d(sp: usize) -> usize !{exception} { return sp; }
+fn d(sp: u32) -> usize !{exception} { return 0; }
+exception_entry e { frame: ExcFrame; dispatch: d; }
+|tkb});
+  ("type_inf: requires a struct or array type annotation",
+   Inferred,
+   "requires a struct or array type annotation",
+   {tkb|let x: usize = { 1 };
+|tkb});
+  ("type_inf: cannot unify",
+   Inferred,
+   "cannot unify",
+   {tkb|let a: u32 = 1;
+let x: *u8 = a;
+|tkb});
+  ("type_inf: dispatch target 'nope' is not defined",
+   Inferred,
+   "dispatch target 'nope' is not defined",
+   exc_frame_src ^ {tkb|exception_entry e { frame: ExcFrame; dispatch: nope; }
+|tkb});
+  ("type_inf: after_switch target 'nope' is not defined",
+   Inferred,
+   "after_switch target 'nope' is not defined",
+   exc_frame_src ^ {tkb|exception_restore r { frame: ExcFrame; after_switch: nope; }
+|tkb});
+  ("type_inf: owner prefix invariant needs a body-checked byte accessor",
+   Inferred,
+   "owner prefix invariant needs a body-checked byte accessor",
+   {tkb|linear struct Owner[p: addr] { private x: usize; }
+linear struct Packet[p: addr] { private owner: Owner[p]; private len: usize; } requires init(nope(owner)[0..<len])
+fn f() {}
+|tkb});
+  ("type_inf: lock_guard annotation requires a returned guard type",
+   Inferred,
+   "lock_guard annotation requires a returned guard type",
+   {tkb|fn take() !{lock_guard_30_x} { }
+|tkb});
+  ("type_inf: lock_guard annotation requires a linear returned guard type",
+   Inferred,
+   "lock_guard annotation requires a linear returned guard type",
+   {tkb|extern fn take() -> usize !{lock_guard_30_x};
+|tkb});
+  ("type_inf: scoped-callback entrances cannot be used as runtime function pointers",
+   Inferred,
+   "scoped-callback entrances cannot be used as runtime function pointers",
+   {tkb|linear struct O[p: usize] { private x: usize; }
+fn run(o: borrow O[p], cb: fn !{}(borrow O[p]) -> void) { cb(o); }
+fn take() { let g = run; }
+|tkb});
+  ("type_inf: irq_masking_guard annotation requires a returned guard type",
+   Inferred,
+   "irq_masking_guard annotation requires a returned guard type",
+   {tkb|fn take() !{irq_masking_guard} { }
+|tkb});
+  ("type_inf: handle_of_witness annotation requires a named struct return type",
+   Inferred,
+   "handle_of_witness annotation requires a named struct return type",
+   {tkb|fn take() -> usize !{handle_of_witness} { return 0; }
+|tkb});
+  ("type_inf: would erase projected initialization requirements",
+   With_regions,
+   "would erase projected initialization requirements",
+   {tkb|struct Pipe1513 { buffer: [u8; 64]; }
+private let mut pool1513: RegionPool(Pipe1513);
+fn publish1513(g: borrow RegionPoolGuard(Pipe1513)[b],
+               slot: sink RegionSlot(Pipe1513)[b, k]) -> RegionHandle(Pipe1513)
+        requires init_fields(region_slot_record(slot)) {
+    return region_give(g, slot);
+}
+fn wrap1513(g: borrow RegionPoolGuard(Pipe1513)[b],
+            slot: sink RegionSlot(Pipe1513)[b, k]) -> RegionHandle(Pipe1513) {
+    return publish1513(g, slot);
+}
+fn drop1513(g: borrow RegionPoolGuard(Pipe1513)[b], slot: sink RegionSlot(Pipe1513)[b, k]) {
+    region_free(g, slot);
+}
+fn take() { let g = wrap1513; }
+|tkb});
+  ("type_inf: lock_guard annotation requires a named returned guard type",
+   Inferred,
+   "lock_guard annotation requires a named returned guard type",
+   {tkb|extern fn take() !{lock_guard_30_x};
+|tkb});
+  ("type_inf: entry 'wrap1513' would erase projected",
+   With_regions,
+   "entry 'wrap1513' would erase projected",
+   {tkb|struct Pipe1513 { buffer: [u8; 64]; }
+private let mut pool1513: RegionPool(Pipe1513);
+fn publish1513(g: borrow RegionPoolGuard(Pipe1513)[b],
+               slot: sink RegionSlot(Pipe1513)[b, k]) -> RegionHandle(Pipe1513)
+        requires init_fields(region_slot_record(slot)) {
+    return region_give(g, slot);
+}
+fn wrap1513(g: borrow RegionPoolGuard(Pipe1513)[b],
+            slot: sink RegionSlot(Pipe1513)[b, k]) -> RegionHandle(Pipe1513) !{interrupt} {
+    return publish1513(g, slot);
+}
+fn drop1513(g: borrow RegionPoolGuard(Pipe1513)[b], slot: sink RegionSlot(Pipe1513)[b, k]) {
+    region_free(g, slot);
+}
+|tkb});
+  ("type_inf: cannot rebind a scoped callback parameter",
+   Inferred,
+   "cannot rebind a scoped callback parameter",
+   {tkb|linear struct O[p: usize] { private x: usize; }
+fn run(o: borrow O[p], cb: fn !{}(borrow O[p]) -> void, other: fn !{}(borrow O[p]) -> void) { cb = other; cb(o); }
+|tkb});
+  ("type_inf: cannot assign to borrowed value",
+   Inferred,
+   "cannot assign to borrowed value",
+   {tkb|linear struct T[n: usize] { private x: usize; }
+fn f(a: borrow mut T[n], b: borrow mut T[n]) { a = b; }
+|tkb});
+  ("type_inf: array storage of provenance loans is unsupported",
+   Inferred,
+   "array storage of provenance loans is unsupported",
+   {tkb|struct Row { x: usize; }
+fn view_of(r: &mut Row) -> *usize borrows(r -> r) { return &r.x; }
+fn f(r: &mut Row) { let p = view_of(r); let mut a: [*usize; 1] = { p }; }
+|tkb});
+  ("type_inf: tuple destructuring of provenance loans is unsupported",
+   Inferred,
+   "tuple destructuring of provenance loans is unsupported",
+   {tkb|struct Row { x: usize; }
+fn view_of(r: &mut Row) -> (*usize, usize) borrows(r -> r) { return (&r.x, 1); }
+fn f(r: &mut Row) { let (a, b) = view_of(r); }
+|tkb});
+  ("type_inf: foreach over provenance loans is unsupported",
+   Inferred,
+   "foreach over provenance loans is unsupported",
+   {tkb|struct Row { x: usize; }
+fn view_of(r: &mut Row) -> []*usize borrows(r -> r) { let mut a: [*usize; 1] = { &r.x }; return a[0..<1]; }
+fn f(r: &mut Row) { for p in view_of(r) {} }
+|tkb});
+  ("type_inf: record mutation requires one indexed authority argument",
+   Inferred,
+   "record mutation requires one indexed authority argument",
+   {tkb|linear view Auth[d: addr];
+fn change(a: sink Auth[d]) !{record_mutates_Auth} {}
+fn caller(p: *u8 @ d) { change(unsafe { view Auth[d] }); }
+|tkb});
+  ("type_inf: cannot take the address of variant 'v' here",
+   Inferred,
+   "cannot take the address of variant 'v' here",
+   {tkb|variant V { A; B; }
+fn take(p: borrow &V) {}
+fn f() { let mut v: V = V::A; take(unsafe { &v }); }
+|tkb});
+  ("type_inf: may block directly",
+   For_target "aarch64-none-elf",
+   "may block directly",
+   {tkb|struct cpu_authority Cpu638 { private id: {0..<2 as usize}; }
+struct per_cpu Store638 { value: usize; }
+private let mut stores638: [Store638; 2];
+private fn preempt_off_enter() -> Cpu638 !{} {
+  let mut cpu: Cpu638 = unsafe { { 0 } }; return cpu;
+}
+private fn preempt_off_exit() { }
+private fn preempt_off_available() -> bool { return true; }
+fn bad638() { preempt_off (cpu) { unsafe { interrupt_wait(); } } }
+|tkb});
+  ("type_inf: reaches a call with unknown effects via",
+   Inferred,
+   "reaches a call with unknown effects via",
+   {tkb|struct cpu_authority Cpu638 { private id: {0..<2 as usize}; }
+struct per_cpu Store638 { value: usize; }
+private let mut stores638: [Store638; 2];
+private fn preempt_off_enter() -> Cpu638 !{} {
+  let mut cpu: Cpu638 = unsafe { { 0 } }; return cpu;
+}
+private fn preempt_off_exit() { }
+private fn preempt_off_available() -> bool { return true; }
+fn deep(g: fn() -> void) { g(); }
+fn bad638(g: fn() -> void) { preempt_off (cpu) { deep(g); } }
+|tkb});
+  ("type_inf: debug_stopped function 'bad920' reaches a call with unknown effects",
+   Inferred,
+   "debug_stopped function 'bad920' reaches a call with unknown effects",
+   {tkb|fn helper920(g: fn() -> void) { g(); }
+fn bad920(g: fn() -> void) !{debug_stopped} { helper920(g); }
+|tkb});
+  ("type_inf: reaches a call with unknown effects via early",
+   Inferred,
+   "reaches a call with unknown effects via early",
+   {tkb|fn helper(g: fn() -> void) { g(); }
+fn early(g: fn() -> void) !{devices_unmapped} { helper(g); }
+|tkb});
+  ("type_inf: cannot take the address of variant 'w' here",
+   Inferred,
+   "cannot take the address of variant 'w' here",
+   {tkb|variant V { A; B; }
+fn take(p: borrow &V) {}
+fn f() { let mut v: V = V::A; take(unsafe { &v }); }
+fn g() { let mut w: V = V::A; take(unsafe { &w }); }
+|tkb});
+  ("type_inf: I/O submission and span access require named arguments",
+   For_target "x86_64-pc-linux-gnu",
+   "I/O submission and span access require named arguments",
+   {tkb|fn f(fd: usize) -> usize !{} { let mut a: [u8; 8]; let n = unsafe { io_readv(fd, io_read_span(a as []u8)) }; return n; }
+|tkb});
+  ("type_inf: 'nope' is not a variable in scope",
+   Inferred,
+   "'nope' is not a variable in scope",
+   owned_by_fixture ^ {tkb|fn touch() -> usize { return tick[nope.index]; }
+|tkb});
+  ("type_inf: is not proven below",
+   Inferred,
+   "is not proven below",
+   owned_by_fixture ^ {tkb|fn touch(slot: borrow Slot[0]) -> bool { return valid[slot.index * SETS + nope]; }
+|tkb});
+  ("type_inf: is not proven below (2)",
+   Inferred,
+   "is not proven below",
+   owned_by_fixture ^ {tkb|fn touch(slot: borrow Slot[0]) -> bool { return valid[slot.index * SETS + slot.index]; }
+|tkb});
+  ("type_inf: Unbound variable: nope",
+   Inferred,
+   "Unbound variable: nope",
+   {tkb|fn f() { nope = 1; }
+|tkb});
+  ("type_inf: it cannot be overloaded",
+   Inferred,
+   "it cannot be overloaded",
+   {tkb|struct S { x: usize; }
+fn mk() -> S { return { 1 }; }
+fn mk(v: usize) -> S { return { v }; }
+let g: S = mk();
+|tkb});
+  ("type_inf: its result must be a struct",
+   Inferred,
+   "its result must be a struct",
+   {tkb|fn mk() -> usize { return { 1 }; }
+let g: usize = mk();
+|tkb});
+  ("type_inf: needs an expected function type",
+   Inferred,
+   "needs an expected function type",
+   {tkb|fn g(x: usize) {}
+fn g(x: bool) {}
+fn f() { let h = g; }
+|tkb});
+  ("type_inf: target constant 'DMA_CACHE_LINE'",
+   For_target "riscv64-unknown-none-elf",
+   "target constant 'DMA_CACHE_LINE'",
+   {tkb|fn f() { let h = DMA_CACHE_LINE; }
+|tkb});
+  ("type_inf: array/slice index must be usize",
+   Inferred,
+   "array/slice index must be usize",
+   {tkb|fn f(b: {0..<4 as u32}) -> u8 { let mut a: [u8; 4]; return a[b]; }
+|tkb});
+  ("type_inf: raw-pointer index/offset must be isize",
+   Inferred,
+   "raw-pointer index/offset must be isize",
+   {tkb|fn f(p: *u8, b: {0..<4 as u32}) -> u8 { return unsafe { p[b] }; }
+|tkb});
+  ("type_inf: bulk access to S, which is or holds io storage",
+   Inferred,
+   "bulk access to S, which is or holds io storage",
+   {tkb|struct S { r: io u32; }
+fn f(a: []S, b: []S) -> bool { return slice_eq(a, b); }
+|tkb});
+  ("type_inf: a struct is initialized field by field",
+   Inferred,
+   "a struct is initialized field by field",
+   {tkb|struct S { x: usize; }
+fn f() { let s = 5 as S; }
+|tkb});
+  ("type_inf: cannot cast a stable owner container value",
+   Inferred,
+   "cannot cast a stable owner container value",
+   {tkb|linear struct Run[run: usize] { id: usize @ run; }
+struct Cell { private mutex: i32; private value: Place(exists run: usize. Run[run]); }
+private let mut cell: Cell;
+fn f() { let s = (unsafe { cell }) as usize; }
+|tkb});
+  ("type_inf: cannot cast [u8; 2..] to [u8; 8..]",
+   Inferred,
+   "cannot cast [u8; 2..] to [u8; 8..]",
+   {tkb|fn f(s: borrow [u8; 2..]) { let t = s as [u8; 8..]; }
+|tkb});
+  ("type_inf: cannot cast guarded field of type",
+   Inferred,
+   "cannot cast guarded field of type",
+   {tkb|struct no_copy SpinLock { private word: usize; }
+struct S { private mutex: SpinLock; private b: [u8; 4] guarded_by(mutex); }
+linear view G[lock: addr];
+fn lock(m: &SpinLock @ l) -> G[l] { return unsafe { view G[l] }; }
+fn unlock(g: sink G[l]) {}
+fn eat(p: borrow [u8; 8..]) {}
+fn f(s: &mut S) { let g = lock(&s.mutex); eat(guarded_ref(g, s.b) as [u8; 8..]); unlock(g); }
+|tkb});
+  ("type_inf: cannot cast a 2-byte string literal",
+   Inferred,
+   "cannot cast a 2-byte string literal",
+   {tkb|fn f() { let t = "ab" as [u8; 4..]; }
+|tkb});
+  ("type_inf: slice cast requires an array variable",
+   Inferred,
+   "slice cast requires an array variable",
+   {tkb|fn g() -> [u8; 4] { let a: [u8; 4]; return a; }
+fn f() { let t = g() as []u8; }
+|tkb});
+  ("type_inf: unknown case 'V::Nope'",
+   Inferred,
+   "unknown case 'V::Nope'",
+   {tkb|variant V { A(usize); B; }
+fn f() { let v = V::Nope(1); }
+|tkb});
+  ("type_inf: unknown struct 'E' in offsetof",
+   Inferred,
+   "unknown struct 'E' in offsetof",
+   {tkb|enum E { A; }
+fn f() -> usize { return offsetof(E, x); }
+|tkb});
+  ("type_inf: atomic_word_load expects 0 argument(s) after the cell",
+   Inferred,
+   "atomic_word_load expects 0 argument(s) after the cell",
+   {tkb|struct no_copy AtomicWord { private value: usize; }
+fn f(c: &AtomicWord) -> usize { return atomic_word_load(c, 1); }
+|tkb});
+  ("type_inf: publish_begin has no lowering for target",
+   For_target "thumbv7em-none-eabi",
+   "publish_begin has no lowering for target",
+   {tkb|struct publish Rec { seq: usize; v: usize; }
+fn f(r: &mut Rec) { let t = publish_begin(r); }
+|tkb});
+  ("type_inf: zero_fill expects 1 argument",
+   Inferred,
+   "zero_fill expects 1 argument",
+   {tkb|fn f() { let mut a: [u8; 4]; zero_fill(a, 1); }
+|tkb});
+  ("type_inf: borrow mut requires a bare mutable local",
+   Inferred,
+   "borrow mut requires a bare mutable local",
+   {tkb|linear struct O[p: usize] { private x: usize; }
+fn take(v: borrow mut O[p]) {}
+fn make() -> O[0] { let mut o: O[0] = { 1 }; return o; }
+fn f() { take(make()); }
+|tkb});
+  ("type_inf: cannot mutably borrow shared-borrow parameter",
+   Inferred,
+   "cannot mutably borrow shared-borrow parameter",
+   {tkb|linear struct O[p: usize] { private x: usize; }
+fn take(v: borrow mut O[p]) {}
+fn f(v: borrow O[p]) { take(v); }
+|tkb});
+  ("type_inf: cannot be assigned or copied as a whole",
+   Inferred,
+   "cannot be assigned or copied as a whole",
+   {tkb|linear struct Run[run: usize] { id: usize @ run; }
+struct Cell { private mutex: i32; private value: Place(exists run: usize. Run[run]); }
+private let mut cell: Cell;
+fn f() { unsafe { cell = cell; } }
+|tkb});
+  ("type_inf: through a pointer",
+   Inferred,
+   "through a pointer",
+   {tkb|linear struct Run[run: usize] { id: usize @ run; }
+struct Cell { private mutex: i32; private value: Place(exists run: usize. Run[run]); }
+fn f(a: *Cell, b: *Cell) { unsafe { *a = *b; } }
+|tkb});
+  ("type_inf: through an index",
+   Inferred,
+   "through an index",
+   {tkb|linear struct Run[run: usize] { id: usize @ run; }
+struct Cell { private mutex: i32; private value: Place(exists run: usize. Run[run]); }
+fn f(a: *Cell) { unsafe { a[0] = a[1]; } }
+|tkb});
+  ("type_inf: requires a mutable local or parameter",
+   Inferred,
+   "requires a mutable local or parameter",
+   {tkb|linear struct O[p: addr] { private x: usize; }
+linear struct C[p: addr] { private h: O[p]; }
+fn f(c: borrow mut C[p]) { c.h.x = 2; }
+|tkb});
+  ("type_inf: cannot be assigned directly",
+   Inferred,
+   "cannot be assigned directly",
+   {tkb|linear struct Run[run: usize] { id: usize @ run; }
+struct Cell { private mutex: i32; private value: Place(exists run: usize. Run[run]); }
+fn f(a: &mut Cell, b: &mut Cell) { a.value = b.value; }
+|tkb});
+  ("type_inf: cannot take or refill a field of a sealed DMA receive owner",
+   Inferred,
+   "cannot take or refill a field of a sealed DMA receive owner",
+   {tkb|linear opaque struct Token;
+linear struct Rx[p: addr] { private len: usize; private held: *Token; }
+fn rx_bytes(o: borrow Rx[p]) -> []const u8 ensures init(result[0..<result.len]) { return bs"ab"; }
+fn f(o: borrow mut Rx[p]) { let t = field_take(o.held); field_put(o.held, t); }
+|tkb});
+  ("type_inf: needs a clipped projection of the exact sealed DMA RX owner",
+   Inferred,
+   "needs a clipped projection of the exact sealed DMA RX owner",
+   {tkb|linear struct Rx[p: addr] { private len: usize; private raw: usize; }
+fn rx_bytes(o: borrow Rx[p]) -> []const u8 ensures init(result[0..<result.len]) { return bs"ab"; }
+|tkb});
+  ("type_inf: a cast cannot construct a sealed DMA receive owner",
+   Inferred,
+   "a cast cannot construct a sealed DMA receive owner",
+   {tkb|linear struct Rx[p: addr] { private len: usize; private raw: usize; }
+fn rx_bytes(o: borrow Rx[p]) -> []const u8 ensures init(result[0..<result.len]) { return bs"ab"; }
+fn f(k: borrow Rx[p], x: usize) { let o = unsafe { x as Rx[p] }; }
+|tkb});
+  ("type_inf: cannot assign a field of a sealed DMA receive owner",
+   Inferred,
+   "cannot assign a field of a sealed DMA receive owner",
+   {tkb|linear struct Rx[p: addr] { private len: usize; private raw: usize; }
+fn rx_bytes(o: borrow Rx[p]) -> []const u8 ensures init(result[0..<result.len]) { return bs"ab"; }
+fn f(o: borrow mut Rx[p]) { o.len = 1; }
+|tkb});
+  ("type_inf: cannot take a writable address of a sealed DMA receive owner field",
+   Inferred,
+   "cannot take a writable address of a sealed DMA receive owner field",
+   {tkb|linear struct Rx[p: addr] { private len: usize; private raw: usize; }
+fn rx_bytes(o: borrow Rx[p]) -> []const u8 ensures init(result[0..<result.len]) { return bs"ab"; }
+fn f(o: borrow mut Rx[p]) { let q = &o.len; }
+|tkb});
+  ("type_inf: cannot replace an owner's protected pin",
+   With_regions,
+   "cannot replace an owner's protected pin",
+   projected_lock_fixture ^ {tkb|fn f(a: borrow mut ProofOwner[p, k], b: borrow ProofOwner[p, k]) { a.pin = b.pin; }
+|tkb});
+  ("type_inf: cannot address an owner's protected pin",
+   With_regions,
+   "cannot address an owner's protected pin",
+   projected_lock_fixture ^ {tkb|fn f(a: borrow mut ProofOwner[p, k]) { let q = &a.pin; }
+|tkb});
+  ("type_inf: cannot take the address of indexed owner",
+   Inferred,
+   "cannot take the address of indexed owner",
+   {tkb|affine struct O[p: usize] { private x: usize; }
+fn f() { let mut o: O[0] = { 1 }; let q = &o; }
+|tkb});
+  ("type_inf: cannot be addressed",
+   Inferred,
+   "cannot be addressed",
+   {tkb|linear struct Run[run: usize] { id: usize @ run; }
+struct Cell { private mutex: i32; private value: Place(exists run: usize. Run[run]); }
+fn f(a: &mut Cell) { let q = &a.value; }
+|tkb});
+  ("type_inf: no field 'nope'",
+   Inferred,
+   "no field 'nope'",
+   {tkb|struct S { x: usize; }
+fn f(s: &mut S) { let q = &s.nope; }
+|tkb});
+  ("type_inf: a pointer's pointee can be viewed only as bytes",
+   Inferred,
+   "a pointer's pointee can be viewed only as bytes",
+   {tkb|struct H { x: u32; }
+fn f(h: &H) { let s = h as []u32; }
+|tkb});
+  ("type_inf: is shorter than the required minimum 8",
+   Inferred,
+   "is shorter than the required minimum 8",
+   {tkb|struct packed H { x: u32; }
+fn f(h: &H) { let s = h as [u8; 8..]; }
+|tkb});
+  ("type_inf: must be a field of a struct",
+   Inferred,
+   "must be a field of a struct",
+   {tkb|linear view G[lock: addr];
+fn f(g: borrow G[l], s: usize) { let x = guarded_ref(g, s.x); }
+|tkb});
+  ("type_inf: is a guarded_by place; use place_take or place_put",
+   Inferred,
+   "is a guarded_by place; use place_take or place_put",
+   {tkb|linear struct Run[run: usize] { id: usize @ run; }
+struct no_copy SpinLock { private word: usize; }
+private let mut lk: SpinLock;
+struct Cell { private value: Place(exists run: usize. Run[run]) guarded_by(lk); }
+linear view G[lock: addr];
+fn h() { let p = unsafe { &lk }; }
+fn f(g: borrow G[&lk], c: &mut Cell) { let x = guarded_ref(g, c.value); }
+|tkb});
+  ("type_inf: and this is not one of those authorities",
+   Inferred,
+   "and this is not one of those authorities",
+   {tkb|linear view Cur[i: addr];
+struct S { private n: usize guarded_by(Cur[self]); }
+fn f(g: usize, s: &mut S) { let x = guarded_ref(g, s.n); }
+|tkb});
+  ("type_inf: array [_; 2] expects 2 elements",
+   Inferred,
+   "array [_; 2] expects 2 elements",
+   {tkb|fn f() { let mut a: [u8; 2] = { 1 }; }
+|tkb});
+  ("type_inf: has 1 fields but literal",
+   Inferred,
+   "has 1 fields but literal",
+   {tkb|linear struct S[p: usize] { x: usize; }
+fn f() { let mut s: S[0] = { 1, 2 }; }
+|tkb});
+  ("type_inf: an owner prefix invariant needs a checked initializer",
+   Inferred,
+   "an owner prefix invariant needs a checked initializer",
+   {tkb|linear struct Owner[p: addr] { private x: usize; }
+linear struct Packet[p: addr] { private owner: Owner[p]; private len: usize; } requires init(nope(owner)[0..<len])
+fn f(o: sink Owner[p]) { let mut k: Packet[p]; k = { o, 0 }; }
+|tkb});
+  ("type_inf: struct literal requires `let mut s",
+   Inferred,
+   "struct literal requires `let mut s",
+   {tkb|struct S { x: usize; }
+fn f() { let s: S = { 1 }; }
+|tkb});
+  ("type_inf: requires a struct or array type annotation (2)",
+   Inferred,
+   "requires a struct or array type annotation",
+   {tkb|fn f() { let mut s: usize = { 1 }; }
+|tkb});
+  ("type_inf: must be a private mutable global, not a local value",
+   Inferred,
+   "must be a private mutable global, not a local value",
+   {tkb|linear struct Run[run: usize] { id: usize @ run; }
+struct Cell { private mutex: i32; private value: Place(exists run: usize. Run[run]); }
+private let mut cell: Cell;
+fn f() { let mut v = unsafe { cell }; }
+|tkb});
+  ("type_inf: cannot be destructured into an immutable binding",
+   Inferred,
+   "cannot be destructured into an immutable binding",
+   {tkb|struct S { x: usize; }
+fn g() -> (usize, S) { let mut s: S = { 1 }; return (1, s); }
+fn f() { let (a, b) = g(); }
+|tkb});
+  ("type_inf: needs a primitive integer n",
+   Inferred,
+   "needs a primitive integer n",
+   {tkb|enum E { A; B; }
+fn f(e: E) { match e as E { E::A => {} E::B => {} miss => {} } }
+|tkb});
+  ("type_inf: numeric enum case 'E::A' has no payload",
+   Inferred,
+   "numeric enum case 'E::A' has no payload",
+   {tkb|enum E: u8 { A = 0; B = 1; }
+fn f(n: u8) { match n as E { E::A(x) => {} E::B => {} miss => {} } }
+|tkb});
+  ("type_inf: arms must name variants of",
+   Inferred,
+   "arms must name variants of",
+   {tkb|enum E: u8 { A = 0; B = 1; }
+fn f(n: u8) { match n as E { E::A => {} E::B => {} 3 => {} miss => {} } }
+|tkb});
+  ("type_inf: does not match discriminant",
+   Inferred,
+   "does not match discriminant",
+   {tkb|enum E { A; B; }
+enum F { A; }
+fn f(e: E) { match e { F::A => {} _ => {} } }
+|tkb});
+  ("type_inf: numeric enum case 'E::A' has no payload (2)",
+   Inferred,
+   "numeric enum case 'E::A' has no payload",
+   {tkb|enum E { A; B; }
+fn f(e: E) { match e { E::A(x) => {} E::B => {} } }
+|tkb});
+  ("type_inf: cannot be used against enum discriminant",
+   Inferred,
+   "cannot be used against enum discriminant",
+   {tkb|enum E { A; B; }
+fn f(e: E) { match e { bs"a" => {} _ => {} } }
+|tkb});
+  ("type_inf: cannot be used against variant discriminant",
+   Inferred,
+   "cannot be used against variant discriminant",
+   {tkb|variant V { A; B; }
+fn f(v: V) { match v { bs"a" => {} _ => {} } }
+|tkb});
+  ("type_inf: cannot be used against a primitive integer discriminant",
+   Inferred,
+   "cannot be used against a primitive integer discriminant",
+   {tkb|fn f(n: u8) { match n { bs"a" => {} _ => {} } }
+|tkb});
+  ("type_inf: cannot be used against a byte-slice discriminant",
+   Inferred,
+   "cannot be used against a byte-slice discriminant",
+   {tkb|enum E { A; B; }
+fn f(s: borrow []const u8) { match s { E::A => {} _ => {} } }
+|tkb});
+  ("type_inf: 'C' shadows a global constant",
+   Inferred,
+   "'C' shadows a global constant",
+   {tkb|const C: usize = 1;
+fn f() { for C in 0..<4 {} }
+|tkb});
+  ("type_inf: 'C' shadows a global constant (2)",
+   Inferred,
+   "'C' shadows a global constant",
+   {tkb|const C: usize = 1;
+fn f(s: []u8) { for C in s {} }
+|tkb});
+  ("type_inf: the stride must be 1",
+   Inferred,
+   "the stride must be 1",
+   {tkb|linear struct Slot[unit: usize] { private index: {0..<4 as usize}; }
+private scratch let mut v: [bool; 8] owned_by(Slot.index, 2);
+|tkb});
+  ("type_inf: the stride must be an integer literal",
+   Inferred,
+   "the stride must be an integer literal",
+   {tkb|linear struct Slot[unit: usize] { private index: {0..<4 as usize}; }
+private let mut v: [bool; 8] owned_by(Slot.index, 0);
+|tkb});
+  ("type_inf: only a `let mut` array global can be owned",
+   Inferred,
+   "only a `let mut` array global can be owned",
+   {tkb|linear struct Slot[unit: usize] { private index: {0..<4 as usize}; }
+private let mut v: usize owned_by(Slot.index, 1);
+|tkb});
+  ("type_inf: is the stop authority stopped_read accepts",
+   Inferred,
+   "is the stop authority stopped_read accepts",
+   {tkb|struct MachineStopped { private x: usize; }
+|tkb});
+  ("type_inf: cannot hold per-CPU storage",
+   Inferred,
+   "cannot hold per-CPU storage",
+   {tkb|struct cpu_authority Cpu { private id: {0..<2 as usize}; }
+struct per_cpu St { value: usize; }
+struct S { c: St; }
+|tkb});
+  ("type_inf: cannot carry the CPU authority",
+   Inferred,
+   "cannot carry the CPU authority",
+   {tkb|struct cpu_authority Cpu { private id: {0..<2 as usize}; }
+variant V { A(Cpu); B; }
+|tkb});
+  ("type_inf: staged publish_copy requires direct addresses",
+   Inferred,
+   "staged publish_copy requires direct addresses",
+   {tkb|struct publish Ev { seq: usize; a: usize; }
+struct W { e: Ev; }
+fn f(w: *W, out: &mut Ev, tmp: &mut Ev) -> usize { return unsafe { publish_copy(&w[0].e, out, tmp) }; }
+|tkb});
+  ("type_inf: expects the write token publish_begin returned; '*usize' is not one",
+   Inferred,
+   "expects the write token publish_begin returned; '*usize' is not one",
+   {tkb|struct publish Ev { seq: usize; a: usize; }
+fn f(x: *usize) { publish_commit(x, 1); }
+|tkb});
+  ("type_inf: cannot be used as runtime function pointers",
+   Inferred,
+   "cannot be used as runtime function pointers",
+   {tkb|struct Row { x: usize; }
+fn view_of(r: &mut Row) -> *usize { return &r.x; }
+fn f() { let g = view_of; }
+|tkb});
+  ("type_inf: cannot change the stored owner of a prefix invariant",
+   Inferred,
+   "cannot change the stored owner of a prefix invariant",
+   {tkb|linear struct Owner[p: addr] { private x: usize; }
+linear struct Packet[p: addr] { private owner: Owner[p]; private len: usize; } requires init(nope(owner)[0..<len])
+fn f(k: sink Packet[p]) { let mut m = k; let o = field_take(m.owner); field_put(m.owner, o); }
+|tkb});
+  ("type_inf: is only supported as a standalone statement",
+   Inferred,
+   "is only supported as a standalone statement",
+   {tkb|linear struct O[p: usize] { private x: usize; }
+fn make() -> O[0] { let mut o: O[0] = { 1 }; return o; }
+fn take(o: sink O[p]) {}
+fn f() { let mut o = make(); take(o); (unsafe { o = make() }); take(o); }
+|tkb});
+  ("type_inf: outside its declaring file",
+   After_file {tkb|linear struct O[p: usize] { private x: usize; }
+|tkb},
+   "outside its declaring file",
+   {tkb|fn f(x: usize) { let o = unsafe { x as O[0] }; }
+|tkb});
+  ("type_inf: cannot return the CPU authority",
+   After_file {tkb|struct cpu_authority Cpu { private id: {0..<2 as usize}; }
+|tkb},
+   "cannot return the CPU authority",
+   {tkb|private fn f() -> Cpu { let mut c: Cpu = unsafe { { 0 } }; return c; }
+|tkb});
+  ("type_inf: needs its device-state owner as a tracked binding",
+   In_protocol {tkb|private let mut doorbell: usize = 0;
+fn post(s: borrow Rx_Posted[b, o, 64, r]) {
+    let mut span: DmaDeviceSpan = Rx_Posted_span(s);
+    doorbell = unsafe { dma_span_address(span) };
+}|tkb},
+   "needs its device-state owner as a tracked binding",
+   {tkb|fn post(s: borrow Rx_Posted[b, o, 64, r]) {
+    let mut span: DmaDeviceSpan = Rx_Posted_span(unsafe { s });
+    let address = unsafe { dma_span_address(span) };
+}|tkb});
+  ("init_flow: init(...) names a parameter, `p[lo..<hi]`, or a scratch slot",
+   Inferred,
+   "init(...) names a parameter, `p[lo..<hi]`, or a scratch slot `G[s.index].f`",
+   {tkb|fn f(p: borrow uninit [u8; 2..]) ensures init(1) { p[0] = 1; }
+|tkb});
+  ("init_flow: initialization projection needs a matching tracked owner parameter",
+   With_regions,
+   "initialization projection needs a matching tracked owner parameter",
+   {tkb|struct Pipe1513 { buffer: [u8; 64]; }
+private let mut pool1513: RegionPool(Pipe1513);
+fn publish1513(g: borrow RegionPoolGuard(Pipe1513)[b],
+               slot: sink RegionSlot(Pipe1513)[b, k]) -> RegionHandle(Pipe1513)
+        requires init_fields(region_slot_record(slot)) {
+    return region_give(g, slot);
+}
+fn drop1513(g: borrow RegionPoolGuard(Pipe1513)[b], slot: sink RegionSlot(Pipe1513)[b, k]) {
+    region_free(g, slot);
+}
+fn f(n: usize) requires init_fields(region_slot_record(n)) {}
+|tkb});
+  ("init_flow: owner storage projections require a plain ensures init clause",
+   With_regions,
+   "owner storage projections require a plain ensures init clause",
+   put_back_746 ^ {tkb|fn publish746(o: sink Owner746[page])
+        requires init(bytes746(o)[0..<64]) {
+    region_release(o.frame);
+}
+fn fill(o: borrow Owner746[page]) -> bool ensures match result { _ => init(bytes746(o)[0..<1]) } { return true; }
+|tkb});
+  ("init_flow: slot field projections are supported in plain requires init_fields",
+   With_regions,
+   "slot field projections are supported in plain requires init_fields clauses",
+   {tkb|struct Pipe1513 { buffer: [u8; 64]; }
+private let mut pool1513: RegionPool(Pipe1513);
+fn publish1513(g: borrow RegionPoolGuard(Pipe1513)[b],
+               slot: sink RegionSlot(Pipe1513)[b, k]) -> RegionHandle(Pipe1513)
+        requires init_fields(region_slot_record(slot)) {
+    return region_give(g, slot);
+}
+fn drop1513(g: borrow RegionPoolGuard(Pipe1513)[b], slot: sink RegionSlot(Pipe1513)[b, k]) {
+    region_free(g, slot);
+}
+fn f(slot: borrow RegionSlot(Pipe1513)[b, k]) ensures init_fields(region_slot_record(slot)) {}
+|tkb});
+  ("init_flow: init_links needs an inline usize array and a usize head field",
+   Inferred,
+   "init_links needs an inline usize array and a usize head field",
+   {tkb|struct Links { next: [u8; 3]; head: usize; }
+fn empty(p: borrow uninit &mut Links) ensures init_links(p.next, p.head) { p.head = 3; }
+|tkb});
+  ("init_flow: init_links needs an unconditional contract on two fields of one output",
+   Inferred,
+   "init_links needs an unconditional contract on two fields of one output parameter",
+   {tkb|struct Links { next: [usize; 3]; head: usize; }
+fn empty(p: borrow uninit &mut Links, q: borrow uninit &mut Links) ensures init_links(p.next, q.head) { p.head = 3; q.head = 3; }
+|tkb});
+  ("init_flow: `ensures match result` needs a variant result type",
+   Inferred,
+   "`ensures match result` needs a variant result type",
+   {tkb|fn f(p: borrow uninit [u8; 2..]) -> bool ensures match result { _ => init(p[0..<1]) } { p[0] = 1; return true; }
+|tkb});
+  ("init_flow: has no payload to bind",
+   Inferred,
+   "has no payload to bind",
+   {tkb|variant R { Ready; Busy; }
+fn f(p: borrow uninit [u8; 2..]) -> R ensures match result { R::Ready(n) => init(p[0..<1]), _ => true } { p[0] = 1; return R::Ready; }
+|tkb});
+  ("init_flow: cannot show the initialized owner prefix at construction",
+   With_regions,
+   "cannot show the initialized owner prefix at construction",
+   put_back_746 ^ {tkb|linear struct Packet746[page: usize] {
+    private owner: Owner746[page];
+    private length: usize;
+} requires init(bytes746(owner)[0..<length])
+fn packet746(owner: sink Owner746[page], count: {0..<64 as usize}) -> Packet746[page] {
+    let bytes = bytes746(owner);
+    zero_fill(bytes[0..<count]);
+    let mut packet: Packet746[page] = { owner, count / 2 };
+    return packet;
+}
+|tkb});
+  ("init_flow: publication cannot establish the current owner",
+   With_regions,
+   "publication cannot establish the current owner",
+   {tkb|
+struct Pipe1513 { buffer: [u8; 64]; }
+private let mut pool1513: RegionPool(Pipe1513);
+fn publish1513(g: borrow RegionPoolGuard(Pipe1513)[b],
+               slot: sink RegionSlot(Pipe1513)[b, k]) -> RegionHandle(Pipe1513)
+        requires init_fields(region_slot_record(slot)) {
+    return region_give(g, slot);
+}
+fn check1513() {
+    let g = region_pool_lock(&pool1513);
+    match region_alloc(g) {
+        RegionPoolAlloc(Pipe1513)::Full => { region_pool_unlock(g); return; }
+        RegionPoolAlloc(Pipe1513)::Exhausted => { region_pool_unlock(g); return; }
+        RegionPoolAlloc(Pipe1513)::Allocated(slot) => {
+
+    region_slot_zero(slot);
+    let mut h: RegionHandle(Pipe1513) = region_give(g, unsafe { slot });
+
+
+            region_pool_unlock(g);
+        }
+    }
+}
+
+fn release1513(handle: RegionHandle(Pipe1513)) {
+    let g = region_pool_lock(&pool1513);
+    match region_take(g, handle) {
+        RegionTake(Pipe1513)::Stale => {}
+        RegionTake(Pipe1513)::Taken(slot) => { region_free(g, slot); }
+    }
+    region_pool_unlock(g);
+}
+|tkb});
+  ("init_flow: init_links storage identity is not expressible at this boundary",
+   Inferred,
+   "init_links storage identity is not expressible at this boundary",
+   {tkb|struct Links { next: [usize; 3]; head: usize; }
+fn accept(p: borrow uninit *Links) requires init_links(p.next, p.head) {}
+fn f() { let mut t: [Links; 2]; unsafe { accept(t as *Links); } }
+|tkb});
+  ("init_flow: init_links storage identity is not expressible at this boundary (2)",
+   Inferred,
+   "init_links storage identity is not expressible at this boundary",
+   {tkb|struct Links { next: [usize; 3]; head: usize; }
+fn empty(p: borrow uninit *Links) ensures init_links(p.next, p.head) { unsafe { p.head = 3; } }
+fn f() { let mut t: [Links; 2]; unsafe { empty(t as *Links); } }
+|tkb});
+  ("init_flow: an initialization interval bound leaves the checker",
+   For_target "aarch64-none-elf",
+   "an initialization interval bound leaves the checker",
+   {tkb|fn g(q: borrow uninit []u8) requires init(q[0..<1]) {}
+fn f(s0: borrow uninit []u8) { if (s0.len > 1152921504606846000) { let s1 = s0[1152921504606846000..<s0.len]; if (s1.len > 1152921504606846000) { let s2 = s1[1152921504606846000..<s1.len]; if (s2.len > 1152921504606846000) { let s3 = s2[1152921504606846000..<s2.len]; if (s3.len > 1152921504606846000) { let s4 = s3[1152921504606846000..<s3.len]; if (s4.len > 1152921504606846000) { let s5 = s4[1152921504606846000..<s4.len]; if (s5.len > 1152921504606846000) {  g(s5); }}}}} } }
+|tkb});
+  ("interface_decl: is declared here, but nothing in the program implements it",
+   Inferred,
+   "is declared here, but nothing in the program implements it",
+   {tkb|fn op_a();
+fn op_b();
+|tkb});
+  ("region_backing: takes the name of a region backing global",
+   With_regions,
+   "takes the name of a region backing global",
+   {tkb|region let mut pages: [u8; 16];
+fn f() { let r = region_of(1); }
+|tkb});
+  ("region_backing: is a region backing global",
+   With_regions,
+   "is a region backing global",
+   {tkb|region let mut pages: [u8; 16];
+fn f(pages: usize) {}
+|tkb});
+  ("region_backing: is a region backing global (2)",
+   With_regions,
+   "is a region backing global",
+   {tkb|region let mut pages: [u8; 16];
+fn f() {}
+vector_table { 0 => pages; }
+|tkb});
+  ("monomorphize: is reserved for the built-in region",
+   With_regions,
+   "is reserved for the built-in region",
+   {tkb|fn f() { let x = __region_claim(1); }
+|tkb});
+  ("publish_record: has no fields",
+   Inferred,
+   "has no fields",
+   {tkb|struct publish R {}
+fn f() {}
+|tkb});
+  ("monomorphize: needs an explicit type",
+   Inferred,
+   "needs an explicit type",
+   {tkb|fn g(T: type, x) {}
+fn f() {}
+|tkb});
+  ("monomorphize: is already defined as a generic function",
+   Inferred,
+   "is already defined as a generic function",
+   {tkb|fn id(T: type, x: T) -> T { return x; }
+fn id(T: type, x: T) -> T { return x; }
+|tkb});
+  ("monomorphize: needs an explicit",
+   Inferred,
+   "needs an explicit",
+   {tkb|generic struct B(T: type, N: usize) { a: [T; N]; }
+fn g(b: &B(u8, N), N) {}
+|tkb});
+  ("monomorphize: cannot infer generic value parameter",
+   Inferred,
+   "cannot infer generic value parameter",
+   {tkb|generic struct B(T: type, N: usize) { a: [T; N]; }
+fn g(x: usize) -> &B(u8, N) { return g(x); }
+fn f(x: usize) { let y = g(x); }
+|tkb});
+  ("execution_model_policy: 'constant' takes exactly one name",
+   In_policy_file,
+   "'constant' takes exactly one name",
+   {tkb|constant
+|tkb});
+  ("execution_model_policy: 'exempt' needs a path",
+   In_policy_file,
+   "'exempt' needs a path",
+   {tkb|constant A
+exempt
+|tkb});
+  ("execution_model_policy: names no constant",
+   In_policy_file,
+   "names no constant",
+   {tkb|# nothing
+|tkb});
+  ("generic_variant: needs the array as a bare variable",
+   With_regions,
+   "needs the array as a bare variable",
+   {tkb|struct Node { key: usize; }
+linear struct Ext[c: addr, c__off: usize, n: usize] { private nodes: places(Node)[c, n]; }
+fn f(x: borrow Ext[c, o, n], i: usize @ k) where k < n {
+    {
+        match place_borrow(x.nodes[i]) { Place::Empty => {} Place::Full(e) => { region_at(e, 0).key = 5; } }
+    }
+}
+|tkb});
+  ("init_separation: would erase inferred separation",
+   Inferred,
+   "would erase inferred separation",
+   {tkb|struct Links { next: [usize; 3]; head: usize; }
+private let mut counter: usize = 0;
+fn touch() { unsafe { counter = counter + 1; } }
+fn keep(p: borrow uninit &mut Links) !{interrupt} requires init_links(p.next, p.head) ensures init_links(p.next, p.head) { touch(); }
+|tkb});
+  ("types: function-pointer effect contracts are invariant behind writable pointers",
+   Inferred,
+   "function-pointer effect contracts are invariant behind writable pointers",
+   {tkb|fn f(a: *fn()) { let b: *fn(fn()) = a; }
+|tkb});
+  ("types: multiple(8) does not prove multiple(64)",
+   Inferred,
+   "multiple(8) does not prove multiple(64)",
+   {tkb|fn only(n: multiple(64) usize) {}
+fn f() { let g: fn(multiple(8) usize) = only; }
+|tkb});
+  ("types: existential static sort mismatch",
+   Inferred,
+   "existential static sort mismatch",
+   {tkb|linear struct A[p: addr] { private x: usize; }
+linear struct B[n: usize] { private x: usize; }
+fn f(c: Place(exists p: addr. A[p])) -> Place(exists n: usize. B[n]) { return c; }
+|tkb});
+  ("protocol_decl: which only a device protocol",
+   As_device_file,
+   "which only a device protocol",
+   {tkb|const PKT: usize = 64;
+private region let mut packet: [u8; 64] align(64);
+protocol Pkt[inst: usize] retains region(u8)[b, PKT]  {
+  state Free access write addressed;
+  init Free;
+  transition again(Free) -> Free;
+  property disjoint;
+  model cells 2;
+}
+|tkb});
+  ("protocol_decl: collides with a generated name",
+   As_device_file,
+   "collides with a generated name",
+   {tkb|const PKT: usize = 64;
+private region let mut packet: [u8; 64] align(64);
+protocol Pkt[inst: usize] retains region(u8)[b, PKT] txrx {
+  state Free access write { write: usize = 0; }
+  state RxPosted[req] device;
+  state Filled access write;
+  state TxPosted[req] device access read;
+  init Free;
+  transition post_rx(Free) rx -> RxPosted[fresh req];
+  observe rx_done(RxPosted[req]) -> Received[req] completes | NotYet;
+  transition fill(RxPosted[req], Received[req]) -> Filled;
+  transition post_tx(Filled) tx -> TxPosted[fresh req];
+  observe tx_done(TxPosted[req]) -> Sent[req] completes | Pending;
+  transition sent(TxPosted[req], Sent[req]) -> Free;
+  property disjoint;
+  model cells 2;
+}
+|tkb});
+  ("protocol_decl: must have a scalar type",
+   As_device_file,
+   "must have a scalar type",
+   {tkb|const PKT: usize = 64;
+private region let mut packet: [u8; 64] align(64);
+protocol Pkt[inst: usize] retains region(u8)[b, PKT] txrx {
+  state Free access write { x: [u8; 2] = 0; }
+  state RxPosted[req] device;
+  state Filled access write;
+  state TxPosted[req] device access read;
+  init Free;
+  transition post_rx(Free) rx -> RxPosted[fresh req];
+  observe rx_done(RxPosted[req]) -> Received[req] completes | NotYet;
+  transition fill(RxPosted[req], Received[req]) -> Filled;
+  transition post_tx(Filled) tx -> TxPosted[fresh req];
+  observe tx_done(TxPosted[req]) -> Sent[req] completes | Pending;
+  transition sent(TxPosted[req], Sent[req]) -> Free;
+  property disjoint;
+  model cells 2;
+}
+|tkb});
+  ("protocol_decl: takes no arguments",
+   As_device_file,
+   "takes no arguments",
+   {tkb|const PKT: usize = 64;
+private region let mut packet: [u8; 64] align(64);
+protocol Pkt[inst: usize] retains region(u8)[b, PKT] txrx {
+  state Free access write;
+  state RxPosted[req] device;
+  state Filled access write;
+  state TxPosted[req] device access read;
+  init Free;
+  transition post_rx(Free) rx -> RxPosted[fresh req];
+  observe rx_done(RxPosted[req]) -> Received[req] snapshot unordered | NotYet;
+  transition fill(RxPosted[req], Received[req]) -> Filled;
+  transition post_tx(Filled) tx -> TxPosted[fresh req];
+  observe tx_done(TxPosted[req]) -> Sent[req] completes | Pending;
+  transition sent(TxPosted[req], Sent[req]) -> Free;
+  property disjoint;
+  model cells 2;
+}
+|tkb});
+  ("protocol_decl: takes no value argument",
+   As_device_file,
+   "takes no value argument",
+   {tkb|const PKT: usize = 64;
+private region let mut packet: [u8; 64] align(64);
+protocol Pkt[inst: usize] retains region(u8)[b, PKT] txrx {
+  state Free access write;
+  state RxPosted[req] device;
+  state Filled access write;
+  state TxPosted[req] device access read;
+  init Free;
+  transition post_rx(Free) rx -> RxPosted[fresh req];
+  observe rx_done(RxPosted[req]) -> Received[req] completes | NotYet;
+  transition fill(RxPosted[req], Received[req]) -> Filled;
+  transition post_tx(Filled) tx -> TxPosted[fresh req];
+  observe tx_done(TxPosted[req]) -> Sent[req] completes | Pending;
+  transition sent(TxPosted[req], Sent[req]) -> Free;
+  observe peek(RxPosted[req], x: usize) -> Got snapshot unordered;
+  property disjoint;
+  model cells 2;
+}
+|tkb});
+  ("protocol_decl: orders the writes of a ring; it takes no",
+   As_device_file,
+   "orders the writes of a ring; it takes no",
+   {tkb|const PKT: usize = 1;
+struct D { slots: [u32; 4]; tail: u32; }
+private region let mut ring: [D; 1] align(64);
+protocol Pkt[inst: usize] retains region(D)[b, PKT] rx {
+  state Free access write;
+  state Live device access write;
+  init Free;
+  transition start(Free) -> Live;
+  transition push(Live) split first slots last tail -> Live;
+  property disjoint;
+  model cells 2;
+}
+|tkb});
+  ("protocol_decl: cannot split it",
+   As_device_file,
+   "cannot split it",
+   {tkb|const PKT: usize = 64;
+private region let mut packet: [u8; 64] align(64);
+protocol Pkt[inst: usize] retains region(u8)[b, PKT] txrx {
+  state Free access write;
+  state RxPosted[req] device;
+  state Filled access write;
+  state TxPosted[req] device access read;
+  init Free;
+  transition post_rx(Free) rx split -> RxPosted[fresh req];
+  observe rx_done(RxPosted[req]) -> Received[req] completes | NotYet;
+  transition fill(RxPosted[req], Received[req]) -> Filled;
+  transition post_tx(Filled) tx -> TxPosted[fresh req];
+  observe tx_done(TxPosted[req]) -> Sent[req] completes | Pending;
+  transition sent(TxPosted[req], Sent[req]) -> Free;
+  property disjoint;
+  model cells 2;
+}
+|tkb});
+  ("protocol_decl: unsupported region element type",
+   As_device_file,
+   "unsupported region element type",
+   {tkb|const PKT: usize = 64;
+private region let mut packet: [*u8; 64] align(64);
+protocol Pkt[inst: usize] retains region(*u8)[b, PKT] {
+  state Free access write;
+  init Free;
+  transition again(Free) -> Free;
+  property disjoint;
+  model cells 2;
+}
+fn again(s: borrow Pkt_Free[b, o, PKT]) {}
+|tkb});
+  ("protocol_decl: is not a struct",
+   As_device_file,
+   "is not a struct",
+   {tkb|const PKT: usize = 1;
+enum E: u8 { A = 0; }
+private region let mut ring: [E; 1] align(64);
+protocol Pkt[inst: usize] retains region(E)[b, PKT] tx {
+  state Free access write;
+  state Live device access write;
+  init Free;
+  transition start(Free) -> Live;
+  transition push(Live) first slots last tail -> Live;
+  property disjoint;
+  model cells 2;
+}
+fn start(s: borrow Pkt_Live[b, o, PKT]) {}
+fn push(s: borrow Pkt_Live[b, o, PKT]) {}
+|tkb});
+  ("protocol_decl: the region's element has no fields",
+   As_device_file,
+   "the region's element has no fields",
+   {tkb|const PKT: usize = 1;
+private region let mut ring: [u8; 1] align(64);
+protocol Pkt[inst: usize] retains region(u8)[b, PKT] tx {
+  state Free access write;
+  state Live device access write;
+  init Free;
+  transition start(Free) -> Live;
+  transition push(Live) first slots last tail -> Live;
+  property disjoint;
+  model cells 2;
+}
+fn start(s: borrow Pkt_Live[b, o, PKT]) {}
+fn push(s: borrow Pkt_Live[b, o, PKT]) {}
+|tkb});
+  ("protocol_decl: is packed",
+   As_device_file,
+   "is packed",
+   {tkb|const PKT: usize = 1;
+struct packed D { slots: [u32; 4]; tail: u32; }
+private region let mut ring: [D; 1] align(64);
+protocol Pkt[inst: usize] retains region(D)[b, PKT] tx {
+  state Free access write;
+  state Live device access write;
+  init Free;
+  transition start(Free) -> Live;
+  transition push(Live) first slots last tail -> Live;
+  property disjoint;
+  model cells 2;
+}
+fn start(s: borrow Pkt_Live[b, o, PKT]) {}
+fn push(s: borrow Pkt_Live[b, o, PKT]) {}
+|tkb});
+  ("protocol_decl: is private",
+   As_device_file,
+   "is private",
+   {tkb|const PKT: usize = 1;
+struct D { private slots: [u32; 4]; tail: u16; }
+private region let mut ring: [D; 1] align(64);
+protocol Pkt[inst: usize] retains region(D)[b, PKT] tx {
+  state Free access write;
+  state Live device access write;
+  init Free;
+  transition start(Free) -> Live;
+  transition push(Live) first slots last tail -> Live;
+  property disjoint;
+  model cells 2;
+}
+fn start(s: borrow Pkt_Live[b, o, PKT]) {}
+fn push(s: borrow Pkt_Live[b, o, PKT]) {}
+|tkb});
+  ("protocol_decl: u8 or of a named type",
+   As_device_file,
+   "u8 or of a named type",
+   {tkb|const PKT: usize = 64;
+private region let mut packet: [u32; 16] align(64);
+protocol Pkt[inst: usize] retains region(u32)[b, PKT] txrx {
+  state Free access write;
+  state RxPosted[req] device;
+  state Filled access write;
+  state TxPosted[req] device access read;
+  init Free;
+  transition post_rx(Free) rx -> RxPosted[fresh req];
+  observe rx_done(RxPosted[req]) -> Received[req] completes | NotYet;
+  transition fill(RxPosted[req], Received[req]) -> Filled;
+  transition post_tx(Filled) tx -> TxPosted[fresh req];
+  observe tx_done(TxPosted[req]) -> Sent[req] completes | Pending;
+  transition sent(TxPosted[req], Sent[req]) -> Free;
+  property disjoint;
+  model cells 2;
+}
+|tkb});
+  ("protocol_decl: is not a struct (2)",
+   As_device_file,
+   "is not a struct",
+   {tkb|enum E: u8 { A = 0; }
+const BUF: usize = 64;
+protocol Rx[inst: usize] retains region(E)[b, BUF] rx {
+    state Ready access write;
+    state Posted[req] device;
+    init Ready;
+    transition post(Ready) -> Posted[fresh req];
+    observe arrival(Posted[req]) -> Filled[req] completes;
+    transition take(Posted[req], Filled[req]) -> Ready;
+    observe peek(Posted[req]) -> Got snapshot first head;
+    property disjoint;
+    model cells 2;
+}
+private let mut doorbell: usize = 0;
+fn post(s: borrow Rx_Posted[b, o, 64, r]) {
+    let mut span: DmaDeviceSpan = Rx_Posted_span(s);
+    doorbell = unsafe { dma_span_address(span) };
+}
+fn arrival(s: borrow Rx_Posted[b, o, 64, r]) -> Rx_arrival_Raw {
+    return Rx_arrival_Raw::Filled;
+}
+fn take(s: borrow Rx_Posted[b, o, 64, r]) {}
+fn peek(s: borrow Rx_Posted[b, o, 64, r]) -> Rx_peek_Raw { return Rx_peek_Raw::Got; }
+|tkb});
+  ("line_owner: has an offset that grows without bound through recursion",
+   As_device_user,
+   "has an offset that grows without bound through recursion",
+   {tkb|private region let mut buf: [u8; 128] align(64);
+fn go(m: region(u8)[b, n]) {
+    match region_split(m, 64) {
+        RegionSplit(u8)::TooShort(w) => { region_release(w); }
+        RegionSplit(u8)::Split(parts) => {
+            let (head, rest) = parts;
+            region_release(Rx_release(Rx_init(head)));
+            go(rest);
+        }
+    }
+}
+fn main() -> i32 {
+    let RegionOf(u8)::Taken(whole) = region_of(buf) else {
+        RegionOf(u8)::Gone => { return 1; }
+    };
+    go(whole);
+    return 0;
+}
+|tkb});
+  ("llvm_gen: passes a small variant or an array-holding value",
+   External_entry "pick",
+   "passes a small variant or an array-holding value",
+   {tkb|struct S { a: [u8; 4]; }
+fn pick(s: S) -> u8 { return s.a[0]; }
+fn main() {
+    let p = pick;
+    let mut s: S = { { 1, 2, 3, 4 } };
+    let r = p(s);
+}
+|tkb});
+  ("llvm_gen: static index -1 is out of bounds for length 2",
+   To_code,
+   "static index -1 is out of bounds for length 2",
+   {tkb|let g: [u32; 2] = { 1, 2 };
+fn f() { static_assert(g[-1] == 0, "zero"); }
+|tkb});
+]
+
+let rejection_tests_by_pass =
+  List.map (fun (name, pass, fragment, src) ->
+    Alcotest.test_case name `Quick (fun () ->
+      match pass with
+      | Inferred -> expect_type_error fragment src ()
+      | For_target triple ->
+          Target_info.configure ~pointer_bits:64 triple;
+          Fun.protect ~finally:Target_info.reset
+            (expect_type_error fragment src)
+      | With_regions -> expect_region_error fragment src ()
+      | To_code ->
+          (try expect_pipeline_error fragment src ()
+           with Llvm_gen.Error m ->
+             Alcotest.(check bool) m true (contains_substring m fragment))
+      | External_entry name ->
+          Llvm_gen.set_external_entries [name];
+          Fun.protect ~finally:(fun () -> Llvm_gen.set_external_entries [])
+            (fun () ->
+              try expect_pipeline_error fragment src ()
+              with Llvm_gen.Error m ->
+                Alcotest.(check bool) m true (contains_substring m fragment))
+      | In_policy_file ->
+          let path = Filename.temp_file "takibi-2988" ".policy" in
+          Out_channel.with_open_bin path (fun out -> output_string out src);
+          let errors = Fun.protect ~finally:(fun () -> Sys.remove path)
+              (fun () -> Execution_model_policy.check ~policy_file:path
+                  ~compiled_files:[] []) in
+          Alcotest.(check bool) fragment true
+            (List.exists (fun (_, m) -> contains_substring m fragment) errors)
+      | As_device_file ->
+          let check m =
+            if not (contains_substring m fragment) then
+              Alcotest.failf "error %S does not contain %S" m fragment in
+          (match compile_device ~proto:src ~use:"fn main() -> i32 { return 0; }\n" () with
+           | _ -> Alcotest.failf "expected an error containing %S" fragment
+           | exception Types.TypeError (_, m) -> check m
+           | exception Llvm_gen.Error m -> check m
+           | exception Types.MultiTypeError errors ->
+               check (String.concat " | " (List.map snd errors)))
+      | As_device_user ->
+          let proto =
+            device_protocol
+            |> replace_once ~sub:"private let mut doorbell: usize = 0;\n" ~by:""
+            |> replace_once ~sub:"doorbell = unsafe" ~by:"let address = unsafe" in
+          (match compile_device ~proto ~use:src () with
+           | _ -> Alcotest.failf "expected an error containing %S" fragment
+           | exception (Types.TypeError (_, m) | Llvm_gen.Error m) ->
+               Alcotest.(check bool) m true (contains_substring m fragment))
+      | In_protocol sub ->
+          expect_device_error ~in_proto:true ~sub ~by:src fragment ()
+      | After_file first ->
+          expect_type_error_files fragment
+            [ ("first.tkb", first); ("second.tkb", src) ] ()))
+    rejection_cases_by_pass
+(* END rejection cases by pass *)
+
+(* A requires is shown at every call (SPEC, requires), also for an argument
+   that no place names: an element of an array of records, a sub-slice with
+   bounds that are not linear, a pointer to a part. The check was dropped for
+   each, so the callee read storage that nothing had written (GitHub issue
+   #2988). *)
+let requires_part_tests =
+  let links = "struct Links { next: [usize; 3]; head: usize; }\n" in
+  let head = links ^ "fn accept(p: borrow uninit &mut Links) -> usize requires init(p.head) { return p.head; }\n" in
+  let slice = "fn accept(p: borrow uninit []u8) -> u8 requires init(p) { if (p.len > 0) { return p[0]; } return 0; }\n" in
+  let case name = Alcotest.test_case ("requires init of a part: " ^ name) `Quick in
+  let refused name src =
+    case name (expect_type_error "required initialized by 'accept'" src) in
+  let unread name place src =
+    case name (expect_type_error (place ^ " is viewed as memory here") src) in
+  let unpadded name src =
+    case name (expect_type_error "has padding, and the argument names no place" src) in
+  let accepted name src = case name (fun () -> ignore (infer src)) in
+  let padded_struct =
+    "struct Padded { a: u8; b: u32; }\n\
+     fn accept(p: borrow uninit &mut Padded) -> u8 requires init(p) { return p.a; }\n" in
+  [ refused "an element of an array of records"
+      (head ^ "fn f() -> usize { let mut t: [Links; 2]; return accept(&t[0]); }");
+    refused "an element of an array field"
+      (head ^ "struct Two { a: [Links; 2]; }\n\
+               fn f() -> usize { let mut t: Two; return accept(&t.a[1]); }");
+    refused "an element, for a linked traversal"
+      (links ^ "fn accept(p: borrow uninit &mut Links) requires init_links(p.next, p.head) {}\n\
+                fn f() { let mut t: [Links; 2]; accept(&t[0]); }");
+    refused "a sub-slice with bounds that are not linear"
+      (slice ^ "fn f(n: {0..<2 as usize}) -> u8 { let mut t: [u8; 16]; return accept(t[n * n..<n * n + 2]); }");
+    refused "a slice of a field of an element"
+      (slice ^ "struct B { d: [u8; 8]; }\n\
+                fn f(n: {0..<2 as usize}) -> u8 { let mut t: [B; 2]; return accept(t[n].d[0..<8]); }");
+    refused "a pointer to a part of a scalar"
+      "fn accept(p: borrow uninit *u8) -> u8 requires init(p) { return unsafe { *p }; }\n\
+       fn f() -> u8 { let mut x: u32; return accept(&x as *u8); }";
+    Alcotest.test_case "requires init of a part: an element that was written" `Quick (fun () ->
+      ignore (infer (head ^ "fn f() -> usize { let mut t: [Links; 2]; zero_fill(&t); return accept(&t[0]); }")));
+    (* GitHub issue #2991: an argument that names no place is an ordinary
+       read, so the elements it views must be initialized. *)
+    unread "a sub-slice of an alias with bounds that are not linear" "'t'"
+      (slice ^ "fn f(n: {0..<2 as usize}) -> u8 { let mut t: [u8; 16]; let s = t[0..<16]; return accept(s[n * n..<n * n + 2]); }");
+    unread "a sub-slice of an alias of a field" "'t.d'"
+      (slice ^ "struct B { d: [u8; 16]; }\n\
+                fn f(n: {0..<2 as usize}) -> u8 { let mut t: B; let s = t.d[0..<16]; return accept(s[n * n..<n * n + 2]); }");
+    unread "a sub-slice of an alias of an output parameter" "'o'"
+      (slice ^ "fn f(o: borrow uninit []u8, n: {0..<2 as usize}) -> u8 ensures init(o) {\n\
+                  let mut r: u8 = 0 as u8; let s = o;\n\
+                  if (s.len >= 4) { r = accept(s[n * n..<n * n + 2]); }\n\
+                  zero_fill(o); return r; }");
+    unread "a cast of an alias to a pointer" "'t'"
+      "fn accept(p: borrow uninit *u8) -> u8 requires init(p) { return unsafe { *p }; }\n\
+       fn f() -> u8 { let mut t: [u32; 4]; let s = t[0..<4]; return accept(s as *u8); }";
+    unpadded "padding behind a reference"
+      (padded_struct ^ "fn f(r: &mut Padded) -> u8 { return accept(r); }");
+    unpadded "padding behind a reference held in a local"
+      (padded_struct ^ "fn f() -> u8 { let mut x: Padded; x.a = 1 as u8; x.b = 2 as u32; let r: &mut Padded = &x; return accept(r); }");
+    unpadded "padding of a field behind a reference"
+      (padded_struct ^ "struct Holds { inner: Padded; }\n\
+                        fn take(p: borrow uninit &mut Holds) -> u8 requires init(p.inner) { return p.inner.a; }\n\
+                        fn f(r: &mut Holds) -> u8 { return take(r); }");
+    accepted "a reference to a struct without padding"
+      "struct Dense { a: u32; b: u32; }\n\
+       fn accept(p: borrow uninit &mut Dense) -> u32 requires init(p) { return p.a; }\n\
+       fn f(r: &mut Dense) -> u32 { return accept(r); }";
+    accepted "the fields of a padded struct behind a reference"
+      (padded_struct ^ "fn fields(p: borrow uninit &mut Padded) -> u8 requires init_fields(p) { return p.a; }\n\
+                        fn f(r: &mut Padded) -> u8 { return fields(r); }");
+    accepted "an alias that was written"
+      (slice ^ "fn f(n: {0..<2 as usize}) -> u8 { let mut t: [u8; 16]; zero_fill(&t); let s = t[0..<16]; return accept(s[n * n..<n * n + 2]); }");
+  ]
+
+(* The refusals of the kernel's caller rules (GitHub issue #2988). [rules]
+   gets the path of the one compiled source file, which is also the caller
+   file that a row names. *)
+let caller_rule_refusal_tests =
+  let refused name ?(mints = []) body rules fragment =
+    Alcotest.test_case name `Quick (fun () ->
+      Compilation_state.reset ();
+      ensure_inference_target ();
+      let source = Filename.temp_file "callers_2988" ".tkb" in
+      let path = Filename.temp_file "callers_2988" ".tsv" in
+      Out_channel.with_open_text source (fun out -> output_string out body);
+      Out_channel.with_open_text path (fun out -> output_string out (rules source));
+      let result =
+        Fun.protect ~finally:(fun () -> Sys.remove source; Sys.remove path)
+          (fun () ->
+             let lexbuf = Lexing.from_string body in
+             Lexing.set_filename lexbuf source;
+             let prog = Declared_type_resolver.run
+                 (Monomorphize.run (Dma_fixed_record.run
+                    (Publish_record.run (Parser.program Lexer.read lexbuf)))) in
+             let graph = Call_graph.collect prog (Ir_check.infer_program prog) in
+             Kernel_caller_policy.check
+               ~required_rx_mints:(Call_graph.StringSet.of_list mints) path graph) in
+      match result with
+      | Ok _ -> Alcotest.failf "accepted; expected %S" fragment
+      | Error messages ->
+          if not (List.exists (fun m -> contains_substring m fragment) messages)
+          then Alcotest.failf "%s does not contain %S"
+              (String.concat " | " messages) fragment)
+  in
+  let one = "fn mint() -> usize { return 1; }\nfn f() -> usize { return mint(); }\n" in
+  let row source = Printf.sprintf "r\tmint\t%s:f\t#1\twhy\n" source in
+  [ refused "a rules file with no rule" one (fun _ -> "# none\n") "no rules";
+    refused "a check named twice" one (fun s -> row s ^ row s) "duplicate check r";
+    refused "a caller file that does not exist" one
+      (fun _ -> "r\tmint\t/nonexistent.tkb:f\t#1\twhy\n") "does not exist";
+    refused "a caller without a function" one
+      (fun s -> Printf.sprintf "r\tmint\t%s\t#1\twhy\n" s) "is not file:function";
+    refused "a row with too few fields" one (fun _ -> "r\tmint\n")
+      "expected five nonempty tab-separated fields";
+    refused "a program with no function" "const C: usize = 1;\n" row
+      "compiled call graph has no rows";
+    refused "a receive mint in a global initializer" ~mints:[ "mint" ]
+      (one ^ "private let g = mint;\n") row
+      "global initializer cannot reference certified DMA RX mint";
+    refused "a receive mint with no reviewed caller" ~mints:[ "mint" ] one
+      (fun s -> Printf.sprintf "r\tmint\t%s:f,%s:g\t#1\twhy\n" s s)
+      "needs exactly one reviewed caller";
+    refused "a receive mint used as a value" ~mints:[ "mint" ]
+      (one ^ "fn h() -> usize { let p = mint; return p(); }\n") row
+      "cannot be a function value";
+  ]
+
 let named_groups_unisolated = [
+  "requires-part", requires_part_tests;
+  "caller-rule-refusals", caller_rule_refusal_tests;
+  "test-files", test_file_tests;
+  "rejections", rejection_tests;
+  "rejections-by-pass", rejection_tests_by_pass;
   "interface-decl", interface_decl_tests;
   "partial-fill", partial_fill_tests;
   "padding-loss", padding_loss_tests;

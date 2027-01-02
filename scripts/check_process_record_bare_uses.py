@@ -56,7 +56,7 @@ PART_FIELDS = {
     "ProcessHandleCell": ("words",),
     "ProcessFixedCell": ("pid", "start_time_ticks", "kernel_thread", "stack_run"),
     "ProcessFamilyCell": ("part",),
-    "ProcessFamilyFlags": ("has_parent", "orphaned", "has_first_child"),
+    "ProcessFamilyFlags": ("parent_state", "has_first_child"),
     "ProcessTimeCell": ("part",),
     "ProcessWaitCell": ("part",),
     "ProcessScheduleCell": ("part",),

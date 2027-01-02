@@ -8970,6 +8970,10 @@ let gen_global ?prog_types name ty_opt expr_opt align_opt is_mutable decl_loc =
                ~reject:(fun message -> raise (Error message))
          | _ -> ());
         value
+    | (AlignOf _ | ContainsStableOwner _), _ ->
+        (* The evaluator of static_assert and of `as` chains, on this
+           occurrence itself (GitHub issue #2990). *)
+        const_of_int64 (ltype_of_ast ft) (eval_const_int e) false
     | Cast (_, _), TypePtr _ ->
         const_inttoptr (const_of_int64 (usize_lltype ())
           (eval_const_int ~check_global_sizeof:true e) true) (pointer_type context)

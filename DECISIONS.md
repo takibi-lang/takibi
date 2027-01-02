@@ -1363,11 +1363,24 @@ condition below applies, and reports the land afterwards.
   after that guard is consumed or moved. `FrameRef` is declared
   `outlives_guard`, a trusted claim. Rejected: a mark on the parameter, `w:
   InUse[s] @ l` (B), where a forgotten mark is silent. [active] #2596 #2140
+- 2027-01-01 #2135 a guard beside a writable view (maintainer, option E): a
+  call that takes a guard while a writable view of what it protects is live is
+  judged by the places the callee accesses, which is what the compiler does.
+  This replaces the sentence of rule B9 that forbade the call. Rejected: a lock
+  annotation on the parameter (A), which refused nothing more in the probes,
+  and refusing every such call (D), which refuses correct code. [active] #2135
+  #2958
 - 2027-01-01 #2831 a witness beside its guard (maintainer, option A): the
   witness is tied to the guard returned with it, also when the function is lent
   another guard, as under nested locks. Rejected: refusing every such result (B), which rejects correct code,
   and listing it as a premise (C), which leaves a value usable after the
   unlock. [active] #2831 #2140
+- 2027-01-01 #2135 rule S2, plain fields of pooled records (maintainer): where
+  the protector of a field is a lock, the field is declared `guarded_by(lock)`;
+  where it is not a lock, `guarded_by` names authority types. A site that
+  cannot be written either way is brought back for a decision. Rejected:
+  requiring the authority form everywhere, which needs new language forms and
+  checks no more. [active] #2135
 - 2026-12-28 #2564 padding and pointer casts (maintainer, option A): a direct cast from a pointer or reference to a padded struct to a pointer to another type is refused, also inside `unsafe`. No site in the tree did it. The way through `usize` stays unchecked; revisit from the type error if a need comes. [active] #2564
 - 2027-01-01 #2564 the same through slices and arrays (maintainer, option A):
   the refusal covers `[]S` and `*[S; N]` with a padded element at any nesting,
