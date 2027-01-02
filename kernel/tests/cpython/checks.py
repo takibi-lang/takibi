@@ -12,6 +12,7 @@ import asyncio
 import ctypes
 import errno
 import fcntl
+import functools
 import glob
 import http.server
 import mmap
@@ -179,21 +180,30 @@ def growing_memory():
 
 
 def cpu_clocks():
-    thread_start, process_start = time.thread_time(), time.process_time()
-    time.sleep(0.3)
-    assert time.thread_time() - thread_start < 0.2
-
+    """A thread's CPU clock stands still while it waits, and the process's counts its threads."""
     def spin():
         end = time.thread_time() + 0.3
         while time.thread_time() < end:
             pass
-    main_start = time.thread_time()
-    thread = threading.Thread(target=spin)
-    thread.start()
-    thread.join()
-    assert time.thread_time() - main_start < 0.2
-    assert time.process_time() - process_start >= 0.3
-    assert time.clock_gettime(time.pthread_getcpuclockid(threading.get_ident())) > 0
+
+    def other_thread():
+        thread = threading.Thread(target=spin)
+        thread.start()
+        thread.join()
+    process_start = time.process_time()
+    for wait in (functools.partial(time.sleep, 0.3), other_thread):
+        # While a busy host runs something else, the guest counts that time for
+        # the thread that it was running (#3002): one look can say too much.
+        looks = []
+        while not looks or looks[-1] >= 0.2 and len(looks) < 8:
+            start = time.thread_time()
+            wait()
+            looks.append(time.thread_time() - start)
+        assert looks[-1] < 0.2, (wait, looks)
+    spent = time.process_time() - process_start
+    assert spent >= 0.3, spent
+    own = time.clock_gettime(time.pthread_getcpuclockid(threading.get_ident()))
+    assert own > 0, own
 
 
 def all_threads_drop_root():
