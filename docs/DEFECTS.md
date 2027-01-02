@@ -21,7 +21,7 @@ Each row records where it came from. The periods are not equally complete:
 
 | provenance | rows | dates | meaning |
 | --- | --- | --- | --- |
-| `audit` | 3509 | 2026-10-12 .. 2027-01-02 | a row of a session audit's defect table (complete from 2026-10-11) |
+| `audit` | 3510 | 2026-10-12 .. 2027-01-02 | a row of a session audit's defect table (complete from 2026-10-11) |
 | `issue+commit` | 485 | 2026-08-27 .. 2026-12-27 | reconstructed from a closed issue's Found-by and its closing commit only |
 | `intermittent` | 13 | 2026-09-29 .. 2026-12-09 | a live row of docs/KNOWN_INTERMITTENTS.md (cause not yet known) |
 | `wont-compile` | 11 | 2026-07-04 .. 2026-12-10 | a defect class of docs/wont-compile, enforced by the compiler |
@@ -70,7 +70,7 @@ every total and trend below leaves them out.
 | reason | rows |
 | --- | --- |
 | class `worker-slip` (a slip in a worker's own procedure) | 588 |
-| class `not-a-defect` (the row records no defect) | 87 |
+| class `not-a-defect` (the row records no defect) | 88 |
 | `duplicate_of` set (a later copy of an earlier row) | 182 |
 
 ## Totals
@@ -1595,3 +1595,4 @@ every total and trend below leaves them out.
 | D7609 | 2027-01-02 | test | the terminal check of the CPython canary sent ^C once it had read the line of its child, and the child could still be inside that print, so its SIGINT handler entered the buffered standard output again and CPython raised RuntimeError | none | #3002 |
 | D7610 | 2027-01-02 | test | the host reference of the CPython canary ran two checks that qemu-aarch64 user mode cannot judge, and any failed check there made the verdict say that the fault was in the image | test | #3001 |
 | D7611 | 2027-01-02 | test | the cpu_clocks check of the CPython canary judged one measurement of a thread CPU clock, which also counts the time the host takes from the guest while that thread runs, and its bare asserts did not say what they saw | none | #3002 |
+| D7612 | 2027-01-02 | not-a-defect | a raw address of uninitialized output formed in unsafe satisfies a requires init; the maintainer keeps the spelling on the trusted boundary and SPEC.md states it | none | #2996 |
