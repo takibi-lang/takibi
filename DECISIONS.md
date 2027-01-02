@@ -1363,6 +1363,16 @@ condition below applies, and reports the land afterwards.
   after that guard is consumed or moved. `FrameRef` is declared
   `outlives_guard`, a trusted claim. Rejected: a mark on the parameter, `w:
   InUse[s] @ l` (B), where a forgotten mark is silent. [active] #2596 #2140
+- 2026-12-31 #2135 what closes it (maintainer, option A): #2135 stays open
+  until rule S2 of docs/MEMORY_MODEL.md section 10 is enforced (every authority
+  gives `&mut`, so two pins give two `&mut` of one record with no `unsafe`) and
+  the guard-beside-view rule holds. The claim "no data race" is stated only
+  after that. Once cells may remain a listed exception. Since 2027-01-01 the
+  guard-beside-view rule is the one of the next entry, and the once cells are
+  to get a write-only form of `guarded_by` after the write fixes of #2135
+  (option A of that day's judgement 68). Rejected: closing #2135 on its four
+  checkboxes and stating the rest as premises (B), and moving S2 into a closing
+  condition of #2131 (C). [active] #2135 #2131 #2972
 - 2027-01-01 #2135 a guard beside a writable view (maintainer, option E): a
   call that takes a guard while a writable view of what it protects is live is
   judged by the places the callee accesses, which is what the compiler does.
