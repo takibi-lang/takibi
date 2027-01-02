@@ -1416,3 +1416,21 @@ condition below applies, and reports the land afterwards.
   nothing used are deleted and no used row moves to assembly. Rejected: moving
   the 28 used rows that meet neither condition to .S helpers. [active] #2838
   #2803
+- 2026-12-30 #2677 the Chromebook (maintainer): the machine is an Acer
+  Chromebook Spin 511 R753T (board magolor), write protect Cr50 with a SuzyQ
+  cable. The model may change if this unit turns out to be faulty. [active]
+  #2677
+- 2027-01-02 #2678 use of the Chromebook (maintainer): the machine is for the
+  agents only; the maintainer does not use it, leaves it powered and switches
+  it off only when asked. The permission did not cover writing the firmware
+  flash. [active] #2678
+- 2027-01-02 #2679 how a kernel reaches the Chromebook (maintainer): a loader on
+  a USB stick receives the image over the application processor's UART, so the
+  stick is written once. Revisit when the kernel grows too large for that or the
+  machine has to boot on its own. Rejected for now: writing each new kernel into
+  the firmware flash. [active] #2679 #2678
+- 2027-01-02 #2678 the security chip (maintainer): `ccd reset factory` was run,
+  so every capability of the chip is open, no CCD password is set and flash
+  write protect is off. The machine holds none of the maintainer's secrets and
+  is not carried out. Close the capabilities before the machine is given away or
+  put to another use. [active] #2678
