@@ -26,6 +26,8 @@
 // commands make (scripts/ext2_eq.py OPS), each through ext2_syscall.tkb:
 //
 //   mkdir P | rmdir P | unlink P | rename A B
+//   link A B | symlink P N  a second name for A, and a symlink whose target is
+//                           N bytes of `symlink_byte`
 //   trunc P                 openat(O_CREAT|O_TRUNC), no write
 //   write P TEXT            openat(O_CREAT|O_TRUNC), one write(2) of TEXT
 //   pwrite P OFF LEN SEED   openat(O_CREAT), then write(2)s of at most
@@ -161,6 +163,7 @@ fn errno_name(answer: usize) -> []const u8 {
     if (answer == LINUX_ENOENT) { return bs"ENOENT"; }
     if (answer == LINUX_EINVAL) { return bs"EINVAL"; }
     if (answer == LINUX_ENOSPC) { return bs"ENOSPC"; }
+    if (answer == LINUX_EMLINK) { return bs"EMLINK"; }
     if (answer == LINUX_EIO) { return bs"EIO"; }
     if (answer == LINUX_EROFS) { return bs"EROFS"; }
     if (answer == LINUX_EEXIST) { return bs"EEXIST"; }
@@ -237,6 +240,8 @@ fn host_open(mount: borrow &Ext2Mount, guard: borrow Ext2MutationGuard[&ext2_mut
     }
 }
 
+let LINUX_EMLINK: usize = 0 - 31;
+
 // The directory-entry operations: resolve the parent, copy the leaf into a
 // mutable buffer (the syscalls hand ext2 a []u8 from the path buffer).
 fn host_leaf_op(mount: borrow &Ext2Mount, guard: borrow Ext2MutationGuard[&ext2_mutation_lock],
@@ -259,6 +264,53 @@ fn host_leaf_op(mount: borrow &Ext2Mount, guard: borrow Ext2MutationGuard[&ext2_
         }
     }
 }
+
+// linkat and symlinkat, past the path walk: what syscall.tkb answers for a name
+// that is there, a directory and a missing file is here too.
+fn host_make_name(mount: borrow &Ext2Mount, guard: borrow Ext2MutationGuard[&ext2_mutation_lock],
+                  old_path: borrow []const u8, path: borrow []const u8, length: usize) -> usize {
+    let mut inode: usize = 0;
+    if (old_path.len != 0) {
+        match ext2_lookup_path_last_from(mount, 2, 2, old_path, Ext2LastLink::NoFollow) {
+            Ext2PathResult::Found(found) => { inode = found; }
+            Ext2PathResult::NotFound => { return LINUX_ENOENT; }
+            _ => { return LINUX_EIO; }
+        }
+    }
+    let HostParent::Found(place) = host_parent(mount, path) else {
+        HostParent::Missing => { return LINUX_ENOENT; }
+        HostParent::NotDirectory => { return LINUX_ENOTDIR; }
+    };
+    let (parent, leaf_start) = place;
+    if (leaf_start >= path.len) { return LINUX_ENOENT; }
+    let leaf = path[leaf_start..<path.len];
+    match ext2_lookup_directory(mount, parent, leaf) {
+        Ext2LookupResult::Found(existing) => { return LINUX_EEXIST; }
+        Ext2LookupResult::Invalid => { return LINUX_EIO; }
+        Ext2LookupResult::NotFound => {}
+    }
+    if (inode != 0) {
+        if ((ext2_inode_mode(mount, inode) & 0xF000) == 0x4000) { return LINUX_EPERM; }
+        match ext2_link_in(guard, mount, inode, parent, leaf) {
+            Ext2LinkResult::Linked => { return 0; }
+            Ext2LinkResult::NoSpace => { return LINUX_ENOSPC; }
+            Ext2LinkResult::TooMany => { return LINUX_EMLINK; }
+            Ext2LinkResult::Invalid => { return LINUX_EIO; }
+        }
+    }
+    let target: []u8 = match host_span(chunk(), 0, length) {
+        HostSpan::Outside => { return LINUX_EINVAL; }
+        HostSpan::Inside(span) => { span }
+    };
+    for i: usize in 0..<target.len { target[i] = symlink_byte(i); }
+    match ext2_make_symlink_in(guard, mount, parent, leaf, target, 0) {
+        Ext2CreateEmptyResult::Created(made) => { return 0; }
+        Ext2CreateEmptyResult::NoSpace => { return LINUX_ENOSPC; }
+        Ext2CreateEmptyResult::Invalid => { return LINUX_EIO; }
+    }
+}
+
+fn symlink_byte(index: usize) -> u8 { return (0x61 + index % 26) as u8; }
 
 fn host_rename(mount: borrow &Ext2Mount, guard: borrow Ext2MutationGuard[&ext2_mutation_lock],
                old_path: borrow []const u8, new_path: borrow []const u8) -> usize {
@@ -595,6 +647,8 @@ fn run_line(mount: borrow &Ext2Mount, number: usize, line: []const u8) {
         bs"rmdir" => { answer = host_leaf_op(mount, guard, 1, a); }
         bs"unlink" => { answer = host_leaf_op(mount, guard, 2, a); }
         bs"rename" => { answer = host_rename(mount, guard, a, b); }
+        bs"link" => { answer = host_make_name(mount, guard, a, b, 0); }
+        bs"symlink" => { answer = host_make_name(mount, guard, bs"", a, parse_number(b)); }
         bs"trunc" => {
             match host_open(mount, guard, a, true) {
                 HostOpen::Errno(errno) => { answer = errno; }

@@ -58,10 +58,10 @@
 //   number means the same call in both ABIs is checked by no one.
 // - Purely arithmetic; no shared state.
 
-const SYSCALL_RV32_ENTRIES: usize = 117;
+const SYSCALL_RV32_ENTRIES: usize = 119;
 
 // rv32 number, canonical number; one row per entry.
-let SYSCALL_RV32_TABLE: [u16; 234] = {
+let SYSCALL_RV32_TABLE: [u16; 238] = {
     17, 17,      // getcwd
     19, 19,      // eventfd2
     20, 20,      // epoll_create1
@@ -75,6 +75,8 @@ let SYSCALL_RV32_TABLE: [u16; 234] = {
     32, 32,      // flock
     34, 34,      // mkdirat
     35, 35,      // unlinkat
+    36, 36,      // symlinkat
+    37, 37,      // linkat
     43, 43,      // statfs64 (the record's size, then its address)
     45, 45,      // truncate64 (length as a register pair, #1563 slice 6)
     46, 46,      // ftruncate64

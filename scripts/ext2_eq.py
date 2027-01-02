@@ -109,9 +109,9 @@ OPS = {
     "run": (("path", "text"), '$X "$R/{0}" echo {1}'),
 }
 
-# GitHub issue #2627: the symlinks the symlink row needs. The guest image
-# cannot create them (symlinkat is #2628), so the runner plants them on its
-# disk copy and the host oracle creates the same tree in its scratch root.
+# GitHub issue #2627: the symlinks the symlink row needs. They are debugfs's,
+# not symlinkat's (#2628; `ext2_host.py links` has those): the runner plants
+# them on its disk copy and the host oracle creates the same tree in its scratch root.
 LINKS_DIR = ROOT + "/links"
 PLANTED_LINKS = {
     "lf": "target",
@@ -400,6 +400,12 @@ def replay(host_tree, pristine, out, root=None):
             path = entry.path
             target = f"/{rel}/{entry.name}"
             if entry.is_symlink():
+                info = os.lstat(path)
+                if info.st_ino in seen:
+                    commands.append(f"link {seen[info.st_ino]} {target}")
+                    links[seen[info.st_ino]] = info.st_nlink
+                    continue
+                seen[info.st_ino] = target
                 commands.append(f"symlink {target} {os.readlink(path)}")
             elif entry.is_dir(follow_symlinks=False):
                 visit(f"{rel}/{entry.name}")

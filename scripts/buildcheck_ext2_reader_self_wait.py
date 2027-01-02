@@ -117,6 +117,7 @@ MUTATING_ARMS = {
     MKDIR_TAKE: "taken inline by REGISTRAR for ordinary mkdirat (34), unlinkat (35), "
                 "renameat (38), truncate (45), ftruncate (46), and "
                 "openat with O_CREAT or O_TRUNC (56, #967/#1016)",
+    "syscall_make_name": "symlinkat (36) and linkat (37)",
     "syscall_chmod": "fchmod (52) and fchmodat (53)",
     "syscall_chown": "fchownat (54) and fchown (55)",
     "syscall_utimensat": "utimensat (88)",

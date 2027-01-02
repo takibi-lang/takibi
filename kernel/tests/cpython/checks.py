@@ -262,6 +262,104 @@ def working_directory():
     assert result.stdout == WORKING_PRINT, result.stdout
 
 
+
+
+LINKS = '''\
+import ctypes, errno, os, sys
+
+os.chdir("/")
+def at(name):
+    return os.path.join(sys.argv[1], name)
+
+def asked(call, *names, **options):
+    try:
+        return call(*(at(name) for name in names), **options)
+    except OSError as error:
+        return errno.errorcode[error.errno]
+
+def made(target, name):
+    try:
+        os.symlink(target, at(name))
+        return os.readlink(at(name)) == target, os.lstat(at(name)).st_size
+    except OSError as error:
+        return errno.errorcode[error.errno]
+
+def links(*names):
+    return [os.lstat(at(name)).st_nlink for name in names]
+
+os.mkdir(at("d"))
+with open(at("file"), "w") as file:
+    file.write("text")
+# In the inode, in a block, and the targets that are none.
+print(made("file", "near"), made("x" * 59, "a59"), made("x" * 60, "a60"), made("./" * 509 + "file", "long"),
+      made("", "none"), made("file", "near"), made("file", "no/near"), made("file", "slash/"), made("file", "d/"))
+print(open(at("near")).read(), open(at("long")).read(), asked(os.stat, "a59"), asked(os.stat, "a60"))
+print(made("../file", "d/up"), open(at("d/up")).read(), made(at("d"), "way")[0], sorted(os.listdir(at("way"))),
+      open(at("way/up")).read(), os.path.realpath(at("way/up")) == os.path.realpath(at("file")))
+print(made("round", "around"), made("around", "round"), asked(os.stat, "round"), asked(os.listdir, "round/x"))
+# One file with several names, and a symlink with two.
+print(asked(os.link, "file", "d/file"), links("file", "d/file", "d"), os.path.samefile(at("file"), at("d/file")))
+print(asked(os.link, "near", "itself", follow_symlinks=False), os.readlink(at("itself")), links("near", "file"))
+print(asked(os.link, "file", "near"), asked(os.link, "none", "x"), asked(os.link, "d", "x"),
+      asked(os.link, "file", "x/"), asked(os.link, "file", "no/x"), asked(os.link, "file", "file/x"))
+libc = ctypes.CDLL(None, use_errno=True)
+def linkat(fd, old, new, flags):
+    if libc.linkat(fd, old, -100, at(new).encode(), flags) == 0: return 0
+    return errno.errorcode[ctypes.get_errno()]
+print(linkat(-100, at("near").encode(), "followed", 0x400), links("near", "file"), open(at("followed")).read())
+pipe = os.pipe()
+print(linkat(pipe[0], b"", "x", 0x1000), linkat(pipe[0], b"", "file", 0x1000), linkat(-100, b"", "x", 0x1000),
+      linkat(-100, b"", "no/x", 0x1000), linkat(os.open(at("d"), os.O_RDONLY), b"", "file", 0x1000))
+# A slash asks for a directory, and a name has 255 bytes, in a target too.
+print(asked(os.unlink, "near/"), asked(os.unlink, "way/"), asked(os.unlink, "d/"), asked(os.unlink, "none/"),
+      asked(os.rename, "way/", "x"), asked(os.rename, "file", "x/"), asked(os.rename, "none/", "x"),
+      made("y" * 256, "wide"), asked(os.stat, "wide"), asked(os.unlink, "wide"))
+with open(at("file")) as file:
+    print(linkat(file.fileno(), b"", "held", 0x1000), linkat(file.fileno(), b"", "x", 0),
+          linkat(-100, at("file").encode(), "x", 2), linkat(99, b"", "x", 0x1000))
+    for name in "file", "d/file", "followed", "held":
+        os.unlink(at(name))
+    print(os.fstat(file.fileno()).st_nlink, linkat(file.fileno(), b"", "x", 0x1000), file.read())
+# Renamed, renamed over, and gone.
+with open(at("file"), "w") as file:
+    file.write("new")
+os.rename(at("near"), at("nearer"))
+os.replace(at("file"), at("a60"))
+os.replace(at("long"), at("itself"))
+print(os.readlink(at("nearer")), open(at("a60")).read(), len(os.readlink(at("itself"))), asked(os.rmdir, "way"))
+for name in "nearer", "a59", "a60", "itself", "way", "round", "around", "d/up":
+    os.unlink(at(name))
+os.rmdir(at("d"))
+print(os.listdir(sys.argv[1]))
+'''
+# What host Linux prints for it, as root.
+LINKS_PRINT = '''\
+(True, 4) (True, 59) (True, 60) (True, 1022) ENOENT EEXIST ENOENT ENOENT EEXIST
+text text ENOENT ENOENT
+(True, 7) text True ['up'] text True
+(True, 5) (True, 6) ELOOP ELOOP
+None [2, 2, 2] True
+None file [2, 2]
+EEXIST ENOENT EPERM ENOENT ENOENT ENOTDIR
+0 [2, 3] text
+EXDEV EEXIST EPERM ENOENT EEXIST
+ENOTDIR ENOTDIR EISDIR ENOENT ENOTDIR ENOTDIR ENOENT (True, 256) ENAMETOOLONG None
+0 ENOENT EINVAL EBADF
+0 ENOENT text
+file new 1022 ENOTDIR
+[]
+'''
+
+
+def links():
+    """Symlinks and hard links: what they answer, and what is left."""
+    directory = os.path.join(TMP, "links")
+    os.mkdir(directory)
+    result = subprocess.run([sys.executable, "-B", "-c", LINKS, directory],
+                            stdout=subprocess.PIPE, text=True, check=True)
+    assert result.stdout == LINKS_PRINT, result.stdout
+
+
 def child():
     result = subprocess.run(["/bin/sh", "-c", "read a; echo $a $B; exit 3"], input=b"in\n",
                             capture_output=True, env={"B": "x" * 40000}, check=False)
@@ -1001,7 +1099,7 @@ def randomness():
     assert len(os.urandom(64)) == 64 and os.urandom(16) != os.urandom(16)
 
 
-CHECKS = (files, owners, working_directory, map_file, child, no_child, broken_pipe, all_threads_drop_root,
+CHECKS = (files, owners, working_directory, links, map_file, child, no_child, broken_pipe, all_threads_drop_root,
           exec_from_thread, threads, thread_probe, thread_children, signals,
           database, file_locks, growing_memory, cpu_clocks, cancelled_thread,
           nonblocking, long_pipe, free_port, loopback, connection_ends,

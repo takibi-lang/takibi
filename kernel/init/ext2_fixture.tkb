@@ -1468,7 +1468,7 @@ fn kernel_ext2_fixture_run(mount: borrow &Ext2Mount, phase: borrow TestDriverPha
             kernel_boot_log(bs"ext2 symlink: not found\n");
         }
         Ext2LookupResult::Found(link_inode) => {
-            match ext2_read_fast_symlink(
+            match ext2_read_symlink(
                     mount, link_inode,
                     guarded_ref(guard, ext2_fixture_state.symlink) as []u8) {
                 Ext2SymlinkResult::Invalid => {
