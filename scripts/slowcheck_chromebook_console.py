@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
-"""chromebook_console.py against pseudoterminals standing in for SuzyQ (#2678).
+"""chromebook_console.py and chromebook_boot_stick.py against pseudoterminals
+standing in for SuzyQ (#2678).
 
 A temporary sysfs tree describes a USB device 18d1:5014 whose interfaces are
 numbered against the ttyUSB order, plus a serial adapter of another maker, and
@@ -17,6 +18,7 @@ import subprocess
 import sys
 import tempfile
 import termios
+import time
 from unittest.mock import patch
 
 import chromebook_console
@@ -30,6 +32,11 @@ for _name in ("TAKIBI_LAND_ALLCHECK", "TAKIBI_LANE_TIMING_DIR",
     os.environ.pop(_name, None)
 
 TOOL = Path(__file__).resolve().parent / "chromebook_console.py"
+BOOT = TOOL.with_name("chromebook_boot_stick.py")
+# Esc, Down Enter to the boot manager, Up Enter to its last entry.
+BOOT_KEYS = [line.encode() for column_row in
+             ("1 1", "11 6", "11 4", "11 7", "11 4")
+             for line in (f"kbpress {column_row} 1", f"kbpress {column_row} 0")]
 # The bound of a wait that is meant to succeed; a passing case ends long before.
 LONG = 60
 
@@ -120,6 +127,35 @@ class Stand:
             select.select([], [], [], 0.01)
         raise AssertionError(f"no command on {name}: {data!r} "
                              f"{process.communicate()}")
+
+
+def boot_stick(stand, report, port80, timeout):
+    """Run the boot script against a stand-in EC: (process, error, written)."""
+    process = subprocess.Popen(
+        [sys.executable, str(BOOT), "--sysfs-root", str(stand.sysfs),
+         "--dev-root", str(stand.dev), "--timeout", str(timeout)],
+        env=stand.env(), stdout=subprocess.DEVNULL, stderr=subprocess.PIPE,
+        text=True)
+    pending, written = b"", []
+    end = time.monotonic() + LONG
+    # fixed-deadline: local processes exchange a dozen short lines
+    while process.poll() is None and time.monotonic() < end:
+        pending += stand.received("ec", 0.05)
+        time.sleep(0.02)
+        while b"\r" in pending:
+            line, pending = pending.split(b"\r", 1)
+            written.append(line)
+            if line == b"apreset":
+                stand.write("ec", b"[1.0 KB enable]\r\n")
+            elif written.count(b"kbpress 11 4 0") == 2 and report:
+                # A str: the stick program's line, not one the kernel emits.
+                stand.write("ap",
+                            "takibi stick: report 0x00000001\r\n".encode())
+                report = False
+            elif line == b"port80":
+                stand.write("ec", port80)
+    _, error = process.communicate(timeout=LONG)
+    return process, error, written
 
 
 def lines(text):
@@ -254,6 +290,25 @@ def main():
         assert process.returncode == 1, (out, err)
         assert "the ec console was lost" in err, err
 
+    good = b"  7f c1 c2 c3\r\n  c4 d0 fe c5 c6 <--new\r\n> "
+    for report, port80, status, message, sent in (
+            (True, good, 0, "the stick program runs",
+             [b"apreset", *BOOT_KEYS, b"port80"]),
+            # A report from before the reset does not count.
+            (False, good, 1, "no first report", [b"apreset", *BOOT_KEYS]),
+            (True, b"  71 7f <--new\r\n> ", 1, "does not end with c1..c6",
+             [b"apreset", *BOOT_KEYS, b"port80"])):
+        with tempfile.TemporaryDirectory() as temporary:
+            cases.note()
+            stand = Stand(temporary)
+            stand.write("ap",
+                        "takibi stick: report 0x00000001\r\n".encode())
+            process, error, written = boot_stick(
+                stand, report, port80, LONG if report else 1)
+            assert process.returncode == status, (process.returncode, error)
+            assert message in error, error
+            assert written == sent, written
+
     with tempfile.TemporaryDirectory() as temporary:
         stand = Stand(temporary)
         cases.note()  # a missing console is named
@@ -276,7 +331,8 @@ def main():
 
     report_pass("chromebook-console controls",
                 "consoles found by USB identity; capture, send and expect, "
-                "refusals and the lease on pseudoterminals", cases=cases.ran)
+                "refusals and the lease, and the boot key sequence, on "
+                "pseudoterminals", cases=cases.ran)
 
 
 if __name__ == "__main__":

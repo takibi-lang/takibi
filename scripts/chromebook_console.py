@@ -27,11 +27,11 @@ process holds open. Processes of other users or outside this container are
 not visible.
 
 On the gsc and ec consoles only the commands listed below are sent. The read
-only ones need no flag. The reset and power ones need --power: the maintainer
-also uses this machine as a computer, so pass it only when the maintainer has
-allowed that action. Nothing here changes CCD or write protect, or writes
-flash; a person types such a command by hand. This bounds this tool, not a
-shell that can open the ports. The ap console takes any single line.
+only ones need no flag. The reset and power ones need --power, against a
+mistyped command: the machine is the agents' to reset and power (maintainer,
+2027-01-02). Nothing here changes CCD or write protect, or writes flash; a
+person types such a command by hand. This bounds this tool, not a shell that
+can open the ports. The ap console takes any single line.
 
 Exit status: 0 done or matched, 1 no match, lost console or held lease,
 2 refused (usage, missing or busy device, command not listed).
@@ -93,7 +93,7 @@ def command_refusal(console, command, power):
         if power:
             return None
         return (f"'{command}' resets, powers or types on the machine; it needs "
-                "--power, and the maintainer's permission")
+                "--power")
     return (f"'{command}' is not a listed {console} command; this tool does "
             "not send it")
 
@@ -362,6 +362,19 @@ def under_lease():
             and lock.endswith(f"/leases/{LEASE}.lock"))
 
 
+def take_lease(script, argv):
+    """Run `script` again under the chromebook lease, unless it holds it."""
+    if under_lease():
+        return
+    here = os.path.dirname(os.path.realpath(__file__))
+    os.execvp("bash", [
+        "bash", "-c",
+        '. "$1" && resource_lease_acquire chromebook "$(basename "$2")" '
+        '&& exec python3 "$2" "${@:3}"',
+        "bash", os.path.join(here, "resource_lease.sh"),
+        os.path.realpath(script), *argv])
+
+
 def parse(argv):
     parser = argparse.ArgumentParser(
         description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
@@ -397,15 +410,8 @@ def main(argv):
             refusal = command_refusal(args.console, args.command, args.power)
             if refusal:
                 raise Refusal(refusal)
-        if args.action != "list" and not under_lease():
-            here = os.path.realpath(__file__)
-            os.execvp("bash", [
-                "bash", "-c",
-                '. "$1" && resource_lease_acquire chromebook '
-                '"chromebook-console" && exec python3 "$2" "${@:3}"',
-                "bash",
-                os.path.join(os.path.dirname(here), "resource_lease.sh"),
-                here, *argv])
+        if args.action != "list":
+            take_lease(__file__, argv)
         signal.signal(signal.SIGTERM, signal.default_int_handler)
         return run(args)
     except Refusal as error:
