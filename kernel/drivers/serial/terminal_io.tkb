@@ -259,6 +259,9 @@ fn terminal_io_edit(settings: borrow &mut TerminalSettings,
 fn terminal_io_receive(guard: borrow ProcessRunGuard[&scheduled_process_run_lock],
                        received: u8) {
     let after: TerminalIoAfter = terminal_state_edit(guard, received);
+    // GitHub issue #1957: n_tty_receive_buf's wake of read_wait. A reader asleep
+    // in read(2) was woken before the byte was stored (kernel_process_uart_wake).
+    if (terminal_rx_pending(guard)) { kernel_process_terminal_poll_wake(guard, false); }
     match after {
         TerminalIoAfter::Nothing => {}
         TerminalIoAfter::WakeWriters => { kernel_process_uart_tx_wake_all(guard); }

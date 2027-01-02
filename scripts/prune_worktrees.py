@@ -85,15 +85,18 @@ def busy_pids(path):
 
 def hours_idle(path):
     """Hours since the tree was last worked in: a commit or checkout, or a
-    build. The index is not read for this, because `git status` rewrites it."""
-    log = git(path, "rev-parse", "--git-path", "logs/HEAD", check=False).stdout.strip()
+    build. A commit or checkout is timed by the last HEAD reflog entry; the
+    reflog file's mtime is renewed by Git maintenance in every worktree at
+    once (#3004). The index is not read for this, because `git status`
+    rewrites it."""
     marks = [path, os.path.join(path, "_build", "log"),
              os.path.join(path, "kernel", "build")]
-    if log:
-        marks.append(os.path.join(path, log))
-    newest = max((os.path.getmtime(m) for m in marks if os.path.exists(m)),
-                 default=0)
-    return (time.time() - newest) / 3600
+    times = [os.path.getmtime(m) for m in marks if os.path.exists(m)]
+    entry = git(path, "log", "-g", "-1", "--date=unix", "--format=%gd", "HEAD",
+                "--", check=False).stdout.strip()
+    if entry:  # "HEAD@{<seconds>}"
+        times.append(int(entry.partition("{")[2].rstrip("}")))
+    return (time.time() - max(times, default=0)) / 3600
 
 
 def reason_to_keep_unlanded(repo, wt, idle_hours):

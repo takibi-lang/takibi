@@ -2123,11 +2123,11 @@ run, not a specification.
   there, as Linux's ext2 does, and a
   later add reuses it. A directory can be made in any directory, with `.`,
   `..`, the parent's link count and the group's used-directories count, and
-  removed once it holds only `.` and `..`; a non-empty one is refused and its
+  removed, however many blocks it grew to, once it holds only `.` and `..`; a non-empty one is refused and its
   owner handed back. `..` in a path resolves through each directory's own
   `..` entry. Userspace reaches it through `mkdirat` and `unlinkat`, which
   is BusyBox `mkdir`, `rmdir` and `rm`; `unlinkat` releases a regular file's
-  direct blocks and refuses a symlink or a file reaching an indirect block.
+  blocks and refuses a symlink.
   Path lookup follows fast symlinks in middle and final components, absolute
   or relative, up to Linux's 40 links; a loop is `ELOOP`, a dangling link
   `ENOENT`, and `O_NOFOLLOW`/`AT_SYMLINK_NOFOLLOW`/`readlinkat` act on the
@@ -2237,9 +2237,11 @@ run, not a specification.
   are skipped and a short segment ends the call. An error or wait after a
   completed prefix returns that prefix, so a retry cannot replay its bytes.
   The scalar transfer limits also apply to each segment.
-- **`ppoll`.** Blocks and wakes on UART RX for the single-descriptor stdin
-  shape BusyBox ash's `read` builtin uses. Any other shape reports current
-  readiness immediately, and a non-NULL timeout is never armed.
+- **`ppoll`.** Sleeps until a descriptor of the set changes, its timeout is
+  over or a signal comes. The terminal wakes it for input and for room to
+  write. A call registers on at most eight wait queues; what it has no room
+  for, a timerfd and a pidfd are looked at on every tick
+  (`kernel/SYSCALLS.md`, 73).
 - **A number in a boot log is a number, on both platforms.** It was not:
   `uart_put_udec` was a copy per platform and the copies had drifted, so on
   RPi5 every value of six digits or more printed as its low five --

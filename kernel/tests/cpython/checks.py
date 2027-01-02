@@ -12,6 +12,7 @@ import asyncio
 import ctypes
 import errno
 import fcntl
+import functools
 import glob
 import http.server
 import mmap
@@ -271,21 +272,30 @@ def growing_memory():
 
 
 def cpu_clocks():
-    thread_start, process_start = time.thread_time(), time.process_time()
-    time.sleep(0.3)
-    assert time.thread_time() - thread_start < 0.2
-
+    """A thread's CPU clock stands still while it waits, and the process's counts its threads."""
     def spin():
         end = time.thread_time() + 0.3
         while time.thread_time() < end:
             pass
-    main_start = time.thread_time()
-    thread = threading.Thread(target=spin)
-    thread.start()
-    thread.join()
-    assert time.thread_time() - main_start < 0.2
-    assert time.process_time() - process_start >= 0.3
-    assert time.clock_gettime(time.pthread_getcpuclockid(threading.get_ident())) > 0
+
+    def other_thread():
+        thread = threading.Thread(target=spin)
+        thread.start()
+        thread.join()
+    process_start = time.process_time()
+    for wait in (functools.partial(time.sleep, 0.3), other_thread):
+        # While a busy host runs something else, the guest counts that time for
+        # the thread that it was running (#3002): one look can say too much.
+        looks = []
+        while not looks or looks[-1] >= 0.2 and len(looks) < 8:
+            start = time.thread_time()
+            wait()
+            looks.append(time.thread_time() - start)
+        assert looks[-1] < 0.2, (wait, looks)
+    spent = time.process_time() - process_start
+    assert spent >= 0.3, spent
+    own = time.clock_gettime(time.pthread_getcpuclockid(threading.get_ident()))
+    assert own > 0, own
 
 
 def all_threads_drop_root():
@@ -831,9 +841,11 @@ def own_descriptors():
 
 def terminal():
     """A program on a pseudo terminal of its own: its window, ^C, and its end."""
+    # The ^C can come while the program is still in print, which a handler must
+    # not enter again: it writes by itself.
     program = """import os, signal, sys, time
 def told(number, frame):
-    print("signal", number, flush=True)
+    os.write(1, b"signal %d\\n" % number)
     sys.exit(3)
 signal.signal(signal.SIGINT, told)
 print(os.ttyname(0), *os.get_terminal_size(), input(), flush=True)
@@ -885,10 +897,17 @@ CHECKS = (files, map_file, copy_ranges, splices, child, no_child, broken_pipe, a
           lowered_limit, own_descriptors, cpu_timers, awaited_signals,
           terminal, randomness)
 
+# What qemu-aarch64 user mode cannot judge (#3001): an execve there looks for
+# the program on the host, and /proc/self/stat counts no thread.
+NOT_IN_USER_MODE = (thread_probe, thread_count)
+
 
 def main():
     failed = 0
     checks = CHECKS + (host_page,) if sys.argv[1:] else CHECKS
+    if "CPYTHON_CANARY_USER_MODE" in os.environ:
+        print("left out under user mode:", *(check.__name__ for check in NOT_IN_USER_MODE))
+        checks = tuple(check for check in checks if check not in NOT_IN_USER_MODE)
     for check in checks:
         started = time.monotonic()
         try:

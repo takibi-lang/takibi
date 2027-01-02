@@ -1,0 +1,31 @@
+Space of the terminal's poll wait queues (pull request #2985), measured together
+with rmdir of a grown directory (pull request #2971), which lands below it.
+
+Command: python3 scripts/space_delta.py origin/main (origin/main 84e3b3069; the
+working tree holds both merges and their follow-up). Linked images only: no boot
+was run, and no pool sample taken, since no pool or record changes size.
+
+base origin/main -> working tree
+| | qemu base | qemu change | rpi5 base | rpi5 change |
+| text | 1081556 | 1083588 | 4580404 | 4582948 |
+| data | 5096 | 5104 | 6144 | 6152 |
+| bss | 18530304 | 18530304 | 19034112 | 19034112 |
+| usable_ram_start | 0x412b8000 | 0x412b8000 | 0x1888000 | 0x1888000 |
+data/BSS symbols changed:
+  qemu: syscall_test_evidence 128 -> 160
+  qemu: terminal_pollers None -> 192
+  rpi5: syscall_test_evidence 128 -> 160
+  rpi5: terminal_pollers None -> 192
+Read-only data symbols changed:
+  rpi5: usb_provision_container 3432125 -> 3432617
+production images (kernel-production.elf):
+| | qemu base | qemu change | rpi5 base | rpi5 change |
+| text | 832464 | 834496 | 4330264 | 4332840 |
+| data | 3416 | 3424 | 4464 | 4472 |
+| bss | 18493440 | 18497536 | 18989056 | 18989056 |
+qemu production image bytes: differ (836336 -> 841096 bytes, 653631 changed in the common span, first at offset 0x19)
+rpi5 production image bytes: differ (4338000 -> 4339144 bytes, 3950514 changed in the common span, first at offset 0xbc)
+
+origin/main moved to ee24f4ff3 before this was published. What it added is a
+compiler check that adds no code or storage and one script, so the figures
+above are kept and were not measured again.

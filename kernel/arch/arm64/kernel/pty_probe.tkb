@@ -95,11 +95,15 @@ private fn pty_probe_nap(milliseconds: usize) {
     unsafe { svc5(NANOSLEEP_SYSCALL, pause as *u64 as usize, 0, 0, 0, 0) };
 }
 
+const PTY_PROBE_FOREVER: usize = 0xFFFFFFFF;
+
 // Waits so long for something to read, then says all that is ready.
 private fn pty_probe_poll(fd: usize, milliseconds: usize) -> usize {
     let mut asked: [u32; 2] = { (fd & 0xFFFFFFFF) as u32, 1 };
     let mut time: [u64; 2] = { (milliseconds / 1000) as u64, ((milliseconds % 1000) as u64) * 1000000 };
-    if (milliseconds != 0) { unsafe { svc5(PPOLL_SYSCALL, asked as *u32 as usize, 1, time as *u64 as usize, 0, 0) }; }
+    let mut limit: usize = time as *u64 as usize;
+    if (milliseconds == PTY_PROBE_FOREVER) { limit = 0; }
+    if (milliseconds != 0) { unsafe { svc5(PPOLL_SYSCALL, asked as *u32 as usize, 1, limit, 0, 0) }; }
     asked[1] = 5;
     time[0] = 0;
     time[1] = 0;
@@ -404,6 +408,16 @@ private fn pty_probe_output() {
     pty_probe_check(group, 8, pty_probe_ioctl(slave, TCXONC, 2) == 0 && pty_probe_shows(master, bs"%S") &&
         pty_probe_ioctl(slave, TCXONC, 3) == 0 && pty_probe_shows(master, bs"%Q") &&
         pty_probe_ioctl(slave, TCXONC, 4) == EINVAL);
+    // A poll of the master alone, with no timeout, sleeps until the slave writes.
+    let third: usize = svc5_plain(CLONE_SYSCALL, 17, 0, 0, 0, 0);
+    if (third == 0) {
+        pty_probe_nap(30);
+        pty_probe_send(slave, bs"later");
+        svc5_plain(EXIT_SYSCALL, 0, 0, 0, 0, 0);
+    }
+    pty_probe_check(group, 10, pty_probe_silent(master) &&
+        pty_probe_poll(master, PTY_PROBE_FOREVER) == (POLLIN | POLLOUT) && pty_probe_shows(master, bs"later") &&
+        svc5_plain(WAIT4_SYSCALL, third, 0, 0, 0, 0) == third);
     // A writer that is ahead of the reader waits, and loses nothing.
     let mut bytes: [u8; 64];
     zero_fill(bytes as []u8);

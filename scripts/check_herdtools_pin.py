@@ -2,7 +2,7 @@
 """herd7: one pin, and CI builds it only behind its cache (#645).
 
 herd7 checks the litmus tests in `make modelcheck`. Development sessions get
-it from opam (.devcontainer/devcontainer.json's postCreateCommand); CI builds
+it from opam (.devcontainer/devcontainer.json's updateContentCommand); CI builds
 it with scripts/build_herd7.sh, which holds CI's pin. Two pins can drift
 silently: a local pass would then say nothing about CI's verdict, since a
 herd7 release can change the AArch64 model. Each of the two files must name

@@ -171,9 +171,13 @@ so it leaves the base; the valid-bit-pattern half stays. The
 older raw overlay, `bytes as *T`, and every other raw reinterpreting cast
 (`*u8 as *T`, a literal address `as *T`) need `unsafe` when `T` holds a
 field whose type claims more than its bytes -- refined, singleton, bool,
-exhaustive enum, variant, reference (#772; `raw_claim_reason` and
-`check_raw_claim_needs_unsafe` in lib/type_inf.ml). Under that `unsafe`,
-the author vouches for the claim. The reverse direction is checked too
+exhaustive enum, variant, reference (#772; lib/byte_claim.ml and
+`check_raw_claim_needs_unsafe` in lib/type_inf.ml), or a struct with private
+fields outside their file (#2987; SPEC.md, "Writing the bytes of a struct
+with private fields", which also covers the header overlay). Under that
+`unsafe`, the author vouches for the claim. Zero bytes are outside the
+private-field part: `zero_fill` and a global without an initializer still
+make such a value in any file (#2986). The reverse direction is checked too
 (#794): a writable view (`*U`, `[]u8`) of a claim-carrying pointee needs
 `unsafe`; a readonly `[]const u8` view does not invalidate value claims,
 but both view modes reject protected no_copy/guarded_by storage. `zero_fill`
