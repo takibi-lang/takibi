@@ -61,7 +61,10 @@
   // ownership, the OCaml switch (compiled once and kept on the bind mount,
   // opam-switch.sh), then the user tools.
   "onCreateCommand": "sudo chown -R vscode:vscode /home/vscode/.claude && sudo chown vscode:vscode /home/vscode/.takibi-hardware /home/vscode/.config /home/vscode/.local /home/vscode/.local/share /home/vscode/.local/state",
-  "updateContentCommand": "bash .devcontainer/opam-switch.sh 5.4.0 ppx_deriving llvm.20-static bisect_ppx_ng herdtools7.7.58 landmarks landmarks-ppx memtrace runtime_events_tools dune menhir dune-build-info ocaml-lsp-server ocamlformat merlin utop alcotest ppx_inline_test ppx_expect qcheck dscheck qcheck-stm qcheck-lin base backoff printbox",
+  // stdune.3.24.2: ocaml-lsp-server 1.26.1 does not compile against stdune
+  // 3.25.0 or later (Pid.of_int is gone) and states no upper bound. Drop the
+  // pin when a later ocaml-lsp-server builds.
+  "updateContentCommand": "bash .devcontainer/opam-switch.sh 5.4.0 ppx_deriving llvm.20-static bisect_ppx_ng herdtools7.7.58 landmarks landmarks-ppx memtrace runtime_events_tools dune menhir dune-build-info ocaml-lsp-server stdune.3.24.2 ocamlformat merlin utop alcotest ppx_inline_test ppx_expect qcheck dscheck qcheck-stm qcheck-lin base backoff printbox",
   "postCreateCommand": "npm install -g @openai/codex @opencode/cli @github/copilot && git clone --depth 1 https://github.com/brendangregg/FlameGraph /home/vscode/FlameGraph && gh auth setup-git && git config --global url.https://github.com/.insteadOf git@github.com: && git config rerere.enabled true && git config pull.rebase merges && bash scripts/fetch_model_tools.sh",
   "containerEnv": {
     "LANG": "en_US.UTF-8",
