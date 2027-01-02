@@ -2,11 +2,11 @@
   "date": "2027-01-02",
   "event": "incremental",
   "decision": "measured",
-  "source_sha256": "46f356b033d93102c56f50d121ff809b844a36d05ece066a86997fdb124100a7",
-  "workload": "symlinkat, linkat, unlink and rename of symlinks, long symlink targets.",
+  "source_sha256": "696e8d709356ca228b062e32eb78cbdbbd1446d4af435d288af407ec3a967da0",
+  "workload": "copy_file_range and splice between ext2 files and pipes, a block at a time through a syscall scratch buffer.",
   "evidence": [
-    "docs/SYMLINK_LINK_SPACE_2027-01-02.txt"
+    "docs/COPY_SPLICE_SPACE_2027-01-02.txt"
   ],
-  "assessment": "A symlink over 59 bytes takes one data block, as on Linux; no kernel pool or record is added.",
+  "assessment": "The existing scratch buffers are used; no new storage.",
   "next_trigger": "A block device on the SoC's board (SD card or flash), smaller block caches for the riscv32 images, fewer stack runs there, a second hart, or another change that adds storage, an allocation class or a feature."
 }
