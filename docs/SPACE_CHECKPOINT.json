@@ -2,11 +2,11 @@
   "date": "2027-01-02",
   "event": "incremental",
   "decision": "measured",
-  "source_sha256": "d73b8e5186a54dcb8e094678cb6bea4ac9881dfd9cc6ad4cceefa8a935fe4b5a",
-  "workload": "Owners of 32 bits in the ext2 inode, fchown and fchownat, and set-id bits dropped by a writer.",
+  "source_sha256": "ed86efb7975717424fce81afd3a20b947528662e48ad1a00fd8af2449ae353ff",
+  "workload": "A working directory per thread group, chdir, fchdir and getcwd.",
   "evidence": [
-    "docs/FILE_OWNERS_SPACE_2027-01-02.txt"
+    "docs/WORKING_DIRECTORY_SPACE_2027-01-02.txt"
   ],
-  "assessment": "One stat record grows by two words; no new storage or allocation class.",
+  "assessment": "One inode number per thread group; no allocation class.",
   "next_trigger": "A block device on the SoC's board (SD card or flash), smaller block caches for the riscv32 images, fewer stack runs there, a second hart, or another change that adds storage, an allocation class or a feature."
 }
