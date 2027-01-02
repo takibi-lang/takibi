@@ -81,6 +81,13 @@ validators and executable tests check their narrower numeric claims. The
 mechanism ensures the decision is visible and tied to the code, not that a
 measurement always improves memory use.
 
+## Private fields as a claim on bytes (2027-01-02)
+
+Reused evidence, no new measurement, against `dda1f5a46` (#2987).
+`lib/byte_claim.ml` and `lib/type_inf.ml` refuse more programs; they record
+nothing that `lib/llvm_gen.ml` reads, and no kernel source changes. So no
+image gains code or storage. No workload was run and no image was compared.
+
 ## AMD64 preempt word leaves and the stop under nmi (2026-12-28)
 
 Reused evidence, no new measurement, against the record of the joined AMD64
