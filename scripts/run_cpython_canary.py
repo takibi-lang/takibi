@@ -34,7 +34,9 @@ syscall count.
 
 When a command fails, the same command runs under qemu-aarch64 user mode in
 the staged tree (--host-only runs that alone). If it fails there too, the
-fault is in the image; if it passes, look at the kernel. That tree is the -L prefix,
+fault is in the image; if it passes, look at the kernel. Of checks.py only the
+checks that failed in the guest count, and some of them user mode cannot judge
+(NOT_IN_USER_MODE in checks.py). That tree is the -L prefix,
 not a chroot: a path that is missing in it is looked up on the host.
 
 The checks fetch a page from a server that this runner has on the loopback
@@ -399,7 +401,7 @@ def run_host(args, command, artifacts):
     """The command under qemu-aarch64 user mode in the staged tree. Its Outcome.
 
     With an empty environment, which is what execve gives a program on Takibi
-    today (#2091).
+    today (#2091), but for what tells checks.py where it runs.
     """
     program = next((path for path in (args.stage / directory / command.argv[0]
                                       for directory in ("usr/bin", "bin", "usr/sbin", "sbin"))
@@ -415,7 +417,7 @@ def run_host(args, command, artifacts):
              *(word.replace(GUEST_SEES_LOOPBACK, LOOPBACK) for word in command.argv[1:])],
             stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
             text=True, errors="replace", cwd=args.stage,
-            env={"PATH": "/usr/local/bin:/usr/bin:/bin"},
+            env={"PATH": "/usr/local/bin:/usr/bin:/bin", "CPYTHON_CANARY_USER_MODE": "1"},
             timeout=args.limit_seconds, check=False)
     except subprocess.TimeoutExpired:
         return Outcome("SLOW", f"still running after {args.limit_seconds} s",
@@ -429,6 +431,20 @@ def run_host(args, command, artifacts):
 def output_tail(text, count=12):
     text = re.sub(r"\x1b\[[0-9;]*[A-Za-z]", "", text)
     return ["    | " + line for line in text.splitlines() if line.strip()][-count:]
+
+
+def blame(outcome, reference):
+    """What the same command on host Linux says about a failure in the guest."""
+    failed = set(re.findall(r"^(\w+): FAILED", outcome.output if outcome else "", re.M))
+    there = set(re.findall(r"^(\w+): FAILED", reference.output, re.M))
+    unjudged = re.findall(r"^left out under user mode: (.*)$", reference.output, re.M)
+    unjudged = sorted(failed.intersection(" ".join(unjudged).split()))
+    if unjudged and len(unjudged) == len(failed):
+        return f"which cannot judge {', '.join(unjudged)}"
+    if reference.verdict == "PASS" or (failed and there and not failed & there):
+        also = f", and it cannot judge {', '.join(unjudged)}" if unjudged else ""
+        return f"so the fault is not in the image{also}"
+    return "so the fault is in the IMAGE"
 
 
 def syscall_lists(outcomes, unimplemented, log, table):
@@ -488,10 +504,8 @@ def report(commands, outcomes, unimplemented, problem, log, host, table, gate=Fa
                           for call in outcome.calls[-LAST_CALLS:]]
         reference = host.get(command.name)
         if reference is not None:
-            blame = ("so the fault is not in the image"
-                     if reference.verdict == "PASS" else "so the fault is in the IMAGE")
             lines.append(f"  the same command on host Linux: {reference.verdict} "
-                         f"({reference.detail}), {blame}")
+                         f"({reference.detail}), {blame(outcome, reference)}")
             if reference.verdict != "PASS":
                 lines += output_tail(reference.output)
     if not gate:

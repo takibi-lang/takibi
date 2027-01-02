@@ -117,7 +117,17 @@ def check_verdicts(log):
         lines, _ = last_lines({"print": canary.Outcome("FAIL", "why")}, [], None,
                               {"print": canary.Outcome(verdict, "why")})
         expect(f"host reference {verdict}", any(blame in line for line in lines), True)
-
+    left_out = "left out under user mode: thread_probe thread_count\n"
+    for failed, there, blame in (
+            (["thread_count"], [], "which cannot judge thread_count"),
+            (["terminal", "thread_count"], [],
+             "so the fault is not in the image, and it cannot judge thread_count"),
+            (["terminal"], ["database"], "so the fault is not in the image"),
+            (["terminal"], ["terminal"], "so the fault is in the IMAGE")):
+        guest, reference = (canary.Outcome("FAIL" if names else "PASS", "why", output="".join(
+            f"{name}: FAILED AssertionError: \n" for name in names)) for names in (failed, there))
+        reference.output = left_out + reference.output
+        expect(f"{failed} here and {there} there", canary.blame(guest, reference), blame)
 
     lines, passed = canary.report([good], {"print": canary.Outcome("FAIL", "why")}, None, None,
                                   log, {}, TABLE, gate=True)
