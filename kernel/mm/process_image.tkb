@@ -960,11 +960,12 @@ private fn process_image_pte_read(target: AddressSpaceRoot, index: usize) -> usi
 // contract; the failure arm returns the still-owned physical page directly.
 private inline fn process_image_install_page_ordinary(target: AddressSpaceRoot,
                               page: sink PageOwner[page_id],
-                              index: usize, flags: usize) -> bool
+                              index: usize, attributes: UserPteAttributes) -> bool
         requires init(page_bytes(page)[0..<PAGE_SIZE]) {
     let reservation = page_allocation_ordinary();
     let mut leaf_table_slots: AddressSpaceLeafTableExecSlots[0] = address_space_leaf_table_slots_ordinary();
-    let result = process_image_install_page(target, page, index, flags, reservation, leaf_table_slots);
+    let result = process_image_install_page(target, page, index, attributes, reservation,
+                                            leaf_table_slots);
     address_space_leaf_table_slots_ordinary_end(leaf_table_slots);
     page_allocation_ordinary_end(reservation);
     return result;
@@ -972,10 +973,11 @@ private inline fn process_image_install_page_ordinary(target: AddressSpaceRoot,
 
 private fn process_image_install_page(target: AddressSpaceRoot,
                               page: sink PageOwner[page_id],
-                              index: usize, flags: usize, reservation: borrow PageReservation[mode],
+                              index: usize, attributes: UserPteAttributes,
+                              reservation: borrow PageReservation[mode],
         leaf_table_slots: borrow mut AddressSpaceLeafTableExecSlots[process]) -> bool {
     match address_space_map_page(
-            target, index, page, flags, reservation, leaf_table_slots) {
+            target, index, page, attributes, reservation, leaf_table_slots) {
         AddressSpacePteWriteResult::Invalid => {
             return false;
         }
@@ -1218,7 +1220,7 @@ private fn process_image_clone_vm_begin(
         } else if (parent_pte != 0) {
             let parent_physical: usize = user_pte_physical(parent_pte) as usize;
             let retained = match page_mapping_retain_physical(parent_physical,
-                                               address_space_live_count()) {
+                                               &address_space_most, 0) {
                 PageMappingRetainResult::Retained(reference) => { reference }
                 PageMappingRetainResult::NotMapped => {
                     process_clone_vm_rollback(dest_space);
@@ -1226,7 +1228,7 @@ private fn process_image_clone_vm_begin(
                 }
                 PageMappingRetainResult::RefCeilingReached => {
                     // Issue #406: not exhaustion. A page mapped into more
-                    // address spaces than exist says the count no longer
+                    // address spaces than ever existed says the count no longer
                     // matches reality, and this is the one real mapping
                     // path, so this is where it is recorded. The clone is
                     // still rolled back: refusing is what keeps a broken
@@ -1240,12 +1242,10 @@ private fn process_image_clone_vm_begin(
             // both, the same physical page; only private pages go COW.
             let cow: bool = address_space_pte_is_writable(parent_pte) &&
                             address_space_pte_is_shared(parent_pte) == false;
-            let mut child_pte: usize = parent_pte;
-            if (cow) {
-                child_pte = address_space_pte_cow_value(parent_pte);
-            }
+            let mut child: UserPteAttributes = user_pte_attributes_of(parent_pte);
+            if (cow) { child = user_pte_cow_attributes(); }
             let write_result = address_space_map_retained(dest_space, leaf_table_index,
-                    parent_physical, child_pte, retained);
+                    parent_physical, child, retained);
             match write_result {
                 AddressSpacePteWriteResult::Invalid => {
                     process_clone_vm_rollback(dest_space);
@@ -1259,7 +1259,7 @@ private fn process_image_clone_vm_begin(
                     if (cow) {
                         let write_result = address_space_reprotect_leaf(
                                 parent.root, leaf_table_index,
-                                address_space_pte_cow_value(parent_pte));
+                                user_pte_cow_attributes());
                         match write_result {
                             AddressSpacePteWriteResult::Invalid => {
                                 process_clone_vm_rollback(dest_space);
@@ -1520,7 +1520,7 @@ fn process_image_clone_growth_probe() -> bool {
             let bytes = page_bytes(stack_page);
             zero_fill(bytes[0..<4096]);
             match address_space_map_page_ordinary(
-                    address_space_boot_root(), process_stack_top_page(), stack_page, user_protection_pte_flags(UserProtection::RwXn)) {
+                    address_space_boot_root(), process_stack_top_page(), stack_page, user_pte_attributes(UserProtection::RwXn)) {
                 AddressSpacePteWriteResult::Invalid => {
                     address_space_release_root(child_root_root);
                     scheduled_process_probe_root_release(child_owner, child_reserved);
@@ -2010,7 +2010,7 @@ private fn process_initial_stack_map(target: AddressSpaceRoot, args: borrow Exec
                     }
                 }
                 if (process_image_install_page(target, page, first + index,
-                        user_protection_pte_flags(UserProtection::RwXn), reservation,
+                        user_pte_attributes(UserProtection::RwXn), reservation,
                         leaf_table_slots) == false) {
                     return ProcessInitialStackResult::OutOfMemory;
                 }
@@ -2410,7 +2410,7 @@ private fn process_image_translation_abort_held(held: borrow AddressSpaceMapsHel
                 let bytes = page_bytes(stack_page);
                 zero_fill(bytes[0..<4096]);
                 if (process_image_install_page_ordinary(target,
-                        stack_page, leaf_table_index, user_protection_pte_flags(UserProtection::RwXn)) == false) {
+                        stack_page, leaf_table_index, user_pte_attributes(UserProtection::RwXn)) == false) {
                     return false;
                 }
                 process_image_set_active_page_count(evidence,
@@ -2533,9 +2533,10 @@ private fn process_image_map_segments(slot: borrow ProcessImageSlot[0],
                                     }
                                     DistroElfAccess::ReadWrite => {}
                                 }
-                                let flags: usize = user_protection_pte_flags(protection);
+                                let mut attributes: UserPteAttributes = user_pte_attributes(protection);
                                 if (process_image_install_page(target,
-                                        page, leaf_table_index, flags, reservation, leaf_table_slots) == false) {
+                                        page, leaf_table_index, attributes, reservation,
+                                        leaf_table_slots) == false) {
                                     process_image_cleanup_root(target, reservation);
                                     return ProcessImageSegmentsResult::OutOfMemory;
                                 }
@@ -2670,7 +2671,7 @@ private noinline fn process_image_pair_finish(target: AddressSpaceRoot,
                 zero_fill(bytes[0..<4096]);
                 if (process_image_install_page(target,
                         heap_page, leaf_table_index,
-                        user_protection_pte_flags(UserProtection::RwXn), reservation, leaf_table_slots) == false) {
+                        user_pte_attributes(UserProtection::RwXn), reservation, leaf_table_slots) == false) {
                     process_image_cleanup_root(target, reservation);
                     return ProcessImagePairProbeResult::Invalid;
                 }
@@ -2700,7 +2701,7 @@ private noinline fn process_image_pair_finish(target: AddressSpaceRoot,
                 zero_fill(bytes[0..<4096]);
                 if (process_image_install_page(target,
                         stack_page, leaf_table_index,
-                        user_protection_pte_flags(UserProtection::RwXn), reservation, leaf_table_slots) == false) {
+                        user_pte_attributes(UserProtection::RwXn), reservation, leaf_table_slots) == false) {
                     process_image_cleanup_root(target, reservation);
                     return ProcessImagePairProbeResult::Invalid;
                 }
@@ -2869,7 +2870,7 @@ private fn process_image_map_current(slot: borrow ProcessImageSlot[0],
                 let bytes = page_bytes(heap_page);
                 zero_fill(bytes[0..<4096]);
                 if (process_image_install_page(target,
-                        heap_page, leaf_table_index, user_protection_pte_flags(UserProtection::RwXn), reservation, leaf_table_slots) == false) {
+                        heap_page, leaf_table_index, user_pte_attributes(UserProtection::RwXn), reservation, leaf_table_slots) == false) {
                     process_image_cleanup_root(target, reservation);
                     return ProcessImageMapResult::OutOfMemory;
                 }
@@ -3340,16 +3341,16 @@ private fn mmap_region_words_ensured(evidence: borrow ProcessImageRecordExists[0
     return fresh;
 }
 
-// The descriptor attributes of a page that is new in the region.
-private fn mmap_region_pte_flags(map: Vma) -> usize {
+// The leaf attributes of a page that is new in the region.
+private fn mmap_region_pte_attributes(map: Vma) -> UserPteAttributes {
     match map.protection {
-        VmaProtection::None => { return user_pte_none_flags(); }
-        VmaProtection::R => { return user_protection_pte_flags(UserProtection::R); }
-        VmaProtection::Rx => { return user_protection_pte_flags(UserProtection::Rx); }
+        VmaProtection::None => { return user_pte_none_attributes(); }
+        VmaProtection::R => { return user_pte_attributes(UserProtection::R); }
+        VmaProtection::Rx => { return user_pte_attributes(UserProtection::Rx); }
         VmaProtection::RwXn => {
-            let flags: usize = user_protection_pte_flags(UserProtection::RwXn);
-            if (map.source == VmaSource::Shared) { return user_pte_make_shared(flags); }
-            return flags;
+            let mut attributes: UserPteAttributes = user_pte_attributes(UserProtection::RwXn);
+            if (map.source == VmaSource::Shared) { return user_pte_shared_attributes(attributes); }
+            return attributes;
         }
     }
 }
@@ -3573,7 +3574,7 @@ private fn mmap_region_move_pages(held: borrow AddressSpaceMapsHeld, target: Add
         let pte: usize = address_space_walk_pte(walk, from + index);
         if (pte == 0) { continue; }
         let physical: usize = user_pte_physical(pte) as usize;
-        let retained = match page_mapping_retain_physical(physical, address_space_live_count() + 1) {
+        let retained = match page_mapping_retain_physical(physical, &address_space_most, 1) {
             PageMappingRetainResult::Retained(reference) => { reference }
             PageMappingRetainResult::NotMapped => { return index; }
             PageMappingRetainResult::RefCeilingReached => {
@@ -3581,7 +3582,8 @@ private fn mmap_region_move_pages(held: borrow AddressSpaceMapsHeld, target: Add
                 return index;
             }
         };
-        match address_space_map_retained(target, to + index, physical, pte, retained) {
+        match address_space_map_retained(target, to + index, physical,
+                                         user_pte_attributes_of(pte), retained) {
             AddressSpacePteWriteResult::Invalid => { return index; }
             AddressSpacePteWriteResult::OutOfMemory => { return index; }
             AddressSpacePteWriteResult::Written => {}
@@ -3655,12 +3657,12 @@ private fn mmap_region_protect_held(held: borrow AddressSpaceMapsHeld, target: A
         // one that becomes writable is copy-on-write, and the first write
         // decides, as after the fork.
         let cow: bool = map.protection == VmaProtection::RwXn && map.source != VmaSource::Shared;
-        let mut flags: usize = mmap_region_pte_flags(map);
-        if (cow) { flags = user_pte_make_cow(0); }
+        let mut attributes: UserPteAttributes = mmap_region_pte_attributes(map);
+        if (cow) { attributes = user_pte_cow_attributes(); }
         while (page < map_end) {
             let pte: usize = address_space_walk_pte(walk, page);
             if (pte != 0 && (cow == false || address_space_pte_is_writable(pte) == false)) {
-                match address_space_reprotect_leaf(target, page, flags) {
+                match address_space_reprotect_leaf(target, page, attributes) {
                     // The PTE was read just now in this address space.
                     AddressSpacePteWriteResult::Invalid => { process_image_record_lost(); }
                     AddressSpacePteWriteResult::OutOfMemory => { process_image_record_lost(); }
@@ -3731,7 +3733,7 @@ private fn mmap_region_page_in(held: borrow AddressSpaceMapsHeld, target: Addres
             let bytes = page_bytes(fresh);
             zero_fill(bytes[0..<4096]);
             return process_image_install_page_ordinary(target, fresh, page,
-                                                       mmap_region_pte_flags(map));
+                                                       mmap_region_pte_attributes(map));
         }
     }
 }
@@ -3785,12 +3787,12 @@ fn mmap_region_file_page_in(target: AddressSpaceRoot, made: Vma, page: usize,
             if (made.protection == VmaProtection::Rx) { user_code_sync_page(fresh); }
             let held = address_space_hold(target);
             let mut wanted: bool = false;
-            let mut flags: usize = 0;
+            let mut attributes: UserPteAttributes = user_pte_none_attributes();
             match mmap_region_find_empty(held, target, made, page) {
                 VmaFound::Free => {}
                 VmaFound::Map(map) => {
                     wanted = true;
-                    flags = mmap_region_pte_flags(map);
+                    attributes = mmap_region_pte_attributes(map);
                 }
             }
             if (wanted == false) {
@@ -3798,7 +3800,8 @@ fn mmap_region_file_page_in(target: AddressSpaceRoot, made: Vma, page: usize,
                 page_free(fresh);
                 return MmapFileFill::Filled;
             }
-            let installed: bool = process_image_install_page_ordinary(target, fresh, page, flags);
+            let installed: bool =
+                process_image_install_page_ordinary(target, fresh, page, attributes);
             address_space_hold_end(held);
             if (installed) { return MmapFileFill::Filled; }
             return MmapFileFill::NoMemory;

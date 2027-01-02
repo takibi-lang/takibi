@@ -8277,6 +8277,19 @@ private fn syscall_wait4_resume(frame: MaybeFrame, value: usize,
                                   current_authority);
 }
 
+// Is `upid` a child this wait may name: a live one, or the one reaped last?
+// GitHub issue #2936: this question is the one use wait4 has for the last
+// reaped pid. The pid a wait answers with comes from the reap itself; one
+// read back afterwards can be another child's (#633), so
+// scripts/allowed_callers.tsv lets no other function here read it.
+private fn syscall_wait4_known_child(
+        current_authority: borrow ProcessCurrent[process, ProcessState::Running],
+        upid: usize) -> bool {
+    return kernel_process_current_has_child_pid(upid) ||
+        (upid != 0 &&
+         upid == kernel_process_last_reaped_pid(current_authority));
+}
+
 // wait4 and waitid, for the child `upid` or any (~0) and wait4's options word.
 // The answer goes to `address`: a status word or, by_info, a siginfo_t. With
 // `keeps` the child is not reaped.
@@ -8297,10 +8310,7 @@ private fn syscall_wait_child(frame: MaybeFrame,
     // wait4(pid) for any of them but the newest would have been
     // -EINVAL.
     let selecting: bool = upid != ~(0 as usize);
-    let known_child: bool =
-        kernel_process_current_has_child_pid(upid) ||
-        (upid != 0 &&
-         upid == kernel_process_last_reaped_pid(current_authority));
+    let known_child: bool = syscall_wait4_known_child(current_authority, upid);
     // GitHub issue #248: no longer rejects a child-status caller here
     // (kernel_process_is_child() used to gate this to the tree root
     // only) -- kernel_process_current_has_child_pid()/_last_reaped_pid()
@@ -17528,7 +17538,7 @@ fn kernel_syscall_cow_read_probe() -> SyscallCowReadReport {
             zero_fill(bytes[0..<4096]);
             let physical: usize = page_physical_address(page) as usize;
             match address_space_map_page_ordinary(root, probe_index, page,
-                                         user_protection_pte_flags(UserProtection::RwXn)) {
+                                         user_pte_attributes(UserProtection::RwXn)) {
                 AddressSpacePteWriteResult::Invalid => {
                     return SyscallCowReadReport::Failed;
                 }
@@ -17556,20 +17566,18 @@ fn kernel_syscall_cow_read_probe() -> SyscallCowReadReport {
         AddressSpaceEnsureResult::OutOfMemory => {}
         AddressSpaceEnsureResult::Ok => {
             match page_mapping_retain_physical(shared_physical,
-                                               address_space_live_count()) {
+                                               &address_space_most, 0) {
                 PageMappingRetainResult::NotMapped => {}
                 PageMappingRetainResult::RefCeilingReached => {}
                 PageMappingRetainResult::Retained(retained) => {
-                    let cow_pte: usize = address_space_pte_cow_value(
-                        shared_physical | user_protection_pte_flags(UserProtection::RwXn));
                     let write_result = address_space_map_retained(sibling_root, probe_index,
-                            shared_physical, cow_pte, retained);
+                            shared_physical, user_pte_cow_attributes(), retained);
                     match write_result {
                         AddressSpacePteWriteResult::Invalid => {}
                         AddressSpacePteWriteResult::OutOfMemory => {}
                         AddressSpacePteWriteResult::Written => {
                             let write_result = address_space_reprotect_leaf(root, probe_index,
-                                                          cow_pte);
+                                                          user_pte_cow_attributes());
                             match write_result {
                                 AddressSpacePteWriteResult::Invalid => {}
                                 AddressSpacePteWriteResult::OutOfMemory => {}
@@ -17619,6 +17627,8 @@ fn kernel_syscall_cow_read_probe() -> SyscallCowReadReport {
         // read(fd, address, 8)
         let (first_action, first_value) = kernel_syscall_dispatch_probe(63, fd, address, 8, 0, 0);
         let after_first: usize = address_space_pte_read(root, probe_index);
+        let mut cow_leaf: UserLeaf =
+            user_pte_leaf(shared_physical as PhysAddr, user_pte_cow_attributes());
         if (first_action == 1 && first_value == 8) {
             if (kernel_syscall_file_offset(fd) == 8 &&
                 address_space_pte_is_cow(after_first) == false &&
@@ -17628,8 +17638,7 @@ fn kernel_syscall_cow_read_probe() -> SyscallCowReadReport {
             }
         } else if (first_action == 1 && first_value == LINUX_EFAULT &&
                    kernel_syscall_file_offset(fd) == 0 &&
-                   after_first == address_space_pte_cow_value(
-                       shared_physical | user_protection_pte_flags(UserProtection::RwXn)) &&
+                   after_first == user_leaf_word(&cow_leaf) &&
                    page_mapping_refcount_physical(shared_physical as PhysAddr) == 2) {
             let (retry_action, retry_value) = kernel_syscall_dispatch_probe(63, fd, address, 8, 0, 0);
             if (retry_action == 1 && retry_value == 8 &&

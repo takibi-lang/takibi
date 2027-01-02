@@ -85,6 +85,14 @@ HTTP_ADDRESS="${KERNEL_QEMU_SHELL_HTTP_ADDRESS:-127.0.0.1}"
 NETDEV_QEMU_PORT="${KERNEL_QEMU_SHELL_NETDEV_QEMU_PORT:-18081}"
 NETDEV_PEER_PORT="${KERNEL_QEMU_SHELL_NETDEV_PEER_PORT:-18082}"
 SKIP_NETWORK="${KERNEL_QEMU_SHELL_SKIP_NETWORK:-0}"
+# GitHub issue #2380: with the peer and the bridge skipped, QEMU's own user
+# network instead. The guest then reaches a server on this machine's loopback
+# at 192.168.20.1, and nothing reaches the guest, so it takes no port.
+USER_NETWORK="${KERNEL_QEMU_SHELL_USER_NETWORK:-0}"
+if [ "$USER_NETWORK" = 1 ] && [ "$SKIP_NETWORK" != 1 ]; then
+    echo "error: KERNEL_QEMU_SHELL_USER_NETWORK=1 needs KERNEL_QEMU_SHELL_SKIP_NETWORK=1" >&2
+    exit 1
+fi
 # The human-facing default and automated smoke both retain HTTP forwarding.
 # The smoke proves this exact interactive profile serves a real request.
 . "$REPO_ROOT/scripts/qemu_session_ports.sh"
@@ -98,7 +106,9 @@ fi
 python3 "$REPO_ROOT/scripts/qemu_port_guard.py" "kernel/qemu shell" \
     "${guard_ports[@]}" || exit 1
 echo "[kernel/qemu] interactive UART session (Ctrl-] exits miniterm)"
-if [ "$SKIP_NETWORK" = 1 ]; then
+if [ "$USER_NETWORK" = 1 ]; then
+    echo "[kernel/qemu] QEMU user network: this machine's loopback is 192.168.20.1"
+elif [ "$SKIP_NETWORK" = 1 ]; then
     echo "[kernel/qemu] network device omitted for terminal-path smoke"
 else
     echo "[kernel/qemu] httpd bridge: http://127.0.0.1:$HTTP_PORT/ -> 192.168.20.2:8080${TAKIBI_SESSION:+ (session $TAKIBI_SESSION)}"
@@ -133,9 +143,15 @@ QEMU_COMMAND=(
     -device virtio-blk-device,drive=vd0 \
     -kernel "$ELF"
 )
-if [ "$SKIP_NETWORK" != 1 ]; then
+NETDEV=""
+if [ "$USER_NETWORK" = 1 ]; then
+    NETDEV="user,id=net0,ipv6=off,net=192.168.20.0/24,host=192.168.20.1"
+elif [ "$SKIP_NETWORK" != 1 ]; then
+    NETDEV="dgram,id=net0,local.type=inet,local.host=127.0.0.1,local.port=$NETDEV_QEMU_PORT,remote.type=inet,remote.host=127.0.0.1,remote.port=$NETDEV_PEER_PORT"
+fi
+if [ -n "$NETDEV" ]; then
     QEMU_COMMAND+=(
-        -netdev "dgram,id=net0,local.type=inet,local.host=127.0.0.1,local.port=$NETDEV_QEMU_PORT,remote.type=inet,remote.host=127.0.0.1,remote.port=$NETDEV_PEER_PORT"
+        -netdev "$NETDEV"
         -device "virtio-net-device,netdev=net0,mac=02:00:20:00:00:02,csum=off,guest_csum=off,gso=off,guest_tso4=off,guest_tso6=off,guest_ufo=off,guest_uso4=off,guest_uso6=off,mrg_rxbuf=off,ctrl_vq=off,mq=off,indirect_desc=off,event_idx=off"
     )
 fi

@@ -3,8 +3,9 @@
 scripts/run_cpython_canary.py runs this from the image of
 scripts/cpython_canary_image.py, and under qemu-aarch64 user mode as the
 reference. Each check prints one line, and the exit status is 0 only when all
-of them passed. Work that the kernel does not serve yet is absent: it joins
-with the change that makes it work.
+of them passed. Its two arguments are for host_page, which is left out without
+them. Work that the kernel does not serve yet is absent: it joins with the
+change that makes it work.
 """
 
 import asyncio
@@ -29,6 +30,8 @@ import tempfile
 import termios
 import threading
 import time
+import urllib.error
+import urllib.parse
 import urllib.request
 from concurrent.futures import ThreadPoolExecutor
 
@@ -478,6 +481,21 @@ def web_server():
             serving.join()
 
 
+def host_page():
+    """A file of this image comes from a server on the host, where another port refuses."""
+    page, refused = sys.argv[1:]
+    with urllib.request.urlopen(page, timeout=60) as answer:
+        body = answer.read()
+    wanted = pathlib.Path(urllib.parse.urlsplit(page).path).read_bytes()
+    assert body == wanted, (len(body), len(wanted))
+    try:
+        urllib.request.urlopen(refused, timeout=60)
+    except urllib.error.URLError as error:
+        assert isinstance(error.reason, ConnectionRefusedError), error
+        return
+    raise AssertionError("a connect to a closed port outside returned")
+
+
 def socket_pair():
     """Two threads, one end each, with more than a pipe holds."""
     data = bytes(i * 7 & 0xFF for i in range(300_000))
@@ -876,7 +894,8 @@ CHECKS = (files, owners, map_file, child, no_child, broken_pipe, all_threads_dro
 
 def main():
     failed = 0
-    for check in CHECKS:
+    checks = CHECKS + (host_page,) if sys.argv[1:] else CHECKS
+    for check in checks:
         started = time.monotonic()
         try:
             check()
@@ -885,7 +904,7 @@ def main():
             failed += 1
             print(f"{check.__name__}: FAILED {type(error).__name__}: {error}", flush=True)
     shutil.rmtree(TMP)
-    print(f"checks: {len(CHECKS) - failed} of {len(CHECKS)} ok")
+    print(f"checks: {len(checks) - failed} of {len(checks)} ok")
     return failed != 0
 
 

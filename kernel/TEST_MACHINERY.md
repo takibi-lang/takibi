@@ -186,20 +186,9 @@ the change is reported as never woken.
   kernel does not wake it.
 - Window 1339-load-store holds a claim of the profile session between its load
   and its store until the second of two writers has loaded.
-- In 678, 1211 and 2181 a limit only ends a boot whose two sides did not meet.
+- In 678 and 1211 a limit only ends a boot whose two sides did not meet.
   That boot says `armed hold never ran`, and the lane reports a missed window
   instead of a control that passed.
-- Window 2181 opens in `kernel_process_orphan_children`, between clearing an
-  orphan's `has_parent` and setting its `orphaned`. The orphan check of
-  `/lib/syscall-fixture` forks a parent whose child exits with status 118, and
-  the overlay holds that exit until the reap has done the first store. The
-  parent's exit waits until the child is held, and the reaper holds until the
-  child has seen the first store (in the control: until it has read the pair),
-  so no length of time decides whether the two meet. The child masks its
-  interrupts for that step, because a tick of its own would wait for the run
-  lock that the reaper holds. The child must wait for the run lock and exit as an orphan. The reverted control,
-  `2181-unlocked`, selects the read without the lock in the same armed kernel:
-  the child takes PID 1's exit, `init: PID 1 exited unexpectedly status=118`.
 
 ## Syscall evidence counters
 

@@ -196,7 +196,12 @@ let set_links st links =
    the leaf at [vp]. *)
 type view = { vp : place; off : Init_pred.lin; len : Init_pred.lin option }
 
-type link_argument = [ `Whole of place | `View of view | `Untracked ] option
+(* What a call passes for a parameter that a contract names. [`Inside] is an
+   argument that lies in a tracked place and that no place names: an element of
+   an array of records, or a sub-slice with bounds that are not linear. The
+   place is the enclosing leaf. *)
+type link_argument =
+  [ `Whole of place | `View of view | `Inside of place | `Untracked ] option
 type link_ops = {
   assign_value : state -> string -> Ast.expr -> state;
   value_key : Ast.expr -> string option;
@@ -1596,13 +1601,19 @@ let check
              let v = match target with
                | `Param (x, path) ->
                    (match arg_view x with
+                    (* A requires whose place is not expressible here is
+                       shown for the whole enclosing leaf; an ensures gives
+                       no fact (SPEC, requires; GitHub issue #2988). *)
+                    | Some (`Inside p) ->
+                        if strengthen then Some (`Whole p) else Some `Untracked
                     | Some (`Whole p) when path <> [] ->
                         let p = { p with path = p.path @ path } in
                         (match Option.map strip (leaf_type p.root p.path) with
                          | Some (Ast.TypeArray _) ->
                              Some (`View { vp = p; off = Init_pred.const 0; len = leaf_len p })
                          | _ -> Some (`Whole p))
-                    | v when path = [] -> v
+                    | (None | Some (`Whole _ | `View _ | `Untracked)) as v
+                      when path = [] -> v
                     | Some `Untracked -> Some `Untracked
                     | _ -> None)
                | `OwnerProjection name ->
@@ -1774,7 +1785,9 @@ let check
              (match leaf_elem array, leaf_type head.root head.path with
               | Some Ast.TypeUsize, Some Ast.TypeUsize -> Some (`Tracked (array, head))
               | _ -> None)
-         | Some `Untracked -> Some `Full
+         (* The requires of such a clause also asks for the whole enclosing
+            leaf (resolve_pred), and initialized storage is traversable. *)
+         | Some (`Inside _ | `Untracked) -> Some `Full
          | _ -> None)
     | _ -> None in
   let require_link st ~arg_view pred loc = match pred with
@@ -2685,6 +2698,32 @@ let check
          | Some _, _ -> `Short (p, inner))
     | (`Partial _ | `Other) as other -> other
   and one_element p = { vp = p; off = Init_pred.const 0; len = Some (Init_pred.const 1) }
+  (* GitHub issue #2991: how a call takes an argument whose parameter a
+     contract names. [Some] is the place that the clauses speak of, with the
+     walk that evaluates the argument without reading that place. [None] is an
+     argument with no place: only an ordinary read covers it. The two come
+     from one match, so no form is both left unread and left unasked. *)
+  and contract_place st (a : Ast.expr)
+      : ([ `Whole of place | `View of view | `Inside of place ]
+         * (state -> state)) option =
+    let inside walk =
+      let rec enclosing (e : Ast.expr) = match e.desc with
+        | Ast.AddrOf b | Ast.Cast (_, b) | Ast.SliceOf (b, _, _) -> enclosing b
+        | _ [@catch_all
+              "every other form is the place itself, if it is one"] -> place e in
+      Option.map (fun p -> `Inside { p with inside = false }, walk) (enclosing a) in
+    match fill_target a, view_of st a with
+    | `Element (p, inner), view ->
+        Some (`View (one_element p), fun st ->
+          if view = None then place_subexprs st inner
+          else place_subexprs_view st a)
+    | (`Whole _ | `Short _ | `Partial _ | `Other), Some v ->
+        Some (`View v, fun st -> place_subexprs_view st a)
+    | `Whole (p, inner), None ->
+        Some (`Whole p, fun st -> place_subexprs st inner)
+    | `Short (_, inner), None -> inside (fun st -> place_subexprs st inner)
+    | `Partial inner, None -> inside (fun st -> place_subexprs_any st inner)
+    | `Other, None -> None
   and named_target (a : Ast.expr) =
     (* GitHub issue #1786: the elements a descriptor leaf (see
        descriptor_leaf) points at are not the descriptor; filling them
@@ -2802,7 +2841,15 @@ let check
         let cs = match params with
           | Some (_, loc) -> Init_state.contracts_of loc | None -> [] in
         let named = named_params cs in
+        let required = named_params
+            (List.filter (fun (c : Init_state.clause) -> c.requires) cs) in
+        (* The parameters whose argument the call took with no place. A
+           required one was read as an ordinary value. *)
+        let unplaced = ref [] in
         let (st, fills) = List.fold_left (fun (st, fills) (i, a) ->
+          let pname = Option.map (fun (ps, _) -> fst (List.nth ps i)) params in
+          let note_unplaced () =
+            Option.iter (fun x -> unplaced := x :: !unplaced) pname in
           let out = match params with
             | Some (ps, loc) ->
                 let (pname, _) = List.nth ps i in
@@ -2813,14 +2860,18 @@ let check
             | None -> `No in
           match out with
           | `Contract ->
-              (match view_of st a with
-               | Some _ -> (place_subexprs_view st a, fills)
+              (match contract_place st a with
+               | Some (_, walk) -> (walk st, fills)
                | None ->
-                   (match fill_target a with
-                    | `Whole (_, inner) | `Element (_, inner) | `Short (_, inner) -> (place_subexprs st inner, fills)
-                    | `Partial inner -> (place_subexprs_any st inner, fills)
-                    | `Other when has_view_base st a -> (place_subexprs_view st a, fills)
-                    | `Other -> (written_arg st a, fills)))
+                   note_unplaced ();
+                   (* A required one is read by the callee, so it is no
+                      write-only view. *)
+                   if Option.fold ~none:false
+                        ~some:(fun x -> List.mem x required) pname
+                   then (expr st a, fills)
+                   else if has_view_base st a
+                   then (place_subexprs_view st a, fills)
+                   else (written_arg st a, fills))
           | `Out ->
               (match fill_target a with
                | `Whole (p, inner) -> (place_subexprs st inner, (`P p) :: fills)
@@ -2842,7 +2893,7 @@ let check
                     | _ when has_view_base st a -> (place_subexprs_view st a, fills)
                     | _ -> (written_arg st a, fills)))
           | `No when name = "slice_copy" && i = 0 -> (written_arg st a, fills)
-          | `No -> (expr st a, fills))
+          | `No -> note_unplaced (); (expr st a, fills))
           (st, []) (List.mapi (fun i a -> (i, a)) args) in
         if not !in_trial then
           Option.iter (fun binding ->
@@ -2859,13 +2910,16 @@ let check
           | Ast.Var x -> (match arg_of x with Some a -> a | None -> idx)
           | Ast.FieldGet (b, f) -> { idx with desc = Ast.FieldGet (index_expr b, f) }
           | _ -> idx in
+        (* [`Untracked] asks nothing, so it is only for an argument that had no
+           place where it was evaluated. One that had a place and has none now
+           is refused. *)
         let arg_view x = match arg_of x with
           | Some a ->
-              (match fill_target a, view_of st a with
-               | `Element (p, _), _ -> Some (`View (one_element p))
-               | _, Some v -> Some (`View v)
-               | `Whole (p, _), None -> Some (`Whole p)
-               | _ -> Some `Untracked)
+              (match contract_place st a with
+               | Some (v, _) -> Some (v :> [ `Whole of place | `View of view
+                                           | `Inside of place | `Untracked ])
+               | None when List.mem x !unplaced -> Some `Untracked
+               | None -> None)
           | None -> None in
         let env ~binder x kind =
           if x = "result" then (match kind, result with
@@ -2894,6 +2948,25 @@ let check
           | Init_state.CPlain p ->
               let st = match p with Init_state.PLinked _ ->
                 (Lazy.force link_ops).check_pred st ~arg_view p e.loc | _ -> st in
+              (* GitHub issue #2991: a read shows the fields and never the
+                 padding, and the callee takes the padding as written. *)
+              (match p, params with
+               | Init_state.PInit target, Some (ps, _) ->
+                   (match split_target target with
+                    | Some (`Param (x, path), _) when List.mem x !unplaced ->
+                        let named = List.fold_left (fun ty field ->
+                            Option.bind (Option.bind ty (fun ty ->
+                              record_fields (through ty))) (List.assoc_opt field))
+                            (Option.join (List.assoc_opt x ps)) path in
+                        if Option.fold ~none:false
+                             ~some:(fun ty -> padded (through ty)) named then
+                          error e.loc (Printf.sprintf
+                            "cannot show the requires clause of '%s' at this \
+                             call: '%s' has padding, and the argument names no \
+                             place, so nothing says that the padding was written"
+                            name x)
+                    | _ -> ())
+               | _ -> ());
               List.fold_left (fun st r -> match r with
                 | Some f -> need_fact st f e.loc
                               (Printf.sprintf "required initialized by '%s'" name)
