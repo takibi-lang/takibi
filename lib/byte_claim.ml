@@ -8,7 +8,12 @@
    refuse, and every list ended in a wildcard, so a type that a list forgot
    was accepted in silence. [of_type] is the one list. It names every type
    constructor, and the warnings below are errors, so a new constructor or a
-   new field of the answer has to be decided here. *)
+   new field of the answer has to be decided here.
+
+   A private field is a claim too (GitHub issues #2986, #2987): only its
+   declaring file writes it, so no bytes may be put there from another file
+   without `unsafe`. That part of the answer depends on where the question is
+   asked, which [names.writes_only] tells. *)
 [@@@ocaml.warnerror "+4+9"]
 
 type t = {
@@ -38,6 +43,9 @@ type names = {
   handle : string -> bool;   (* an affine or linear opaque type *)
   owner : string -> bool;    (* an affine or linear struct *)
   is_publish : string -> bool;
+  writes_only : string -> string option;
+    (* Some file: the struct has a private field, and the operation that
+       asks is not in the file (or module) that declares it. *)
 }
 
 let first a b = match a with Some _ -> a | None -> b
@@ -139,6 +147,12 @@ let of_type ?(zero_variant = true) (names : names) (ty : Ast.type_expr) : t =
         let fields = Option.value ~default:[] (names.fields name) in
         let inner = List.fold_left (fun acc (field, ty) ->
           join acc (in_field name field (go (name :: seen) ty))) none fields in
+        let inner = match names.writes_only name with
+          | None -> inner
+          | Some file ->
+              join inner (claim (Printf.sprintf
+                "struct '%s' has private fields, which only '%s' writes"
+                name file)) in
         let inner = if names.is_publish name
           then { inner with publish = Some name } else inner in
         if names.owner name then

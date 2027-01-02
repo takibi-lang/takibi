@@ -4061,10 +4061,43 @@ private const USER_COW_BIT: usize = 0x0080000000000000;      // constant (#1649)
   `private` field must come from the struct's declaring file; so must
   constructing the struct via a struct literal when it has ANY private
   field (a positional literal writes every field). Non-private fields of
-  the same struct stay freely accessible. This is what turns the accessor
+  the same struct stay freely accessible. This is what the accessor
   idiom (a getter taking `borrow KGuard`) and smart constructors
-  (`chan_init` establishing Chan's rendezvous invariant) from convention
-  into guarantee.
+  (`chan_init` establishing Chan's rendezvous invariant) rest on, together
+  with the rule for bytes below. Zero bytes are outside that rule.
+
+#### Writing the bytes of a struct with private fields
+
+A private field is a claim on the bytes of its struct outside the declaring
+file or module (GitHub issue #2987): no bytes that the file did not write
+may stand for the field there without `unsafe`. The rule holds for the
+struct and for every type that holds it by value: a struct field, an array
+element, a tuple component or a variant payload. It holds for the structs
+that the compiler declares too, such as `IoHandle(T)`. These operations need
+`unsafe { ... }` outside the file:
+
+- a raw cast that lays the struct over other bytes: `*T as *S`,
+  `bytes as *S`, or a literal address `as *S`;
+- a writable raw pointer of another type over it: `p as *u8`,
+  `slice as *u8`;
+- a writable byte view, `p as []u8`, and so every copy or fill through one,
+  such as `slice_copy(s as []u8, src)`;
+- a header overlay, `bytes as &S` and `bytes as &mut S` (see "Header
+  overlays");
+- `region_bytes_typed__S(bytes)`, a typed region over bytes.
+
+These need no mark: a read-only byte view (`p as []const u8`), a cast to the
+source's own pointee, a copy of a whole value, and `region_into_bytes`,
+which consumes the typed region, so that the only way back to `S` is
+`region_bytes_typed__S`.
+
+Zero bytes are not covered. `zero_fill`, a global without an initializer,
+`region_slot_zero` and the scrub of `publish_begin` make a struct with
+private fields in any file, and are refused only when a field's type does
+not admit zero (GitHub issue #2986). A field that must never be zero needs
+such a type, for example an enum without a 0 case. Writes by a device,
+including those of a device protocol or a DMA builtin, by an `extern fn` and
+by assembly are trusted.
 
 Two related hardening rules apply (OWNERSHIP_KERNEL.md Stage 2 Part C,
 as superseded by Slice 3):
@@ -4350,7 +4383,9 @@ prove without the target layout (0 otherwise). Both access modes reject
 inline `no_copy` or `guarded_by` storage. For other storage, reading bytes
 cannot invalidate their type's value claims; initialization and lifetime
 checks still apply. `p as []u8` needs a mutable source, and `unsafe` when `T`
-holds a field whose type claims more than its bytes (Unsafe Operations).
+holds a field whose type claims more than its bytes (Unsafe Operations), or
+is or holds a struct with private fields of another file ("Writing the bytes
+of a struct with private fields").
 When the pointer is a raw one, either view needs `unsafe`, unless it is the
 address of a place written there (`&x as []u8`) that no raw pointer reaches.
 
@@ -5296,7 +5331,9 @@ fn f() {
   #2234): the minimum length counts elements, and a header over other
   elements could write bytes that their type excludes (no `bool`, enum, refined integer or pointer field); and
   the slice's proven minimum length covers `sizeof(T)`. `&mut T` needs a
-  writable slice; a readonly `[]const u8` gives only `&T`. The reference is
+  writable slice; a readonly `[]const u8` gives only `&T`. A header that is or
+  holds a struct with private fields needs `unsafe` outside their file, for
+  `&T` as for `&mut T` (GitHub issue #2987). The reference is
   derived from the slice, so it carries the slice's borrow like any
   slice-derived pointer: it cannot be stored in a global, a field or a
   place, or returned past the slice's lifetime. Field access through it is
@@ -8002,7 +8039,8 @@ Currently gates these categories:
   literal address `as *U`, where `U` is, or contains through struct fields
   and arrays, a refined, singleton or `multiple(N)` integer, a `bool`, an
   exhaustive enum, a variant, a reference, a slice, a function pointer, a
-  `SrcLoc`, or an affine or linear value or handle. Arbitrary bytes would
+  `SrcLoc`, an affine or linear value or handle, or a struct with private
+  fields outside their file (GitHub issue #2987). Arbitrary bytes would
   make that claim false
   when read. Plain integers, wire-order integers, raw pointers, and
   non-exhaustive enums (`_;`) name every byte pattern and stay free;

@@ -49072,6 +49072,142 @@ private(net) fn lent() -> u64 { return 1; }
 let module_ok files () = ignore (infer_files files)
 let module_refused name fragment files =
   Alcotest.test_case name `Quick (expect_type_error_files fragment files)
+(* GitHub issue #2987, maintainer decision 2027-01-01: a private field is a
+   claim on the bytes outside its file. Each way of putting bytes into such a
+   struct needs `unsafe` there. Zero bytes are a later step (#2986). *)
+let private_bytes_owner =
+  "owner.tkb",
+  {|struct Seed { private id: u32; private check: u32; }
+struct packed Wire { private id: u32; private check: u32; }
+fn seed_make() -> Seed { let mut s: Seed = {7, 7}; return s; }
+fn seed_id(s: &Seed) -> u32 { return s.id; }
+fn wire_id(s: &Wire) -> u32 { return s.id; }
+fn seed_bytes(s: &mut Seed) -> []u8 { return s as []u8; }
+fn wire_over(b: borrow [u8; 8..]) -> u32 {
+    let h: &mut Wire = b as &mut Wire;
+    return h.id;
+}
+|}
+
+let private_bytes_ok user () =
+  match infer_region_files [private_bytes_owner; "user.tkb", user] with
+  | _ -> ()
+  | exception Types.TypeError (loc, msg) ->
+      Alcotest.failf "expected OK, got line %d: %s" loc.Lexing.pos_lnum msg
+
+(* The refusal names the struct and the file that writes it, and the same
+   operation passes inside `unsafe`. *)
+let private_bytes_case ?(struct_name = "Seed") name ~refused ~marked =
+  [ Alcotest.test_case ("private bytes: " ^ name) `Quick (fun () ->
+      expect_backing_error
+        (Printf.sprintf "struct '%s' has private fields, which only \
+                         'owner.tkb' writes" struct_name)
+        [private_bytes_owner; "user.tkb", refused] ());
+    Alcotest.test_case ("private bytes: " ^ name ^ ", in unsafe") `Quick
+      (private_bytes_ok marked) ]
+
+let private_bytes_typed mark = Printf.sprintf {|
+region let mut backing: [u8; 64];
+fn f() -> u32 {
+    let RegionOf(u8)::Taken(r) = region_of(backing) else {
+        RegionOf(u8)::Gone => { return 0; }
+    };
+    match %s {
+        RegionTyped(Seed)::Typed(t) => {
+            let i: usize = 0;
+            let mut v: u32 = 0;
+            if (i < region_count(t)) { v = seed_id(region_at(t, i)); }
+            region_release(t);
+            return v;
+        }
+        RegionTyped(Seed)::Misaligned(b) => { region_release(b); return 0; }
+    }
+}
+|} mark
+
+let private_bytes_tests = List.concat [
+  private_bytes_case "a writable byte view"
+    ~refused:{|fn f(s: &mut Seed, src: borrow [u8; 8..]) {
+    slice_copy(s as []u8, src[0..<8]);
+}|}
+    ~marked:{|fn f(s: &mut Seed, src: borrow [u8; 8..]) {
+    slice_copy(unsafe { s as []u8 }, src[0..<8]);
+}|};
+  private_bytes_case "a byte view of a struct that holds one"
+    ~refused:{|struct Holder { tag: u32; seed: Seed; }
+fn f(h: &mut Holder) { zero_fill(h as []u8); }|}
+    ~marked:{|struct Holder { tag: u32; seed: Seed; }
+fn f(h: &mut Holder) { zero_fill(unsafe { h as []u8 }); }|};
+  private_bytes_case "a byte view of an array"
+    ~refused:{|fn f() {
+    let mut a: [Seed; 2];
+    a[0] = seed_make();
+    a[1] = seed_make();
+    zero_fill(&a as []u8);
+}|}
+    ~marked:{|fn f() {
+    let mut a: [Seed; 2];
+    a[0] = seed_make();
+    a[1] = seed_make();
+    zero_fill(unsafe { &a as []u8 });
+}|};
+  private_bytes_case ~struct_name:"Wire" "a header overlay"
+    ~refused:{|fn f(b: borrow [u8; 8..]) -> u32 {
+    let h: &mut Wire = b as &mut Wire;
+    return wire_id(h);
+}|}
+    ~marked:{|fn f(b: borrow [u8; 8..]) -> u32 {
+    let h: &mut Wire = unsafe { b as &mut Wire };
+    return wire_id(h);
+}|};
+  private_bytes_case ~struct_name:"Wire" "a read-only header overlay"
+    ~refused:{|fn f(b: borrow [const u8; 8..]) -> u32 {
+    let h: &Wire = b as &Wire;
+    return wire_id(h);
+}|}
+    ~marked:{|fn f(b: borrow [const u8; 8..]) -> u32 {
+    let h: &Wire = unsafe { b as &Wire };
+    return wire_id(h);
+}|};
+  private_bytes_case "a raw cast to the struct"
+    ~refused:{|fn f(p: *u8) { let s: *Seed = p as *Seed; }|}
+    ~marked:{|fn f(p: *u8) { let s: *Seed = unsafe { p as *Seed }; }|};
+  private_bytes_case "a writable raw view of the struct"
+    ~refused:{|fn f(p: *Seed) { let b: *u8 = p as *u8; }|}
+    ~marked:{|fn f(p: *Seed) { let b: *u8 = unsafe { p as *u8 }; }|};
+  private_bytes_case "a typed region over bytes"
+    ~refused:(private_bytes_typed "region_bytes_typed__Seed(r)")
+    ~marked:(private_bytes_typed "unsafe { region_bytes_typed__Seed(r) }");
+  [ Alcotest.test_case "private bytes: a read-only byte view writes nothing"
+      `Quick (private_bytes_ok
+        {|fn f(s: &Seed) -> usize { let b = s as []const u8; return b.len; }|});
+    Alcotest.test_case "private bytes: the declaring file views and overlays"
+      `Quick (private_bytes_ok "fn unused() {}");
+    (* The typed region is consumed, and the way back is the case above. *)
+    Alcotest.test_case "private bytes: a typed region given up as bytes" `Quick
+      (private_bytes_ok {|
+region let mut backing: [Seed; 2];
+fn f() {
+    let RegionOf(Seed)::Taken(r) = region_of(backing) else {
+        RegionOf(Seed)::Gone => { return; }
+    };
+    let RegionBytes::Assumed(b) = region_into_bytes(r) else {};
+    region_release(b);
+}|});
+    (* The program of the issue: a handle's one private field is the address
+       that a register access goes to. *)
+    Alcotest.test_case "private bytes: an IoHandle's address" `Quick
+      (expect_backing_error "struct 'IoHandle__Regs' has private fields"
+        ["main.tkb", {|
+io struct Regs { word: u32 at 0x00; }
+struct Src { value: usize; }
+let mut h: IoHandle(Regs);
+fn poke(address: usize) !{requires_devices} {
+    let mut a: Src = {address};
+    slice_copy(&h as []u8, &a as []const u8);
+    h.word = 0x41414141;
+}|}]) ] ]
+
 let module_tests = [
   Alcotest.test_case "module: a private fn and const are visible across the module" `Quick
     (module_ok ["arch/arch.tkb", {|module arch { "mm/a.tkb", "mm/b.tkb" }|}; module_a;
@@ -59268,6 +59404,7 @@ let named_groups_unisolated = [
   "owner-memory", owner_memory_tests;
   "lent-array", lent_array_tests;
   "protected-cast", protected_cast_tests;
+  "private-bytes", private_bytes_tests;
   "shared-to-raw", shared_to_raw_tests;
   "exact-constants", exact_constant_tests;
   "located-errors", located_error_tests;
