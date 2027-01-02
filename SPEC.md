@@ -149,6 +149,77 @@ turn as many potential traps as possible into compile-time errors instead:
 - By default (see "Trap sites" below) "no proof exists" is a compile
   error; `--allow-trap` is the bring-up exception.
 
+## Memory safety: the claim and its premises
+
+[docs/MEMORY_MODEL.md](docs/MEMORY_MODEL.md) defines a correct memory access
+and is normative. The claim that it sets for the language is (GitHub issue
+#2131):
+
+> As long as every `unsafe` site upholds the obligations in section 8 of that
+> document, a program the compiler accepts has no out-of-bounds access, no use
+> after free, no uninitialized read and no data race.
+
+**The compiler does not make this claim true by itself.** It holds for an
+accepted program only when the premises below hold too. Where one is broken,
+none of the four properties is assured: a data race on a value of several
+words, such as a slice, can also put an access out of bounds. What the
+compiler enforces today, rule by rule, is the table in section 10 of that
+document.
+
+The claim does not cover stack overflow, deadlock, leaks, side channels,
+integer truncation that no range proof depends on, reading user memory twice
+and trusting that both reads agree, whether a lock-free algorithm is correct,
+or errors in the compiler, LLVM or assembly code.
+
+**1. What `unsafe` asserts.** Every `unsafe` block, and every call of an
+`unsafe fn`, meets the obligations. The compiler finds the sites and checks
+none of the obligations. The site also answers for what carries no mark of its
+own: which functions have to be `unsafe fn` is a judgment, that a built-in
+without a condition is safe for every argument is reviewed, and a value that
+the compiler does not count as an authority, but that a site takes as a
+witness, is made without `unsafe`. So is an address that reaches an authority
+through a function that takes a number.
+
+**2. Declarations that the compiler believes.** No `unsafe` marks these:
+
+- `outlives_guard` on a type (see "Witnesses made under a guard").
+- A function that is lent a guard does not give the lock up inside.
+- A signature that ties its result to an authority, such as the record that
+  an accessor returns as `&mut T @ p`.
+- What an `extern fn` declares, and what a function declared
+  `irq_masking_guard`, `masks_irq` or `restores_saved_irq` does. Which
+  functions an interrupt enters, and that one `nmi` function does not
+  interrupt another (section 6 of the memory model).
+- About devices: an observed completion is real, an element written in a table
+  that a device reads is not in use by it, a snapshot's declared read order,
+  or `unordered`, is right, and the code that writes page tables is correct
+  (section 7).
+- `SetOnce`, `StopCell`, `BootOnce` and `InitOnce` write their value through
+  `&mut` of the whole cell while other code may hold `&` of it. That their
+  claim, stopped machine, boot phase or mutex keeps the accesses apart is the
+  library's statement.
+
+**3. Duties of the program that the compiler does not check.** A program
+without any `unsafe` of its own can break these:
+
+- **A pin gives `&mut`** (rule S2 is not enforced; GitHub issue #2135). Every
+  authority gives `&mut`, and many pins of one pool element may exist. Two
+  pins, or two held views, give two `&mut` of one record, and the record
+  functions of a pool return `&mut` to the whole record. The program sees to
+  it that a plain field is not accessed through one while it is written
+  through another. A field declared `guarded_by` is checked at each access,
+  and a cell is used by atomic operations; a field that is neither rests on
+  this duty.
+- `zero_fill` and zeroed storage make a struct with private fields in any
+  file (see "Writing the bytes of a struct with private fields"). An `unsafe`
+  site that relies on private fields holds for zero bytes too, or a field's
+  type excludes them.
+- The padding of a reused pool slot is not followed. The program initializes
+  the padding of bytes that it gives to a user program or a device.
+- In the file that declares a guard, reading a private field of the guard
+  consumes it and ends no tie to it, so a value made under it stays usable
+  after the lock is taken again (GitHub issue #2965).
+
 ## Types
 
 `bool`, `i8`, `i16`, `i32`, `i64`, `u8`, `u16`, `u32`, `u64`, `isize`,
