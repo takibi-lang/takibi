@@ -36,6 +36,8 @@ gdb-multiarch
 lldb
 openocd
 stlink-tools
+# AP firmware of a Chromebook over a SuzyQ cable (raiden_debug_spi, with sudo).
+flashrom
 bubblewrap
 mtools
 cpio
