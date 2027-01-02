@@ -5328,3 +5328,8 @@ function by function. No workload was run, no image was booted for measurement
 and riscv32 image sizes were not measured.
 
 Assessment: adopted. No storage or allocation behavior changes.
+
+## 2027-01-02 #2261: the retain count is private again
+
+Reused evidence, no new measurement. A visibility keyword and the body of a
+`#[test_only]` probe change; no storage or allocation behavior does.
