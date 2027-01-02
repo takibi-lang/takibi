@@ -15,7 +15,6 @@
   "kernelcheck-alloc-rollback-qemu",
   "kernelcheck-uart-wake-qemu",
   "kernelcheck-affinity-gdb-qemu",
-  "kernelcheck-race-window-609-qemu",
   "kernelcheck-race-window-603-qemu",
   "kernelcheck-race-window-633-qemu",
   "kernelcheck-race-window-635-qemu",

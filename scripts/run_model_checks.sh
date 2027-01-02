@@ -393,6 +393,10 @@ check_model RecordLifetime RecordInvariants 6 \
     takeshared:CInitTakeShared:TeardownOnce:violated \
     takesharedfree:CInitTakeShared:FreesOnlyItsOwn:violated
 
+check_model ParentLink Safety 6 \
+    fixed:CInitFixed:pass:ok \
+    split:CInitSplit:ChildNeverRoot:violated
+
 check_model OrphanReap Safety 6 \
     fixed:CInitFixed:pass:ok \
     separatehold:CInitSeparateHold:NoStranded:violated \

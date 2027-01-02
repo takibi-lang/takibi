@@ -9,16 +9,20 @@
 # the same pinned sha256, and OUT appears only with the pinned bytes. A place
 # that fails gives a WARN and the next one is tried.
 #
+# Alpine names a package alike for each architecture and a release has no
+# directories, so the release holds an x86_64 package as x86_64-<file>.
+#
 # scripts/$release.json is the release's own manifest.json. A file that it
 # does not list is not asked for there. docs/BUILD_CHECKS.md, "Changing a
 # pinned package", says how to move to another release.
 set -euo pipefail
 
-release=fixtures-2026-12-27
+release=fixtures-2027-01-01
 releases=https://github.com/takibi-lang/takibi/releases/download
 
 url=$1 sha=$2 out=$3
 file=${url##*/}
+case $url in */x86_64/*) file=x86_64-$file ;; esac
 cached=${TAKIBI_PINNED_CACHE:+$TAKIBI_PINNED_CACHE/$sha}
 manifest=${BASH_SOURCE[0]%/*}/$release.json
 tmp=$out.$$.tmp

@@ -32,8 +32,8 @@ from buildcheck_model_function_map import (
 from pass_line import report_pass
 
 # Removing one of these models' state tables must not pass.
-REQUIRED = ("LogRing", "StackOwnership", "ThreadGroupExit", "TickWake",
-            "Wait4Block")
+REQUIRED = ("LogRing", "ParentLink", "StackOwnership", "ThreadGroupExit",
+            "TickWake", "Wait4Block")
 
 FORMAT = "# takibi skeleton, format 1; see docs/MODEL_STATE_CHECK.md"
 STATE_HEADER = "Variable"

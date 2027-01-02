@@ -414,8 +414,9 @@ struct ProcessRecord {
     wait: ProcessWaitCell;
     // GitHub issues #437, #2135: the parent, the children, the siblings and
     // the threads of the group, the pid last reaped and how this process
-    // ended, under the run lock; the three flags that the running process
-    // also reads without it (kernel/kernel/process_family_state.tkb).
+    // ended, under the run lock; the parent state and whether there is a
+    // child, which the running process also reads without it
+    // (kernel/kernel/process_family_state.tkb).
     family: ProcessFamilyCell;
     family_flags: ProcessFamilyFlags;
     // GitHub issue #686: a placement pin taken by the process itself and
@@ -953,7 +954,7 @@ fn scheduled_process_pid_counter_restore(value: usize) {
 
 // GitHub issue #448: how many reaps found nothing to unlink, i.e. were
 // handed a parent with no first_child. Only the teardown sweep can
-// produce one, and only for a record whose has_parent is false. It is
+// produce one, and only for a record with no linked parent. It is
 // a counter and not a fail-stop because that record is observed but
 // unexplained: the number tells us whether it is one straggler at
 // teardown or something that happens while the system runs.
@@ -1783,7 +1784,7 @@ private fn scheduled_process_ddb_record(
     let mut result: ProcessDdbRecord;
     result.pid = process_fixed_pid(&record.fixed);
     result.ppid = 0;
-    if (process_family_has_parent(&record.family_flags)) {
+    if (process_family_parent_state(&record.family_flags) == ProcessParentState::Linked) {
         result.ppid = scheduled_process_parent_pid_stopped(stopped,
             process_family_stopped_parent(stopped, &record.family));
     }
@@ -2035,7 +2036,8 @@ private fn kernel_process_protocol_observe(guard: borrow ProcessRunGuard[&schedu
                     owner = kernel_process_protocol_owner(
                         process_schedule_stack_owner(guard, &record.schedule));
                     reason = kernel_process_protocol_reason(process_wait_reason(&record.state));
-                    has_parent = process_family_has_parent(&record.family_flags);
+                    has_parent = process_family_parent_state(&record.family_flags) ==
+                        ProcessParentState::Linked;
                     parent = process_family_parent(guard, &record.family);
                 }
                 region_held_view_drop(slot_view);
@@ -2811,7 +2813,9 @@ fn scheduled_process_diagnostic_snapshot(pid: usize)
                     let record: &ProcessRecord =
                         scheduled_process_record_found(looked, guard);
                     let mut parent_pid: usize = 0;
-                    let has_parent: bool = process_family_has_parent(&record.family_flags);
+                    let has_parent: bool =
+                        process_family_parent_state(&record.family_flags) ==
+                        ProcessParentState::Linked;
                     let mut parent: ProcessHandle =
                         process_family_parent(guard, &record.family);
                     if (has_parent && scheduled_process_handle_matches(parent)) {
@@ -2902,7 +2906,7 @@ private fn scheduled_process_diagnostic_fill_stopped(
         ProcessImageDiagnosticCount::Ready(count) => { count }
     };
     let mut parent_pid: usize = 0;
-    if (process_family_has_parent(&record.family_flags)) {
+    if (process_family_parent_state(&record.family_flags) == ProcessParentState::Linked) {
         parent_pid = scheduled_process_parent_pid_stopped(stopped,
             process_family_stopped_parent(stopped, &record.family));
     }
@@ -6479,8 +6483,9 @@ private fn kernel_process_parent_cannot_wait(
         guard: borrow ProcessRunGuard[&scheduled_process_run_lock],
         process: ProcessHandle) -> bool {
     let record: &ProcessRecord = scheduled_process_record_live_locked(guard, process);
-    if (process_family_orphaned(&record.family_flags)) { return true; }
-    if (process_family_has_parent(&record.family_flags) == false) { return false; }
+    let link: ProcessParentState = process_family_parent_state(&record.family_flags);
+    if (link == ProcessParentState::Orphaned) { return true; }
+    if (link == ProcessParentState::Root) { return false; }
     let mut parent: ProcessHandle = process_family_parent(guard, &record.family);
     let parent_state: ProcessSlotState = scheduled_process_state_of_locked(guard, parent);
     return parent_state == ProcessSlotState::Exited ||
@@ -6495,8 +6500,9 @@ private fn kernel_process_orphan_defer(
         if (kernel_process_parent_cannot_wait(guard, exited) == false) { return false; }
         // An orphan has no parent to name; its reap reads none.
         let mut parent: ProcessHandle = exited;
-        if (process_family_has_parent(
-                &scheduled_process_record_live_locked(guard, exited).family_flags)) {
+        if (process_family_parent_state(
+                &scheduled_process_record_live_locked(guard, exited).family_flags) ==
+                ProcessParentState::Linked) {
             parent = scheduled_process_family_live_locked(guard, exited).parent;
         }
         execution_state[execution_cpu].deferred_reap_handle = exited;
@@ -7779,7 +7785,7 @@ private fn kernel_process_chain_root(guard: borrow ProcessRunGuard[&scheduled_pr
             ProcessRecordLookup::Absent => { return root; }
         };
         let record: &ProcessRecord = scheduled_process_record_found(found, guard);
-        if (process_family_has_parent(&record.family_flags) == false) {
+        if (process_family_parent_state(&record.family_flags) != ProcessParentState::Linked) {
             climbing = false;
         } else {
             let mut parent: ProcessHandle = process_family_parent(guard, &record.family);
@@ -7827,7 +7833,7 @@ private fn kernel_process_next_successor(guard: borrow ProcessRunGuard[&schedule
             let mut sibling: ProcessHandle = process_family_next_sibling(guard, &record.family);
             if (scheduled_process_handle_matches(sibling)) { return sibling; }
         }
-        if (process_family_has_parent(&record.family_flags) == false) {
+        if (process_family_parent_state(&record.family_flags) != ProcessParentState::Linked) {
             return root;
         }
         let mut parent: ProcessHandle = process_family_parent(guard, &record.family);
@@ -9171,8 +9177,9 @@ fn kernel_process_current_exit_has_waiter(current_authority: borrow ProcessCurre
             return false;
         }
     };
-    if (process_family_has_parent(
-            &scheduled_process_record_current(current_authority).family_flags) == false) {
+    if (process_family_parent_state(
+            &scheduled_process_record_current(current_authority).family_flags) !=
+            ProcessParentState::Linked) {
         return false;
     }
     // The link, the parent's state and its wait reason, in one hold of the run
@@ -9188,10 +9195,8 @@ fn kernel_process_current_exit_has_waiter(current_authority: borrow ProcessCurre
     return waiting;
 }
 
-// Read with no lock on every tick and syscall return. A reap of the parent on
-// another CPU can make this false once for an orphan (GitHub issue #2181).
-// That skips one voluntary switch, as finding no Ready successor does, and
-// the next tick asks again; nothing here decides who the process is.
+// Read with no lock on every tick and syscall return. The two words are two
+// loads: nothing here decides who the process is.
 fn kernel_process_current_has_relative(current_authority: borrow ProcessCurrent[current_process, ProcessState::Running]) -> bool {
     let ProcessCurrentRead::Running(current_task) = kernel_process_current_read() else {
         ProcessCurrentRead::Idle => {
@@ -9201,8 +9206,7 @@ fn kernel_process_current_has_relative(current_authority: borrow ProcessCurrent[
     let flags: &ProcessFamilyFlags =
         &scheduled_process_record_current(current_authority).family_flags;
     return process_family_has_first_child(flags) ||
-           process_family_has_parent(flags) ||
-           process_family_orphaned(flags);
+           process_family_parent_state(flags) != ProcessParentState::Root;
 }
 
 // GitHub issue #375: make a kernel stack overflow LOUD.
@@ -13765,9 +13769,9 @@ private fn kernel_process_uart_waiter_related(
     let mut climbing: bool = true;
     while (climbing && found == false && remaining_hops != 0) {
         remaining_hops = remaining_hops - 1;
-        if (process_family_has_parent(
-                &scheduled_process_record_live_locked(guard, ancestor).family_flags) ==
-                false) {
+        if (process_family_parent_state(
+                &scheduled_process_record_live_locked(guard, ancestor).family_flags) !=
+                ProcessParentState::Linked) {
             climbing = false;
         } else {
             let mut candidate: ProcessHandle =
@@ -15336,8 +15340,8 @@ fn kernel_process_clone_begin(current_authority: ProcessCurrent[process, Process
                     true);
             }
             scheduled_process_family_live_locked(publish_guard, child).parent = parent;
-            process_family_set_has_parent(publish_guard,
-                &scheduled_process_record_live_locked(publish_guard, child).family_flags, true);
+            process_family_link_parent(publish_guard,
+                &scheduled_process_record_live_locked(publish_guard, child).family_flags);
             // "current" becomes the CHILD right here, before this function
             // returns ChildConstructing -- the assembly clone continuation resumes
             // as the child directly (x0=0), so there is no separate
@@ -15398,7 +15402,7 @@ private fn kernel_process_clone_frame_inputs_locked(
     let child_record = scheduled_process_record_found(found_child, guard);
     let mut parent: ProcessHandle =
         process_family_parent(guard, &child_record.family);
-    if (process_family_has_parent(&child_record.family_flags) == false ||
+    if (process_family_parent_state(&child_record.family_flags) != ProcessParentState::Linked ||
             scheduled_process_same_slot(parent, physical) == false ||
             scheduled_process_same_generation(parent, physical) == false ||
             scheduled_process_same_slot(child, physical) ||
@@ -15459,8 +15463,9 @@ fn kernel_process_clone_rollback(current_authority: ProcessCurrent[process, Proc
             return __running_result;
         }
     };
-    if (process_family_has_parent(
-            &scheduled_process_record_current(current_authority).family_flags) == false) {
+    if (process_family_parent_state(
+            &scheduled_process_record_current(current_authority).family_flags) !=
+            ProcessParentState::Linked) {
         { let mut __running_result: ProcessCloneRollbackResult = ProcessCloneRollbackResult::Invalid; process_current_end(current_authority); return __running_result; }
     }
     let mut child: ProcessHandle = current_task;
@@ -15484,8 +15489,8 @@ fn kernel_process_clone_rollback(current_authority: ProcessCurrent[process, Proc
             if (process_fixed_thread(&scheduled_process_record_owned(owner).fixed) == false) {
                 kernel_process_unlink_child(guard, parent, child);
             }
-            process_family_set_has_parent(guard,
-                &scheduled_process_record_live_locked(guard, child).family_flags, false);
+            process_family_unlink_parent(guard,
+                &scheduled_process_record_live_locked(guard, child).family_flags);
             scheduled_process_family_live_locked(guard, child).has_next_sibling = false;
             // We still run on the parent's syscall stack. Restore logical
             // current before releasing any of the failed child's resources.
@@ -15546,8 +15551,9 @@ fn kernel_process_clone_context_install(current_authority: ProcessCurrent[proces
     if (frame_ref_address(parent) == 0 || frame_ref_address(child) == 0) {
         return CloneInstall::Failed(current_authority);
     }
-    if (process_family_has_parent(
-            &scheduled_process_record_current(current_authority).family_flags) == false) {
+    if (process_family_parent_state(
+            &scheduled_process_record_current(current_authority).family_flags) !=
+            ProcessParentState::Linked) {
         return CloneInstall::Failed(current_authority);
     }
     let mut child_handle: ProcessHandle = current_task;
@@ -15580,9 +15586,8 @@ fn kernel_process_clone_context_install(current_authority: ProcessCurrent[proces
                 &scheduled_process_record_live_locked(guard, parent_handle).fixed, parent_handle);
             if (process_fixed_thread(&scheduled_process_record_owned(owner).fixed)) {
                 let thread: &ProcessRecord = scheduled_process_record_live_locked(guard, child_handle);
-                process_family_set_has_parent(guard, &thread.family_flags, false);
+                process_family_orphan(guard, &thread.family_flags);
                 process_family_set_no_next_sibling(guard, &thread.family);
-                process_family_set_orphaned(guard, &thread.family_flags, true);
             } else if (scheduled_process_same_slot(leader_handle, parent_handle) == false) {
                 kernel_process_unlink_child(guard, parent_handle, child_handle);
                 // Read by value first: nothing tells the compiler that these
@@ -15619,26 +15624,14 @@ must_use variant ProcessParentLink {
 // PID 1 is the Root: every other process has a parent, or had one that was
 // reaped.
 //
-// GitHub issue #2181: one hold of the run lock covers both flags. Another
-// CPU reaping the parent clears has_parent and then sets orphaned
-// (kernel_process_orphan_children), and a reader between the two stores took
-// an exiting child for PID 1: its exit never finished and its CPU was lost
-// (kernel_syscall_init_exit). The answer stays true after the hold: a process
-// with a parent can only become an orphan, and PID 1 never gets a parent.
-//
-// The other reads of these flags that take no lock do not need it (the parent
-// handle itself cannot be read without the guard):
-// - has_parent alone, where false is the answer for an orphan and for PID 1
-//   alike (kernel_process_parent_is_root).
-// - a Constructing child's flag: its parent is the process on this CPU.
-// - kernel_process_current_has_relative, which says why at its definition.
+// The handle is read under the run lock. Whether there is a parent needs no
+// lock: kernel_process_is_child asks that of one word.
 private fn kernel_process_parent_link(
         current_authority: borrow ProcessCurrent[current_process, current_phase])
         -> ProcessParentLink {
     let guard = process_run_lock();
     let record = scheduled_process_record_current(current_authority);
-    if (process_family_has_parent(&record.family_flags) == false &&
-        process_family_orphaned(&record.family_flags) == false) {
+    if (process_family_parent_state(&record.family_flags) == ProcessParentState::Root) {
         process_run_unlock(guard);
         return ProcessParentLink::Root;
     }
@@ -15653,10 +15646,11 @@ fn kernel_process_is_child(current_authority: borrow ProcessCurrent[current_proc
             return false;
         }
     };
-    match kernel_process_parent_link(current_authority) {
-        ProcessParentLink::Root => { return false; }
-        ProcessParentLink::Child(_) => { return true; }
-    }
+    // No lock: one load of one word (GitHub issue #2935). A reap of the
+    // parent on another CPU moves Linked to Orphaned, and both are a child.
+    return process_family_parent_state(
+        &scheduled_process_record_current(current_authority).family_flags) !=
+        ProcessParentState::Root;
 }
 
 must_use variant ProcessCloneParentRoot {
@@ -15672,7 +15666,7 @@ fn kernel_process_clone_parent_root(
         -> ProcessCloneParentRoot {
     let guard = process_run_lock();
     let record = scheduled_process_record_current(child);
-    if (process_family_has_parent(&record.family_flags) == false) {
+    if (process_family_parent_state(&record.family_flags) != ProcessParentState::Linked) {
         process_run_unlock(guard);
         return ProcessCloneParentRoot::Missing;
     }
@@ -15693,8 +15687,9 @@ fn kernel_process_parent_is_root(current_authority: borrow ProcessCurrent[curren
             return false;
         }
     };
-    if (process_family_has_parent(
-            &scheduled_process_record_current(current_authority).family_flags) == false) {
+    if (process_family_parent_state(
+            &scheduled_process_record_current(current_authority).family_flags) !=
+            ProcessParentState::Linked) {
         return false;
     }
     // GitHub issue #831: the root of the process tree is the process with no
@@ -15704,10 +15699,9 @@ fn kernel_process_parent_is_root(current_authority: borrow ProcessCurrent[curren
     let mut parent: ProcessHandle = process_family_parent(guard,
         &scheduled_process_record_current(current_authority).family);
     let root: bool = scheduled_process_handle_matches(parent) &&
-        process_family_has_parent(
-            &scheduled_process_record_live_locked(guard, parent).family_flags) == false &&
-        process_family_orphaned(
-            &scheduled_process_record_live_locked(guard, parent).family_flags) == false;
+        process_family_parent_state(
+            &scheduled_process_record_live_locked(guard, parent).family_flags) ==
+            ProcessParentState::Root;
     process_run_unlock(guard);
     return root;
 }
@@ -15723,9 +15717,10 @@ fn kernel_process_current_ppid(
     let mut leader: ProcessHandle = kernel_process_leader_of_current(current_authority);
     let record: &ProcessRecord = scheduled_process_record_live_locked(guard, leader);
     let mut answer: usize = 0;
-    if (process_family_orphaned(&record.family_flags)) {
+    let link: ProcessParentState = process_family_parent_state(&record.family_flags);
+    if (link == ProcessParentState::Orphaned) {
         answer = 1;
-    } else if (process_family_has_parent(&record.family_flags)) {
+    } else if (link == ProcessParentState::Linked) {
         let mut parent: ProcessHandle = process_family_parent(guard, &record.family);
         if (scheduled_process_handle_matches(parent)) {
             answer = scheduled_process_pid_of_handle(parent);
@@ -15747,7 +15742,9 @@ fn kernel_process_current_parent_pid(
     };
     let mut current: ProcessHandle = current_task;
     let record: &ProcessRecord = scheduled_process_record_live_locked(guard, current);
-    if (process_family_has_parent(&record.family_flags) == false) { return 0; }
+    if (process_family_parent_state(&record.family_flags) != ProcessParentState::Linked) {
+        return 0;
+    }
     let mut parent: ProcessHandle = process_family_parent(guard, &record.family);
     if (scheduled_process_handle_matches(parent) == false) { return 0; }
     return scheduled_process_pid_of_handle(parent);
@@ -16598,8 +16595,9 @@ fn kernel_process_child_exit(current_authority: sink ProcessCurrent[process, Pro
     // A parent already gone asks for nothing (#1289).
     let mut auto_reap: bool = false;
     // An orphan's link names a record that is gone (#1310).
-    let parent_linked: bool = process_family_has_parent(
-        &scheduled_process_record_live_locked(exit_guard, child).family_flags);
+    let parent_linked: bool = process_family_parent_state(
+        &scheduled_process_record_live_locked(exit_guard, child).family_flags) ==
+        ProcessParentState::Linked;
     if (parent_linked) {
         // Linux: with SIGCHLD set to SIG_IGN, an exited child is discarded
         // instead of becoming a zombie that wait4 collects.
@@ -16994,8 +16992,9 @@ private fn kernel_process_reap_claim(parent: ProcessHandle,
             let status: ProcessEnd = process_family_exit_status(unlink_guard,
                 &scheduled_process_record_owned(exited_owner).family);
             let pid: usize = scheduled_process_pid_of_handle(child);
-            let orphaned: bool = process_family_orphaned(
-                &scheduled_process_record_owned(exited_owner).family_flags);
+            let orphaned: bool = process_family_parent_state(
+                &scheduled_process_record_owned(exited_owner).family_flags) ==
+                ProcessParentState::Orphaned;
             let mut parent_pid: usize = 0;
             if (orphaned == false) { parent_pid = scheduled_process_pid_of_handle(parent); }
             // A parent past Running will not read last_reaped_pid.
@@ -17007,8 +17006,8 @@ private fn kernel_process_reap_claim(parent: ProcessHandle,
             kernel_process_orphan_children(unlink_guard, child);
             // GitHub issue #693 step 5: through the owner the take handed
             // back, not looked up again.
-            process_family_set_has_parent(unlink_guard,
-                &scheduled_process_record_owned(exited_owner).family_flags, false);
+            process_family_unlink_parent(unlink_guard,
+                &scheduled_process_record_owned(exited_owner).family_flags);
             process_family_set_no_next_sibling(unlink_guard,
                 &scheduled_process_record_owned(exited_owner).family);
             process_run_unlock(unlink_guard);
@@ -17057,7 +17056,7 @@ private fn kernel_process_reap_zombie(parent: ProcessHandle, child: ProcessHandl
 
 // GitHub issue #1310: the record going away is the parent of whatever is left
 // on its list, and these links would name nothing. In the hold that took it,
-// so a link with has_parent set always names a live record.
+// so a Linked record's parent handle always names a live record.
 private fn kernel_process_orphan_children(
         guard: borrow ProcessRunGuard[&scheduled_process_run_lock],
         reaped: ProcessHandle) {
@@ -17070,8 +17069,7 @@ private fn kernel_process_orphan_children(
     while (remaining != 0) {
         remaining = remaining - 1;
         let orphan: &ProcessRecord = scheduled_process_record_live_locked(guard, cursor);
-        process_family_set_has_parent(guard, &orphan.family_flags, false);
-        process_family_set_orphaned(guard, &orphan.family_flags, true);
+        process_family_orphan(guard, &orphan.family_flags);
         if (process_family_has_next_sibling(guard, &orphan.family) == false) { return; }
         cursor = process_family_next_sibling(guard, &orphan.family);
         process_family_set_no_next_sibling(guard, &orphan.family);
@@ -17094,7 +17092,7 @@ private fn kernel_process_unlink_child(
     // they cannot get here without one. The fourth is the teardown sweep,
     // which finds Exited records by scanning ALL slots and asks
     // kernel_process_owner_slot_of for a parent -- and that returns the
-    // slot ITSELF for a record whose has_parent is false. Such a record has
+    // slot ITSELF for a record with no linked parent. Such a record has
     // no children, so without this guard the walk below would read
     // record_at() at an index no one chose. Nothing to unlink is a
     // perfectly good outcome: the reap below is what actually matters.
@@ -17759,7 +17757,7 @@ private fn kernel_process_owner_slot_of(guard: borrow ProcessRunGuard[&scheduled
         ProcessRecordLookup::Absent => { return slot; }
     };
     let record: &ProcessRecord = scheduled_process_record_found(found, guard);
-    if (process_family_has_parent(&record.family_flags)) {
+    if (process_family_parent_state(&record.family_flags) == ProcessParentState::Linked) {
         let mut parent: ProcessHandle = process_family_parent(guard, &record.family);
         if (scheduled_process_handle_matches(parent)) {
             return process_slot_of(parent.pool_index);
@@ -17822,14 +17820,15 @@ fn kernel_process_parent_is_root_locked(guard: borrow ProcessRunGuard[&scheduled
         ProcessRecordLookup::Absent => { return false; }
     };
     let record: &ProcessRecord = scheduled_process_record_found(found, guard);
-    if (process_family_has_parent(&record.family_flags) == false) { return false; }
+    if (process_family_parent_state(&record.family_flags) != ProcessParentState::Linked) {
+        return false;
+    }
     let mut parent: ProcessHandle = process_family_parent(guard, &record.family);
     // GitHub issue #831: the root is the process with no parent, as above.
     return scheduled_process_handle_matches(parent) &&
-        process_family_has_parent(
-            &scheduled_process_record_live_locked(guard, parent).family_flags) == false &&
-        process_family_orphaned(
-            &scheduled_process_record_live_locked(guard, parent).family_flags) == false;
+        process_family_parent_state(
+            &scheduled_process_record_live_locked(guard, parent).family_flags) ==
+            ProcessParentState::Root;
 }
 
 fn kernel_process_current_set_pending_block_locked(

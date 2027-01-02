@@ -114,7 +114,8 @@ def main() -> int:
             parts, "struct ProcessOrdinarySave {\n    private sp: AtomicWord;",
             "struct ProcessOrdinarySave {\n    sp: AtomicWord;"),
         "public family flag": replace_once(
-            parts, "private orphaned: AtomicWord;", "orphaned: AtomicWord;"),
+            parts, "private parent_state: Atomic(ProcessParentState);",
+            "parent_state: Atomic(ProcessParentState);"),
         "family field without the guard": replace_in_function(
             parts, "fn process_family_parent(",
             "guard: borrow ProcessRunGuard[&scheduled_process_run_lock],", ""),

@@ -918,11 +918,16 @@ def register(registers: str, name: str) -> int:
 
 
 def check_control_registers(registers: str) -> None:
-    for name, bits in (("CR0", (16,)), ("CR4", (7, 20, 21)), ("EFER", (11,))):
+    for name, bits in (("CR0", (16,)), ("CR4", (7, 9, 20, 21)),
+                       ("EFER", (11,))):
         value = register(registers, name)
         for bit in bits:
             if not value >> bit & 1:
                 raise LaneError(f"{name} is {value:#x}: bit {bit} is clear")
+    # OSXSAVE: AVX, whose state FXSAVE does not save, must raise #UD (#2710).
+    value = register(registers, "CR4")
+    if value >> 18 & 1:
+        raise LaneError(f"CR4 is {value:#x}: bit 18 is set")
     # FSGSBASE: a program could write a kernel-half GS base (#2761).
     value = register(registers, "CR4")
     if value >> 16 & 1:

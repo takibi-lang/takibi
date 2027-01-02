@@ -21,7 +21,7 @@ Each row records where it came from. The periods are not equally complete:
 
 | provenance | rows | dates | meaning |
 | --- | --- | --- | --- |
-| `audit` | 3460 | 2026-10-12 .. 2027-01-01 | a row of a session audit's defect table (complete from 2026-10-11) |
+| `audit` | 3492 | 2026-10-12 .. 2027-01-01 | a row of a session audit's defect table (complete from 2026-10-11) |
 | `issue+commit` | 485 | 2026-08-27 .. 2026-12-27 | reconstructed from a closed issue's Found-by and its closing commit only |
 | `intermittent` | 13 | 2026-09-29 .. 2026-12-09 | a live row of docs/KNOWN_INTERMITTENTS.md (cause not yet known) |
 | `wont-compile` | 11 | 2026-07-04 .. 2026-12-10 | a defect class of docs/wont-compile, enforced by the compiler |
@@ -69,9 +69,9 @@ every total and trend below leaves them out.
 
 | reason | rows |
 | --- | --- |
-| class `worker-slip` (a slip in a worker's own procedure) | 573 |
+| class `worker-slip` (a slip in a worker's own procedure) | 586 |
 | class `not-a-defect` (the row records no defect) | 87 |
-| `duplicate_of` set (a later copy of an earlier row) | 178 |
+| `duplicate_of` set (a later copy of an earlier row) | 181 |
 
 ## Totals
 
@@ -79,13 +79,13 @@ every total and trend below leaves them out.
 
 | class | counted rows |
 | --- | --- |
-| compiler | 685 |
-| kernel | 867 |
+| compiler | 690 |
+| kernel | 871 |
 | linux_user | 28 |
 | model | 56 |
-| test | 605 |
+| test | 611 |
 | tooling | 714 |
-| docs | 126 |
+| docs | 127 |
 | hardware | 14 |
 | other | 36 |
 | worker-slip | 0 |
@@ -98,22 +98,22 @@ every total and trend below leaves them out.
 | type-error | 81 |
 | compiler-lint | 45 |
 | runtime-check | 11 |
-| test | 937 |
-| qemu | 77 |
+| test | 940 |
+| qemu | 79 |
 | hardware | 69 |
-| review | 1900 |
+| review | 1911 |
 | design | 11 |
 
 ### Prevention rung
 
 | rung | counted rows |
 | --- | --- |
-| type system | 584 |
+| type system | 587 |
 | compiler lint | 34 |
 | model check | 74 |
-| build check | 899 |
-| test | 827 |
-| none | 713 |
+| build check | 901 |
+| test | 837 |
+| none | 714 |
 
 ## Trends by month (counted rows)
 
@@ -127,7 +127,7 @@ every total and trend below leaves them out.
 | 2026-10 | 147 | 323 | 7 | 23 | 254 | 226 | 48 | 5 | 5 | 0 | 0 | 1038 |
 | 2026-11 | 89 | 165 | 10 | 20 | 127 | 138 | 26 | 0 | 20 | 0 | 0 | 595 |
 | 2026-12 | 419 | 296 | 9 | 13 | 194 | 326 | 39 | 6 | 11 | 0 | 0 | 1313 |
-| 2027-01 | 13 | 22 | 1 | 0 | 10 | 14 | 11 | 0 | 0 | 0 | 0 | 71 |
+| 2027-01 | 18 | 26 | 1 | 0 | 16 | 14 | 12 | 0 | 0 | 0 | 0 | 87 |
 
 ### Found by
 
@@ -139,7 +139,7 @@ every total and trend below leaves them out.
 | 2026-10 | 31 | 11 | 7 | 367 | 31 | 26 | 560 | 5 | 1038 |
 | 2026-11 | 31 | 3 | 2 | 225 | 2 | 0 | 332 | 0 | 595 |
 | 2026-12 | 16 | 24 | 2 | 305 | 32 | 31 | 902 | 1 | 1313 |
-| 2027-01 | 2 | 5 | 0 | 19 | 0 | 2 | 43 | 0 | 71 |
+| 2027-01 | 2 | 5 | 0 | 22 | 2 | 2 | 54 | 0 | 87 |
 
 ### Prevention rung
 
@@ -151,7 +151,7 @@ every total and trend below leaves them out.
 | 2026-10 | 157 | 7 | 33 | 355 | 280 | 206 | 1038 |
 | 2026-11 | 91 | 2 | 18 | 173 | 84 | 227 | 595 |
 | 2026-12 | 309 | 22 | 17 | 340 | 419 | 206 | 1313 |
-| 2027-01 | 9 | 1 | 0 | 9 | 29 | 23 | 71 |
+| 2027-01 | 12 | 1 | 0 | 11 | 39 | 24 | 87 |
 
 ## Root cause (rows written from 2026-12-11)
 
@@ -1546,3 +1546,35 @@ every total and trend below leaves them out.
 | D7558 | 2027-01-01 | tooling | checkpoint_rebase.py re-appends trust ledger entries without --build-dir, which the checker needs for raw sites, so it stopped with the ledger uncommitted | none | #51,#1438 |
 | D7559 | 2027-01-01 | tooling | measure_trusted_base.py reads every deps.d under the kernel build directories, so one left by a weekly control object that the prebuild does not rebuild named a file main had removed and failed allcheck-prebuild | none | #51,#1622 |
 | D7560 | 2027-01-01 | tooling | the clock check of amd64-boot-qemu compares host time with the guest clock, so a loaded host failed it (1.500 s against 1.000 s) and the same image passed alone | none | #2699,#2906 |
+| D7561 | 2027-01-01 | worker-slip | #2828 S1 was written while builds were not allowed and would not have compiled: eleven struct values were bound with plain let and two immutable payload binders had their address taken | type system | #2828 |
+| D7562 | 2027-01-01 | test | two planted controls of riscv32-core-qemu-controls matched nothing after #2828 S1 changed the text they replace | build check | #2828 |
+| D7563 | 2027-01-01 | kernel | the leaf install permit of #2828 S1 as first written was indexed by the address of the leaf value, not by the value that is written, so a let mut leaf could be reassigned between the permit and the write | type system | #2828 |
+| D7564 | 2027-01-01 | worker-slip | #2828 S1 made the AMD64 boot image compile mm/user_pte.tkb, which was in no list of the unused-function check | build check | #2828 |
+| D7565 | 2027-01-01 | test | the qemu vCPU schedstat check took two samples in one slowcheck on a loaded host and passed alone afterwards | none | #2730 |
+| D7566 | 2027-01-01 | worker-slip | an edit script of the #2710 slice rewrote a CRLF expected-output file through Python universal newlines, which turned every line ending and left a whole-file diff | none | #2710 |
+| D7567 | 2027-01-01 | worker-slip | a local of the virtio-pci capability check was named with a reserved word, in code committed while builds were not allowed | none | #2870 |
+| D7568 | 2027-01-01 | worker-slip | a list of files passed to git as one unquoted zsh word gave an empty diff, which was read as the files being the same on main | none | #2870 |
+| D7569 | 2027-01-01 | test | 13d42e4a1 rewrote test/dune and dropped the two stanzas of test_init_link and test_stored_prefix, so their 16 cases were not built or run for three weeks, and the stored-prefix fixtures went stale against the unsafe rule of #2158 | test | #2866 |
+| D7570 | 2027-01-01 | compiler | init_flow resolved a contract parameter to no place when the argument lay inside tracked storage that no place names (an element of an array of records, a sub-slice with bounds that are not linear, a slice of a field of an element, a pointer cast of a part), and a requires that resolved to nothing was dropped instead of shown for the enclosing leaf, so a callee read uninitialized memory in a program without unsafe | test | #2988 |
+| D7571 | 2027-01-01 | compiler | the rule that a guarded Place field holds linear content matched only the spelling Place(T) as a generic instance, which the declared-type resolver had already rewritten to a variant, so the check never ran | test | #2988 |
+| D7572 | 2027-01-01 | test | new negative cases used constructs that only AArch64 has without selecting that target, and the riscv32 rerun of the fixtures refused the three | build check | #2988 |
+| D7573 | 2027-01-01 | worker-slip | a second full build was started while the first one of the same worktree still ran, and both wrote one log | none | #2988 |
+| D7574 | 2027-01-01 | compiler | a global initializer that is alignof(T) or contains_stable_owner(T) alone is accepted by the checker and refused by code generation as an unsupported constant expression, while the same value with `as usize` and a sizeof or offsetof alone are accepted | test | #2988,#2990 |
+| D7575 | 2027-01-01 | worker-slip | a test binary older than its source was run, because only the alias for its input files was built | none | #2988 |
+| D7576 | 2027-01-01 | test | drafts of the new negative cases failed their first run: unprotected mutable globals, a runner that did not catch an error of code generation, and a probe flag read as the external entry of the test | test | #2988 |
+| D7577 | 2027-01-01 | worker-slip | a background shell command waited on its standard input forever and was stopped later | none | #2988 |
+| D7580 | 2027-01-01 | compiler | init_flow decided in one match which contract arguments to leave unread and in another what to ask of them; a sub-slice with bounds that are not linear, or a cast, of a slice binding was unread and asked nothing, so a callee read uninitialized memory in a program without unsafe | test | #2991 |
+| D7581 | 2027-01-01 | compiler | requires init of a type with padding asked nothing of an argument that names no place (a reference held in a value), and the callee takes the padding of a borrow uninit parameter as written, so it could view bytes that nothing wrote | test | #2991 |
+| D7582 | 2027-01-01 | worker-slip | two catch-all annotations were written on matches that the compiler-matches ledger does not count, and the first full build refused them | build check | #2991 |
+| D7583 | 2027-01-01 | worker-slip | the compiler source was edited while a full build of the same worktree ran, so the run mixed two compilers and its linux_user dependency lane failed | none | #2991 |
+| D7584 | 2027-01-01 | tooling | check_slot_pool_entries.py is again near its CPU member budget (1.7 s of 2.0 s alone), so a busy host turned one full build red while the check itself passed (not fixed) | build check | #1328 |
+| D7585 | 2027-01-01 | test | two drafts of the new padding cases failed their first run for another reason: a reference cannot be a return type, and a let of an address without an annotation is a raw pointer | test | #2991 |
+| D7586 | 2027-01-01 | kernel | fork compared a page's mapping count with a number of address spaces read earlier under another lock, so forks on another CPU in between made a right count look too high: EAGAIN and a false INVARIANT BREAK (pull request #2970) | type system | #2261 |
+| D7587 | 2027-01-01 | docs | the pull request moved the mapping bound and its probe and left two descriptions behind: the resource table said that one more address space makes a refused retain succeed, and the lock order note of the page allocator named an outward call that had moved away | none | #2261 |
+| D7588 | 2027-01-01 | kernel | descriptor lookups read the entry in a hold of the table and looked at the open file after it, so a dup3 that ended the old file in between made a number that was open all the time look closed: EBADF (pull request #2983) | test | #2621 |
+| D7589 | 2027-01-01 | test | the dup3 probe put the same file in the place in every round, so after the first round no file ended and a lookup beside it could not fail (pull request #2983) | test | #2621 |
+| D7590 | 2027-01-01 | kernel | socket() and accept wrote the port, the address and the address reuse option of a new socket with no lock, while a look for a free port on another CPU reads those fields of every shared object under the reference count lock | type system | #2135 |
+| D7591 | 2027-01-01 | worker-slip | a check that runs make was run by name while the coordinator had every make on hold for a land | none | #2935 |
+| D7592 | 2027-01-01 | worker-slip | the new file profile_mode.tkb declared a mutable global with no execution model assertion or exemption, so the first kernel build of the branch failed | none | #2934 |
+| D7593 | 2027-01-01 | worker-slip | the new neutral file profile_mode.tkb compiles for AMD64 and was not added to the list of covered files, so the AMD64 compile check of langcheck failed | none | #2934 |
+| D7594 | 2027-01-01 | test | the qemu vCPU schedstat control took three samples in one slowcheck on a loaded host, fewer than the four it needs, and failed | none | #2730 |

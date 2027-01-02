@@ -9,7 +9,9 @@ fills a directory with what one release would hold. It uploads nothing.
     fixture_sources.py check DIR [--pins FILE | --manifest-only]
 
 The packages are the `X_URL := .../x.apk` lines, each with its `X_SHA256`,
-of FILE (the Makefile by default), so another list needs no new code. DIR is
+of FILE (the Makefile by default), so another list needs no new code. A package
+file keeps its name, except that an x86_64 one is x86_64-<file>: Alpine names
+the architectures alike, and scripts/fetch_pinned.sh asks for that name. DIR is
 outside the repository or under _build. It gets, all at one level because a
 release has no directories:
 
@@ -97,7 +99,9 @@ LINKED = {
 }
 RECORDED, INFERRED = "recorded", "inferred"
 
-APK_URL_RE = re.compile(r"https://\S+/v[0-9.]+/(main|community)/[a-z0-9_]+/([^/\s]+\.apk)")
+APK_URL_RE = re.compile(r"https://\S+/v[0-9.]+/(main|community)/([a-z0-9_]+)/([^/\s]+\.apk)")
+# An architecture whose packages are kept under a prefixed name.
+PREFIXED = {"x86_64": "x86_64-"}
 
 
 class Problem(Exception):
@@ -132,11 +136,11 @@ def project_pins() -> list[tuple[str, str]]:
 
 
 def package_file(url: str) -> tuple[str, str]:
-    """(repository, file name) of a package URL."""
+    """(repository, file name in a directory or release) of a package URL."""
     match = APK_URL_RE.fullmatch(url) if isinstance(url, str) else None
     if not match:
         raise Problem(f"not an Alpine package URL: {url!r}")
-    return match.group(1), safe(match.group(2))
+    return match.group(1), safe(PREFIXED.get(match.group(2), "") + match.group(3))
 
 
 # ---- APKBUILD, read as text --------------------------------------------
@@ -378,7 +382,7 @@ def describe_package(directory: Path, url: str, linked: dict) -> dict:
     repository, name = package_file(url)
     data = read_file(directory, name)
     info = about(name, pkginfo, data)
-    if name != f"{info['pkgname']}-{info['pkgver']}.apk":
+    if package_file(url.rsplit("/", 1)[0] + f"/{info['pkgname']}-{info['pkgver']}.apk")[1] != name:
         raise Problem(f"{name} holds {info['pkgname']} {info['pkgver']}")
     return entry(name, data, url=url, name=info["pkgname"], version=info["pkgver"],
                  license=info["license"], origin=info["origin"],

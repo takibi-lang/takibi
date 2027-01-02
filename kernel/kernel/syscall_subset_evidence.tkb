@@ -205,7 +205,7 @@ fn kernel_syscall_subset_probe() -> bool {
             let bytes = page_bytes(page);
             for i: usize in 0..<4096 { bytes[i] = 0; }
             match address_space_map_page_ordinary(
-                    address_space_boot_root(), probe_index, page, user_protection_pte_flags(UserProtection::RwXn)) {
+                    address_space_boot_root(), probe_index, page, user_pte_attributes(UserProtection::RwXn)) {
                 AddressSpacePteWriteResult::Invalid => {
                     return false;
                 }

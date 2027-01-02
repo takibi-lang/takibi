@@ -1,6 +1,12 @@
 // Shared offset and admission lock of one regular ext2 open file description.
 //
+// The offset, the count of operations and the detached mark are written and
+// read under the pool's lock, which `guarded_by` asks for (GitHub issue #2135).
+// `opened` is written once, while the slot is still this file's alone.
+//
 // Current limitations:
+// - A view of the record is still writable (rule S2 of docs/MEMORY_MODEL.md),
+//   so `opened` and `lock` are not protected by the type.
 // - The SharedObject publishing this record owns its open-file reference.
 // - Operation views must be registered under the pool guard before the
 //   corresponding descriptor or object pin is dropped.
@@ -19,10 +25,10 @@ struct Ext2OfdSnapshot {
 
 struct Ext2FilePosition {
     private opened: Ext2OfdSnapshot;
-    private offset: usize;
+    private offset: usize guarded_by(ext2_file_position_pool);
     private lock: TaskMutex;
-    private operations: usize;
-    private detached: bool;
+    private operations: usize guarded_by(ext2_file_position_pool);
+    private detached: bool guarded_by(ext2_file_position_pool);
 }
 
 private let mut ext2_file_position_pool: RegionPool(Ext2FilePosition);
@@ -157,9 +163,9 @@ fn ext2_file_position_close_in(cleanup: borrow mut Ext2InodeCleanup[scope],
     match region_probe_held(guard, position) {
         RegionHeldProbe(Ext2FilePosition)::Stale => {}
         RegionHeldProbe(Ext2FilePosition)::Held(held_record) => {
-            let state = region_held_record(held_record);
-            state.detached = true;
-            let empty: bool = state.operations == 0;
+            let state: &Ext2FilePosition = region_held_record(held_record);
+            guarded_ref(guard, state.detached) = true;
+            let empty: bool = guarded_ref(guard, state.operations) == 0;
             if (empty) { dropped = state.opened.inode; }
             region_held_view_drop(held_record);
             if (empty) { ext2_position_free(guard, position); }
@@ -215,17 +221,17 @@ private fn ext2_position_operation_register(
         guard: borrow RegionPoolGuard(Ext2FilePosition)[&ext2_file_position_pool],
         held_record: sink RegionHeldView(Ext2FilePosition)[&ext2_file_position_pool, key])
         -> Ext2PositionOperationResult {
-    let state = region_held_record(held_record);
-    if (state.detached) {
+    let state: &Ext2FilePosition = region_held_record(held_record);
+    if (guarded_ref(guard, state.detached)) {
         region_held_view_drop(held_record);
         return Ext2PositionOperationResult::Missing;
     }
-    let count: usize = state.operations;
+    let count: usize = guarded_ref(guard, state.operations);
     if (count == ~(0 as usize)) {
         region_held_view_drop(held_record);
         return Ext2PositionOperationResult::Exhausted;
     }
-    state.operations = count + 1;
+    guarded_ref(guard, state.operations) = count + 1;
     let mut operation: Ext2PositionOperation[&ext2_file_position_pool, key] = { held_record };
     return Ext2PositionOperationResult::Held(operation);
 }
@@ -295,10 +301,10 @@ fn ext2_position_operation_end_in(cleanup: borrow mut Ext2InodeCleanup[scope],
         operation: sink Ext2PositionOperation[&ext2_file_position_pool, key]) {
     let guard = ext2_position_pool_lock(&ext2_file_position_pool);
     let mut position: RegionHeld(Ext2FilePosition) = region_held_view_ref(operation.reference);
-    let state = region_held_record(operation.reference);
-    let count: usize = state.operations;
-    if (count > 0) { state.operations = count - 1; }
-    let empty: bool = count == 1 && state.detached;
+    let state: &Ext2FilePosition = region_held_record(operation.reference);
+    let count: usize = guarded_ref(guard, state.operations);
+    if (count > 0) { guarded_ref(guard, state.operations) = count - 1; }
+    let empty: bool = count == 1 && guarded_ref(guard, state.detached);
     let mut dropped: RegionHeld(Ext2InodeLifetime) = state.opened.inode;
     region_held_view_drop(operation.reference);
     if (empty) { ext2_position_free(guard, position); }
@@ -344,7 +350,8 @@ fn ext2_position_offset_read(position: RegionHeld(Ext2FilePosition))
     let result: Ext2PositionOffset = match region_probe_held(guard, position) {
         RegionHeldProbe(Ext2FilePosition)::Stale => { Ext2PositionOffset::Missing }
         RegionHeldProbe(Ext2FilePosition)::Held(record) => {
-            let offset: usize = region_held_record(record).offset;
+            let state: &Ext2FilePosition = region_held_record(record);
+            let offset: usize = guarded_ref(guard, state.offset);
             region_held_view_drop(record);
             Ext2PositionOffset::Found(offset)
         }
@@ -359,7 +366,8 @@ fn ext2_position_offset_write(position: RegionHeld(Ext2FilePosition), offset: us
     let result: Ext2PositionOffset = match region_probe_held(guard, position) {
         RegionHeldProbe(Ext2FilePosition)::Stale => { Ext2PositionOffset::Missing }
         RegionHeldProbe(Ext2FilePosition)::Held(record) => {
-            region_held_record(record).offset = offset;
+            let state: &Ext2FilePosition = region_held_record(record);
+            guarded_ref(guard, state.offset) = offset;
             region_held_view_drop(record);
             Ext2PositionOffset::Found(offset)
         }
@@ -370,14 +378,16 @@ fn ext2_position_offset_write(position: RegionHeld(Ext2FilePosition), offset: us
 
 fn ext2_position_get(guard: borrow Ext2PositionGuard[records, key]) -> usize {
     let pool = ext2_position_pool_lock(&ext2_file_position_pool);
-    let offset: usize = region_held_record(guard.reference).offset;
+    let state: &Ext2FilePosition = region_held_record(guard.reference);
+    let offset: usize = guarded_ref(pool, state.offset);
     ext2_position_pool_unlock(pool);
     return offset;
 }
 
 fn ext2_position_set(guard: borrow Ext2PositionGuard[records, key], offset: usize) {
     let pool = ext2_position_pool_lock(&ext2_file_position_pool);
-    region_held_record(guard.reference).offset = offset;
+    let state: &Ext2FilePosition = region_held_record(guard.reference);
+    guarded_ref(pool, state.offset) = offset;
     ext2_position_pool_unlock(pool);
 }
 
