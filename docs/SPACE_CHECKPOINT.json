@@ -1,12 +1,12 @@
 {
   "date": "2027-01-02",
   "event": "incremental",
-  "decision": "reuse",
-  "source_sha256": "a63e1acbd485f7f4d352e1c946a037c98e930f3d3dd02dd8d78e0358acc8b058",
-  "workload": "Re-recorded by scripts/checkpoint_rebase.py after a rebase onto bd88ec9d: this branch's review, rebound to the merged sources (upstream's record was 2027-01-02 incremental/reuse). No new measurement: pull request #2971 changes the precondition that rmdir checks before it releases a directory (kernel/fs/ext2/ext2.tkb) and one comment, and the Makefile gains a host test run. The release walk is the one that O_TRUNC and unlink use already. No storage, record, pool or allocation path is added or changed.",
+  "decision": "measured",
+  "source_sha256": "9857a52f65f3920ce7e1366709b052b4709d7f062e4047af7c4e627223bcf5d1",
+  "workload": "The terminal's poll wait queues (#2985) with rmdir of a grown directory (#2971) below it: linked test and production images of both platforms, origin/main 84e3b3069 against the two merges with their follow-up (scripts/space_delta.py). No boot was run for pool samples: no pool or record changes size.",
   "evidence": [
-    "docs/SPACE_REVIEW.md"
+    "docs/TERMINAL_POLL_SPACE_2027-01-02.txt"
   ],
-  "assessment": "Reuse. A small correction that leaves storage and allocation behavior unchanged.",
+  "assessment": "Adopt as the cost of the two changes. Production text grows by 2032 bytes (QEMU) and 2576 bytes (RPi5), data by 8 bytes. The new static storage is 224 bytes: 192 of the terminal's two wait queues and 32 of the words that record each kind of wake once. Production bss is 4096 bytes larger on QEMU and unchanged on RPi5, and usable_ram_start does not move.",
   "next_trigger": "A block device on the SoC's board (SD card or flash), smaller block caches for the riscv32 images, fewer stack runs there, a second hart, or another change that adds storage, an allocation class or a feature."
 }
