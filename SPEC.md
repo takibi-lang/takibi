@@ -149,6 +149,81 @@ turn as many potential traps as possible into compile-time errors instead:
 - By default (see "Trap sites" below) "no proof exists" is a compile
   error; `--allow-trap` is the bring-up exception.
 
+## Memory safety: the claim and its premises
+
+[docs/MEMORY_MODEL.md](docs/MEMORY_MODEL.md) defines a correct memory access
+and is normative. Its goal for the language is that, as long as every `unsafe`
+site upholds the obligations in its section 8, a program the compiler accepts
+has no out-of-bounds access, no use after free, no uninitialized read and no
+data race (GitHub issue #2131).
+
+**Takibi does not claim yet that there is no data race.** Rule S2 is not
+enforced: two pins give two `&mut` of one record with no `unsafe` (GitHub issue
+#2135). What is claimed today is this:
+
+> As long as every `unsafe` site upholds its obligations, and under the
+> premises below, a program the compiler accepts has no out-of-bounds access,
+> no use after free and no uninitialized read.
+
+Where a premise is broken, none of these is assured: a data race on a value of
+several words, such as a slice, can put an access out of bounds. What the
+compiler enforces today, rule by rule, is the table in section 10 of the memory
+model.
+
+The claim does not cover stack overflow, deadlock, leaks, side channels,
+integer truncation that no range proof depends on, reading user memory twice
+and trusting that both reads agree, whether a lock-free algorithm is correct,
+or errors in the compiler, LLVM or assembly code.
+
+**1. What `unsafe` asserts.** Every `unsafe` block, and every call of an
+`unsafe fn`, meets the obligations. The compiler finds the sites and checks
+none of the obligations. The site also answers for what carries no mark of its
+own: which functions have to be `unsafe fn` is a judgment, that a built-in
+without a condition is safe for every argument is reviewed, and a value that
+the compiler does not count as an authority, but that a site takes as a
+witness, is made without `unsafe`. So is an address that reaches an authority
+through a function that takes a number.
+
+**2. Declarations that the compiler believes.** No `unsafe` marks these:
+
+- `outlives_guard` on a type (see "Witnesses made under a guard").
+- A function that is lent a guard does not give the lock up inside.
+- A signature that ties its result to an authority, such as the record that
+  an accessor returns as `&mut T @ p`.
+- What an `extern fn` declares, and what a function declared
+  `irq_masking_guard`, `masks_irq` or `restores_saved_irq` does. Which
+  functions an interrupt enters, and that one `nmi` function does not
+  interrupt another (section 6 of the memory model).
+- About devices: an observed completion is real, an element written in a table
+  that a device reads is not in use by it, a snapshot's declared read order,
+  or `unordered`, is right, and the code that writes page tables is correct
+  (section 7).
+- `SetOnce`, `StopCell`, `BootOnce` and `InitOnce` write their value through
+  `&mut` of the whole cell while other code may hold `&` of it. That their
+  claim, stopped machine, boot phase or mutex keeps the accesses apart is the
+  library's statement.
+
+**3. Duties of the program that the compiler does not check.** A program
+without any `unsafe` of its own can break these:
+
+- **A pin gives `&mut`** (rule S2 is not enforced; GitHub issue #2135). Every
+  authority gives `&mut`, and many pins of one pool element may exist. Two
+  pins, or two held views, give two `&mut` of one record, and the record
+  functions of a pool return `&mut` to the whole record. The program sees to
+  it that a plain field is not accessed through one while it is written
+  through another. A field declared `guarded_by` is checked at each access,
+  and a cell is used by atomic operations; a field that is neither rests on
+  this duty.
+- `zero_fill` and zeroed storage make a struct with private fields in any
+  file (see "Writing the bytes of a struct with private fields"). An `unsafe`
+  site that relies on private fields holds for zero bytes too, or a field's
+  type excludes them.
+- The padding of a reused pool slot is not followed. The program initializes
+  the padding of bytes that it gives to a user program or a device.
+- In the file that declares a guard, reading a private field of the guard
+  consumes it and ends no tie to it, so a value made under it stays usable
+  after the lock is taken again (GitHub issue #2965).
+
 ## Types
 
 `bool`, `i8`, `i16`, `i32`, `i64`, `u8`, `u16`, `u32`, `u64`, `isize`,
@@ -1156,6 +1231,11 @@ must still establish its output contract; writes the checker cannot follow
 require a separately audited `assume_init` after the writes. The pointer's
 validity, bounds and unpublished-storage precondition remain trusted at this
 explicit raw boundary.
+
+Such a raw address also satisfies a callee's `requires init` on a raw pointer
+parameter, whether it is passed directly or through a local (GitHub issue
+#2996). The checker does not show that the callee reads only what was written;
+the `unsafe` asserts it.
 
 `scratch let mut g: T;` (or `private scratch let mut ...`) declares per-call
 scratch storage. Whatever an earlier call left in it counts as stale, so
@@ -4061,10 +4141,43 @@ private const USER_COW_BIT: usize = 0x0080000000000000;      // constant (#1649)
   `private` field must come from the struct's declaring file; so must
   constructing the struct via a struct literal when it has ANY private
   field (a positional literal writes every field). Non-private fields of
-  the same struct stay freely accessible. This is what turns the accessor
+  the same struct stay freely accessible. This is what the accessor
   idiom (a getter taking `borrow KGuard`) and smart constructors
-  (`chan_init` establishing Chan's rendezvous invariant) from convention
-  into guarantee.
+  (`chan_init` establishing Chan's rendezvous invariant) rest on, together
+  with the rule for bytes below. Zero bytes are outside that rule.
+
+#### Writing the bytes of a struct with private fields
+
+A private field is a claim on the bytes of its struct outside the declaring
+file or module (GitHub issue #2987): no bytes that the file did not write
+may stand for the field there without `unsafe`. The rule holds for the
+struct and for every type that holds it by value: a struct field, an array
+element, a tuple component or a variant payload. It holds for the structs
+that the compiler declares too, such as `IoHandle(T)`. These operations need
+`unsafe { ... }` outside the file:
+
+- a raw cast that lays the struct over other bytes: `*T as *S`,
+  `bytes as *S`, or a literal address `as *S`;
+- a writable raw pointer of another type over it: `p as *u8`,
+  `slice as *u8`;
+- a writable byte view, `p as []u8`, and so every copy or fill through one,
+  such as `slice_copy(s as []u8, src)`;
+- a header overlay, `bytes as &S` and `bytes as &mut S` (see "Header
+  overlays");
+- `region_bytes_typed__S(bytes)`, a typed region over bytes.
+
+These need no mark: a read-only byte view (`p as []const u8`), a cast to the
+source's own pointee, a copy of a whole value, and `region_into_bytes`,
+which consumes the typed region, so that the only way back to `S` is
+`region_bytes_typed__S`.
+
+Zero bytes are not covered. `zero_fill`, a global without an initializer,
+`region_slot_zero` and the scrub of `publish_begin` make a struct with
+private fields in any file, and are refused only when a field's type does
+not admit zero (GitHub issue #2986). A field that must never be zero needs
+such a type, for example an enum without a 0 case. Writes by a device,
+including those of a device protocol or a DMA builtin, by an `extern fn` and
+by assembly are trusted.
 
 Two related hardening rules apply (OWNERSHIP_KERNEL.md Stage 2 Part C,
 as superseded by Slice 3):
@@ -4350,7 +4463,9 @@ prove without the target layout (0 otherwise). Both access modes reject
 inline `no_copy` or `guarded_by` storage. For other storage, reading bytes
 cannot invalidate their type's value claims; initialization and lifetime
 checks still apply. `p as []u8` needs a mutable source, and `unsafe` when `T`
-holds a field whose type claims more than its bytes (Unsafe Operations).
+holds a field whose type claims more than its bytes (Unsafe Operations), or
+is or holds a struct with private fields of another file ("Writing the bytes
+of a struct with private fields").
 When the pointer is a raw one, either view needs `unsafe`, unless it is the
 address of a place written there (`&x as []u8`) that no raw pointer reaches.
 
@@ -5296,7 +5411,9 @@ fn f() {
   #2234): the minimum length counts elements, and a header over other
   elements could write bytes that their type excludes (no `bool`, enum, refined integer or pointer field); and
   the slice's proven minimum length covers `sizeof(T)`. `&mut T` needs a
-  writable slice; a readonly `[]const u8` gives only `&T`. The reference is
+  writable slice; a readonly `[]const u8` gives only `&T`. A header that is or
+  holds a struct with private fields needs `unsafe` outside their file, for
+  `&T` as for `&mut T` (GitHub issue #2987). The reference is
   derived from the slice, so it carries the slice's borrow like any
   slice-derived pointer: it cannot be stored in a global, a field or a
   place, or returned past the slice's lifetime. Field access through it is
@@ -8002,7 +8119,8 @@ Currently gates these categories:
   literal address `as *U`, where `U` is, or contains through struct fields
   and arrays, a refined, singleton or `multiple(N)` integer, a `bool`, an
   exhaustive enum, a variant, a reference, a slice, a function pointer, a
-  `SrcLoc`, or an affine or linear value or handle. Arbitrary bytes would
+  `SrcLoc`, an affine or linear value or handle, or a struct with private
+  fields outside their file (GitHub issue #2987). Arbitrary bytes would
   make that claim false
   when read. Plain integers, wire-order integers, raw pointers, and
   non-exhaustive enums (`_;`) name every byte pattern and stay free;

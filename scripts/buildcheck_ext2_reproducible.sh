@@ -45,7 +45,10 @@ rebuild() {
     >"$saved/make.log" 2>&1 || { cat "$saved/make.log" >&2; exit 1; }
 }
 
-rebuild
+# GitHub issue #2994: the second build runs under another umask, which e2cp
+# copies into the modes of the files it creates. The builder's uid cannot be
+# changed here; ext2_fixed_times.py pins the owners.
+(umask 077 && rebuild)
 for image in "${images[@]}"; do
   if ! cmp -s "$saved/$image" "$dir/$image"; then
     echo "FAIL ext2-reproducible: two builds of $image differ:" >&2

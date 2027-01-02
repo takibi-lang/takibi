@@ -15,7 +15,7 @@ depends: [
   "ocaml" {>= "5.4.0"}
   "llvm" {= "20-static"}
   "dune-build-info"
-  "menhir"
+  "menhir" {>= "20180523"}
   "ppx_deriving"
   "alcotest" {with-test}
   "bisect_ppx_ng" {dev}

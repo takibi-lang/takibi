@@ -14,6 +14,11 @@ Apply it also when the coordinator works directly in single-task mode.
    - B. Time and space: state compile and runtime costs, stack and
      retained memory where relevant. Mark each claim measured, derived,
      or unknown. State the workload and comparison baseline.
+     A property that is checked at compile time should cost no run time
+     and no space. When an option that only adds such a check is measured
+     to cost either, find the cause and reconsider the design within
+     reasonable effort. If zero is not reachable, say so plainly, with the
+     cause and the measured cost.
 3. If A and B leave a material tradeoff or uncertainty, investigate both
    C and D before recommending a choice.
    - C. Compare the relevant Linux and BSD paths using primary sources.

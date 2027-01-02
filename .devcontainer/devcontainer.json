@@ -1,16 +1,32 @@
 {
-  "image": "cuihtlauac/ocaml-devcontainer:latest",
+  // GitHub issue #2910: the image is the Dockerfile beside this file, the
+  // system packages of apt-packages.txt on the Ubuntu 26.04 base. OCaml,
+  // LLVM 20 bindings and the tools are installed by the commands below.
+  "build": {
+    "dockerfile": "Dockerfile"
+  },
   "features": {
+    // Node before Claude Code, whose feature would otherwise install its own.
+    "ghcr.io/devcontainers/features/node:2": {
+      "version": "22",
+      "pnpmVersion": "none"
+    },
     "ghcr.io/anthropics/devcontainer-features/claude-code:1.0": {},
     "ghcr.io/devcontainers/features/github-cli:1": {}
   },
+  "remoteUser": "vscode",
   "customizations": {
     "vscode": {
       "extensions": [
         "ocamllabs.ocaml-platform",
         "ms-vscode.cpptools-extension-pack",
         "ms-vscode.makefile-tools"
-      ]
+      ],
+      "settings": {
+        "ocaml.sandbox": {
+          "kind": "global"
+        }
+      }
     }
   },
   "initializeCommand": "mkdir -p \"${localEnv:HOME}/takibi-hardware\"",
@@ -41,11 +57,23 @@
     "--cap-add=PERFMON",
     "--security-opt=seccomp=unconfined"
   ],
-  "postCreateCommand": "sudo chown -R vscode:vscode /home/vscode/.claude && sudo chown vscode:vscode /home/vscode/.takibi-hardware && sudo apt-get update && sudo apt-get install -y cmake linux-libc-dev-arm64-cross llvm-20-dev libzstd-dev lld-20 qemu-system-arm qemu-system-misc qemu-system-x86 ovmf grub-efi-amd64-bin qemu-user gdb-multiarch openocd stlink-tools bubblewrap mtools cpio e2fsprogs e2tools iputils-arping ethtool tshark tcpdump python3-serial graphviz openjdk-21-jre-headless ripgrep unzip time hyperfine valgrind bc linux-tools-generic build-essential pkg-config m4 libffi-dev libgmp-dev libssl-dev zlib1g-dev flex bison cpio jq picocom usbutils v4l-utils ffmpeg && sudo ln -sf \"$(ls -d /usr/lib/linux-tools/*/perf | sort -V | tail -n1)\" /usr/local/bin/perf && sudo usermod -aG plugdev,dialout vscode && sudo npm install -g @openai/codex && sudo npm install -g @opencode/cli && sudo npm install -g @github/copilot && opam update && opam install -y ppx_deriving llvm.20-static bisect_ppx_ng herdtools7.7.58 landmarks landmarks-ppx memtrace runtime_events_tools && git clone --depth 1 https://github.com/brendangregg/FlameGraph /home/vscode/FlameGraph && gh auth setup-git && git config --global url.https://github.com/.insteadOf git@github.com: && git config rerere.enabled true && git config pull.rebase merges && bash scripts/fetch_model_tools.sh",
+  // The three commands run in this order when the container is created:
+  // ownership, the OCaml switch (compiled once and kept on the bind mount,
+  // opam-switch.sh), then the user tools.
+  "onCreateCommand": "sudo chown -R vscode:vscode /home/vscode/.claude && sudo chown vscode:vscode /home/vscode/.takibi-hardware /home/vscode/.config /home/vscode/.local /home/vscode/.local/share /home/vscode/.local/state",
+  // stdune.3.24.2: ocaml-lsp-server 1.26.1 does not compile against stdune
+  // 3.25.0 or later (Pid.of_int is gone) and states no upper bound. Drop the
+  // pin when a later ocaml-lsp-server builds.
+  "updateContentCommand": "bash .devcontainer/opam-switch.sh 5.4.0 ppx_deriving llvm.20-static bisect_ppx_ng herdtools7.7.58 landmarks landmarks-ppx memtrace runtime_events_tools dune menhir dune-build-info ocaml-lsp-server stdune.3.24.2 ocamlformat merlin utop alcotest ppx_inline_test ppx_expect qcheck dscheck qcheck-stm qcheck-lin base backoff printbox",
+  "postCreateCommand": "npm install -g @openai/codex @opencode/cli @github/copilot && git clone --depth 1 https://github.com/brendangregg/FlameGraph /home/vscode/FlameGraph && gh auth setup-git && git config --global url.https://github.com/.insteadOf git@github.com: && git config rerere.enabled true && git config pull.rebase merges && bash scripts/fetch_model_tools.sh",
   "containerEnv": {
     "LANG": "en_US.UTF-8",
     "LC_ALL": "en_US.UTF-8",
     "OPAMYES": "true",
+    // Kept across rebuilds on the bind mount; opam-switch.sh refuses a path
+    // that does not name this image's release and its OCaml argument.
+    "OPAMROOT": "/home/vscode/.takibi-sessions/cache/opam/ubuntu-26.04-ocaml-5.4.0",
+    "DEBIAN_FRONTEND": "noninteractive",
     "TAKIBI_SESSION": "${localWorkspaceFolderBasename}",
     "TAKIBI_HARDWARE_HOME": "/home/vscode/.takibi-hardware"
   }

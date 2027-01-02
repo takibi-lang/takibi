@@ -48,9 +48,9 @@ anything: when you need them, stop and report (see "Report").
 - Do not touch `~/.takibi-sessions` except to append to the audit file below
   and acquire its adjacent `<audit-file>.lock`, or to write evidence to a
   directory explicitly assigned by the coordinator.
-- Never write to shared toolchains or system directories (`~/.opam`, `/usr`,
-  the model-tools cache): tools are installed by the maintainer or the
-  devcontainer. Before any third-party `make install`, check where it writes
+- Never write to shared toolchains or system directories (`~/.opam` or
+  `$OPAMROOT`, `/usr`, the model-tools cache): tools are installed by the
+  maintainer or the devcontainer. Before any third-party `make install`, check where it writes
   with `make -n install` (2026-10-18, a zarith install polluted the shared
   opam switch).
 - Run dune through `make` (it exports `DUNE_ROOT` as the worktree) or as

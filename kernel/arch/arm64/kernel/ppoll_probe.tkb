@@ -36,6 +36,17 @@ use "kernel/arch/arm64/kernel/el0_nanosleep.tkb";
  * GitHub issue #1762: /dev/zero and /dev/null have no poll operation in
  * Linux, so do_pollfd answers DEFAULT_POLLMASK: readable and writable at
  * once. A kernel that found no readiness arm for them answered POLLNVAL.
+ *
+ * GitHub issues #1957, #2099: then three waits for input with a timeout that
+ * must not be slept out: the terminal alone, the terminal beside an empty pipe,
+ * and an epoll instance that watches the terminal. The driver types a line for
+ * each request below. A kernel that armed only the deadline for the first
+ * reported the line when the timeout was over. The last wait is for room to
+ * write, which ^S takes away and ^Q gives back.
+ * Each wait is made PPOLL_PROBE_TRIES times, because a tick may have just
+ * ended the sleep when the line comes: the kernel says once for each kind that
+ * the event ended a sleep before the next tick ("ppoll: input woke ..."), and
+ * one whose only wake is the tick never says it.
  */
 
 const READ_SYSCALL: usize = 63;
@@ -55,6 +66,14 @@ const POLLIN: u8 = 1;
 const POLLOUT: u8 = 4;
 const PPOLL_PROBE_ERROR_FLOOR: usize = 0xFFFFFFFFFFFFF000;
 const PPOLL_PROBE_PAUSE: usize = 65536;
+const EPOLL_CREATE1_SYSCALL: usize = 20;
+const EPOLL_CTL_SYSCALL: usize = 21;
+const EPOLL_PWAIT_SYSCALL: usize = 22;
+const CLOCK_GETTIME_SYSCALL: usize = 113;
+const PPOLL_PROBE_TRIES: usize = 4;
+// Seconds: the timeout of a wait, and the longest that one may take.
+const PPOLL_PROBE_LONG: usize = 30;
+const PPOLL_PROBE_SOON: usize = 10;
 
 private fn ppoll_probe_say(line: borrow []const u8) {
     // Raw ABI input only: these syscalls read the readonly bytes.
@@ -228,6 +247,160 @@ private fn ppoll_probe_timed() {
     svc5_plain(EXIT_SYSCALL, 1, 0, 0, 0, 0);
 }
 
+private fn ppoll_probe_fail(line: borrow []const u8) {
+    ppoll_probe_say(line);
+    svc5_plain(EXIT_SYSCALL, 1, 0, 0, 0, 0);
+}
+
+// What one call gives to the kernel or gets from it: two pollfds, one epoll
+// event or two descriptors; a timespec; the clock.
+struct PpollProbeArea {
+    words: [usize; 6];
+}
+
+// An argument that stands for the address of the area's word of that number.
+const PPOLL_PROBE_WORD: usize = 0x10000000000;
+
+// The only pointers that the kernel gets lie in the area.
+private fn svc5_area(number: usize, area: borrow &mut PpollProbeArea, a: usize, b: usize,
+                     c: usize, d: usize) -> usize {
+    let at: usize = area.words as *usize as usize;
+    let mut first: usize = a;
+    let mut second: usize = b;
+    let mut third: usize = c;
+    let mut fourth: usize = d;
+    if (a >= PPOLL_PROBE_WORD) { first = at + (a - PPOLL_PROBE_WORD) * sizeof(usize); }
+    if (b >= PPOLL_PROBE_WORD) { second = at + (b - PPOLL_PROBE_WORD) * sizeof(usize); }
+    if (c >= PPOLL_PROBE_WORD) { third = at + (c - PPOLL_PROBE_WORD) * sizeof(usize); }
+    if (d >= PPOLL_PROBE_WORD) { fourth = at + (d - PPOLL_PROBE_WORD) * sizeof(usize); }
+    return unsafe { svc5(number, first, second, third, fourth, 0) };
+}
+
+private fn ppoll_probe_seconds(area: borrow &mut PpollProbeArea) -> usize {
+    svc5_area(CLOCK_GETTIME_SYSCALL, area, 1, PPOLL_PROBE_WORD + 4, 0, 0);
+    return area.words[4];
+}
+
+// One wait of fd 0 for `events`, beside the pipe end `beside` unless that is 0,
+// or of the epoll instance `epoll` unless that is 0. True when fd 0 alone was
+// ready, and soon.
+private fn ppoll_probe_wait(events: u8, beside: usize, epoll: usize) -> bool {
+    let mut area: PpollProbeArea = { { 0, 0, 0, 0, 0, 0 } };
+    let asked: usize = (events as usize) << 32;
+    let before: usize = ppoll_probe_seconds(&area);
+    let mut ready: bool = false;
+    if (epoll != 0) {
+        let count: usize = svc5_area(EPOLL_PWAIT_SYSCALL, &area, epoll, PPOLL_PROBE_WORD, 2,
+                                     PPOLL_PROBE_LONG * 1000);
+        ready = count == 1 && (area.words[0] & 0xFFFFFFFF) == events as usize && area.words[1] == 7;
+    } else {
+        let mut nfds: usize = 1;
+        let mut other: usize = 0;
+        if (beside != 0) {
+            other = beside | ((POLLIN as usize) << 32);
+            nfds = 2;
+        }
+        area.words[0] = asked;
+        area.words[1] = other;
+        area.words[2] = PPOLL_PROBE_LONG;
+        let count: usize = svc5_area(PPOLL_SYSCALL, &area, PPOLL_PROBE_WORD, nfds, PPOLL_PROBE_WORD + 2, 0);
+        ready = count == 1 && area.words[0] == (asked | ((events as usize) << 48)) && area.words[1] == other;
+    }
+    return ready && ppoll_probe_seconds(&area) - before < PPOLL_PROBE_SOON;
+}
+
+// Waits for input, each ended by a line that the driver types once it sees the
+// request. The request is not part of the transcript, like the line.
+private fn ppoll_probe_input(beside: usize, epoll: usize, failed: borrow []const u8) {
+    for attempt: usize in 0..<PPOLL_PROBE_TRIES {
+        ppoll_probe_say(bs"ppoll-probe: type a line\n");
+        if (ppoll_probe_wait(POLLIN, beside, epoll) == false) { ppoll_probe_fail(failed); }
+        let mut byte: [u8; 1];
+        match el0_read(0, byte as []u8) {
+            El0ReadResult::Read(count) => { if (count != 1) { ppoll_probe_fail(failed); } }
+            El0ReadResult::Failed(code) => { ppoll_probe_fail(failed); }
+        }
+    }
+}
+
+private fn ppoll_probe_epoll() -> usize {
+    let mut area: PpollProbeArea = { { POLLIN as usize, 7, 0, 0, 0, 0 } };
+    let epoll: usize = svc5_area(EPOLL_CREATE1_SYSCALL, &area, 0, 0, 0, 0);
+    if (epoll >= PPOLL_PROBE_ERROR_FLOOR ||
+        svc5_area(EPOLL_CTL_SYSCALL, &area, epoll, 1, 0, PPOLL_PROBE_WORD) != 0) {
+        ppoll_probe_fail(bs"ppoll-probe: no epoll instance with the terminal\n");
+    }
+    return epoll;
+}
+
+// The read end of a pipe that stays empty and has its writer.
+private fn ppoll_probe_empty_pipe() -> usize {
+    let mut area: PpollProbeArea = { { 0, 0, 0, 0, 0, 0 } };
+    if (svc5_area(PIPE2_SYSCALL, &area, PPOLL_PROBE_WORD, 0, 0, 0) != 0) {
+        ppoll_probe_fail(bs"ppoll-probe: pipe2 failed\n");
+    }
+    return area.words[0] & 0xFFFFFFFF;
+}
+
+// ^S stops the output and ^Q starts it, both sent at the request. The first
+// loop sees the stop: POLLOUT is not there. Nothing is printed until the start.
+private fn ppoll_probe_room() {
+    for attempt: usize in 0..<PPOLL_PROBE_TRIES {
+        ppoll_probe_say(bs"ppoll-probe: stop and start the output\n");
+        let mut area: PpollProbeArea = { { (POLLOUT as usize) << 32, 0, 0, 0, 0, 0 } };
+        let before: usize = ppoll_probe_seconds(&area);
+        while (svc5_area(PPOLL_SYSCALL, &area, PPOLL_PROBE_WORD, 1, PPOLL_PROBE_WORD + 2, 0) != 0) {
+            if (ppoll_probe_seconds(&area) - before >= PPOLL_PROBE_SOON) {
+                ppoll_probe_fail(bs"ppoll-probe: the output did not stop\n");
+            }
+        }
+        if (ppoll_probe_wait(POLLOUT, 0, 0) == false) {
+            ppoll_probe_fail(bs"ppoll-probe: output that started again did not end a 30 s ppoll soon\n");
+        }
+    }
+}
+
+private fn ppoll_probe_events() {
+    ppoll_probe_input(0, 0, bs"ppoll-probe: a line did not end a 30 s ppoll of the terminal soon\n");
+    ppoll_probe_say(bs"ppoll-probe: a typed line ended a 30 s ppoll of the terminal\n");
+    ppoll_probe_input(ppoll_probe_empty_pipe(), 0,
+        bs"ppoll-probe: a line did not end a 30 s ppoll of the terminal and a pipe soon\n");
+    ppoll_probe_say(bs"ppoll-probe: a typed line ended a 30 s ppoll of the terminal and an empty pipe\n");
+    ppoll_probe_input(0, ppoll_probe_epoll(),
+        bs"ppoll-probe: a line did not end a 30 s epoll_pwait on the terminal soon\n");
+    ppoll_probe_say(bs"ppoll-probe: a typed line ended a 30 s epoll_pwait on the terminal\n");
+    ppoll_probe_room();
+    ppoll_probe_say(bs"ppoll-probe: output that started again ended a 30 s ppoll for room\n");
+}
+
+// GitHub issue #2049: one negative descriptor and no timeout. poll ignores the
+// entry and sleeps until a signal. A kernel that answered 0 at once has ended
+// the child before the parent looks, so the parent's WNOHANG reaps it.
+private fn ppoll_probe_negative() {
+    let child: usize = svc5_plain(CLONE_SYSCALL, CLONE_FORK_SIGCHLD, 0, 0, 0, 0);
+    if (child == 0) {
+        let mut area: PpollProbeArea =
+            { { 0xFFFFFFFF | ((POLLIN as usize) << 32), 0, 0, 0, 0, 0 } };
+        svc5_area(PPOLL_SYSCALL, &area, PPOLL_PROBE_WORD, 1, 0, 0);
+        svc5_plain(EXIT_SYSCALL, 3, 0, 0, 0, 0);
+    }
+    if (child >= PPOLL_PROBE_ERROR_FLOOR) {
+        ppoll_probe_fail(bs"ppoll-probe: negative fork failed\n");
+    }
+    // struct timespec {0 s, 200000000 ns}, little-endian.
+    let mut nap: [u8; 16];
+    for index: usize in 0..<16 { nap[index] = 0; }
+    nap[9] = 0xC2; nap[10] = 0xEB; nap[11] = 0x0B;
+    el0_nanosleep(nap as []u8);
+    let mut status: [u8; 4];
+    for index: usize in 0..<4 { status[index] = 0; }
+    if (el0_wait4(child, status as []u8, WNOHANG) != 0) {
+        ppoll_probe_fail(bs"ppoll-probe: a ppoll of one negative descriptor did not wait\n");
+    }
+    svc5_plain(KILL_SYSCALL, child, SIGTERM, 0, 0, 0);
+    el0_wait4(child, status as []u8, 0);
+}
+
 fn ppoll_probe() {
     let child: usize = svc5_plain(CLONE_SYSCALL, CLONE_FORK_SIGCHLD, 0, 0, 0, 0);
     if (child == 0) { ppoll_probe_child(); }
@@ -260,6 +433,8 @@ fn ppoll_probe() {
         ppoll_probe_writable();
         ppoll_probe_devices();
         ppoll_probe_timed();
+        ppoll_probe_events();
+        ppoll_probe_negative();
         ppoll_probe_pause();
     }
     ppoll_probe_say(bs"ppoll-probe: the child's ppoll or read failed\n");

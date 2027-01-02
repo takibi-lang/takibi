@@ -261,6 +261,14 @@ ppoll-probe: a dup of fd 0 became readable and the child read its byte
 ppoll-probe: the terminal reported POLLOUT
 ppoll-probe: /dev/zero and /dev/null reported POLLIN | POLLOUT
 ppoll-probe: a byte written during a timed ppoll was reported
+ppoll: input woke a timed ppoll of the terminal before the next tick
+ppoll-probe: a typed line ended a 30 s ppoll of the terminal
+ppoll: input woke a ppoll of the terminal and a pipe before the next tick
+ppoll-probe: a typed line ended a 30 s ppoll of the terminal and an empty pipe
+ppoll: input woke an epoll instance's waiter before the next tick
+ppoll-probe: a typed line ended a 30 s epoll_pwait on the terminal
+ppoll: room for output woke a ppoll before the next tick
+ppoll-probe: output that started again ended a 30 s ppoll for room
 ppoll: pause blocked until a signal
 ppoll-probe: pause() blocked until SIGTERM ended it
 affinity: default covers cpu 0; cpu 0 alone reads back and is inherited; empty and offline-only masks, short and odd sizes refused; absent pid ESRCH

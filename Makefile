@@ -329,14 +329,17 @@ compiler-matches-check: build
 # cannot finish inside it has changed category and belongs in `slowcheck`.
 CHECK_TIMEOUT_SECONDS    := 10
 # GitHub issue #823: each member's own CPU time (user + system), which unlike
-# wall time does not grow with host load. Slowest legitimate member about
-# 0.9 s (2026-10-19); the #823 offender used 2.7 s. Same membership rule.
-CHECK_CPU_BUDGET_MS      := 2000
+# wall time does not grow with host load. Same membership rule.
+# Raised from 2000 ms and 18 runs (maintainer, 2027-01-02): the slowest
+# legitimate member had grown from 0.9 s to 1.5 s, and a loaded host took a
+# 1.2 s member to 4.3 s and failed the land. A member of 2 to 4 s, as the
+# 2.7 s offender of #823 was, now passes.
+CHECK_CPU_BUDGET_MS      := 4000
 # #823 reopened: CPU time inflated about 3x under allcheck load, so a member
 # over CHECK_CPU_BUDGET_MS fails only when it is also over this many
-# scripts/cpu_reference.py runs (about 115 ms each quiet, so about 2.1 s)
+# scripts/cpu_reference.py runs (about 100 ms each quiet, so about 3.6 s)
 # measured right after it under the same load.
-CHECK_CPU_BUDGET_REFS    := 18
+CHECK_CPU_BUDGET_REFS    := 36
 
 # GitHub issue #1655: a readable listing of docs/defects.tsv, on demand and
 # never committed. Filters: DEFECTS_ARGS='--since D --class C --found-by F
@@ -1355,6 +1358,7 @@ linuxcheck: linuxbuild compiler-fuzz
 	@python3 scripts/ext2_host.py faults
 	@python3 scripts/ext2_host.py nearfull
 	@python3 scripts/ext2_host.py fullgroup
+	@python3 scripts/ext2_host.py grown
 	@python3 scripts/ext2_host.py holes
 	@python3 scripts/ext2_host.py readcost
 	@python3 scripts/ext2_host.py groups
@@ -1865,7 +1869,10 @@ $(KERNEL_HTTPD_ELF_SHAPES_O): $(KERNEL_EXT2_FIXTURE_DIR)/httpd_elf_shapes.tkb $(
 # E2FSPROGS_FAKE_TIME, exported to the whole recipe so no debugfs call
 # falls back to the clock; mke2fs gets a fixed UUID and hash seed; files
 # are added in recipe order. kernel-image-repro-check builds the images
-# twice and fails on any byte difference.
+# twice, the second time under another umask, and fails on any byte
+# difference. ext2_fixed_times.py runs after the last tool of each recipe and
+# pins what the tools take from the builder, owners and modes among them
+# (#2994).
 KERNEL_EXT2_FAKE_TIME := 1700000000
 # GitHub issue #1034: the ext2 equivalence script, generated from ops.eq.
 KERNEL_EXT2_EQ_OPS := $(KERNEL_DIR)/tests/ext2_eq/ops.eq
@@ -1881,7 +1888,7 @@ KERNEL_EXT2_IMAGES := $(KERNEL_EXT2_IMAGE) $(KERNEL_SHELL_EXT2_IMAGE) $(KERNEL_X
 MAKE_PID := $(shell echo $$PPID)
 $(KERNEL_EXT2_IMAGES): export E2FSPROGS_FAKE_TIME := $(KERNEL_EXT2_FAKE_TIME)
 
-$(KERNEL_EXT2_IMAGE): Makefile $(KERNEL_EXT2_FIXTURE_DIR)/hello.txt $(KERNEL_EXT2_FIXTURE_DIR)/mutable.txt $(KERNEL_EXT2_FIXTURE_DIR)/index.html $(KERNEL_EXT2_FIXTURE_DIR)/about.html $(KERNEL_EXT2_FIXTURE_DIR)/icon.png $(KERNEL_EXT2_FIXTURE_DIR)/init.sh $(KERNEL_EXT2_FIXTURE_DIR)/fixtures.sh $(KERNEL_EXT2_FIXTURE_DIR)/httpd.sh $(KERNEL_EXT2_FIXTURE_DIR)/churn.sh $(KERNEL_EXT2_FIXTURE_DIR)/script-shebang.sh $(KERNEL_EXT2_FIXTURE_DIR)/script-interpreter-argument.sh $(KERNEL_EXT2_FIXTURE_DIR)/not-a-program $(KERNEL_EXT2_FIXTURE_DIR)/bad-interpreter.sh $(KERNEL_EXT2_FIXTURE_DIR)/crlf.sh $(KERNEL_EXT2_FIXTURE_DIR)/no-newline.sh $(KERNEL_EXT2_FIXTURE_DIR)/long-shebang.sh $(KERNEL_EXT2_FIXTURE_DIR)/inittab $(KERNEL_EXT2_FIXTURE_DIR)/large.txt $(KERNEL_EXT2_EQ_SH) $(KERNEL_USER_PAYLOAD_STRIPPED_ELF) $(KERNEL_BUSY_LOOP_A_ELF) $(KERNEL_BUSY_LOOP_B_ELF) $(KERNEL_BUSY_LOOP_PLACEMENT_REPORT_ELF) $(KERNEL_BUSY_LOOP_PLACEMENT_GUARD_ELF) $(KERNEL_BUSY_LOOP_PEER_SPIN_ELF) $(KERNEL_BUSY_LOOP_PEER_NET_WAKE_ELF) $(KERNEL_PEER_READ_ELF) $(KERNEL_CORE_READ_ELF) $(KERNEL_PEER_CONSOLE_ELF) $(KERNEL_PEER_TTY_ELF) $(KERNEL_PEER_SETTINGS_ELF) $(KERNEL_CLOEXEC_ELF) $(KERNEL_CLOEXEC_CHECK_ELF) $(KERNEL_PPOLL_PROBE_ELF) $(KERNEL_PIPE_PROBE_ELF) $(KERNEL_SOCKET_PROBE_ELF) $(KERNEL_PTY_PROBE_ELF) $(KERNEL_PIPE_CLOEXEC_CHECK_ELF) $(KERNEL_SYSCALL_FIXTURE_ELF) $(KERNEL_AFFINITY_ELF) $(KERNEL_SPREAD_ELF) $(KERNEL_MOVECOST_ELF) $(KERNEL_PEER_MUTATE_ELF) $(KERNEL_PROTOCOL_TRACE_ELF) $(KERNEL_PEER_EXEC_ELF) $(KERNEL_PEER_EXEC_IMAGE_ELF) $(KERNEL_PEER_FORK_ELF) $(KERNEL_PEER_SLEEP_ELF) $(KERNEL_SIGNAL_BOUNDARY_ELF) $(KERNEL_SIGNAL_TERMINAL_ELF) $(KERNEL_SIGNAL_TERMINAL_SKIP_ELF) $(KERNEL_NESTED_EXEC_ELF) $(KERNEL_NESTED_WRONG_IMAGE_ELF) $(KERNEL_FIXED_ADDRESS_ELFS) $(KERNEL_EXEC_ENOMEM_ELFS) $(KERNEL_SESSION_ELF) $(KERNEL_SESSION_CHECK_ELF) $(KERNEL_TERMINAL_ELF) $(KERNEL_NESTED_FIXTURES) $(KERNEL_BUSYBOX_STATIC) $(KERNEL_HTTPD_ELF_SHAPES_O) scripts/buildcheck_httpd_elf_shapes.py $(KERNEL_BUSYBOX_EXTRAS) $(KERNEL_MUSL_LOADER) $(KERNEL_TASKSET) $(KERNEL_LOAD_PROGRAMS)/stress-ng $(KERNEL_LOAD_PROGRAMS)/hackbench scripts/make_interp_probe_elf.py scripts/make_wide_span_elf.py | $(KERNEL_USER_BUILD_DIR)
+$(KERNEL_EXT2_IMAGE): Makefile $(KERNEL_EXT2_FIXTURE_DIR)/hello.txt $(KERNEL_EXT2_FIXTURE_DIR)/mutable.txt $(KERNEL_EXT2_FIXTURE_DIR)/index.html $(KERNEL_EXT2_FIXTURE_DIR)/about.html $(KERNEL_EXT2_FIXTURE_DIR)/icon.png $(KERNEL_EXT2_FIXTURE_DIR)/init.sh $(KERNEL_EXT2_FIXTURE_DIR)/fixtures.sh $(KERNEL_EXT2_FIXTURE_DIR)/httpd.sh $(KERNEL_EXT2_FIXTURE_DIR)/churn.sh $(KERNEL_EXT2_FIXTURE_DIR)/script-shebang.sh $(KERNEL_EXT2_FIXTURE_DIR)/script-interpreter-argument.sh $(KERNEL_EXT2_FIXTURE_DIR)/not-a-program $(KERNEL_EXT2_FIXTURE_DIR)/bad-interpreter.sh $(KERNEL_EXT2_FIXTURE_DIR)/crlf.sh $(KERNEL_EXT2_FIXTURE_DIR)/no-newline.sh $(KERNEL_EXT2_FIXTURE_DIR)/long-shebang.sh $(KERNEL_EXT2_FIXTURE_DIR)/inittab $(KERNEL_EXT2_FIXTURE_DIR)/large.txt $(KERNEL_EXT2_EQ_SH) $(KERNEL_USER_PAYLOAD_STRIPPED_ELF) $(KERNEL_BUSY_LOOP_A_ELF) $(KERNEL_BUSY_LOOP_B_ELF) $(KERNEL_BUSY_LOOP_PLACEMENT_REPORT_ELF) $(KERNEL_BUSY_LOOP_PLACEMENT_GUARD_ELF) $(KERNEL_BUSY_LOOP_PEER_SPIN_ELF) $(KERNEL_BUSY_LOOP_PEER_NET_WAKE_ELF) $(KERNEL_PEER_READ_ELF) $(KERNEL_CORE_READ_ELF) $(KERNEL_PEER_CONSOLE_ELF) $(KERNEL_PEER_TTY_ELF) $(KERNEL_PEER_SETTINGS_ELF) $(KERNEL_CLOEXEC_ELF) $(KERNEL_CLOEXEC_CHECK_ELF) $(KERNEL_PPOLL_PROBE_ELF) $(KERNEL_PIPE_PROBE_ELF) $(KERNEL_SOCKET_PROBE_ELF) $(KERNEL_PTY_PROBE_ELF) $(KERNEL_PIPE_CLOEXEC_CHECK_ELF) $(KERNEL_SYSCALL_FIXTURE_ELF) $(KERNEL_AFFINITY_ELF) $(KERNEL_SPREAD_ELF) $(KERNEL_MOVECOST_ELF) $(KERNEL_PEER_MUTATE_ELF) $(KERNEL_PROTOCOL_TRACE_ELF) $(KERNEL_PEER_EXEC_ELF) $(KERNEL_PEER_EXEC_IMAGE_ELF) $(KERNEL_PEER_FORK_ELF) $(KERNEL_PEER_SLEEP_ELF) $(KERNEL_SIGNAL_BOUNDARY_ELF) $(KERNEL_SIGNAL_TERMINAL_ELF) $(KERNEL_SIGNAL_TERMINAL_SKIP_ELF) $(KERNEL_NESTED_EXEC_ELF) $(KERNEL_NESTED_WRONG_IMAGE_ELF) $(KERNEL_FIXED_ADDRESS_ELFS) $(KERNEL_EXEC_ENOMEM_ELFS) $(KERNEL_SESSION_ELF) $(KERNEL_SESSION_CHECK_ELF) $(KERNEL_TERMINAL_ELF) $(KERNEL_NESTED_FIXTURES) $(KERNEL_BUSYBOX_STATIC) $(KERNEL_HTTPD_ELF_SHAPES_O) scripts/buildcheck_httpd_elf_shapes.py $(KERNEL_BUSYBOX_EXTRAS) $(KERNEL_MUSL_LOADER) $(KERNEL_TASKSET) $(KERNEL_LOAD_PROGRAMS)/stress-ng $(KERNEL_LOAD_PROGRAMS)/hackbench scripts/make_interp_probe_elf.py scripts/make_wide_span_elf.py scripts/ext2_fixed_times.py | $(KERNEL_USER_BUILD_DIR)
 	$(record_inputs)
 	python3 scripts/buildcheck_httpd_elf_shapes.py $(KERNEL_HTTPD_ELF_SHAPES_O) $(KERNEL_BUSYBOX_EXTRAS) $(KERNEL_MUSL_LOADER)
 	rm -f $@.$(MAKE_PID).tmp
@@ -2178,7 +2185,7 @@ $(KERNEL_X86_64_EXT2_IMAGE): Makefile \
 	$(KERNEL_X86_64_MUSL_LOADER) $(KERNEL_EXT2_FIXTURE_DIR)/inittab.shell \
 	$(KERNEL_EXT2_FIXTURE_DIR)/restart.sh $(KERNEL_EXT2_FIXTURE_DIR)/passwd \
 	$(KERNEL_EXT2_FIXTURE_DIR)/group $(KERNEL_EXT2_FIXTURE_DIR)/hello.txt \
-	$(KERNEL_EXT2_FIXTURE_DIR)/index.html \
+	$(KERNEL_EXT2_FIXTURE_DIR)/index.html scripts/ext2_fixed_times.py \
 	| $(KERNEL_X86_64_USER_BUILD_DIR)
 	rm -f $@.$(MAKE_PID).tmp
 	truncate -s 4194304 $@.$(MAKE_PID).tmp

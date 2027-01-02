@@ -26,11 +26,14 @@ use "kernel/printk/log.tkb";
 // lock (rank 30) is taken for an entry. A change comes the other way, with the
 // record's lock held, so `waiters` has a lock of its own, below every record's.
 //
-// Current limitations (2026-12-27):
+// Current limitations (2027-01-01):
 // - Level-triggered, with EPOLLONESHOT. EPOLLET is refused.
 // - A wait looks at every item, where Linux has a list of those that are ready.
-// - The terminal has no wait queue, and a queue has room for WAIT_QUEUE_ENTRIES.
-//   Such an item is seen at the next tick.
+// - A queue has room for WAIT_QUEUE_ENTRIES. An item that found none, a timerfd's
+//   expiry and the end of a pidfd's process are seen at the next tick.
+// - An item of the terminal has no entry. A walk of the terminal's queues holds the
+//   run lock, which comes after the two that epoll_notify takes, so each waiter is
+//   on them itself (syscall_ppoll_register).
 // - An epoll instance watches no other one.
 //
 // The entries on the records are in kernel/kernel/epoll_watch.tkb: a pipe and a

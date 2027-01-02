@@ -1024,7 +1024,7 @@ Three, and the distinction is which contexts may take them.
   One event wait also sleeps in place since #1957 slice 2b (D40 extended):
   ppoll with descriptors on an EL0 frame (`ProcessWaitReason::PollTable`,
   `syscall_ppoll_in_place`). It holds no lock guard or scratch slot across
-  the sleep, only its linear `PollTable` of pipe wait-queue entries, and it
+  the sleep, only its linear `PollTable` of wait-queue entries, and it
   is interruptible: a walk, every tick and a signal end it
   (`kernel/models/WaitQueue.tla`).
 
