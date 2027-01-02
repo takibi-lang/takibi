@@ -8,7 +8,7 @@
 #       [-l MIN_LOAD] [-w WARMUP_SECONDS] [LANE...]
 #
 # Defaults: 4 rounds, 20 CPU-burning loops, and kernelcheck-qemu,
-# kernelcheck-qemu-debug and kernelcheck-race-window-609-qemu. Each round
+# kernelcheck-qemu-debug and kernelcheck-race-window-603-qemu. Each round
 # starts the lanes together, waits for exactly those lanes, and prints each
 # exit status with the load average; every FAIL line of a failing lane's
 # output (each failing step's, not only the lane's own), and every
@@ -40,7 +40,7 @@ if ! [[ "$rounds" =~ ^[1-9][0-9]*$ && "$burners" =~ ^[0-9]+$ &&
 fi
 lanes=("$@")
 if [ "${#lanes[@]}" -eq 0 ]; then
-    lanes=(kernelcheck-qemu kernelcheck-qemu-debug kernelcheck-race-window-609-qemu)
+    lanes=(kernelcheck-qemu kernelcheck-qemu-debug kernelcheck-race-window-603-qemu)
 fi
 for lane in "${lanes[@]}"; do
     case "$lane" in

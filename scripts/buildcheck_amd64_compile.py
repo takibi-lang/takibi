@@ -210,6 +210,7 @@ kernel/kernel/futex_wait.tkb
 kernel/kernel/process_test_evidence.tkb
 kernel/kernel/process_wait.tkb
 kernel/kernel/profile.tkb
+kernel/kernel/profile_mode.tkb
 kernel/kernel/reverted_control.tkb
 kernel/kernel/stack_symbols.tkb
 kernel/kernel/task_mutex_spin_evidence.tkb
@@ -395,10 +396,10 @@ kernel_mmu_activate mmu_activate_root mmu_root_table_of
 mmu_root_branch_table_of mmu_asid_bits mmu_tlb_invalidate_all
 mmu_tlb_invalidate_asid mmu_user_leaf_physical mmu_user_leaf_remove
 mmu_clear_user_table mmu_pte_read mmu_pte_clear mmu_pte_reprotect
-user_protection_pte_flags user_pte_compose user_pte_physical
-user_pte_protection user_pte_none_flags user_pte_is_cow user_pte_make_cow
-user_pte_is_shared user_pte_make_shared user_device_pte_flags
-user_pte_is_device
+user_pte_attributes user_pte_none_attributes user_pte_cow_attributes
+user_pte_shared_attributes user_pte_attributes_of user_pte_leaf user_leaf_word
+user_pte_physical user_pte_protection user_pte_is_cow user_pte_is_shared
+user_device_leaf user_pte_is_device
 """.split()
 
 # Root compiled with --arch-dir -> the stubs compiled beside it.
@@ -860,7 +861,7 @@ def _changed(statement):
     """A function that changes entry 0 of a leaf table and then `statement`."""
     return ("fn p(t: Amd64LeafTable, va: usize, other: usize) {\n"
             "    let mut table: Amd64LeafTable = t;\n"
-            "    match amd64_leaf_set(table, 0, amd64_user_leaf(0), va) {\n"
+            "    match amd64_leaf_set(table, 0, amd64_empty_leaf(), va) {\n"
             "        Amd64LeafChange::Clean => {}\n"
             "        Amd64LeafChange::Stale(stale) => { %s }\n"
             "    }\n}" % statement)
@@ -909,6 +910,22 @@ MMU_PROBES = [
      "        Amd64LeafChange::Stale(stale) => "
      "{ amd64_flush_page(stale, va); }\n    }\n}",
      "where Amd64UserLeaf is expected"),
+    # GitHub issue #2828: no number becomes a user leaf.
+    ("a number written as a user leaf",
+     "fn p(a: PhysAddr) { unsafe { mmu_pte_write(a, 0, 7, 0); } }",
+     "where UserLeaf is expected"),
+    ("a number taken as a user leaf of the table layer",
+     "fn p() { let mut leaf: Amd64UserLeaf = amd64_user_leaf(7); }",
+     "where UserLeaf is expected"),
+    ("a user leaf written by hand",
+     "fn p() { let mut leaf: UserLeaf = { 7 }; }",
+     "it has private fields"),
+    ("user leaf attributes written by hand",
+     "fn p() { let mut attributes: UserPteAttributes = { 7 }; }",
+     "it has private fields"),
+    ("a number taken as leaf attributes",
+     "fn p(a: PhysAddr) { let mut leaf: UserLeaf = user_pte_leaf(a, 7); }",
+     "where UserPteAttributes is expected"),
     ("a changed leaf that is not flushed", _changed(""),
      "linear value 'stale'"),
     ("a flush of another page", _changed("amd64_flush_page(stale, other);"),

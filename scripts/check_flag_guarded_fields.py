@@ -12,7 +12,7 @@ GitHub issue #464's neighbourhood had exactly one place that broke it:
 `kernel_process_reap_zombie` read `parent.first_child` before asking
 `has_first_child`, reachable only from the teardown sweep, which finds an
 Exited record by scanning every slot and gets the record ITSELF back as
-its own parent when `has_parent` is false. The walk that followed indexed
+its own parent when it has no linked one. The walk that followed indexed
 `record_at()` at a number nobody chose. Running this checker at that
 commit reports it; running it one commit later does not.
 

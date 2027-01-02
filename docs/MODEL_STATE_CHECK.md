@@ -10,8 +10,8 @@ still exists and that it did not change since review. It cannot see a
 function that no row names. This check starts from the other side, from the
 state.
 
-It covers `LogRing.tla`, `StackOwnership.tla`, `ThreadGroupExit.tla`,
-`TickWake.tla` and `Wait4Block.tla`. The other models have no state table
+It covers `LogRing.tla`, `ParentLink.tla`, `StackOwnership.tla`,
+`ThreadGroupExit.tla`, `TickWake.tla` and `Wait4Block.tla`. The other models have no state table
 yet (#2141 is open). The order follows how many functions write the state
 behind each model: after the first two, `Wait4Block`, `TickWake` and
 `ThreadGroupExit` had the most writers that a table can say something about.

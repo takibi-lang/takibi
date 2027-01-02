@@ -58,6 +58,8 @@ FETCH = SCRIPTS / "fetch_pinned.sh"
 
 CHECKS = SCRIPTS.parent / "kernel/tests/cpython/checks.py"
 CHECKS_PATH = "canary/checks.py"
+APP = SCRIPTS.parent / "kernel/tests/cpython/app.py"
+APP_PATH = "canary/app.py"
 THREAD_PROBE_PATH = "canary/thread-probe"
 
 # The kernel starts /bin/busybox.static as PID 1, and init starts /bin/sh.
@@ -219,6 +221,7 @@ def read_packages(paths, busybox: bytes, thread_probe: bytes) -> Tree:
     for applet in APPLETS:
         tree.links[f"bin/{applet}"] = BUSYBOX
     tree.file(CHECKS_PATH, CHECKS.read_bytes())
+    tree.file(APP_PATH, APP.read_bytes())
     tree.file(THREAD_PROBE_PATH, thread_probe, 0o755)
     for path, text in ETC.items():
         tree.file(path, text.encode("ascii"))

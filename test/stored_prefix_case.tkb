@@ -15,7 +15,7 @@ fn main() {
         GrowablePoolEnsureResult::ChunkLimitReached => { linux_exit(3); return; }
         GrowablePoolEnsureResult::OutOfMemory => { linux_exit(4); return; }
     }
-    *growable_pool_ref_at(&pool, 0) = 7;
+    unsafe { *growable_pool_ref_at(&pool, 0) = 7; }
     match growable_pool_ensure(&pool, 1) {
         GrowablePoolEnsureResult::Ok => {}
         GrowablePoolEnsureResult::IndexOutOfRange => { linux_exit(2); return; }

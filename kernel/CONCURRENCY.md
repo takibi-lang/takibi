@@ -701,9 +701,12 @@ process itself reaches, or fork before the child is published
 The family links and the thread links are in `ProcessFamilyPart`
 (`kernel/kernel/process_family_state.tkb`), and the CPU times and ITIMER_REAL
 in `ProcessTimePart` (`kernel/kernel/process_time_state.tkb`), both under the
-run lock. Whether the process has a parent, is an orphan and has a child are
-atomic cells: the process reads them of itself with no lock, on a tick and on
-a syscall return, and they are written only with the guard.
+run lock. The parent state and whether the process has a child are atomic
+cells: the process reads them of itself with no lock, on a tick and on a
+syscall return, and they are written only with the guard. The parent state is
+one word, Root, Linked or Orphaned, and a reap of the parent is one store, so
+a reader without the lock gets one of the three and never a state between
+them (`kernel/models/ParentLink.tla`).
 
 What a waker names a waiter by (the pipe, the futex word, the ext2 key, the
 poll mark, the signal set, wait4's pid and status pointer) and what a syscall

@@ -1,0 +1,177 @@
+# Why no test depends on a rejection site (scripts/rejection_sites.py, #2866).
+# Columns, tab separated: file, function, fragment of the site's text (or
+# what=NAME, or text=TEXT for the whole text), reason. `*` fits any file or function. A site that a test depends
+# on is reported as such whether or not a row here fits it.
+*	*	BUG:	internal assertion: an earlier pass guarantees it, no program reaches it
+*	*	internal:	internal assertion: an earlier pass guarantees it, no program reaches it
+*	*	internal error	internal assertion: an earlier pass guarantees it, no program reaches it
+*	*	what=failwith	contract of an OCaml function, not a verdict about a program
+*	*	what=invalid_arg	contract of an OCaml function, not a verdict about a program
+lib/ir_interp.ml	*		refusal of the --ir-run interpreter (bin/main.ml), not a compile verdict
+lib/type_inf.ml	infer_expr_unrecorded	stopped_store requires the borrowed complete MachineStopped authority	the parameter check has already proved the type of the borrowed stop
+lib/type_inf.ml	infer_expr_unrecorded	stopped_store requires real per_cpu global storage	the per_cpu global declaration check refuses the other shapes first
+lib/type_inf.ml	infer_expr_unrecorded	stopped_store requires a mutable global binding	the per_cpu global declaration check refuses an immutable binding first
+lib/type_inf.ml	infer_expr_unrecorded	stopped_store destination must be an inline scalar field	a root match follows only field and index steps down to a global element
+lib/type_inf.ml	infer_expr_unrecorded	src_loc(): line	needs a source file larger than the packed line field
+lib/type_inf.ml	record_unsafe_authority	!active_audit_function	not a report: the pair is an entry of the unsafe audit table
+lib/type_inf.ml	record_raw_reference_mint	!active_audit_function	not a report: the pair is an entry of the unsafe audit table
+lib/type_inf.ml	infer_expr_unrecorded	text= range of 	another refusal with the same message follows, so a test of the message cannot tell whether this one is there
+lib/type_inf.ml	validate_owned_by	text=bad g idx.loc	another refusal with the same message follows, so a test of the message cannot tell whether this one is there (one column later)
+lib/type_inf.ml	validate_owned_by	text=bad g loc	another refusal with the same message follows, so a test of the message cannot tell whether this one is there
+lib/projected_lock.ml	check	lock argument is missing	type inference refuses a call with another number of arguments first, and the parameter's position is taken from the same signature
+lib/projected_lock.ml	check	owner field move needs a named pin	name resolution gives every `let` exactly one binder
+lib/type_inf.ml	infer_expr_unrecorded	cannot store an erased view into a struct field	the struct declaration check refuses a field of a view type, and the stored value is checked against the field type
+lib/type_inf.ml	infer_expr_unrecorded	cannot store an affine/linear variant into a struct field	the struct declaration check allows only a plain variant or a stored owner container as a field, and the latter is refused above
+lib/type_inf.ml	infer_expr_unrecorded	cannot store a tuple into a struct field	the struct declaration check refuses a field of a tuple type, and the stored value is checked against the field type
+lib/type_inf.ml	infer_expr_unrecorded	cannot store an indexed owner into a struct field	a struct field can be declared with an indexed owner only as a stored linear field, and a linear value is refused by the check just above
+lib/type_inf.ml	infer_expr_unrecorded	a tuple literal needs at least 2 components	the grammar has no tuple literal of fewer than two components
+lib/type_inf.ml	infer_expr_unrecorded	target must hold a linear variant	a place is registered only for a private field of a linear variant (register_stable_owner), checked just above
+lib/type_inf.ml	infer_expr_unrecorded	mutex argument must be a field address	the argument is `&x.f`, which inferred with no expected type is a raw pointer
+lib/type_inf.ml	infer_expr_unrecorded	 target must be a struct field	the mutex and the target are fields of one syntactic container (checked just above), so the target base has the struct type of the mutex base
+lib/type_inf.ml	infer_expr_unrecorded	unknown struct type '	the lock or place of the field was just found registered for this struct, so it is a declared struct
+lib/type_inf.ml	infer_expr_unrecorded	no field '	the lock or place of the field was just found registered, so it is a field of the struct
+lib/type_inf.ml	infer_expr_unrecorded	fixed DMA allocation has no known byte extent	the declaration pass has already refused the same record: it checks the extent of every fixed DMA allocation
+lib/type_inf.ml	infer_expr_unrecorded	fixed DMA allocation '	the declaration pass has already refused the same record: it checks the cache-line alignment of every fixed DMA allocation
+lib/type_inf.ml	infer_expr_unrecorded	fixed DMA ownership operations are unavailable on this target	the declaration pass has already refused the record: a fixed DMA allocation needs a cache-maintenance contract
+lib/type_inf.ml	infer_expr_unrecorded	dma_device_span offset and length must be nonnegative	both are usize: a usize constant folds without a negative value and a refined usize range has a nonnegative lower bound
+lib/type_inf.ml	infer_expr_unrecorded	text=fixed DMA record '	every dma_fixed struct gets its declaring file registered by Dma_fixed_record.run, which every pipeline runs
+lib/type_inf.ml	infer_program_once	cannot be used where addr is required	this arm needs an enum named addr, and the declaration pass reserves that name
+lib/type_inf.ml	infer_program_once	unknown erased view '	no view type reaches the checker without a declaration (the declared-type resolver builds one only from a declared name), and expression typing refuses an unknown view literal in the same words
+lib/type_inf.ml	infer_program_once	unknown variant '	the declared-type resolver builds a variant type only from the name of a declared variant
+lib/type_inf.ml	infer_program_once	exists is opened by matching a variant payload; it is not a direct parameter type	validate_static_type, run first, refuses an exists anywhere but the payload of a variant case
+lib/type_inf.ml	infer_program_once	exists is only valid as a variant payload type	validate_static_type, run first, refuses an exists anywhere but the payload of a variant case
+lib/type_inf.ml	infer_program_once	not an arithmetic term	the grammar's static argument after '@' (static_arg) has no arithmetic form
+lib/type_inf.ml	infer_program_once	no affine path proof reaches this refined field store	fail-closed backstop for a store with a pending obligation that the init-flow walk did not visit; no program known to reach it
+lib/type_inf.ml	infer_program_once	raise (TypeError (call.Ast.loc, goal.Init_flow.diagnostic))	fail-closed backstop for a call with a pending obligation that the init-flow walk did not visit; no program known to reach it
+lib/type_inf.ml	infer_program_once	provenance loan requires a standalone assignment	an assignment has no value, so none can sit inside another expression, and a statement is checked by the statement rule
+lib/type_inf.ml	require_integer	expected an integer type, got '	require_integer has no caller: indexes and bounds go through require_usize_index or require_isize_offset
+lib/type_inf.ml	check_owned_site	text=fail ()	validate_owned_by refuses a constant offset outside the stride first, in the same words
+lib/type_inf.ml	infer_expr_unrecorded	unknown erased view '	validate_expr_types refuses the same view literal first, in the same words
+lib/type_inf.ml	check_scalar_cast_target	it is not a number or an address	casts to a tuple, view, SrcLoc, void, exists, slice or reference type are refused or typed by their own arms before this one
+lib/type_inf.ml	infer_expr_unrecorded	unknown type '	the operand type check, run first, refuses an unknown name (#2461), an incomplete opaque struct and an erased view
+lib/type_inf.ml	infer_expr_unrecorded	text=cannot view 	of the three refusals with this text, the one for an unknown size is a backstop: every field type the header-overlay check accepts has a computable size; no program found
+lib/type_inf.ml	infer_stmt_unscoped	a 'miss' arm is only legal	the check at the head of the match refuses a 'miss' arm without `match n as Enum` first
+lib/type_inf.ml	infer_stmt_unscoped	unknown variant type '	the discriminant has a variant type, so the variant is declared
+lib/type_inf.ml	infer_stmt_unscoped	text=variant '	a variant type with another number of static arguments is refused where it is written (validate_static_type)
+lib/type_inf.ml	infer_stmt_unscoped	shadows a global constant of the same name	local name resolution (check_const_shadowing) refuses a binding with a constant's name first
+lib/type_inf.ml	infer_stmt_unscoped	text=stable owner container storage must be a private mutable global, not a local value	an immutable struct local is refused first, and a mutable one by the annotation check above
+lib/type_inf.ml	check_expr_unrecorded	unknown struct type '	a literal's expected type is a declared struct: an opaque struct is refused as incomplete first
+lib/type_inf.ml	check_expr_unrecorded	construct an owner prefix invariant in a checked local initializer	a literal of such a type is typed only in a local initializer: a linear value in an array, a field or an assignment is refused first
+lib/type_inf.ml	infer_func	stable owner container parameter '	the parameter type check refuses a stable owner container passed by value first
+lib/type_inf.ml	infer_program_once	`const` declarations are restricted to primitive integer types	the parser refuses a const of another type in the same words
+lib/type_inf.ml	infer_program_once	text=global '	for an erased view: the initializer is checked against the declared type, which the declaration check has shown to name no view, so unification refuses first
+lib/type_inf.ml	with_variant_type_args	variant '	a wrong number of type arguments is refused where the type is written (validate_static_type)
+lib/type_inf.ml	field_type_for_instance	static argument count mismatch for 	a wrong number of static arguments is refused where the type is written (validate_static_type)
+lib/type_inf.ml	infer_expr_unrecorded	text=not_separate place	a struct field holds no pointer or reference to a record, so the base of a field step is a record here
+lib/type_inf.ml	infer_expr_unrecorded	 expects the protocol's region	only the generated protocol functions reach this (user source is refused as an undefined function just above), and the generator passes the protocol's region
+lib/type_inf.ml	infer_expr_unrecorded	 has the wrong number of arguments	only the generated protocol functions reach this (user source is refused as an undefined function just above), and the generator passes the declared arguments
+lib/type_inf.ml	infer_expr_unrecorded	 expects a region	only the generated protocol functions reach this (user source is refused as an undefined function just below), and the generator always passes the region
+lib/type_inf.ml	infer_program_once	static enum case '	'addr' cannot name an enum, so a case's enum never equals the address sort it would have to equal here
+lib/type_inf.ml	infer_program_once	text= '	a struct that declares a field twice is refused (Declaration_rules), so a frame struct cannot name a register twice
+lib/type_inf.ml	infer_program_once	internal: undefined 	the declaration pass above refused an undefined target, so the signature check finds every target
+lib/type_inf.ml	infer_expr_unrecorded	: '	a name in the set of borrowed stop authorities is that parameter (a local of the same name removes it), so its type is the authority
+lib/type_inf.ml	infer_program_once	authority-derived guard returns require a directly tracked authority binding	the walk of the same call refuses an untracked authority argument first (authority-derived returns require directly tracked authority bindings)
+lib/type_inf.ml	infer_program_once	assignment to a linear/affine indexed-owner field is only supported	a tracked field is a stored linear owner, and type inference refuses to store a linear value into a struct field first
+lib/ir_lower.ml	place_of	owned_by global '	the checker refuses an owned_by global used as a whole first
+lib/ir_lower.ml	place_of	per-CPU storage '	the checker refuses per-CPU storage without a Cpu index first
+lib/ir_lower.ml	field_of	guarded_by field '	the checker refuses a guarded_by field reached without its guard first
+lib/ir_lower.ml	value	embed_file	the checker allows embed_file only as a top-level initializer, which is lowered as data and not as an expression
+lib/ir_lower.ml	const_value	constant '	the checker folds every constant it accepts, so a constant has a value here
+lib/ir_lower.ml	cast	built-in '	a call's result is not a place, and the checker refuses to view one as a slice first (an array result, an array field of a result, a reference result)
+lib/ir_lower.ml	builtin	built-in '	every built-in that the checker accepts is lowered by an arm above or has an Instr_spec; this reports a compiler gap, not an error of the program
+lib/ir_check.ml	*	has no common IR: 	reports a gap of the lowering (ir_lower's unsupported); the checker refuses first every program that would reach one
+lib/init_flow.ml	check	text=' is 	a view has no length only for a place that is neither an array nor a slice parameter; every program tried reads such a place as a whole first and is refused there; kept as the fail-closed branch
+lib/init_separation.ml	*	global initializer cannot discharge inferred separation for '	a global initializer calls only functions whose body is `return {...};` on constant parts, which carry no separation condition, and a function value is refused as a value first
+lib/init_flow.ml	check	scratch initialization needs a local selector or constant index	reached only by a scratch global without owned_by, which the global protection rule refuses (an owned one is indexed only as s[t.index]), and the suite takes no new program with an unprotected global
+lib/monomorphize.ml	region_of_lowering	region_of needs a global array of a named element type; '	a region backing global has a named or u8 element type, and any other name is refused first (region_of needs a region backing global)
+lib/monomorphize.ml	region_lock_lowering	region_table_lock needs a global array of a named element type; '	a region backing global has a named or u8 element type, and any other name is refused first (needs a region backing global)
+lib/monomorphize.ml	value_arg_of_type_expr	a generic value argument must be an integer literal or the name of 	a type written where a value is expected is refused by the instance's kind check first (expects a value, got a type)
+lib/monomorphize.ml	run_unchecked	generic struct '	the same argument count is refused where the instance is requested, before this check of the request
+lib/monomorphize.ml	run_unchecked	is reserved for the built-in region	the generic function's body is checked again by the walk of every function with the same message; this refuses it only at the template's location
+lib/monomorphize.ml	run_unchecked	generic function '	the request is built at the call from the template's own type and value parameters, so the arguments match them in number and kind
+lib/generic_variant.ml	instance_defs	BUG: two instances of generic variant '	an internal check of the layout names, which the mangling keeps distinct
+lib/generic_variant.ml	instance_defs	variant '	a wrong number of type arguments is refused where the type is written (validate_static_type), with the same message
+lib/types.ml	*	text=- 	no static coefficient can be the least native integer: a sum or a product that reaches it is refused as too large first
+lib/types.ml	unify_inner	unproven integer is not a multiple of 	every value has its integer type before it meets a multiple() type (a literal is checked against the multiple first); the fail-closed arm for a type not yet known
+lib/types.ml	unify_inner	infinite type: 	the base of a singleton is a concrete type, so the fresh variable never occurs in it; the fail-closed occurs check
+lib/types.ml	unify_inner	static argument count mismatch for 	a wrong number of static arguments is refused where the type is written (validate_static_type)
+lib/types.ml	unify_inner	type argument count mismatch for variant 	a wrong number of type arguments is refused where the type is written (validate_static_type)
+lib/types.ml	static_poly	global address &	a global address has the addr sort, and static arithmetic requires an integer sort first
+lib/types.ml	static_poly	static enum case 	a static enum case is refused where an integer sort is required, before arithmetic reads it
+lib/type_layout.ml	size_align_of_type	sizeof(void) is not allowed	void is refused as the type of a value first
+lib/type_layout.ml	size_align_of_type	erased view '	sizeof of an erased view and a struct field that holds one are refused by the checker first
+lib/type_layout.ml	size_align_of_type	unknown variant '	a program's unknown variant is refused where it is named; tests reach this only through the layout queries of initialization flow, which take a failure as no layout (an instance not yet registered)
+lib/type_layout.ml	size_align_of_type	recursive sizeof(	a struct that holds itself by value is refused at its declaration first
+lib/type_layout.ml	size_align_of_type	has no runtime size or alignment	'type' is refused first outside a generic parameter's declared type
+lib/type_layout.ml	expected_llvm_member_count	 (field '	re-raises codegen's own error with the field's name; only a difference between the two layout computations can raise it
+lib/line_owner.ml	over_signature	an unsolved compile-time value	after inference every static argument of a call is solved or a rigid name (a rigid one that the signature lacks is the tested case)
+lib/line_owner.ml	over_signature	an enum state	a region's identity and offset have the sorts addr and usize, never an enum sort
+lib/line_owner.ml	substitute	raise (Unknown n)	a requirement is written over the callee's signature names, and a call binds each of them
+lib/line_owner.ml	eval	a region identity used as an offset	an offset has sort usize, so no address or name that is still open is evaluated here
+lib/line_owner.ml	reach	refuse loc r.proto why	re-states eval's failure: only an overflow of the offset's arithmetic, which each region split keeps inside the backing's size, could reach it
+lib/line_owner.ml	reach	a non-global identity	a closed region identity has sort addr, so it is the address of a global
+lib/line_owner.ml	solve	refuse loc proto why	the first requirement is recorded in the generated _init, whose region identity and offset are its own parameters
+lib/llvm_gen.ml	variant_case	Unknown variant	the checker refuses an unknown variant or case first; a variant that reaches code generation is registered
+lib/llvm_gen.ml	emit_device_barrier	DMA/device barrier	the checker refuses a barrier on a target without its lowering first (Target_info.device_barrier_lowering, one decision for both)
+lib/llvm_gen.ml	emit_interrupt_event	text=raise (Error message)	the checker refuses interrupt_wait and interrupt_notify on a target without their lowering first (the same Target_info decision)
+lib/llvm_gen.ml	run_optimizations	IR optimization failed	internal: reports a failure of LLVM's pass manager on a verified module, not an error of the program
+lib/llvm_gen.ml	ltype_of_ast_with_query_loc	Unknown variant type	the checker refuses an unknown type name first (#2461)
+lib/llvm_gen.ml	ltype_of_ast_with_query_loc	Unknown named type	the checker refuses an unknown type name first (#2461)
+lib/llvm_gen.ml	ltype_of_ast_with_query_loc	Unknown indexed type	the checker refuses a name that is not an indexed runtime struct first
+lib/llvm_gen.ml	ditype_of_ast	Unknown named type	the checker refuses an unknown type name first (#2461); debug types are built from checked types
+lib/llvm_gen.ml	field_info	Unknown struct	the checker refuses an unknown struct first
+lib/llvm_gen.ml	field_info	No field '	the checker refuses an unknown field first
+lib/llvm_gen.ml	pointee_access	line 	the checker refuses a dereference of a non-pointer type first
+lib/llvm_gen.ml	gen_expr	target constant '	the checker refuses DMA_CACHE_LINE on a target without a DMA cache contract first
+lib/llvm_gen.ml	gen_expr	Undefined variable	the checker refuses an unbound name first
+lib/llvm_gen.ml	gen_expr	cannot take address of '	the checker refuses an unbound or immutable name first
+lib/llvm_gen.ml	gen_expr	& requires a variable	the checker refuses the address of any other expression first, with the same words
+lib/llvm_gen.ml	gen_expr	text=line 	the checker refuses a shift amount that is not proved inside the operand's width first (#1927)
+lib/llvm_gen.ml	gen_expr	Unknown enum variant	the checker refuses an unknown enum variant first
+lib/llvm_gen.ml	gen_expr	sizeof: target data layout	internal: the target data layout is set before any program is generated
+lib/llvm_gen.ml	gen_expr	alignof: target data layout	internal: the target data layout is set before any program is generated
+lib/llvm_gen.ml	gen_expr	offsetof requires a named struct type	the checker refuses offsetof of any other type first, with the same words
+lib/llvm_gen.ml	gen_expr	offsetof: target data layout	internal: the target data layout is set before any program is generated
+lib/llvm_gen.ml	gen_expr	byte view: target data layout	internal: the target data layout is set before any program is generated
+lib/llvm_gen.ml	gen_expr	slice cast source must be	the checker refuses every other slice cast source first (a raw pointer, a call's result)
+lib/llvm_gen.ml	gen_expr	slice cast: target data layout	internal: the target data layout is set before any program is generated
+lib/llvm_gen.ml	gen_expr	text=raise (Error message)	the checker refuses a target-specific instruction or publication built-in on a target without its lowering first (the same Instr_spec and Target_info decisions)
+lib/llvm_gen.ml	gen_expr	Atomic_spec.unsupported_message	the checker refuses an atomic on a target without atomics first, with the same decision
+lib/llvm_gen.ml	gen_expr	atomic contract 	internal: reports an Atomic_spec contract that this backend has no lowering for, a compiler gap and not an error of the program
+lib/llvm_gen.ml	gen_expr	 has no fixed allocation for '	internal: the record of a DMA operation is one the DMA registry recorded, as the checker requires
+lib/llvm_gen.ml	gen_expr	io_span_length: invalid span type	the checker gives the argument the span type first
+lib/llvm_gen.ml	gen_expr	io syscall: invalid span type	the checker gives each argument a span type first
+lib/llvm_gen.ml	gen_expr	dma_device_span has no fixed allocation	internal: the record is one the DMA registry recorded, as the checker requires
+lib/llvm_gen.ml	gen_expr	 outside a device protocol's generated code	the checker restricts these built-ins to the generated file first
+lib/llvm_gen.ml	gen_expr	device protocol: target data layout	internal: the target data layout is set before any program is generated
+lib/llvm_gen.ml	gen_expr	: wrong arguments	internal: the generated wrapper is the only caller of these built-ins and passes their arguments
+lib/llvm_gen.ml	gen_expr	device protocol '	a region's identity is the address of a global only when region_of claimed it, which marks the global as a backing; no program reaches another global
+lib/llvm_gen.ml	gen_expr	device protocols are unavailable on this target	the checker refuses the cache-maintenance built-ins that a protocol generates on such a target first
+lib/llvm_gen.ml	gen_expr	fixed DMA allocation '	internal: the checker accepts only a byte array of a known length as a fixed DMA allocation
+lib/llvm_gen.ml	gen_expr	: argument is not a publish record pointer	the checker requires a pointer to a publish record first
+lib/llvm_gen.ml	gen_expr	: '	the checker requires a publish record first
+lib/llvm_gen.ml	gen_expr	dma_prepare_tx/dma_prepare_rx/dma_finish_rx need real cache	the checker refuses these built-ins on a target without a DMA cache contract first (the source comment)
+lib/llvm_gen.ml	gen_expr	Undefined function	the checker refuses an unbound name first
+lib/llvm_gen.ml	gen_expr	is not a function or function pointer	the checker refuses a call of anything else first, with the same words
+lib/llvm_gen.ml	gen_field_access	field access '.	the checker refuses a field access on a non-struct type first, with the same words
+lib/llvm_gen.ml	resolve_index_storage	: 	the checker refuses an index into anything but an array, slice or pointer first
+lib/llvm_gen.ml	gen_func	internal compiler error: invalid LLVM IR	internal: reports that the generated IR does not verify, a compiler defect and not an error of the program
+lib/llvm_gen.ml	eval_const_int	Unknown enum	the checker refuses an unknown enum first
+lib/llvm_gen.ml	eval_const_int	Unknown variant 	the checker refuses an unknown enum variant first
+lib/llvm_gen.ml	eval_const_int	target data layout	internal: the target data layout is set before any program is generated
+lib/llvm_gen.ml	eval_const_int	offsetof requires a named struct type	the checker refuses offsetof of any other type first, with the same words
+lib/llvm_gen.ml	eval_const_int	global initializer: unsupported constant expression	the common IR lowering (ir_lower initial_of) refuses every other form of initializer first, with the same words
+lib/llvm_gen.ml	eval_static_int	static_assert: 	the checker refuses a constant division or remainder by zero first
+lib/llvm_gen.ml	dma_slot_initializer	unknown struct	internal: the slot type is a struct that the DMA registry generated
+lib/llvm_gen.ml	gen_global	Unknown enum	the checker refuses an unknown enum first
+lib/llvm_gen.ml	gen_global	unknown struct	the checker refuses an unknown struct first
+lib/llvm_gen.ml	gen_global	not_constant	the checker refuses an initializer that names anything but a constant or a function first
+lib/llvm_gen.ml	gen_global	file size changed between type-checking	only a file that changes while the compiler runs reaches it
+lib/llvm_gen.ml	struct_layout	struct '	internal: the exception frame struct is one the checker resolved
+lib/llvm_gen.ml	struct_layout	target data layout	internal: the target data layout is set before any program is generated
+lib/llvm_gen.ml	struct_member_count	struct '	internal: the exception frame struct is one the checker resolved
+lib/llvm_gen.ml	debug_type_metadata	target data layout	internal: the target data layout is set before any program is generated
+lib/llvm_gen.ml	exception_frame_kind	text=raise (Error message)	the checker refuses exception_entry on a target without a frame kind first (the same Target_info decision)
+lib/llvm_gen.ml	check_diagnostic_event_ids	text=diagnostic event ID 	only the refusal of an ID that is no integer has no test, and an ID is a `const ...: usize`, which is always one; the other refusals of this function are tested
+lib/llvm_gen.ml	check_parser_sizeof_folds	target data layout	internal: the target data layout is set before any program is generated
+lib/llvm_gen.ml	gen_program	type '	the checker refuses a type that holds itself by value first, with the same words

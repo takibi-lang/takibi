@@ -27,7 +27,8 @@
        ../linux_user/protocol_snapshot/protocol_snapshot.tkb
        ../linux_user/protocol_tx/protocol_tx.tkb
        ../linux_user/protocol_txrx/protocol_txrx.tkb
-        ../scripts/allowed_callers.tsv)
+        ../scripts/allowed_callers.tsv
+       dune (glob_files *.ml))
  (action (progn)))
 
 (test
@@ -53,3 +54,18 @@
      (setenv ALCOTEST_COLOR never
       (system
        "./test_takibi.exe -o _riscv32_fixtures > riscv32-fixtures.out 2>&1; echo \"runner exit $?\" >> riscv32-fixtures.out")))))))
+
+(test
+ (name test_init_link)
+ (modules test_init_link)
+ (libraries takibi alcotest))
+
+(test
+ (name test_stored_prefix)
+ (modules test_stored_prefix)
+ (deps stored_prefix_case.tkb owner_prefix_case.tkb
+       ../linux_user/growable_pool/fake_page_provider.tkb
+       ../linux_user/growable_pool/growable_pool_lib.tkb
+       ../kernel/lib/execution_model.tkb ../kernel/lib/freelist.tkb
+       ../kernel/lib/slotmap.tkb)
+ (libraries takibi alcotest str))
