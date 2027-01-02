@@ -16,9 +16,8 @@ module arch;  // #1008: the arch privacy module, listed by kernel/arch/arm64/arc
 // supplies the same functions with its own encodings.
 //
 // Current limitations (2026-12-10):
-// - The encoded word still travels through the neutral map/reprotect paths
-//   as a usize (Linux's pgprot_t is opaque there too); only its creation
-//   and its reading are typed.
+// - A leaf that is read travels through kernel/mm as a usize; what is written
+//   is typed (GitHub issue #2828).
 // - Nothing checks that the RX/RW/R words agree with mmu.tkb's UXN_BIT and
 //   PXN_BIT; they are reviewed together.
 
@@ -42,13 +41,31 @@ private const USER_COW_BIT: usize = 0x0080000000000000;
 // writable PTE carries it; mprotect's downgrade drops it.
 private const USER_SHARED_BIT: usize = 0x0100000000000000;
 
-// vm_get_page_prot(): the descriptor attribute word for a user protection.
-inline fn user_protection_pte_flags(protection: UserProtection) -> usize {
-    match protection {
-        UserProtection::Rx => { return USER_TEXT_RX_FLAGS; }
-        UserProtection::R => { return USER_RODATA_R_FLAGS; }
-        UserProtection::RwXn => { return USER_RW_XN_FLAGS; }
-    }
+// GitHub issue #2828: what a table write takes. The attributes of a leaf come
+// only from a protection, PROT_NONE, the COW or shared form, or an entry that
+// is there; a leaf only from a frame and those attributes. Both have private
+// fields, private to module arch here (arch.tkb), so no file outside it makes
+// one from a number. A read stays a usize.
+// Trusted: the files of module arch; which frame a leaf names (kernel/mm's);
+// and that the word mmu_pte_update takes was read from a UserLeaf, which
+// address_space.tkb alone can permit.
+struct UserPteAttributes { private bits: usize; }
+struct UserLeaf { private word: usize; }
+
+// GitHub issue #1563: the leaf for a device frame, or none, where the arch
+// has no encoding with the right memory type.
+must_use variant UserDeviceLeaf { NoMemoryType; Leaf(UserLeaf); }
+
+// GitHub issue #1563: where a signal handler returns to. Restorer: to code of
+// the program, whose address sigaction gives (sa_restorer). Page: to a page of
+// the kernel's, whose leaf this is and which every process has at the last page
+// of its window (kernel/mm/process_image.tkb).
+must_use variant UserSigreturnLeaf { Restorer; Page(UserLeaf); }
+
+inline fn user_leaf_word(leaf: borrow &UserLeaf) -> usize { return (*leaf).word; }
+
+inline fn user_pte_attribute_bits(attributes: UserPteAttributes) -> usize {
+    return attributes.bits;
 }
 
 // The protection a user leaf descriptor grants, ignoring the software COW
@@ -62,28 +79,57 @@ inline fn user_pte_protection(pte: usize) -> UserPteProtection {
     return UserPteProtection::Invalid;
 }
 
-// The attributes of a page that is mapped and that nothing may touch
-// (PROT_NONE): the hardware takes the descriptor for an empty one, and it is
-// not 0, so the frame stays the mapping's.
-inline fn user_pte_none_flags() -> usize {
-    return USER_RODATA_R_FLAGS & ~(1 as usize);
-}
-
 inline fn user_pte_is_cow(pte: usize) -> bool {
     return (pte & USER_COW_BIT) != 0;
-}
-
-// The read-only COW view of a writable leaf: same frame, R plus COW.
-inline fn user_pte_make_cow(pte: usize) -> usize {
-    return (pte & USER_PAGE_PHYS_MASK) | USER_RODATA_R_FLAGS | USER_COW_BIT;
 }
 
 inline fn user_pte_is_shared(pte: usize) -> bool {
     return (pte & USER_SHARED_BIT) != 0;
 }
 
-inline fn user_pte_make_shared(pte: usize) -> usize {
-    return pte | USER_SHARED_BIT;
+// vm_get_page_prot(): the attributes for a user protection.
+inline fn user_pte_attributes(protection: UserProtection) -> UserPteAttributes {
+    let mut attributes: UserPteAttributes = { USER_RODATA_R_FLAGS };
+    match protection {
+        UserProtection::Rx => { attributes.bits = USER_TEXT_RX_FLAGS; }
+        UserProtection::R => {}
+        UserProtection::RwXn => { attributes.bits = USER_RW_XN_FLAGS; }
+    }
+    return attributes;
+}
+
+// The attributes of a page that is mapped and that nothing may touch
+// (PROT_NONE): the hardware takes the entry for an empty one, and it is not
+// 0, so the frame stays the mapping's.
+inline fn user_pte_none_attributes() -> UserPteAttributes {
+    let mut attributes: UserPteAttributes = { USER_RODATA_R_FLAGS & ~(1 as usize) };
+    return attributes;
+}
+
+// The read-only COW view of a writable leaf: R plus COW.
+inline fn user_pte_cow_attributes() -> UserPteAttributes {
+    let mut attributes: UserPteAttributes = { USER_RODATA_R_FLAGS | USER_COW_BIT };
+    return attributes;
+}
+
+inline fn user_pte_shared_attributes(attributes: UserPteAttributes) -> UserPteAttributes {
+    let mut shared: UserPteAttributes = { attributes.bits | USER_SHARED_BIT };
+    return shared;
+}
+
+// The attributes of an entry that is there, made again from what it decodes
+// to: one of the protections, or PROT_NONE for anything else, with the
+// software bits. So no number gives attributes that a protection does not.
+inline fn user_pte_attributes_of(pte: usize) -> UserPteAttributes {
+    let mut attributes: UserPteAttributes = user_pte_none_attributes();
+    match user_pte_protection(pte) {
+        UserPteProtection::Rx => { attributes = user_pte_attributes(UserProtection::Rx); }
+        UserPteProtection::R => { attributes = user_pte_attributes(UserProtection::R); }
+        UserPteProtection::RwXn => { attributes = user_pte_attributes(UserProtection::RwXn); }
+        UserPteProtection::Invalid => {}
+    }
+    attributes.bits = attributes.bits | (pte & (USER_COW_BIT | USER_SHARED_BIT));
+    return attributes;
 }
 
 // GitHub issue #1563: no user leaf for a device frame. The attribute words
@@ -91,8 +137,8 @@ inline fn user_pte_make_shared(pte: usize) -> usize {
 // platform has one to map (decision D69 on #1628). One that gets a
 // framebuffer needs a device or non-cacheable encoding here, and
 // user_pte_protection must know it.
-inline fn user_device_pte_flags(writable: bool) -> UserDevicePteFlags {
-    return UserDevicePteFlags::NoMemoryType;
+inline fn user_device_leaf(physical: PhysAddr, writable: bool) -> UserDeviceLeaf {
+    return UserDeviceLeaf::NoMemoryType;
 }
 
 inline fn user_pte_is_device(pte: usize) -> bool { return false; }
@@ -105,6 +151,8 @@ inline fn user_pte_physical(pte: usize) -> PhysAddr {
     return (pte & USER_PAGE_PHYS_MASK) as PhysAddr;
 }
 
-inline fn user_pte_compose(physical: PhysAddr, flags: usize) -> usize {
-    return (physical as usize) | (flags & ~(USER_PAGE_PHYS_MASK as usize));
+inline fn user_pte_leaf(physical: PhysAddr, attributes: UserPteAttributes) -> UserLeaf {
+    let mut leaf: UserLeaf = {
+        (physical as usize) | (attributes.bits & ~(USER_PAGE_PHYS_MASK as usize)) };
+    return leaf;
 }

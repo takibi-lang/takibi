@@ -1418,7 +1418,12 @@ fn path_view(slot: borrow SyscallSlot[0]) -> [u8; 256..]
   `C` says, the body may read only there, it owes nothing at return unless
   an `ensures` names it, and a caller shows only `C` for that argument.
   When the clause's bounds are not terms at the call, the caller shows the
-  whole argument's leaf instead.
+  whole argument's leaf instead. An argument that names no tracked place --
+  a reference or pointer held in a value, a global, a call result, a
+  sub-slice of a slice binding with bounds that are not terms -- is read like
+  any other argument, so everything it views is initialized. A read never
+  shows padding: for such an argument, `requires init` of a type that has
+  padding is an error (`init_fields` asks only for the fields).
 - A call result bound to an immutable `let` keeps the facts that depend on
   it: a `match` on the binding gets each arm's facts, and `return` of it
   meets an `ensures match result` arm by arm.

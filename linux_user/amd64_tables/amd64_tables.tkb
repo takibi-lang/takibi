@@ -483,8 +483,9 @@ fn features_case(name: []const u8, basic: usize, leaf7: usize, extended: usize,
     uart_puts(bs" smap ");
     uart_print(features.smap);
     uart_puts(bs" cr4 ");
-    // PAE off, PGE and FSGSBASE on, as a firmware might leave them.
-    print_hex64(amd64_cr4_for_kernel(0x10080, &features) as u64);
+    // PAE and OSFXSR off, PGE, FSGSBASE and OSXSAVE on, as a firmware might
+    // leave them.
+    print_hex64(amd64_cr4_for_kernel(0x50080, &features) as u64);
     newline();
 }
 
@@ -664,35 +665,47 @@ fn print_user_pte(name: []const u8, pte: usize) {
     newline();
 }
 
+// The word of the leaf that maps `physical` with `attributes`.
+fn pte_word(physical: usize, attributes: UserPteAttributes) -> usize {
+    let mut leaf_entry: UserLeaf = user_pte_leaf(physical as PhysAddr, attributes);
+    return user_leaf_word(&leaf_entry);
+}
+
+// Whether `pte` made a leaf again is the leaf `want`.
+fn made_again(pte: usize, want: usize) -> bool {
+    let mut leaf_entry: UserLeaf = user_pte_leaf_of(pte);
+    return user_leaf_word(&leaf_entry) == want;
+}
+
 fn user_pte_cases() {
-    let rx: usize = user_pte_compose(USER_FRAME as PhysAddr,
-        user_protection_pte_flags(UserProtection::Rx));
-    let r: usize = user_pte_compose(USER_FRAME as PhysAddr,
-        user_protection_pte_flags(UserProtection::R));
-    let rw: usize = user_pte_compose(USER_FRAME as PhysAddr,
-        user_protection_pte_flags(UserProtection::RwXn));
-    let none: usize = user_pte_compose(USER_FRAME as PhysAddr, user_pte_none_flags());
+    let rx: usize = pte_word(USER_FRAME, user_pte_attributes(UserProtection::Rx));
+    let r: usize = pte_word(USER_FRAME, user_pte_attributes(UserProtection::R));
+    let rw: usize = pte_word(USER_FRAME, user_pte_attributes(UserProtection::RwXn));
+    let none: usize = pte_word(USER_FRAME, user_pte_none_attributes());
     print_user_pte(bs"text", rx);
     print_user_pte(bs"rodata", r);
     print_user_pte(bs"data", rw);
     print_user_pte(bs"none", none);
-    print_user_pte(bs"copy on write", user_pte_make_cow(rw));
-    print_user_pte(bs"shared", user_pte_make_shared(rw));
+    let cow: usize = pte_word(USER_FRAME, user_pte_cow_attributes());
+    let shared: usize = pte_word(USER_FRAME,
+        user_pte_shared_attributes(user_pte_attributes(UserProtection::RwXn)));
+    print_user_pte(bs"copy on write", cow);
+    print_user_pte(bs"shared", shared);
     // mprotect: the frame of one entry with the attributes of another kind.
     print_user_pte(bs"none made writable",
-        user_pte_compose(user_pte_physical(none),
-                         user_protection_pte_flags(UserProtection::RwXn)));
+        pte_word(user_pte_physical(none) as usize,
+                 user_pte_attributes(UserProtection::RwXn)));
     print_user_pte(bs"writable made none",
-        user_pte_compose(user_pte_physical(rw), user_pte_none_flags()));
+        pte_word(user_pte_physical(rw) as usize, user_pte_none_attributes()));
     // What the CPU may set or clear is not part of the protection.
     print_user_pte(bs"accessed and dirty clear",
                    rw & ~(0x60 as usize));
     print_user_pte(bs"read-only and dirty", r | 0x40);
     print_user_pte(bs"empty", 0);
-    print_user_pte(bs"a frame of no bits", user_pte_compose(PhysAddr::None,
-        user_pte_none_flags()));
-    print_user_pte(bs"a frame not on a page", user_pte_compose((USER_FRAME + 8) as PhysAddr,
-        user_protection_pte_flags(UserProtection::R)));
+    print_user_pte(bs"a frame of no bits",
+        pte_word(PhysAddr::None as usize, user_pte_none_attributes()));
+    print_user_pte(bs"a frame not on a page",
+        pte_word(USER_FRAME + 8, user_pte_attributes(UserProtection::R)));
     // Entries that no function here makes.
     print_user_pte(bs"supervisor", rw & ~(0x4 as usize));
     print_user_pte(bs"writable and executed", rx | 0x2);
@@ -701,6 +714,17 @@ fn user_pte_cases() {
     print_user_pte(bs"large", rw | 0x80);
     print_user_pte(bs"global", rw | 0x100);
     print_user_pte(bs"protection key", rw | 0x0800000000000000);
+    // GitHub issue #2828: the attributes of an entry, made again. Each word
+    // that a protection made comes back; any other becomes PROT_NONE.
+    if (made_again(rx, rx) && made_again(r, r) && made_again(rw, rw) &&
+            made_again(none, none) && made_again(cow, cow) &&
+            made_again(shared, shared) && made_again(rw & ~(0x4 as usize), none) &&
+            made_again(rx | 0x2, none) && made_again(rw | 0x100, none) &&
+            made_again(0, 0)) {
+        uart_puts(bs"attributes made again\r\n");
+    } else {
+        uart_puts(bs"attributes made again: WRONG\r\n");
+    }
     // The direct map that no kernel builds yet (GitHub issue #2803): the
     // kernel address of a frame, and the frame of that address.
     let kernel: usize = phys_to_kernel(USER_FRAME as PhysAddr);
@@ -709,13 +733,13 @@ fn user_pte_cases() {
     uart_puts(bs" frame ");
     print_hex64((kernel_to_phys(kernel) as usize) as u64);
     newline();
-    match user_device_pte_flags(true) {
-        UserDevicePteFlags::NoMemoryType => {
+    match user_device_leaf(USER_FRAME as PhysAddr, true) {
+        UserDeviceLeaf::NoMemoryType => {
             uart_puts(bs"device: no memory type\r\n");
         }
-        UserDevicePteFlags::Flags(flags) => {
+        UserDeviceLeaf::Leaf(mut leaf_entry) => {
             uart_puts(bs"device: ");
-            print_hex64(flags as u64);
+            print_hex64(user_leaf_word(&leaf_entry) as u64);
             newline();
         }
     }
@@ -956,12 +980,12 @@ fn process_cases(tables: &mut Amd64PageTables) {
 
     // A static program's text at 0x400000, its data and a PROT_NONE page.
     root.branch[2] = amd64_user_table_entry(LEAF_PHYSICAL);
-    leaf.words[0] = user_pte_compose(USER_FRAME as PhysAddr,
-        user_protection_pte_flags(UserProtection::Rx)) as u64;
-    leaf.words[1] = user_pte_compose((USER_FRAME + 0x1000) as PhysAddr,
-        user_protection_pte_flags(UserProtection::RwXn)) as u64;
-    leaf.words[2] = user_pte_compose((USER_FRAME + 0x2000) as PhysAddr,
-        user_pte_none_flags()) as u64;
+    leaf.words[0] = pte_word(USER_FRAME,
+        user_pte_attributes(UserProtection::Rx)) as u64;
+    leaf.words[1] = pte_word(USER_FRAME + 0x1000,
+        user_pte_attributes(UserProtection::RwXn)) as u64;
+    leaf.words[2] = pte_word(USER_FRAME + 0x2000,
+        user_pte_none_attributes()) as u64;
     translate_process(&root, &leaf, tables, 0x400010);
     translate_process(&root, &leaf, tables, 0x401000);
     translate_process(&root, &leaf, tables, 0x402000);

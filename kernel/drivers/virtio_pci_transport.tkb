@@ -97,6 +97,15 @@ variant VirtioPciSignal {
     Message(PciMessage);
 }
 
+// Why a function's message could not be set.
+enum VirtioPciMessageCheck: u8 {
+    Missing = 1;      // no MSI-X capability
+    Broken = 2;       // the capability or its table does not fit
+    NotMapped = 3;    // the platform does not map the table
+}
+
+// Each case but Attached leaves nothing attached, and says which check
+// refused the function.
 must_use variant VirtioPciAttach {
     Attached;
     // Not the virtio device that was asked for.
@@ -104,12 +113,11 @@ must_use variant VirtioPciAttach {
     // A device of this kind is attached already.
     Taken;
     // No usable modern interface.
-    Unusable;
-    // The platform does not map a structure.
-    Refused;
-    // A message was asked for, and the MSI-X capability is missing, broken or
-    // not mapped. Nothing is attached.
-    NoMessage;
+    Unusable(VirtioPciRefusal);
+    // The platform does not map this structure.
+    Refused(VirtioPciPart);
+    // A message was asked for and could not be set.
+    NoMessage(VirtioPciMessageCheck);
 }
 
 private inline fn virtio_pci_index(device: VirtioDevice) -> {0..<2 as usize} {
@@ -150,14 +158,24 @@ inline fn virtio_transport_modern(device: VirtioDevice) -> bool {
     return virtio_transport_present(device);
 }
 
+must_use variant VirtioPciMessageSet {
+    Set;
+    Unset(VirtioPciMessageCheck);
+}
+
 // Put `message` into the function's MSI-X table, unmasked. A refusal of the
 // table leaves the function as it was.
 private fn virtio_pci_message_set(pci: &PciDevice, message: &PciMessage)
-        -> bool {
+        -> VirtioPciMessageSet {
     match pci_msix_open(pci) {
-        PciMsixOpen::Missing => {}
+        PciMsixOpen::Missing => {
+            return VirtioPciMessageSet::Unset(VirtioPciMessageCheck::Missing);
+        }
         PciMsixOpen::Broken => {}
-        PciMsixOpen::Refused => {}
+        PciMsixOpen::Refused => {
+            return VirtioPciMessageSet::Unset(
+                VirtioPciMessageCheck::NotMapped);
+        }
         PciMsixOpen::Opened(mut table) => {
             match pci_msix_set(&table, VIRTIO_PCI_MESSAGE_ENTRY as usize,
                                message) {
@@ -166,32 +184,43 @@ private fn virtio_pci_message_set(pci: &PciDevice, message: &PciMessage)
                     match pci_msix_unmask(
                             &table, VIRTIO_PCI_MESSAGE_ENTRY as usize) {
                         PciMsixEntry::OutOfRange => {}
-                        PciMsixEntry::Done => { return true; }
+                        PciMsixEntry::Done => {
+                            return VirtioPciMessageSet::Set;
+                        }
                     }
                 }
             }
         }
     }
-    return false;
+    // Also a table without the entry, which no opened table is.
+    return VirtioPciMessageSet::Unset(VirtioPciMessageCheck::Broken);
 }
 
 private fn virtio_pci_open(phase: borrow BootPhase[boot], device: VirtioDevice,
                            pci: &PciDevice, layout: &VirtioPciLayout,
                            signal: VirtioPciSignal) -> VirtioPciAttach {
     let common = match virtio_pci_common_open(layout) {
-        DeviceWindowResult::Refused => { return VirtioPciAttach::Refused; }
+        DeviceWindowResult::Refused => {
+            return VirtioPciAttach::Refused(VirtioPciPart::Common);
+        }
         DeviceWindowResult::Opened(window) => { window }
     };
     let notify = match virtio_pci_notify_open(layout) {
-        VirtioPciNotifyResult::Refused => { return VirtioPciAttach::Refused; }
+        VirtioPciNotifyResult::Refused => {
+            return VirtioPciAttach::Refused(VirtioPciPart::Notify);
+        }
         VirtioPciNotifyResult::Opened(opened) => { opened }
     };
     let isr = match virtio_pci_isr_open(layout) {
-        DeviceWindowResult::Refused => { return VirtioPciAttach::Refused; }
+        DeviceWindowResult::Refused => {
+            return VirtioPciAttach::Refused(VirtioPciPart::Isr);
+        }
         DeviceWindowResult::Opened(window) => { window }
     };
     let config = match virtio_pci_config_open(layout) {
-        DeviceWindowResult::Refused => { return VirtioPciAttach::Refused; }
+        DeviceWindowResult::Refused => {
+            return VirtioPciAttach::Refused(VirtioPciPart::Config);
+        }
         DeviceWindowResult::Opened(window) => { window }
     };
     // The message comes from the same function as the structures.
@@ -199,10 +228,12 @@ private fn virtio_pci_open(phase: borrow BootPhase[boot], device: VirtioDevice,
     match signal {
         VirtioPciSignal::Polled => {}
         VirtioPciSignal::Message(mut message) => {
-            if (virtio_pci_message_set(pci, &message) == false) {
-                return VirtioPciAttach::NoMessage;
+            match virtio_pci_message_set(pci, &message) {
+                VirtioPciMessageSet::Unset(check) => {
+                    return VirtioPciAttach::NoMessage(check);
+                }
+                VirtioPciMessageSet::Set => { with_message = 1; }
             }
-            with_message = 1;
         }
     }
     // Its registers answer, it may read and write memory (the queues), and it
@@ -240,8 +271,8 @@ fn virtio_pci_attach(phase: borrow BootPhase[boot], device: VirtioDevice,
         VirtioDevice::Block => {}
     }
     match virtio_pci_layout(&function, pci, config_bytes) {
-        VirtioPciLayoutResult::Incomplete => {
-            return VirtioPciAttach::Unusable;
+        VirtioPciLayoutResult::Incomplete(mut refusal) => {
+            return VirtioPciAttach::Unusable(refusal);
         }
         VirtioPciLayoutResult::Complete(mut layout) => {
             return virtio_pci_open(phase, device, pci, &layout, signal);

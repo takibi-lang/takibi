@@ -1,0 +1,76 @@
+// The mode of the one profile session (GitHub issues #497, #1315, #2934), which
+// kernel/kernel/profile_session.tkb runs. The word is private to this file, so
+// no other file stores a mode. A change that another writer may make at the
+// same time is a compare-and-swap here, so one of two racing writers owns a
+// start or a stop and the other is refused, with no lock, since DDB and the
+// sample interrupt cannot wait for one.
+//
+// A start that won its compare-and-swap holds a ProfileStartClaim while it
+// builds. No compare-and-swap here takes Starting away, so the mode is the
+// claim holder's to store, and the claim is linear: a start that returns
+// without ending it does not compile.
+//
+// Current limitations, which nothing here enforces:
+//
+// - That each transition is made by a compare-and-swap, or by the claim
+//   holder's store, is this file's.
+// - This file must stay outside `module prof` (kernel/kernel/profile.tkb): a
+//   member would see the private word.
+use "kernel/lib/atomic_word.tkb";
+
+// Starting: a start is building. Stopped: there are samples to dump. Every
+// core's interrupts read the mode, and /proc/takibi/profile prints its number.
+const PROFILE_MODE_IDLE: usize = 0;
+const PROFILE_MODE_SAMPLING: usize = 1;
+const PROFILE_MODE_STOPPED: usize = 2;
+const PROFILE_MODE_STARTING: usize = 3;
+private let mut profile_session_mode: AtomicWord;
+
+// The one start that is building.
+private linear view ProfileStartClaim;
+
+must_use variant ProfileStartClaimResult {
+    Busy;
+    Claimed(ProfileStartClaim);
+}
+
+inline fn profile_mode_now() -> usize {
+    return atomic_word_load(&profile_session_mode);
+}
+
+// From no session, or from a stopped one, which the new one discards.
+fn profile_mode_claim_start() -> ProfileStartClaimResult {
+    if (atomic_word_compare_exchange(&profile_session_mode, PROFILE_MODE_IDLE,
+                                     PROFILE_MODE_STARTING) == false &&
+        atomic_word_compare_exchange(&profile_session_mode, PROFILE_MODE_STOPPED,
+                                     PROFILE_MODE_STARTING) == false) {
+        return ProfileStartClaimResult::Busy;
+    }
+    return ProfileStartClaimResult::Claimed(view ProfileStartClaim);
+}
+
+// The buffers are made: sampling may read them.
+fn profile_mode_start_sampling(claim: sink ProfileStartClaim) {
+    atomic_word_store(&profile_session_mode, PROFILE_MODE_SAMPLING);
+}
+
+// The start failed.
+fn profile_mode_start_abandon(claim: sink ProfileStartClaim) {
+    atomic_word_store(&profile_session_mode, PROFILE_MODE_IDLE);
+}
+
+fn profile_mode_stop() -> bool {
+    return atomic_word_compare_exchange(&profile_session_mode, PROFILE_MODE_SAMPLING,
+                                        PROFILE_MODE_STOPPED);
+}
+
+// The samples have been printed. A start that is building is not touched:
+// neither compare-and-swap takes Starting. Sampling is tried first, since a
+// stop moves it to Stopped and nothing moves Stopped back.
+fn profile_mode_discard() {
+    if (atomic_word_compare_exchange(&profile_session_mode, PROFILE_MODE_SAMPLING,
+                                     PROFILE_MODE_IDLE) == false) {
+        atomic_word_compare_exchange(&profile_session_mode, PROFILE_MODE_STOPPED,
+                                     PROFILE_MODE_IDLE);
+    }
+}

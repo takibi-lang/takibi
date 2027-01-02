@@ -3,20 +3,21 @@
 """Run CPython on the QEMU kernel once and say what it still lacks (GitHub issue #2367).
 
 `make cpython-canary-qemu` boots the production kernel on the image of
-scripts/cpython_canary_image.py, types the two L1 commands of #1711 and the
-checks of kernel/tests/cpython/checks.py into its shell, and ends with a
-verdict:
+scripts/cpython_canary_image.py, types the two L1 commands of #1711, the
+checks of kernel/tests/cpython/checks.py and L2's app script into its shell,
+and ends with a verdict:
 
     python3 -B -c 'print(42)'
     python3 -B -m pip --version
     python3 -B /canary/checks.py
+    python3 -B /canary/app.py
 
 A command passes when it exits 0 and prints what it should. Passing or not,
 the report names every syscall number the kernel does not implement and every
 EINVAL and ENOSYS it answered.
 
-`--gate` is the same run without those lists, for kernelcheck-dma-qemu, so
-every land and CI run has it. Without QEMU's log the commands take about a
+`--gate` is the same run without those lists and without the app script, for
+kernelcheck-dma-qemu, so every land and CI run has it. Without QEMU's log the commands take about a
 quarter of the time.
 
 Where the answers come from. The numbers without an implementation come from
@@ -36,11 +37,15 @@ the staged tree (--host-only runs that alone). If it fails there too, the
 fault is in the image; if it passes, look at the kernel. That tree is the -L prefix,
 not a chroot: a path that is missing in it is looked up on the host.
 
+The checks fetch a page from a server that this runner has on the loopback
+(#2380). QEMU's user network shows that to the guest as 192.168.20.1.
+
 PYTHONDONTWRITEBYTECODE would do what -B does, but execve does not pass the
 environment yet (#2091).
 """
 
 import argparse
+import http.server
 import os
 from pathlib import Path
 import pty
@@ -49,11 +54,13 @@ import select
 import shlex
 import shutil
 import signal
+import socket
 import subprocess
 import sys
+import threading
 import time
 
-from cpython_canary_image import CHECKS_PATH
+from cpython_canary_image import APP_PATH, CHECKS_PATH
 import qemu_syscall_log
 import run_kernel_churn as churn
 from lease_wait import timed_out_waiting
@@ -74,12 +81,50 @@ L1_COMMANDS = (
 COMMANDS = L1_COMMANDS + (
     ("checks", ["python3", "-B", f"/{CHECKS_PATH}"], r"checks: ([0-9]+) of \1 ok"),
 )
+L2_COMMANDS = (
+    ("app", ["python3", "-B", f"/{APP_PATH}"], r"app: 10 of 10 runs, and the wheel imports"),
+)
 LAST_CALLS = 12
+LOOPBACK = "127.0.0.1"
+GUEST_SEES_LOOPBACK = "192.168.20.1"  # scripts/run_kernel_shell_qemu.sh's user network
+PAGE = "/usr/lib/libsqlite3.so.0"
+
+
+class HostPages(http.server.ThreadingHTTPServer):
+    """The staged tree's files, for the guest to compare with its own."""
+
+    def __init__(self, stage):
+        self.stage, self.asked = stage, []
+        super().__init__((LOOPBACK, 0), HostPagesHandler)
+        # Bound and not listening: a connect is refused, and no other program gets it.
+        self.closed = socket.socket()
+        self.closed.bind((LOOPBACK, 0))
+        threading.Thread(target=self.serve_forever, daemon=True).start()
+
+    def arguments(self):
+        """What checks.py takes, as the guest sees this machine."""
+        ports = (self.server_port, self.closed.getsockname()[1])
+        return [f"http://{GUEST_SEES_LOOPBACK}:{port}{PAGE}" for port in ports]
+
+    def problem(self):
+        """None when the page was asked for since the last call, or what was."""
+        asked, self.asked = self.asked, []
+        if (f"GET {PAGE} HTTP/1.1", 200) in asked:
+            return None
+        return f"exit status 0, but the host server was asked for {asked}"
+
+
+class HostPagesHandler(http.server.SimpleHTTPRequestHandler):
+    def __init__(self, request, client, server):
+        super().__init__(request, client, server, directory=server.stage)
+
+    def log_request(self, code="-", size="-"):
+        self.server.asked.append((self.requestline, int(code)))
 
 
 class Command:
-    def __init__(self, name, argv, expected=None):
-        self.name, self.argv, self.expected = name, argv, expected
+    def __init__(self, name, argv, expected=None, pages=None):
+        self.name, self.argv, self.expected, self.pages = name, argv, expected, pages
         self.line = shlex.join(argv)
 
     def problem(self, status, output):
@@ -89,7 +134,14 @@ class Command:
             return f"exit status {status}{signalled}"
         if self.expected and not re.search(rf"^{self.expected}$", output, re.M):
             return f"exit status 0, but no output line matches {self.expected!r}"
-        return None
+        return self.pages.problem() if self.pages else None
+
+
+def usual_commands(stage):
+    *first, (name, argv, expected) = COMMANDS
+    pages = HostPages(stage)
+    return [*(Command(*command) for command in first),
+            Command(name, argv + pages.arguments(), expected, pages)]
 
 
 class Outcome:
@@ -269,6 +321,7 @@ def spawn_guest(args, artifacts, log_path):
             "KERNEL_SHELL_EXT2_IMAGE": str(args.image),
             "KERNEL_QEMU_SHELL_SERIAL_PORT": str(port),
             "KERNEL_QEMU_SHELL_SKIP_NETWORK": "1",
+            "KERNEL_QEMU_SHELL_USER_NETWORK": "1",
             "KERNEL_QEMU_SHELL_LOG_OPTIONS": " ".join(log_options)})
         os.execvp("bash", ["bash", "scripts/run_kernel_shell_qemu.sh"])
     return Session(pid, terminal, label=LABEL), qemu_syscall_log.SyscallLog(log_path, probe)
@@ -358,7 +411,8 @@ def run_host(args, command, artifacts):
     try:
         result = subprocess.run(
             ["/bin/bash", str(REPO_ROOT / "scripts/qemu_user.sh"), "-strace", "-D", str(trace),
-             "-0", command.argv[0], "-L", str(args.stage), str(program), *command.argv[1:]],
+             "-0", command.argv[0], "-L", str(args.stage), str(program),
+             *(word.replace(GUEST_SEES_LOOPBACK, LOOPBACK) for word in command.argv[1:])],
             stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
             text=True, errors="replace", cwd=args.stage,
             env={"PATH": "/usr/local/bin:/usr/bin:/bin"},
@@ -483,7 +537,8 @@ def main():
         parser.error("every limit must be positive")
     commands = ([Command(f"run{index}", shlex.split(line))
                  for index, line in enumerate(args.run, 1)] or
-                [Command(*command) for command in COMMANDS])
+                usual_commands(args.stage) +
+                [Command(*command) for command in (() if args.gate else L2_COMMANDS)])
     if not all(command.argv and command.line.isascii() for command in commands):
         parser.error("--run takes an ASCII command")
 

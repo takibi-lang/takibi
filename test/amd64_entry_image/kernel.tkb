@@ -284,9 +284,9 @@ fn enter_window_program() {
     let root: PhysAddr = USER_ROOT_AT as PhysAddr;
     let leaf: PhysAddr = SECOND_LEAF_AT as PhysAddr;
     unsafe { mmu_activate_root(root, 1); }
-    unsafe { mmu_pte_write(leaf, 5, leaf_word(FRAME_A, UserProtection::Rx),
+    unsafe { mmu_pte_write(leaf, 5, user_leaf(FRAME_A, UserProtection::Rx),
                            USER_PAGE); }
-    unsafe { mmu_pte_write(leaf, 6, leaf_word(FRAME_B, UserProtection::RwXn),
+    unsafe { mmu_pte_write(leaf, 6, user_leaf(FRAME_B, UserProtection::RwXn),
                            USER_PAGE + 4096); }
     unsafe { window_step = 1; }
     enter_user_at(USER_PAGE, USER_PAGE + 2 * 4096);
@@ -920,9 +920,13 @@ fn frame_word(physical: usize) -> usize {
     return word_at(phys_to_kernel(physical as PhysAddr));
 }
 
+fn user_leaf(frame: usize, protection: UserProtection) -> UserLeaf {
+    return user_pte_leaf(frame as PhysAddr, user_pte_attributes(protection));
+}
+
 fn leaf_word(frame: usize, protection: UserProtection) -> usize {
-    return user_pte_compose(frame as PhysAddr,
-                            user_protection_pte_flags(protection));
+    let mut leaf_entry: UserLeaf = user_leaf(frame, protection);
+    return user_leaf_word(&leaf_entry);
 }
 
 // A build of the root of one process over pages that hold anything.
@@ -993,22 +997,22 @@ fn check_user_tables() {
           "the leaf table of a linked branch");
 
     // Each change below is seen at once, or a translation was kept.
-    unsafe { mmu_pte_write(leaf, 5, leaf_word(FRAME_A, UserProtection::RwXn),
+    unsafe { mmu_pte_write(leaf, 5, user_leaf(FRAME_A, UserProtection::RwXn),
                            USER_PAGE); }
     check(word_at(USER_PAGE) == 0xA1, "a new leaf does not reach its frame");
     word_put(USER_PAGE, 0xA2);
     check(frame_word(FRAME_A) == 0xA2, "a write through a leaf");
-    unsafe { mmu_pte_write(leaf, 5, leaf_word(FRAME_B, UserProtection::RwXn),
+    unsafe { mmu_pte_write(leaf, 5, user_leaf(FRAME_B, UserProtection::RwXn),
                            USER_PAGE); }
     check(word_at(USER_PAGE) == 0xB2, "a replaced leaf was not flushed");
     unsafe { mmu_pte_clear(leaf, 5, 1, USER_PAGE); }
     check(unsafe { mmu_pte_read(leaf, 5) } == 0, "a cleared leaf");
-    unsafe { mmu_pte_write(leaf, 5, leaf_word(FRAME_A, UserProtection::RwXn),
+    unsafe { mmu_pte_write(leaf, 5, user_leaf(FRAME_A, UserProtection::RwXn),
                            USER_PAGE); }
     check(word_at(USER_PAGE) == 0xA2, "a cleared leaf was not flushed");
 
     // To PROT_NONE and back: the frame stays, held inverted in between.
-    match unsafe { mmu_pte_reprotect(leaf, 5, user_pte_none_flags(), 1,
+    match unsafe { mmu_pte_reprotect(leaf, 5, user_pte_none_attributes(), 1,
                                      USER_PAGE) } {
         MmuPteReprotectResult::Absent => { fail("no entry to reprotect"); }
         MmuPteReprotectResult::Reprotected => {}
@@ -1016,26 +1020,21 @@ fn check_user_tables() {
     check(user_pte_physical(unsafe { mmu_pte_read(leaf, 5) }) as usize ==
           FRAME_A, "the frame of a PROT_NONE leaf");
     match unsafe { mmu_pte_reprotect(leaf, 5,
-            user_protection_pte_flags(UserProtection::R), 1, USER_PAGE) } {
+            user_pte_attributes(UserProtection::R), 1, USER_PAGE) } {
         MmuPteReprotectResult::Absent => { fail("no PROT_NONE entry"); }
         MmuPteReprotectResult::Reprotected => {}
     }
     check(unsafe { mmu_pte_read(leaf, 5) } ==
           leaf_word(FRAME_A, UserProtection::R), "the word of a read-only leaf");
     check(word_at(USER_PAGE) == 0xA2, "a reprotected leaf lost its frame");
-    match unsafe { mmu_pte_reprotect(leaf, 6, user_pte_none_flags(), 1,
+    match unsafe { mmu_pte_reprotect(leaf, 6, user_pte_none_attributes(), 1,
                                      USER_PAGE + 4096) } {
         MmuPteReprotectResult::Absent => {}
         MmuPteReprotectResult::Reprotected => { fail("an empty entry"); }
     }
 
-    // A word that asks to be writable, executable and global goes in neither
-    // executable nor global.
-    let asked: usize = leaf_word(FRAME_B, UserProtection::RwXn);
-    unsafe { mmu_pte_write(leaf, 5,
-        (asked & ~(0x8000000000000000 as usize)) | 0x100, USER_PAGE); }
-    check(unsafe { mmu_pte_read(leaf, 5) } == asked,
-          "a writable leaf stayed executable or global");
+    unsafe { mmu_pte_write(leaf, 5, user_leaf(FRAME_B, UserProtection::RwXn),
+                           USER_PAGE); }
 
     // Another leaf table under the same branch: the old one must not be
     // walked from a cache.
@@ -1044,7 +1043,7 @@ fn check_user_tables() {
     check(unsafe { mmu_user_leaf_physical(branch, 0) } == PhysAddr::None,
           "a removed branch holds a leaf table");
     let second: PhysAddr = SECOND_LEAF_AT as PhysAddr;
-    unsafe { mmu_pte_write(second, 5, leaf_word(FRAME_A, UserProtection::RwXn),
+    unsafe { mmu_pte_write(second, 5, user_leaf(FRAME_A, UserProtection::RwXn),
                            USER_PAGE); }
     unsafe { mmu_user_leaf_link(branch, 0, second); }
     check(word_at(USER_PAGE) == 0xA2, "a removed branch was not flushed");

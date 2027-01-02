@@ -3,5 +3,5 @@
 //
 // Current limitations (2026-12-24):
 // - One answer for every arm64 platform. A platform that gets a framebuffer
-//   needs a choice of its own here, and user_device_pte_flags an encoding.
+//   needs a choice of its own here, and user_device_leaf an encoding.
 use "kernel/drivers/video/framebuffer_absent.tkb";
