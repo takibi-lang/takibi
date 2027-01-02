@@ -2,11 +2,11 @@
   "date": "2027-01-02",
   "event": "incremental",
   "decision": "reuse",
-  "source_sha256": "f9cf6ce71c4b263582afee4bfdb2d40e6f4cab4d7717137f4f5a7e4b9f7ed315",
-  "workload": "Re-recorded by scripts/checkpoint_rebase.py after a rebase onto 84e3b306: this branch's review, rebound to the merged sources (upstream's record was 2027-01-02 incremental/reuse). Private fields are a claim on the bytes outside their file (GitHub issue #2987): the compiler's type checks refuse more programs; code generation and every kernel source are unchanged. No workload was run and no image was compared.",
+  "source_sha256": "a63e1acbd485f7f4d352e1c946a037c98e930f3d3dd02dd8d78e0358acc8b058",
+  "workload": "Re-recorded by scripts/checkpoint_rebase.py after a rebase onto bd88ec9d: this branch's review, rebound to the merged sources (upstream's record was 2027-01-02 incremental/reuse). No new measurement: pull request #2971 changes the precondition that rmdir checks before it releases a directory (kernel/fs/ext2/ext2.tkb) and one comment, and the Makefile gains a host test run. The release walk is the one that O_TRUNC and unlink use already. No storage, record, pool or allocation path is added or changed.",
   "evidence": [
     "docs/SPACE_REVIEW.md"
   ],
-  "assessment": "Reuse. No kernel image has other code or storage.",
+  "assessment": "Reuse. A small correction that leaves storage and allocation behavior unchanged.",
   "next_trigger": "A block device on the SoC's board (SD card or flash), smaller block caches for the riscv32 images, fewer stack runs there, a second hart, or another change that adds storage, an allocation class or a feature."
 }
