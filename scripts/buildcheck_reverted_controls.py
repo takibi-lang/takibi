@@ -107,6 +107,16 @@ private fn reverted_control_603(
             "            terminal_wake_owed_settle(owed);\n"),
         ("terminal-wake-owed-settle-callers: kernel/kernel/syscall.tkb",)))
 
+    # GitHub issue #633 (#2936): wait4 answers with the last reaped pid, read
+    # back, where it must answer with the pid its own reap took. Only the
+    # known-child question may read it. The reverted kernel's other edit puts
+    # back a writer of that word and is not needed here.
+    _, reaped, read_back = WINDOWS["633"]["check"][0]
+    cases.append((
+        "633: a wait4 that answers with the last reaped pid", syscall,
+        layout_replace_once(read(syscall), reaped, read_back),
+        ("wait4-last-reaped-callers: kernel/kernel/syscall.tkb",)))
+
     def judge(case, result):
         name, _, _, expected = case
         output = result.stdout + result.stderr

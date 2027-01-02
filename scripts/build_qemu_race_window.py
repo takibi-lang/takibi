@@ -22,7 +22,6 @@ import shutil
 import sys
 
 from layout_text import AnchorCountError, layout_replace_once
-from patch_reverted_control import CONTROLS
 
 
 FIXED_REASON = "an injected race window runs on a named core"
@@ -659,188 +658,42 @@ RACE_1339_MEET = (
 WINDOWS["1339-load-store"] = {
     "spin": None,
     "words": RACE_1339_MEET,
-    "check": [
+    # The claim does not take the sample count, so the start leaves it in the
+    # window's word before it asks.
+    "prepare": [
         ("kernel/profile_session.tkb",
+         "    let claim: ProfileStartClaim = match profile_mode_claim_start() {\n",
+         "    atomic_word_store(&race_1339_samples, samples);\n"
+         "    let claim: ProfileStartClaim = match profile_mode_claim_start() {\n"),
+    ],
+    "check": [
+        ("kernel/profile_mode.tkb",
          "    if (atomic_word_compare_exchange(&profile_session_mode, PROFILE_MODE_IDLE,\n"
          "                                     PROFILE_MODE_STARTING) == false &&\n"
          "        atomic_word_compare_exchange(&profile_session_mode, PROFILE_MODE_STOPPED,\n"
          "                                     PROFILE_MODE_STARTING) == false) {\n"
-         "        return ProfileStartResult::Busy;\n"
+         "        return ProfileStartClaimResult::Busy;\n"
          "    }\n",
          "    let race_window_mode: usize = atomic_word_load(&profile_session_mode);\n"
          "    if (race_window_mode != PROFILE_MODE_IDLE &&\n"
          "        race_window_mode != PROFILE_MODE_STOPPED) {\n"
-         "        return ProfileStartResult::Busy;\n"
+         "        return ProfileStartClaimResult::Busy;\n"
          "    }\n"
-         "    atomic_word_store(&race_1339_samples, samples);\n"
-         f"    if (samples == {TWO_WRITER_START.split()[2]}) {{ race_1339_meet(&race_1339_started); }}\n"
+         f"    if (atomic_word_load(&race_1339_samples) == {TWO_WRITER_START.split()[2]}) {{\n"
+         "        race_1339_meet(&race_1339_started);\n"
+         "    }\n"
          "    atomic_word_store(&profile_session_mode, PROFILE_MODE_STARTING);\n"),
-        ("kernel/profile_session.tkb",
-         "    if (atomic_word_compare_exchange(&profile_session_mode, PROFILE_MODE_SAMPLING,\n"
-         "                                     PROFILE_MODE_STOPPED) == false) {\n"
-         "        return false;\n"
-         "    }\n",
+        ("kernel/profile_mode.tkb",
+         "    return atomic_word_compare_exchange(&profile_session_mode, PROFILE_MODE_SAMPLING,\n"
+         "                                        PROFILE_MODE_STOPPED);\n",
          "    if (atomic_word_load(&profile_session_mode) != PROFILE_MODE_SAMPLING) {\n"
          "        return false;\n"
          "    }\n"
          f"    if (atomic_word_load(&race_1339_samples) == {TWO_STOPPER_START.split()[2]}) {{\n"
          "        race_1339_meet(&race_1339_stopped);\n"
          "    }\n"
-         "    atomic_word_store(&profile_session_mode, PROFILE_MODE_STOPPED);\n"),
-    ],
-}
-
-
-# GitHub issue #2181: a parent's reap clears an orphan's has_parent and then
-# sets its orphaned. In /lib/syscall-fixture's orphan check a child that exits
-# with status 118 outlives its parent, which its own parent then reaps. The
-# child is held at the start of its exit until the reaper has done the first
-# store, and the reaper holds before the second, still under the run lock. A
-# child that reads the pair in one hold of that lock waits, and exits as an
-# orphan.
-#
-# Each side waits for what the other has done, in race_2181_phase, not for a
-# time (GitHub issue #2502):
-#   the parent's exit waits until the child is held in its own (ARRIVED), so
-#     no reap can come first;
-#   a reaper, before it takes the run lock, asks the child to mask its
-#     interrupts and waits for that (ASKED, MASKED). A tick taken by the child
-#     after the first store would wait for the lock, and the reaper for it;
-#   the reaper's hold ends when the child has read the pair (READ). With the
-#     lock in use the child cannot read before the hold ends, so there it waits
-#     until the child has seen the first store (SAW_CLEAR), and then the usual
-#     62 ms for it to reach the lock.
-# The control's read runs here, still masked, and kernel_process_is_child
-# returns what it read.
-# A held child stays Running: the kernel does not preempt EL1. The limits only
-# end a boot whose window was missed; the hold is then not recorded, and the
-# boot reports "armed hold never ran".
-#
-# The reverted control, 2181-unlocked, needs no image of its own:
-# scripts/patch_reverted_control.py selects the read without the lock in this
-# same armed kernel, and the child then takes PID 1's exit.
-RACE_2181_STATUS = 118
-RACE_2181_PARENT_STATUS = 21
-RACE_2181_ARRIVED = 1
-RACE_2181_ASKED = 2
-RACE_2181_MASKED = 3
-RACE_2181_SAW_CLEAR = 4
-RACE_2181_READ = 5
-RACE_2181_LIMIT_SECONDS = 20
-RACE_2181_TAKE = (
-    "    let unlink_guard = process_run_lock();\n"
-    "    let taken = scheduled_process_exited_take(unlink_guard, child);\n")
-REVERTED_2181_UNLOCKED = CONTROLS["2181-unlocked"]
-RACE_2181_IS_CHILD = (
-    "fn kernel_process_is_child(current_authority: "
-    "borrow ProcessCurrent[current_process, current_phase]) -> bool {\n")
-RACE_2181_EXIT = (
-    "fn kernel_syscall_exit_current_process(current_authority: "
-    "ProcessCurrent[current_process, ProcessState::Running], asked: ProcessEnd) -> SyscallAction {\n")
-RACE_2181_MARK = (
-    "        process_family_set_orphaned(guard, &orphan.family_flags, true);\n")
-# The child reads and marks itself with no lock, as the control did before the
-# fields moved behind the run lock's guard (GitHub issue #2135), so it forges
-# one. The edits are statements, which the shared build can gate.
-RACE_2181_FORGE = (
-    "let race_2181_guard = unsafe { process_run_guard_forge_unlocked() };\n")
-RACE_2181_DISCARD = "process_run_guard_discard_unlocked(race_2181_guard);\n"
-RACE_2181_OWN = "scheduled_process_record_current({})"
-RACE_2181_HAS_PARENT = (
-    "process_family_has_parent(\n"
-    "                    &" + RACE_2181_OWN + ".family_flags)")
-RACE_2181_ORPHANED = (
-    "process_family_orphaned(\n"
-    "                    &" + RACE_2181_OWN + ".family_flags)")
-WINDOWS["2181"] = {
-    "spin": None,
-    "words": ("let mut race_2181_phase: AtomicWord;\n"
-              "let mut race_2181_child: AtomicWord;\n"
-              "let mut race_2181_pid: AtomicWord;\n"),
-    "check": [],
-    "prepare": [
-        ("kernel/process.tkb", RACE_2181_MARK,
-         "        // race window 2181 (scripts/build_qemu_race_window.py)\n"
-         "        if (process_state_kind(&orphan.state) == ProcessSlotState::Running &&\n"
-         "            syscall_status_shell_code(\n"
-         "                process_family_exit_status(guard, &orphan.family)) ==\n"
-         f"                {RACE_2181_STATUS}) {{\n"
-         f"            let mut race_2181_until: usize = {RACE_2181_SAW_CLEAR};\n"
-         f"            if (atomic_word_load(&test_reverted_control) == {REVERTED_2181_UNLOCKED}) {{\n"
-         f"                race_2181_until = {RACE_2181_READ};\n"
-         "            }\n"
-         "            let race_2181_start: u64 = counter_read();\n"
-         "            #[expect(wall_clock_hold, reason = \"an injected race window holds this core until its peer has read\")]\n"
-         "            while (atomic_word_load(&race_2181_phase) < race_2181_until &&\n"
-         f"                   counter_read() - race_2181_start < counter_frequency() * {RACE_2181_LIMIT_SECONDS}) {{ }}\n"
-         "            if (atomic_word_load(&race_2181_phase) >= race_2181_until) {\n"
-         "                let race_window_start: u64 = counter_read();\n"
-         "                #[expect(wall_clock_hold, reason = \"an injected race window holds this core for wall time\")]\n"
-         "                while (counter_read() - race_window_start <\n"
-         "                       (counter_frequency() >> 4)) {}\n"
-         "            }\n"
-         "        }\n" + RACE_2181_MARK),
-        ("kernel/process.tkb", RACE_2181_TAKE,
-         f"    if (atomic_word_load(&race_2181_phase) == {RACE_2181_ARRIVED}) {{\n"
-         f"        atomic_word_store(&race_2181_phase, {RACE_2181_ASKED});\n"
-         "    }\n"
-         "    let race_2181_asked: u64 = counter_read();\n"
-         "    #[expect(wall_clock_hold, reason = \"an injected race window holds this core until its peer has masked\")]\n"
-         f"    while (atomic_word_load(&race_2181_phase) == {RACE_2181_ASKED} &&\n"
-         f"           counter_read() - race_2181_asked < counter_frequency() * {RACE_2181_LIMIT_SECONDS}) {{ }}\n"
-         + RACE_2181_TAKE),
-        ("kernel/process.tkb", RACE_2181_IS_CHILD,
-         RACE_2181_IS_CHILD +
-         f"    if (atomic_word_load(&test_reverted_control) == {REVERTED_2181_UNLOCKED}) {{\n"
-         f"        if (atomic_word_load(&race_2181_phase) == {RACE_2181_READ} &&\n"
-         "            kernel_process_current_pid() == atomic_word_load(&race_2181_pid)) {\n"
-         "            return atomic_word_load(&race_2181_child) != 0;\n"
-         "        }\n"
-         "        return " + RACE_2181_HAS_PARENT.format("current_authority") + " ||\n"
-         "            " + RACE_2181_ORPHANED.format("current_authority") + ";\n"
-         "    }\n"),
-        # mark_holds counts only a loop that ends in `{}`: the 62 ms above,
-        # which run only after the child has done its part. Each pass of the
-        # child's wait reads the record again, through its lookup.
-        ("kernel/syscall.tkb", RACE_2181_EXIT,
-         RACE_2181_EXIT +
-         f"    if (syscall_status_shell_code(asked) == {RACE_2181_STATUS}) {{\n"
-         "        " + RACE_2181_FORGE +
-         "        process_family_set_exit_status(race_2181_guard,\n"
-         "            &" + RACE_2181_OWN.format("current_authority") + ".family, asked);\n"
-         "        " + RACE_2181_DISCARD +
-         "        atomic_word_store(&race_2181_pid, kernel_process_current_pid());\n"
-         f"        atomic_word_store(&race_2181_phase, {RACE_2181_ARRIVED});\n"
-         "        let race_2181_held: u64 = counter_read();\n"
-         "        #[expect(wall_clock_hold, reason = \"an injected race window holds this core until its peer asks\")]\n"
-         f"        while (atomic_word_load(&race_2181_phase) != {RACE_2181_ASKED} &&\n"
-         f"               counter_read() - race_2181_held < counter_frequency() * {RACE_2181_LIMIT_SECONDS}) {{ }}\n"
-         "        let race_2181_saved: usize = mutex_irq_save();\n"
-         f"        atomic_word_store(&race_2181_phase, {RACE_2181_MASKED});\n"
-         "        let race_2181_masked: u64 = counter_read();\n"
-         "        let mut race_2181_linked: bool = true;\n"
-         "        #[expect(wall_clock_hold, reason = \"an injected race window holds this core until its peer has stored\")]\n"
-         "        while (race_2181_linked &&\n"
-         f"               counter_read() - race_2181_masked < counter_frequency() * {RACE_2181_LIMIT_SECONDS}) {{\n"
-         "            race_2181_linked = " + RACE_2181_HAS_PARENT.format("current_authority") + ";\n"
-         "        }\n"
-         "        if (race_2181_linked == false) {\n"
-         f"            atomic_word_store(&race_2181_phase, {RACE_2181_SAW_CLEAR});\n"
-         f"            if (atomic_word_load(&test_reverted_control) == {REVERTED_2181_UNLOCKED}) {{\n"
-         "                let mut race_2181_answer: usize = 0;\n"
-         "                if (" + RACE_2181_HAS_PARENT.format("current_authority") + " ||\n"
-         "                    " + RACE_2181_ORPHANED.format("current_authority") + ") { race_2181_answer = 1; }\n"
-         "                atomic_word_store(&race_2181_child, race_2181_answer);\n"
-         f"                atomic_word_store(&race_2181_phase, {RACE_2181_READ});\n"
-         "            }\n"
-         "        }\n"
-         "        mutex_irq_restore(race_2181_saved);\n"
-         f"    }} else if (syscall_status_shell_code(asked) == {RACE_2181_PARENT_STATUS}) {{\n"
-         "        let race_2181_start: u64 = counter_read();\n"
-         "        #[expect(wall_clock_hold, reason = \"an injected race window holds this core until its peer has arrived\")]\n"
-         f"        while (atomic_word_load(&race_2181_phase) < {RACE_2181_ARRIVED} &&\n"
-         f"               counter_read() - race_2181_start < counter_frequency() * {RACE_2181_LIMIT_SECONDS}) {{ }}\n"
-         "    }\n"),
+         "    atomic_word_store(&profile_session_mode, PROFILE_MODE_STOPPED);\n"
+         "    return true;\n"),
     ],
 }
 
@@ -852,7 +705,7 @@ WINDOWS["2181"] = {
 # (KERNEL_QEMU_RACE_COMBINED in the Makefile). Every hold loop also records
 # that it ran, and the test root reports each selected window at the end of
 # the suite: "race-window NAME: armed hold ran" or "... never ran".
-SHARED_ARMED = ("603", "609", "633", "678", "651", "1211", "1517-admitted-drain", "2181")
+SHARED_ARMED = ("603", "609", "633", "678", "651", "1211", "1517-admitted-drain")
 SHARED_WORD_FILE = "kernel/reverted_control.tkb"
 SHARED_WORD_ANCHOR = "fn reverted_control_830_core0() -> bool {\n"
 SHARED_USE_ANCHOR = 'use "kernel/lib/execution_model.tkb";\n'

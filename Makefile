@@ -503,7 +503,8 @@ KERNEL_GC_LIST = --print-gc-sections > $@.gc-sections
 # few functions of kernel/arch/amd64/mm/table.tkb, mm/user_root.tkb and
 # kernel/syscall.tkb to publish the kernel's top table and run under a process
 # root (GitHub issue #2803); test/amd64_entry_image and
-# linux_user/amd64_tables drive the rest, until kernel/mm is linked.
+# linux_user/amd64_tables drive the rest, until kernel/mm is linked. The same
+# holds for mm/user_pte.tkb, which table.tkb names for its leaf type (#2828).
 KERNEL_UNUSED_EXEMPT := \
 	kernel/mm/device_window.tkb \
 	kernel/lib/private_syscall.tkb \
@@ -532,6 +533,7 @@ KERNEL_UNUSED_EXEMPT := \
 	kernel/arch/amd64/mm/phys_map.tkb \
 	kernel/arch/amd64/mm/table.tkb \
 	kernel/arch/amd64/mm/user_root.tkb \
+	kernel/arch/amd64/mm/user_pte.tkb \
 	kernel/arch/amd64/kernel/syscall.tkb \
 	kernel/tests/rpi5/gem_tx/fixture.tkb \
 	kernel/tests/rpi5/gem_tx/irq_fixture.tkb \
@@ -704,6 +706,7 @@ KERNEL_UNUSED_CHECKED := \
 	kernel/kernel/stall_probe.tkb \
 	kernel/kernel/test_driver_phase.tkb \
 	kernel/kernel/profile_samples.tkb \
+	kernel/kernel/profile_mode.tkb \
 	kernel/kernel/profile_session.tkb \
 	kernel/kernel/profile_timeline.tkb \
 	kernel/kernel/protocol_trace.tkb \
@@ -1562,6 +1565,25 @@ KERNEL_UTIL_LINUX_MISC_SHA256 := b04d1b39317348f03872bcafb5f5662d0e3f957b44469be
 KERNEL_UTIL_LINUX_MISC_APK := $(KERNEL_USER_BUILD_DIR)/$(notdir $(KERNEL_UTIL_LINUX_MISC_URL))
 KERNEL_TASKSET            := $(KERNEL_USER_BUILD_DIR)/taskset
 KERNEL_EXT2_FIXTURE_DIR  := $(KERNEL_DIR)/tests/ext2
+# GitHub issue #2676: the x86_64 builds of the BusyBox, BusyBox Extras and musl
+# packages above, for the AMD64 root and for the native host baseline. The
+# file names equal the aarch64 ones, so they are kept in their own directory.
+KERNEL_X86_64_USER_BUILD_DIR := $(KERNEL_USER_BUILD_DIR)/x86_64
+KERNEL_X86_64_BUSYBOX_URL := https://dl-cdn.alpinelinux.org/alpine/v3.24/main/x86_64/busybox-static-1.37.0-r35.apk
+KERNEL_X86_64_BUSYBOX_SHA256 := c20eb385b7b283b15141ffbe78c9bbe8684a6fda9c4a28f0c0a9052e1c46d8da
+KERNEL_X86_64_BUSYBOX_APK := $(KERNEL_X86_64_USER_BUILD_DIR)/$(notdir $(KERNEL_X86_64_BUSYBOX_URL))
+KERNEL_X86_64_BUSYBOX_STATIC := $(KERNEL_X86_64_USER_BUILD_DIR)/busybox-static
+KERNEL_X86_64_BUSYBOX_EXTRAS_URL := https://dl-cdn.alpinelinux.org/alpine/v3.24/main/x86_64/busybox-extras-1.37.0-r35.apk
+KERNEL_X86_64_BUSYBOX_EXTRAS_SHA256 := 3f2c6ed379e58ea4399b8de0551bc316eb0f29c89b3c6012d65b30e2cbd81638
+KERNEL_X86_64_BUSYBOX_EXTRAS_APK := $(KERNEL_X86_64_USER_BUILD_DIR)/$(notdir $(KERNEL_X86_64_BUSYBOX_EXTRAS_URL))
+KERNEL_X86_64_BUSYBOX_EXTRAS := $(KERNEL_X86_64_USER_BUILD_DIR)/busybox-extras
+KERNEL_X86_64_MUSL_URL := https://dl-cdn.alpinelinux.org/alpine/v3.24/main/x86_64/musl-1.2.6-r3.apk
+KERNEL_X86_64_MUSL_SHA256 := e142255d0fa397f14318996bc10378093dcc069dc3dd1b6818c8f28a789c21da
+KERNEL_X86_64_MUSL_APK := $(KERNEL_X86_64_USER_BUILD_DIR)/$(notdir $(KERNEL_X86_64_MUSL_URL))
+KERNEL_X86_64_MUSL_LOADER := $(KERNEL_X86_64_USER_BUILD_DIR)/ld-musl-x86_64.so.1
+KERNEL_X86_64_EXT2_IMAGE := $(KERNEL_X86_64_USER_BUILD_DIR)/ext2.img
+# The names in /bin that are hard links to busybox.static.
+KERNEL_X86_64_BUSYBOX_LINKS := busybox sh cat uname od echo ls ps dmesg mkdir rmdir rm mv cal nproc sleep
 KERNEL_EXT2_IMAGE        := $(KERNEL_USER_BUILD_DIR)/ext2.img
 KERNEL_LZ4_TKB           := kernel/lib/lz4.tkb kernel/lib/lz4_image.tkb
 KERNEL_SHELL_EXT2_IMAGE  := $(KERNEL_USER_BUILD_DIR)/ext2-shell.img
@@ -1800,7 +1822,9 @@ $(KERNEL_USER_BUILD_DIR):
 kernel-fixture-static-apk: $(KERNEL_BUSYBOX_APK)
 
 kernel-fixture-apks: kernel-fixture-static-apk $(KERNEL_BUSYBOX_EXTRAS_APK) \
-	$(KERNEL_MUSL_APK) $(KERNEL_UTIL_LINUX_MISC_APK) cpython-canary-packages
+	$(KERNEL_MUSL_APK) $(KERNEL_UTIL_LINUX_MISC_APK) cpython-canary-packages \
+	$(KERNEL_X86_64_BUSYBOX_APK) $(KERNEL_X86_64_BUSYBOX_EXTRAS_APK) \
+	$(KERNEL_X86_64_MUSL_APK)
 
 $(KERNEL_BUSYBOX_APK): | $(KERNEL_USER_BUILD_DIR)
 	scripts/fetch_pinned.sh $(KERNEL_BUSYBOX_URL) $(KERNEL_BUSYBOX_SHA256) $@
@@ -1848,7 +1872,7 @@ KERNEL_EXT2_EQ_OPS := $(KERNEL_DIR)/tests/ext2_eq/ops.eq
 KERNEL_EXT2_EQ_SH := $(KERNEL_USER_BUILD_DIR)/ext2-eq.sh
 $(KERNEL_EXT2_EQ_SH): $(KERNEL_EXT2_EQ_OPS) scripts/ext2_eq.py | $(KERNEL_USER_BUILD_DIR)
 	python3 scripts/ext2_eq.py gen-sh $< $@
-KERNEL_EXT2_IMAGES := $(KERNEL_EXT2_IMAGE) $(KERNEL_SHELL_EXT2_IMAGE)
+KERNEL_EXT2_IMAGES := $(KERNEL_EXT2_IMAGE) $(KERNEL_SHELL_EXT2_IMAGE) $(KERNEL_X86_64_EXT2_IMAGE)
 # This make's own process id (a $(shell) child's parent), in every temporary a
 # recipe writes beside its target. Two make levels building one stale target
 # must not share a temporary: one recipe's mv or truncate ran under the other's
@@ -2119,6 +2143,69 @@ $(KERNEL_SHELL_EXT2_IMAGE): $(KERNEL_EXT2_IMAGE) \
 	# the image's free blocks, so Linux refused every unprivileged write
 	# (exec ENOSPC). Takibi has no uid model and ignored the reserve.
 	tune2fs -r 0 $@.$(MAKE_PID).tmp >/dev/null
+	python3 scripts/ext2_fixed_times.py $@.$(MAKE_PID).tmp $(KERNEL_EXT2_FAKE_TIME)
+	e2fsck -fn $@.$(MAKE_PID).tmp >/dev/null
+	mv $@.$(MAKE_PID).tmp $@
+
+$(KERNEL_X86_64_USER_BUILD_DIR):
+	mkdir -p $@
+
+$(KERNEL_X86_64_BUSYBOX_APK): | $(KERNEL_X86_64_USER_BUILD_DIR)
+	scripts/fetch_pinned.sh $(KERNEL_X86_64_BUSYBOX_URL) $(KERNEL_X86_64_BUSYBOX_SHA256) $@
+
+$(KERNEL_X86_64_BUSYBOX_STATIC): $(KERNEL_X86_64_BUSYBOX_APK)
+	tar -xOzf $< bin/busybox.static > $@
+	chmod 0755 $@
+
+$(KERNEL_X86_64_BUSYBOX_EXTRAS_APK): | $(KERNEL_X86_64_USER_BUILD_DIR)
+	scripts/fetch_pinned.sh $(KERNEL_X86_64_BUSYBOX_EXTRAS_URL) $(KERNEL_X86_64_BUSYBOX_EXTRAS_SHA256) $@
+
+$(KERNEL_X86_64_BUSYBOX_EXTRAS): $(KERNEL_X86_64_BUSYBOX_EXTRAS_APK)
+	tar -xOzf $< bin/busybox-extras > $@
+	chmod 0755 $@
+
+$(KERNEL_X86_64_MUSL_APK): | $(KERNEL_X86_64_USER_BUILD_DIR)
+	scripts/fetch_pinned.sh $(KERNEL_X86_64_MUSL_URL) $(KERNEL_X86_64_MUSL_SHA256) $@
+
+$(KERNEL_X86_64_MUSL_LOADER): $(KERNEL_X86_64_MUSL_APK)
+	tar -xOzf $< lib/ld-musl-x86_64.so.1 > $@
+	chmod 0755 $@
+
+# GitHub issue #2676: the AMD64 root for an interactive boot (inittab.shell):
+# only the pinned programs and /etc. No kernel reads it yet.
+$(KERNEL_X86_64_EXT2_IMAGE): Makefile \
+	$(KERNEL_X86_64_BUSYBOX_STATIC) $(KERNEL_X86_64_BUSYBOX_EXTRAS) \
+	$(KERNEL_X86_64_MUSL_LOADER) $(KERNEL_EXT2_FIXTURE_DIR)/inittab.shell \
+	$(KERNEL_EXT2_FIXTURE_DIR)/restart.sh $(KERNEL_EXT2_FIXTURE_DIR)/passwd \
+	$(KERNEL_EXT2_FIXTURE_DIR)/group $(KERNEL_EXT2_FIXTURE_DIR)/hello.txt \
+	$(KERNEL_EXT2_FIXTURE_DIR)/index.html \
+	| $(KERNEL_X86_64_USER_BUILD_DIR)
+	rm -f $@.$(MAKE_PID).tmp
+	truncate -s 4194304 $@.$(MAKE_PID).tmp
+	mke2fs -q -t ext2 -b 1024 -I 128 -N 128 -O none -F -U 00000000-0000-0000-0000-000000000177 -E hash_seed=00000000-0000-0000-0000-000000000890 $@.$(MAKE_PID).tmp 4096
+	debugfs -w -R 'mkdir /etc' $@.$(MAKE_PID).tmp >/dev/null 2>&1
+	debugfs -w -R 'mkdir /bin' $@.$(MAKE_PID).tmp >/dev/null 2>&1
+	debugfs -w -R 'mkdir /lib' $@.$(MAKE_PID).tmp >/dev/null 2>&1
+	debugfs -w -R 'mkdir /dev' $@.$(MAKE_PID).tmp >/dev/null 2>&1
+	e2cp $(KERNEL_X86_64_BUSYBOX_STATIC) $@.$(MAKE_PID).tmp:/bin/busybox.static
+	debugfs -w -R 'set_inode_field /bin/busybox.static mode 0100755' $@.$(MAKE_PID).tmp >/dev/null 2>&1
+	e2cp $(KERNEL_X86_64_BUSYBOX_EXTRAS) $@.$(MAKE_PID).tmp:/bin/busybox-extras
+	debugfs -w -R 'set_inode_field /bin/busybox-extras mode 0100755' $@.$(MAKE_PID).tmp >/dev/null 2>&1
+	e2cp $(KERNEL_X86_64_MUSL_LOADER) $@.$(MAKE_PID).tmp:/lib/ld-musl-x86_64.so.1
+	debugfs -w -R 'set_inode_field /lib/ld-musl-x86_64.so.1 mode 0100755' $@.$(MAKE_PID).tmp >/dev/null 2>&1
+	e2cp $(KERNEL_EXT2_FIXTURE_DIR)/inittab.shell $@.$(MAKE_PID).tmp:/etc/inittab
+	e2cp $(KERNEL_EXT2_FIXTURE_DIR)/restart.sh $@.$(MAKE_PID).tmp:/etc/restart.sh
+	debugfs -w -R 'set_inode_field /etc/restart.sh mode 0100755' $@.$(MAKE_PID).tmp >/dev/null 2>&1
+	e2cp $(KERNEL_EXT2_FIXTURE_DIR)/passwd $@.$(MAKE_PID).tmp:/etc/passwd
+	e2cp $(KERNEL_EXT2_FIXTURE_DIR)/group $@.$(MAKE_PID).tmp:/etc/group
+	e2cp $(KERNEL_EXT2_FIXTURE_DIR)/hello.txt $@.$(MAKE_PID).tmp:/hello.txt
+	e2cp $(KERNEL_EXT2_FIXTURE_DIR)/index.html $@.$(MAKE_PID).tmp:/index.html
+	@set -e; for name in $(KERNEL_X86_64_BUSYBOX_LINKS); do \
+	    debugfs -w -R "link /bin/busybox.static /bin/$$name" $@.$(MAKE_PID).tmp >/dev/null 2>&1; \
+	done
+	debugfs -w -R 'set_inode_field /bin/busybox.static links_count '$$(($(words $(KERNEL_X86_64_BUSYBOX_LINKS)) + 1)) $@.$(MAKE_PID).tmp >/dev/null 2>&1
+	debugfs -w -R 'link /bin/busybox-extras /bin/httpd' $@.$(MAKE_PID).tmp >/dev/null 2>&1
+	debugfs -w -R 'set_inode_field /bin/busybox-extras links_count 2' $@.$(MAKE_PID).tmp >/dev/null 2>&1
 	python3 scripts/ext2_fixed_times.py $@.$(MAKE_PID).tmp $(KERNEL_EXT2_FAKE_TIME)
 	e2fsck -fn $@.$(MAKE_PID).tmp >/dev/null
 	mv $@.$(MAKE_PID).tmp $@
@@ -2763,7 +2850,7 @@ KERNEL_QEMU_RACE_WEEKLY := 603 609 651 638-no-consult
 # Armed on a land, with no reverted kernel in the list above it. None now.
 KERNEL_QEMU_RACE_ARMED_ONLY :=
 # GitHub issue #1802 (slice 4): armed in one shared kernel, not one each.
-KERNEL_QEMU_RACE_SHARED_ARMED := 603 609 633 678 651 1211 1517-admitted-drain 2181
+KERNEL_QEMU_RACE_SHARED_ARMED := 603 609 633 678 651 1211 1517-admitted-drain
 # GitHub issue #1802 (slice 5): these shared windows are armed together in
 # one boot, kernelcheck-race-window-603-qemu's armed run, which must report
 # every one's hold ran; their own lanes run only their reverted controls.
@@ -2771,7 +2858,7 @@ KERNEL_QEMU_RACE_SHARED_ARMED := 603 609 633 678 651 1211 1517-admitted-drain 21
 # (KERNEL_QEMU_RACE_WEEKLY).
 # 633's armed run is the churn and 1517's the probe-refusals runner, so
 # they stay separate.
-KERNEL_QEMU_RACE_COMBINED := 603,609,678,651,1211,2181
+KERNEL_QEMU_RACE_COMBINED := 603,609,678,651,1211
 # GitHub issue #1685: windows no lane boots, compiled only. With the three
 # lists above this names every window scripts/build_qemu_race_window.py
 # defines (scripts/check_race_window_builds.py), and race-window-objects
@@ -2780,7 +2867,7 @@ KERNEL_QEMU_RACE_COMBINED := 603,609,678,651,1211,2181
 # link and no QEMU.
 KERNEL_QEMU_RACE_COMPILE_ONLY := 638-zero-pid
 KERNEL_QEMU_RACE_ALL := $(sort $(KERNEL_QEMU_RACE_WINDOWS) $(KERNEL_QEMU_RACE_CONTROLS) $(KERNEL_QEMU_RACE_ARMED_ONLY) $(KERNEL_QEMU_RACE_COMPILE_ONLY) $(KERNEL_QEMU_RACE_SHARED_ARMED))
-KERNEL_QEMU_RACE_OBJECTS := $(foreach w,$(filter-out $(KERNEL_QEMU_RACE_SHARED_ARMED),$(KERNEL_QEMU_RACE_ALL)),$(KERNEL_QEMU_BUILD_DIR)/race-$(w)-armed-main.o) $(foreach w,$(filter-out $(KERNEL_QEMU_RACE_ARMED_ONLY) 1517-admitted-drain 2181 $(KERNEL_QEMU_RACE_WEEKLY),$(KERNEL_QEMU_RACE_ALL)),$(KERNEL_QEMU_BUILD_DIR)/race-$(w)-reverted-main.o) $(KERNEL_QEMU_BUILD_DIR)/race-shared-armed-main.o
+KERNEL_QEMU_RACE_OBJECTS := $(foreach w,$(filter-out $(KERNEL_QEMU_RACE_SHARED_ARMED),$(KERNEL_QEMU_RACE_ALL)),$(KERNEL_QEMU_BUILD_DIR)/race-$(w)-armed-main.o) $(foreach w,$(filter-out $(KERNEL_QEMU_RACE_ARMED_ONLY) 1517-admitted-drain $(KERNEL_QEMU_RACE_WEEKLY),$(KERNEL_QEMU_RACE_ALL)),$(KERNEL_QEMU_BUILD_DIR)/race-$(w)-reverted-main.o) $(KERNEL_QEMU_BUILD_DIR)/race-shared-armed-main.o
 KERNEL_QEMU_RACE_WINDOW_ELFS := $(foreach w,$(KERNEL_QEMU_RACE_WINDOWS),$(KERNEL_QEMU_BUILD_DIR)/kernel-race-$(w)-armed.elf $(KERNEL_QEMU_BUILD_DIR)/kernel-race-$(w)-reverted.elf) $(foreach w,$(KERNEL_QEMU_RACE_CONTROLS),$(KERNEL_QEMU_BUILD_DIR)/kernel-race-$(w)-reverted.elf) $(foreach w,$(KERNEL_QEMU_RACE_ARMED_ONLY),$(KERNEL_QEMU_BUILD_DIR)/kernel-race-$(w)-armed.elf) $(KERNEL_QEMU_BUILD_DIR)/kernel-race-shared-armed.elf
 KERNEL_QEMU_RACE_WEEKLY_ELFS := $(foreach w,$(KERNEL_QEMU_RACE_WEEKLY),$(KERNEL_QEMU_BUILD_DIR)/kernel-race-$(w)-reverted.elf)
 KERNEL_QEMU_LINK_LD      := $(KERNEL_DIR)/arch/arm64/boot/link_qemu.ld
@@ -3610,20 +3697,11 @@ _kernelcheck-stack-overflow-qemu:
 ## check the window exercises reverted, the boot must fail-stop with that
 ## check's activity. The reverted halves of KERNEL_QEMU_RACE_WEEKLY boot
 ## weekly (kernelcheck-reverted-boots-qemu, #2868).
-kernelcheck-race-window-qemu: kernelcheck-race-window-609-qemu kernelcheck-race-window-603-qemu kernelcheck-race-window-633-qemu kernelcheck-race-window-635-qemu kernelcheck-race-window-678-qemu kernelcheck-race-window-830-qemu kernelcheck-race-window-761-qemu
+kernelcheck-race-window-qemu: kernelcheck-race-window-603-qemu kernelcheck-race-window-633-qemu kernelcheck-race-window-635-qemu kernelcheck-race-window-678-qemu kernelcheck-race-window-830-qemu kernelcheck-race-window-761-qemu
 
 ## One lane per window, so an aggregate runs them side by side: each is
 ## two boots in sequence, and the two together as one lane were the
 ## aggregate's longest by far.
-kernelcheck-race-window-609-qemu: kernelbuild-check
-	@bash scripts/run_lane.sh $@ $(MAKE) _kernelcheck-race-window-609-qemu
-
-_kernelcheck-race-window-609-qemu:
-	@# GitHub issue #2181: a child that reads its parent link without the run
-	@# lock while its parent is reaped takes PID 1's exit; in this lane rather
-	@# than one of its own.
-	@bash scripts/run_line_locked.sh "$(KERNEL_CHECK_OUTPUT_LOCK)" env KERNEL_QEMU_RACE_WINDOW=2181-unlocked KERNEL_QEMU_RACE_WINDOW_ARMED=skip KERNEL_QEMU_RACE_WINDOW_REQUIRE_FAILURE=1 KERNEL_QEMU_RACE_WINDOW_SIGNATURE='^init: PID 1 exited unexpectedly status=118' KERNEL_QEMU_SERIAL_PORT=18557 KERNEL_QEMU_QMP_PORT=18558 KERNEL_QEMU_NETDEV_LOCAL_PORT=18559 KERNEL_QEMU_NETDEV_REMOTE_PORT=18560 bash scripts/run_kernel_race_window_qemutest.sh
-
 kernelcheck-race-window-603-qemu: kernelbuild-check
 	@bash scripts/run_lane.sh $@ $(MAKE) _kernelcheck-race-window-603-qemu
 
@@ -3868,8 +3946,8 @@ _load-qemu:
 
 ## cpython-canary-qemu / cpython-canary-image / cpython-canary-host: Alpine's
 ## CPython on the production QEMU kernel (#2367): run the two L1 commands of
-## #1711 and kernel/tests/cpython/checks.py, and report the syscalls the kernel
-## lacks, also when CPython fails. kernelcheck-dma-qemu runs the same commands
+## #1711, kernel/tests/cpython/checks.py and app.py, and report the syscalls the
+## kernel lacks, also when CPython fails. kernelcheck-dma-qemu runs all but app.py
 ## without that report, in every land and CI run. The -host target runs them
 ## under qemu-aarch64 user mode, which says whether the image itself works. The
 ## packages are cached outside the tree.
@@ -3879,7 +3957,7 @@ CPYTHON_CANARY_DIR := _build/cpython-canary
 CPYTHON_CANARY_IMAGE := $(CPYTHON_CANARY_DIR)/ext2.img
 CPYTHON_CANARY_KERNEL ?=
 CPYTHON_CANARY_FLAGS ?=
-$(CPYTHON_CANARY_IMAGE): scripts/cpython_canary_image.py scripts/cpython_canary_packages.mk kernel/tests/cpython/checks.py $(KERNEL_BUSYBOX_STATIC) $(KERNEL_THREAD_LINUX_ELF)
+$(CPYTHON_CANARY_IMAGE): scripts/cpython_canary_image.py scripts/cpython_canary_packages.mk kernel/tests/cpython/checks.py kernel/tests/cpython/app.py $(KERNEL_BUSYBOX_STATIC) $(KERNEL_THREAD_LINUX_ELF)
 	python3 scripts/cpython_canary_image.py --busybox $(KERNEL_BUSYBOX_STATIC) --thread-probe $(KERNEL_THREAD_LINUX_ELF) --out $@ --stage $(CPYTHON_CANARY_DIR)/stage
 .PHONY: cpython-canary-packages cpython-canary-image cpython-canary-host cpython-canary-qemu
 cpython-canary-packages:
@@ -4002,7 +4080,7 @@ KERNELCHECK_QEMU_LANES := kernelcheck-qemu kernelcheck-qemu-debug \
 	kernelcheck-oops-qemu kernelcheck-ddb-qemu \
 	kernelcheck-stack-overflow-qemu \
 	kernelcheck-alloc-rollback-qemu kernelcheck-uart-wake-qemu \
-	kernelcheck-affinity-gdb-qemu kernelcheck-race-window-609-qemu \
+	kernelcheck-affinity-gdb-qemu \
 	kernelcheck-race-window-603-qemu kernelcheck-race-window-633-qemu \
 	kernelcheck-race-window-635-qemu kernelcheck-race-window-678-qemu \
 	kernelcheck-race-window-830-qemu kernelcheck-race-window-761-qemu \

@@ -132,3 +132,7 @@ TlbShootdown fixed ReapLocal: only the form that asks nobody (variant localreap)
 TlbShootdown localreap ReapOpen: the reap that asks nobody sends no request
 TlbShootdown localreap ReapFlush: the reap that asks nobody sends no request
 TlbShootdown localreap ReapDone: the reap that asks nobody waits for no answer
+
+# The parent state in one word (#2935): only the control reap stores twice.
+ParentLink fixed SplitClear: only variant split clears the word before it marks the orphan
+ParentLink fixed SplitMark: only variant split marks the orphan in a second store

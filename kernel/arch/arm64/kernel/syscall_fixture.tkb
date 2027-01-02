@@ -29,8 +29,7 @@ use "kernel/arch/arm64/kernel/el0_mkdirat.tkb";
  *     once while they may still run. (A shell's `wait "$pid"` cannot check this:
  *     BusyBox ash reaps with wait4(-1) and maps statuses itself.)
  *   32 orphan: a child forks one that exits 118 and exits 21 itself; its own
- *     parent collects it by pid 200 ms later (GitHub issue #2181). On the
- *     shared race kernel window 2181 holds the 118 exit until that reap.
+ *     parent collects it by pid 200 ms later (GitHub issue #2181).
  *     Also a process that wakes a ppoll sleeper and exits on the same CPU
  *     with nobody to wait for it (GitHub issue #1768): the kernel must not
  *     hand its CPU over to the sleeper before the exit's reap is done.

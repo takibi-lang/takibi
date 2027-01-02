@@ -25,6 +25,10 @@ use "kernel/net/wire.tkb";
 // - SharedObject.refs and the descriptor-slot total
 //   that bounds it are protected by the same lock, by construction
 //   through private guarded_by(object_refcount_lock) declarations.
+//   So are a socket's name, its two options and its port_lent mark. The other
+//   fields that change (status_flags, socket_state, offset, the TCP record)
+//   are read with no lock somewhere, and have no clause: a pin gives a
+//   writable view of the object.
 //   guarded_ref requires the matching lock identity, so
 //   an unguarded read or write does not compile. Descriptor block pool
 //   mutation uses the pool guard. A table's chain, entries and limits are
@@ -751,6 +755,51 @@ private fn fd_entry_read(process: usize, fd: usize) -> FdEntry {
     return entry;
 }
 
+// GitHub issue #2621: the same, and a look at the object in the same hold, in which
+// no dup3 or close can take away the reference that the entry has. A look after the
+// hold found nothing when another thread had put a file in the place meanwhile, and
+// the descriptor seemed closed. The kind is Empty for an object that is not there.
+private fn fd_entry_live(process: usize, fd: usize) -> FdEntry {
+    let mut entry: FdEntry = { UnifiedFdKind::Empty, false, false, 0, 0 };
+    match fd_table_hold(process) {
+        FdTableHeld::Missing => {}
+        FdTableHeld::Held(table) => {
+            entry = fd_entry_of(region_pin_record(table.pin), fd);
+            entry.kind = fd_entry_object_kind(entry);
+            fd_table_hold_end(table);
+        }
+    }
+    return entry;
+}
+
+// An entry and its object, pinned in the hold that read the entry. The pin is
+// counted in the object's region, so it stays good after the hold.
+private fn fd_entry_pin(process: usize, fd: usize, entry: &mut FdEntry) -> FdEntryPinned {
+    match fd_table_hold(process) {
+        FdTableHeld::Missing => { return FdEntryPinned::None; }
+        FdTableHeld::Held(table) => {
+            *entry = fd_entry_of(region_pin_record(table.pin), fd);
+            let pinned: FdEntryPinned = fd_entry_pin_in(*entry);
+            fd_table_hold_end(table);
+            return pinned;
+        }
+    }
+}
+
+must_use variant FdEntryPinned {
+    None;
+    Object(exists pool: addr. exists object: usize. RegionPin(SharedObject)[pool, object]);
+}
+
+private fn fd_entry_pin_in(entry: FdEntry) -> FdEntryPinned {
+    if (entry.kind == UnifiedFdKind::Empty) { return FdEntryPinned::None; }
+    match object_pin_handle(&object_pool,
+            unified_object_handle_new(entry.object, entry.generation)) {
+        RegionPinned(SharedObject)::Stale => { return FdEntryPinned::None; }
+        RegionPinned(SharedObject)::Pinned(pin) => { return FdEntryPinned::Object(pin); }
+    }
+}
+
 // The object of a descriptor, when it is there and of the kind that the
 // entry says. GitHub issue #391: the (address, generation) pair is checked
 // by the pool before the record behind it is read; reading an address that
@@ -973,19 +1022,20 @@ struct SharedObject {
     writable: bool;
     socket_state: SocketState;
     // GitHub issue #2170: a socket's own name, zero until it has one. A
-    // connection has its listener's. Port 0 is no name. Written, with
-    // socket_state, under the refcount lock once a descriptor names the
-    // object, so that no two sockets take one port (socket_port_mask).
-    port: u16;
-    local_ip: [u8; 4];
+    // connection has its listener's. Port 0 is no name. Read and written under
+    // the refcount lock, which `guarded_by` asks for (GitHub issue #2135), so
+    // that no two sockets take one port (socket_port_mask). socket_state has
+    // no clause: unified_socket_state reads it with no lock.
+    private port: u16 guarded_by(object_refcount_lock);
+    private local_ip: [u8; 4] guarded_by(object_refcount_lock);
     // An AF_INET6 socket. Its one address is `::`, which takes IPv4 peers too
     // unless ipv6_only is set.
-    ipv6: bool;
-    ipv6_only: bool;
-    reuse_address: bool;
+    private ipv6: bool guarded_by(object_refcount_lock);
+    private ipv6_only: bool guarded_by(object_refcount_lock);
+    private reuse_address: bool guarded_by(object_refcount_lock);
     // GitHub issue #2379: connect chose the port, and gives it back when it
     // fails.
-    port_lent: bool;
+    private port_lent: bool guarded_by(object_refcount_lock);
     // The TCP record (kernel/net/tcp.tkb) of a connection, or of a listener
     // that listens, as the (address, generation) that its pool minted; zero
     // for none. The pool checks the pair on every use, so one that names a
@@ -2310,7 +2360,7 @@ private fn unified_stateless_is_open(process: usize, fd: usize, kind: UnifiedFdK
 // when the number names no live descriptor. A caller that matches on the
 // result names every kind, so a new kind cannot fall through unanswered.
 fn unified_fd_kind(process: usize, fd: usize) -> UnifiedFdKind {
-    return fd_entry_object_kind(fd_entry_read(process, fd));
+    return fd_entry_live(process, fd).kind;
 }
 
 // GitHub issue #391: Full has two causes now and they are both real
@@ -2589,9 +2639,9 @@ fn unified_process_fd_limit_configure(process: usize, soft: usize, hard: usize)
 }
 
 fn unified_socket_lookup(process: usize, fd: usize) -> UnifiedSocketResult {
-    let mut entry: FdEntry = fd_entry_read(process, fd);
+    let mut entry: FdEntry = fd_entry_live(process, fd);
     let mut handle: UnifiedObjectHandle = { entry.object, entry.generation };
-    if (fd_entry_object_kind(entry) == UnifiedFdKind::Socket) {
+    if (entry.kind == UnifiedFdKind::Socket) {
         return UnifiedSocketResult::Found(handle);
     }
     return UnifiedSocketResult::Missing;
@@ -2608,10 +2658,14 @@ fn unified_socket_create(place: sink FdPlace[number], nonblocking: bool, ipv6: b
                 RegionPinned(SharedObject)::Stale => { unified_fd_place_cancel(place); return UnifiedOpenResult::Full; }
             };
             let object: &mut SharedObject = region_pin_record(object_pin);
+            // No descriptor names the object yet. A look for a free port walks
+            // the objects themselves, so the name is written under its lock.
+            let guard = object_refcount_take();
             object.socket_state = SocketState::Created;
             let mut unnamed: SocketName = { 0, {0, 0, 0, 0}, ipv6, false };
-            socket_name_set(object, unnamed);
-            object.reuse_address = false;
+            socket_name_set(guard, object, unnamed);
+            guarded_ref(guard, object.reuse_address) = false;
+            object_refcount_give(guard);
             match unified_fd_install(place, handle.slot, handle.generation) {
                 UnifiedFdInstallResult::Invalid => {
                     unified_object_free(handle.slot, handle.generation);
@@ -2653,9 +2707,12 @@ fn unified_socket_accepted(place: sink FdPlace[number],
             let object: &mut SharedObject = region_pin_record(object_pin);
             object.transport_slot = transport_slot;
             object.transport_generation = transport_generation;
+            // As in unified_socket_create.
+            let guard = object_refcount_take();
             object.socket_state = SocketState::Connected;
-            socket_name_set(object, name);
-            object.reuse_address = reuse_address;
+            socket_name_set(guard, object, name);
+            guarded_ref(guard, object.reuse_address) = reuse_address;
+            object_refcount_give(guard);
             match unified_fd_install(place, handle.slot, handle.generation) {
                 UnifiedFdInstallResult::Invalid => {
                     unified_object_free(handle.slot, handle.generation);
@@ -2816,7 +2873,18 @@ must_use variant FdHeld { Missing; Held(FdHold[0]); }
 // `shared` says that the process has another thread. One alone needs no hold: no
 // one else can close its descriptor while it is in the call.
 fn unified_fd_hold(process: usize, fd: usize, shared: bool) -> FdHeld {
-    let mut entry: FdEntry = fd_entry_read(process, fd);
+    match fd_table_hold(process) {
+        FdTableHeld::Missing => { return FdHeld::Missing; }
+        FdTableHeld::Held(table) => {
+            let held: FdHeld = fd_hold_entry(fd_entry_of(region_pin_record(table.pin), fd), shared);
+            fd_table_hold_end(table);
+            return held;
+        }
+    }
+}
+
+// In the hold of the table, in which the entry keeps the file (#2621).
+private fn fd_hold_entry(entry: FdEntry, shared: bool) -> FdHeld {
     if (entry.kind == UnifiedFdKind::Empty) { return FdHeld::Missing; }
     let mut file: UnifiedObjectHandle = { entry.object, entry.generation };
     let mut none: bool = true;
@@ -3033,11 +3101,10 @@ private fn fd_replace_in(ctx: borrow &mut ProcessFdContext, old_fd: usize, new_f
 // generation. Close-on-exec is copied with the descriptor entry; kind,
 // inode and status flags come from the corresponding pinned object.
 fn unified_fd_snapshot(process: usize, fd: usize) -> UnifiedFdSnapshot {
-    let mut entry: FdEntry = fd_entry_read(process, fd);
-    match object_pin_handle(&object_pool,
-            unified_object_handle_new(entry.object, entry.generation)) {
-        RegionPinned(SharedObject)::Stale => { return UnifiedFdSnapshot::Missing; }
-        RegionPinned(SharedObject)::Pinned(object_pin) => {
+    let mut entry: FdEntry = { UnifiedFdKind::Empty, false, false, 0, 0 };
+    match fd_entry_pin(process, fd, &entry) {
+        FdEntryPinned::None => { return UnifiedFdSnapshot::Missing; }
+        FdEntryPinned::Object(object_pin) => {
             let object: &mut SharedObject = region_pin_record(object_pin);
             let found: bool = entry.kind != UnifiedFdKind::Empty && object.kind == entry.kind;
             let mut fields: UnifiedFdFields = {
@@ -3062,34 +3129,43 @@ fn unified_fd_status(process: usize, fd: usize) -> UnifiedFdStatus {
 // O_NONBLOCK of the open file, which every descriptor of it shares. The
 // refcount lock keeps one change of the flags from losing another.
 fn unified_fd_set_nonblocking(process: usize, fd: usize, on: bool) -> UnifiedFdResult {
-    let mut entry: FdEntry = fd_entry_read(process, fd);
-    return object_set_nonblocking(unified_object_handle_new(entry.object, entry.generation),
-                                  entry.kind, on);
+    let mut entry: FdEntry = { UnifiedFdKind::Empty, false, false, 0, 0 };
+    match fd_entry_pin(process, fd, &entry) {
+        FdEntryPinned::None => { return UnifiedFdResult::Invalid; }
+        FdEntryPinned::Object(object_pin) => {
+            let done: UnifiedFdResult =
+                object_set_nonblocking(region_pin_record(object_pin), entry.kind, on);
+            object_unpin(object_pin);
+            return done;
+        }
+    }
 }
 
 // For a socket that accept is about to give a descriptor.
 fn unified_unix_set_nonblocking(file: UnifiedObjectHandle) -> UnifiedFdResult {
-    return object_set_nonblocking(file, UnifiedFdKind::UnixSocket, true);
-}
-
-private fn object_set_nonblocking(file: UnifiedObjectHandle, kind: UnifiedFdKind, on: bool)
-        -> UnifiedFdResult {
     match object_pin_handle(&object_pool, file) {
         RegionPinned(SharedObject)::Stale => { return UnifiedFdResult::Invalid; }
         RegionPinned(SharedObject)::Pinned(object_pin) => {
-            let object: &mut SharedObject = region_pin_record(object_pin);
-            let guard = object_refcount_take();
-            let found: bool = kind != UnifiedFdKind::Empty && object.kind == kind;
-            if (found) {
-                object.status_flags = object.status_flags & ~FD_STATUS_NONBLOCK;
-                if (on) { object.status_flags = object.status_flags | FD_STATUS_NONBLOCK; }
-            }
-            object_refcount_give(guard);
+            let done: UnifiedFdResult =
+                object_set_nonblocking(region_pin_record(object_pin),
+                                       UnifiedFdKind::UnixSocket, true);
             object_unpin(object_pin);
-            if (found == false) { return UnifiedFdResult::Invalid; }
-            return UnifiedFdResult::Ok;
+            return done;
         }
     }
+}
+
+private fn object_set_nonblocking(object: borrow &mut SharedObject, kind: UnifiedFdKind, on: bool)
+        -> UnifiedFdResult {
+    let guard = object_refcount_take();
+    let found: bool = kind != UnifiedFdKind::Empty && object.kind == kind;
+    if (found) {
+        object.status_flags = object.status_flags & ~FD_STATUS_NONBLOCK;
+        if (on) { object.status_flags = object.status_flags | FD_STATUS_NONBLOCK; }
+    }
+    object_refcount_give(guard);
+    if (found == false) { return UnifiedFdResult::Invalid; }
+    return UnifiedFdResult::Ok;
 }
 
 fn unified_fd_set_close_on_exec(process: usize, fd: usize, value: bool)
@@ -3266,18 +3342,21 @@ struct SocketName {
 const SOCKET_PORT_FIRST: usize = 32768;
 const SOCKET_PORT_COUNT: usize = 28232;
 
-private fn socket_name_of(object: borrow &mut SharedObject) -> SocketName {
-    let mut name: SocketName = { object.port, {0, 0, 0, 0}, object.ipv6, object.ipv6_only };
-    slice_copy(name.ip as []u8, object.local_ip as []u8);
+private fn socket_name_of(guard: borrow GuardedFieldGuard[&object_refcount_lock],
+                          object: borrow &SharedObject) -> SocketName {
+    let mut name: SocketName = { guarded_ref(guard, object.port), {0, 0, 0, 0},
+        guarded_ref(guard, object.ipv6), guarded_ref(guard, object.ipv6_only) };
+    slice_copy(name.ip as []u8, guarded_ref(guard, object.local_ip) as []u8);
     return name;
 }
 
-private fn socket_name_set(object: borrow &mut SharedObject, name: SocketName) {
+private fn socket_name_set(guard: borrow GuardedFieldGuard[&object_refcount_lock],
+                           object: borrow &SharedObject, name: SocketName) {
     let mut given: SocketName = name;
-    object.port = given.port;
-    slice_copy(object.local_ip as []u8, given.ip as []u8);
-    object.ipv6 = given.ipv6;
-    object.ipv6_only = given.ipv6_only;
+    guarded_ref(guard, object.port) = given.port;
+    slice_copy(guarded_ref(guard, object.local_ip) as []u8, given.ip as []u8);
+    guarded_ref(guard, object.ipv6) = given.ipv6;
+    guarded_ref(guard, object.ipv6_only) = given.ipv6_only;
 }
 
 // Would one peer's address reach both? A socket for IPv6 alone meets only
@@ -3314,16 +3393,16 @@ private fn socket_port_mask(guard: borrow GuardedFieldGuard[&object_refcount_loc
                 match pinned {
                     RegionPinned(SharedObject)::Stale => {}
                     RegionPinned(SharedObject)::Pinned(pin) => {
-                        let object: &mut SharedObject = region_pin_record(pin);
-                        let port: usize = object.port as usize;
+                        let object: &SharedObject = region_pin_record(pin);
+                        let port: usize = guarded_ref(guard, object.port) as usize;
                         let bit: u64 = (port as u64) - (first as u64);
                         if (bit < 64 &&
                             object.kind == UnifiedFdKind::Socket &&
                             region_handle_address(handle) != own &&
                             port != 0 && port >= first &&
-                            (reuse && object.reuse_address &&
+                            (reuse && guarded_ref(guard, object.reuse_address) &&
                              object.socket_state != SocketState::Listening) == false &&
-                            socket_names_meet(socket_name_of(object), name)) {
+                            socket_names_meet(socket_name_of(guard, object), name)) {
                             mask = mask | ((1 as u64) << bit);
                         }
                         object_unpin(pin);
@@ -3380,19 +3459,20 @@ private fn socket_bind_locked(guard: borrow GuardedFieldGuard[&object_refcount_l
     if (object.kind == UnifiedFdKind::Socket &&
         object.socket_state == SocketState::Created) {
         let mut taken: SocketName = name;
-        taken.ipv6 = object.ipv6;
-        taken.ipv6_only = object.ipv6_only;
+        taken.ipv6 = guarded_ref(guard, object.ipv6);
+        taken.ipv6_only = guarded_ref(guard, object.ipv6_only);
         answer = UnifiedNameResult::InUse;
         if (taken.port == 0) {
             taken.port = socket_port_free(guard, handle.slot, taken, start);
             if (taken.port != 0) { answer = UnifiedNameResult::Ok; }
         } else if ((socket_port_mask(guard, handle.slot, taken.port as usize, taken,
-                                     object.reuse_address) & 1) == 0 &&
-                   (object.reuse_address || tcp_port_in_use(taken.port) == false)) {
+                                     guarded_ref(guard, object.reuse_address)) & 1) == 0 &&
+                   (guarded_ref(guard, object.reuse_address) ||
+                    tcp_port_in_use(taken.port) == false)) {
             answer = UnifiedNameResult::Ok;
         }
         if (answer == UnifiedNameResult::Ok) {
-            socket_name_set(object, taken);
+            socket_name_set(guard, object, taken);
             object.socket_state = SocketState::Bound;
         }
     }
@@ -3417,8 +3497,10 @@ fn unified_socket_listen(handle: UnifiedObjectHandle, start: usize)
                     answer = UnifiedNameResult::Ok;
                 } else if (object.socket_state == SocketState::Bound) {
                     answer = UnifiedNameResult::InUse;
-                    if ((socket_port_mask(guard, handle.slot, object.port as usize,
-                            socket_name_of(object), object.reuse_address) & 1) == 0) {
+                    if ((socket_port_mask(guard, handle.slot,
+                            guarded_ref(guard, object.port) as usize,
+                            socket_name_of(guard, object),
+                            guarded_ref(guard, object.reuse_address)) & 1) == 0) {
                         object.socket_state = SocketState::Listening;
                         answer = UnifiedNameResult::Ok;
                     }
@@ -3446,12 +3528,12 @@ fn unified_socket_view(handle: UnifiedObjectHandle) -> SocketViewResult {
     match object_pin_handle(&object_pool, handle) {
         RegionPinned(SharedObject)::Stale => {}
         RegionPinned(SharedObject)::Pinned(pin) => {
-            let object: &mut SharedObject = region_pin_record(pin);
+            let object: &SharedObject = region_pin_record(pin);
             if (object.kind == UnifiedFdKind::Socket) {
                 let mut facts: SocketView = {
-                    socket_name_of(object),
+                    socket_name_of(guard, object),
                     object.socket_state,
-                    object.reuse_address };
+                    guarded_ref(guard, object.reuse_address) };
                 answer = SocketViewResult::Found(facts);
             }
             object_unpin(pin);
@@ -3472,15 +3554,15 @@ fn unified_socket_option_set(handle: UnifiedObjectHandle, option: SocketOption, 
     match object_pin_handle(&object_pool, handle) {
         RegionPinned(SharedObject)::Stale => {}
         RegionPinned(SharedObject)::Pinned(pin) => {
-            let object: &mut SharedObject = region_pin_record(pin);
+            let object: &SharedObject = region_pin_record(pin);
             match option {
                 SocketOption::ReuseAddress => {
-                    object.reuse_address = on;
+                    guarded_ref(guard, object.reuse_address) = on;
                     answer = UnifiedNameResult::Ok;
                 }
                 SocketOption::Ipv6Only => {
-                    if (object.port == 0) {
-                        object.ipv6_only = on;
+                    if (guarded_ref(guard, object.port) == 0) {
+                        guarded_ref(guard, object.ipv6_only) = on;
                         answer = UnifiedNameResult::Ok;
                     }
                 }
@@ -3501,8 +3583,8 @@ fn unified_socket_connect_name(handle: UnifiedObjectHandle, name: SocketName, st
     match object_pin_handle(&object_pool, handle) {
         RegionPinned(SharedObject)::Stale => {}
         RegionPinned(SharedObject)::Pinned(pin) => {
-            let object: &mut SharedObject = region_pin_record(pin);
-            if (answer == UnifiedNameResult::Ok) { object.port_lent = true; }
+            let object: &SharedObject = region_pin_record(pin);
+            if (answer == UnifiedNameResult::Ok) { guarded_ref(guard, object.port_lent) = true; }
             else if (object.socket_state == SocketState::Bound) { answer = UnifiedNameResult::Ok; }
             object_unpin(pin);
         }
@@ -3525,11 +3607,12 @@ fn unified_socket_disconnect(handle: UnifiedObjectHandle, slot: usize, generatio
                 object.transport_slot = 0;
                 object.transport_generation = 0;
                 object.socket_state = SocketState::Bound;
-                if (object.port_lent) {
-                    let mut none: SocketName = { 0, {0, 0, 0, 0}, object.ipv6, object.ipv6_only };
-                    socket_name_set(object, none);
+                if (guarded_ref(guard, object.port_lent)) {
+                    let mut none: SocketName = { 0, {0, 0, 0, 0},
+                        guarded_ref(guard, object.ipv6), guarded_ref(guard, object.ipv6_only) };
+                    socket_name_set(guard, object, none);
                     object.socket_state = SocketState::Created;
-                    object.port_lent = false;
+                    guarded_ref(guard, object.port_lent) = false;
                 }
             }
             object_unpin(pin);
@@ -3606,9 +3689,9 @@ fn unified_socket_transport(handle: UnifiedObjectHandle) -> (usize, usize) {
 }
 
 fn unified_file_lookup(process: usize, fd: usize) -> UnifiedFileResult {
-    let mut entry: FdEntry = fd_entry_read(process, fd);
+    let mut entry: FdEntry = fd_entry_live(process, fd);
     let mut handle: UnifiedObjectHandle = { entry.object, entry.generation };
-    if (fd_entry_object_kind(entry) == UnifiedFdKind::OpenFile) {
+    if (entry.kind == UnifiedFdKind::OpenFile) {
         return UnifiedFileResult::Found(handle);
     }
     return UnifiedFileResult::Missing;
@@ -3633,9 +3716,9 @@ fn unified_file_inode(handle: UnifiedObjectHandle) -> usize {
 must_use variant UnifiedDirectoryResult { Missing; Found(UnifiedObjectHandle); }
 
 fn unified_directory_lookup(process: usize, fd: usize) -> UnifiedDirectoryResult {
-    let mut entry: FdEntry = fd_entry_read(process, fd);
+    let mut entry: FdEntry = fd_entry_live(process, fd);
     let mut handle: UnifiedObjectHandle = { entry.object, entry.generation };
-    if (fd_entry_object_kind(entry) == UnifiedFdKind::Directory) {
+    if (entry.kind == UnifiedFdKind::Directory) {
         return UnifiedDirectoryResult::Found(handle);
     }
     return UnifiedDirectoryResult::Missing;
