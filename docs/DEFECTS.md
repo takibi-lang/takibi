@@ -21,7 +21,7 @@ Each row records where it came from. The periods are not equally complete:
 
 | provenance | rows | dates | meaning |
 | --- | --- | --- | --- |
-| `audit` | 3518 | 2026-10-12 .. 2027-01-02 | a row of a session audit's defect table (complete from 2026-10-11) |
+| `audit` | 3519 | 2026-10-12 .. 2027-01-02 | a row of a session audit's defect table (complete from 2026-10-11) |
 | `issue+commit` | 485 | 2026-08-27 .. 2026-12-27 | reconstructed from a closed issue's Found-by and its closing commit only |
 | `intermittent` | 13 | 2026-09-29 .. 2026-12-09 | a live row of docs/KNOWN_INTERMITTENTS.md (cause not yet known) |
 | `wont-compile` | 11 | 2026-07-04 .. 2026-12-10 | a defect class of docs/wont-compile, enforced by the compiler |
@@ -83,7 +83,7 @@ every total and trend below leaves them out.
 | kernel | 875 |
 | linux_user | 28 |
 | model | 56 |
-| test | 615 |
+| test | 616 |
 | tooling | 721 |
 | docs | 129 |
 | hardware | 14 |
@@ -98,7 +98,7 @@ every total and trend below leaves them out.
 | type-error | 81 |
 | compiler-lint | 45 |
 | runtime-check | 11 |
-| test | 947 |
+| test | 948 |
 | qemu | 79 |
 | hardware | 69 |
 | review | 1922 |
@@ -112,7 +112,7 @@ every total and trend below leaves them out.
 | compiler lint | 34 |
 | model check | 74 |
 | build check | 903 |
-| test | 847 |
+| test | 848 |
 | none | 719 |
 
 ## Trends by month (counted rows)
@@ -127,7 +127,7 @@ every total and trend below leaves them out.
 | 2026-10 | 147 | 323 | 7 | 23 | 254 | 226 | 48 | 5 | 5 | 0 | 0 | 1038 |
 | 2026-11 | 89 | 165 | 10 | 20 | 127 | 138 | 26 | 0 | 20 | 0 | 0 | 595 |
 | 2026-12 | 419 | 296 | 9 | 13 | 194 | 326 | 39 | 6 | 11 | 0 | 0 | 1313 |
-| 2027-01 | 19 | 30 | 1 | 0 | 20 | 21 | 14 | 0 | 0 | 0 | 0 | 105 |
+| 2027-01 | 19 | 30 | 1 | 0 | 21 | 21 | 14 | 0 | 0 | 0 | 0 | 106 |
 
 ### Found by
 
@@ -139,7 +139,7 @@ every total and trend below leaves them out.
 | 2026-10 | 31 | 11 | 7 | 367 | 31 | 26 | 560 | 5 | 1038 |
 | 2026-11 | 31 | 3 | 2 | 225 | 2 | 0 | 332 | 0 | 595 |
 | 2026-12 | 16 | 24 | 2 | 305 | 32 | 31 | 902 | 1 | 1313 |
-| 2027-01 | 2 | 5 | 0 | 29 | 2 | 2 | 65 | 0 | 105 |
+| 2027-01 | 2 | 5 | 0 | 30 | 2 | 2 | 65 | 0 | 106 |
 
 ### Prevention rung
 
@@ -151,7 +151,7 @@ every total and trend below leaves them out.
 | 2026-10 | 157 | 7 | 33 | 355 | 280 | 206 | 1038 |
 | 2026-11 | 91 | 2 | 18 | 173 | 84 | 227 | 595 |
 | 2026-12 | 309 | 22 | 17 | 340 | 419 | 206 | 1313 |
-| 2027-01 | 13 | 1 | 0 | 13 | 49 | 29 | 105 |
+| 2027-01 | 13 | 1 | 0 | 13 | 50 | 29 | 106 |
 
 ## Root cause (rows written from 2026-12-11)
 
@@ -1604,3 +1604,4 @@ every total and trend below leaves them out.
 | D7618 | 2027-01-02 | tooling | the ext2 fixture image recipes copy files with e2cp and e2mkdir, which give an inode the uid and gid of the user who runs them, so each image differed by who built it | build check | #2994 |
 | D7619 | 2027-01-02 | tooling | e2cp gives a file the mode 0666 less the umask of the builder, so the files with no execute bit in the ext2 fixture images differed between builders | build check | #2994 |
 | D7620 | 2027-01-02 | worker-slip | a worker named a C compiler that is not installed, and the rest of its chained command ran with an unset evidence directory after the built images had been removed | none | #2994 |
+| D7621 | 2027-01-02 | test | a symlink fixture expected owner 0:0 of a file that debugfs had written, but the image files carry the uid of the account that built them | test | #2632,#2994 |
