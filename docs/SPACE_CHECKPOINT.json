@@ -1,12 +1,12 @@
 {
   "date": "2027-01-02",
   "event": "incremental",
-  "decision": "measured",
-  "source_sha256": "9857a52f65f3920ce7e1366709b052b4709d7f062e4047af7c4e627223bcf5d1",
-  "workload": "The terminal's poll wait queues (#2985) with rmdir of a grown directory (#2971) below it: linked test and production images of both platforms, origin/main 84e3b3069 against the two merges with their follow-up (scripts/space_delta.py). No boot was run for pool samples: no pool or record changes size.",
+  "decision": "reuse",
+  "source_sha256": "7bab92707e8b8375ce8719284c8f0b6f223100a78d20295fc45efeab3efbeb32",
+  "workload": "Re-recorded by scripts/checkpoint_rebase.py after a rebase onto cd53f339: this branch's review, rebound to the merged sources (upstream's record was 2027-01-02 incremental/measured). page_mapping_retain_count is private again (#2261): the #[test_only] ceiling probe retains through page_mapping_retain_physical; no production code path changes.",
   "evidence": [
-    "docs/TERMINAL_POLL_SPACE_2027-01-02.txt"
+    "docs/SPACE_REVIEW.md"
   ],
-  "assessment": "Adopt as the cost of the two changes. Production text grows by 2032 bytes (QEMU) and 2576 bytes (RPi5), data by 8 bytes. The new static storage is 224 bytes: 192 of the terminal's two wait queues and 32 of the words that record each kind of wake once. Production bss is 4096 bytes larger on QEMU and unchanged on RPi5, and usable_ram_start does not move.",
+  "assessment": "Reuse. No storage, allocation class or production call changes.",
   "next_trigger": "A block device on the SoC's board (SD card or flash), smaller block caches for the riscv32 images, fewer stack runs there, a second hart, or another change that adds storage, an allocation class or a feature."
 }
