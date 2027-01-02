@@ -229,7 +229,7 @@ fn host_open(mount: borrow &Ext2Mount, guard: borrow Ext2MutationGuard[&ext2_mut
                 HostSpan::Inside(copy) => { copy }
             };
             match ext2_syscall_open_leaf(mount, guard, parent, target,
-                                         true, false, truncate, 0x1A4) {
+                                         true, false, truncate, 0x1A4, 0) {
                 Ext2SyscallOpenResult::Errno(errno) => { return HostOpen::Errno(errno); }
                 Ext2SyscallOpenResult::Opened(inode) => { return HostOpen::Opened(inode); }
             }
@@ -253,7 +253,7 @@ fn host_leaf_op(mount: borrow &Ext2Mount, guard: borrow Ext2MutationGuard[&ext2_
                 HostSpan::Outside => { return LINUX_EINVAL; }
                 HostSpan::Inside(copy) => { copy }
             };
-            if (op == 0) { return ext2_syscall_mkdir(mount, guard, parent, target, 0x1ED); }
+            if (op == 0) { return ext2_syscall_mkdir(mount, guard, parent, target, 0x1ED, 0); }
             if (op == 1) { return ext2_syscall_rmdir(mount, guard, parent, target); }
             return ext2_syscall_unlink_errno(ext2_unlink_name(guard, mount, parent, target));
         }

@@ -4,16 +4,20 @@
 // (kernel/arch/@/kernel/user_stat.tkb): struct stat differs in size and in
 // its offsets from one architecture to the next.
 //
-// Current limitations (2026-12-27). Keep this list current as call sites
+// Current limitations (2027-01-01). Keep this list current as call sites
 // change; a limitation that goes stale is worse than none.
 // - Whole seconds only; the nanosecond fields of a record stay 0.
-// - No owner: every file answers uid 0 and gid 0.
+// - Only an ext2 file has an owner: every other one answers uid 0 and gid 0,
+//   where Linux has who made the pipe, socket or terminal and whose the
+//   process of a /proc directory is.
 
 struct SyscallStat {
     device: usize;
     inode: usize;
     mode: usize;
     links: usize;
+    uid: u32;
+    gid: u32;
     rdev: usize;
     size: usize;
     block_size: usize;
@@ -32,7 +36,8 @@ struct packed LinuxStatx {
     block_size: u32;
     unfilled_attributes: [u8; 8];
     links: u32;
-    unfilled_owner: [u8; 8];
+    uid: u32;
+    gid: u32;
     mode: u16;
     unfilled_spare: u16;
     inode: u64;
