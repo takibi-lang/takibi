@@ -1,12 +1,12 @@
 {
   "date": "2027-01-02",
   "event": "incremental",
-  "decision": "reuse",
-  "source_sha256": "0e8a77e6c8485f3acc5995fb13765df01df7b154736a1466aafe64773c22d268",
-  "workload": "Re-recorded by scripts/checkpoint_rebase.py after a rebase onto 60102238: this branch's review, rebound to the merged sources (upstream's record was 2027-01-02 incremental/reuse). No new measurement: the production source changes are in the root Makefile, which now names the ext2 inode rewriter as an image prerequisite (#2994). The rewriter changes only owner and mode bytes of the fixture images: each keeps its size and block layout, read by comparing the images before and after. No compiler or kernel source changed, so no image size, allocation or stack figure can move.",
+  "decision": "measured",
+  "source_sha256": "d73b8e5186a54dcb8e094678cb6bea4ac9881dfd9cc6ad4cceefa8a935fe4b5a",
+  "workload": "Owners of 32 bits in the ext2 inode, fchown and fchownat, and set-id bits dropped by a writer.",
   "evidence": [
-    "docs/SPACE_REVIEW.md"
+    "docs/FILE_OWNERS_SPACE_2027-01-02.txt"
   ],
-  "assessment": "Reuse. The embedded fixture image keeps its length.",
+  "assessment": "One stat record grows by two words; no new storage or allocation class.",
   "next_trigger": "A block device on the SoC's board (SD card or flash), smaller block caches for the riscv32 images, fewer stack runs there, a second hart, or another change that adds storage, an allocation class or a feature."
 }
