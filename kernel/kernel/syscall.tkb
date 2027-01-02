@@ -14210,8 +14210,12 @@ private fn syscall_attributes_path_target(slot: borrow SyscallSlot[0],
         SyscallPathResult::Errno(errno) => { return SyscallAttributeTarget::Errno(errno); }
         SyscallPathResult::Empty => {
             if ((flags & LINUX_AT_EMPTY_PATH) == 0) { return SyscallAttributeTarget::Errno(LINUX_ENOENT); }
-            // The working directory is the root (getcwd).
-            if (dirfd == LINUX_AT_FDCWD) { return SyscallAttributeTarget::Inode(EXT2_ROOT_INODE); }
+            if (dirfd == LINUX_AT_FDCWD) {
+                let SyscallPathStart::Inode(working) = syscall_working_directory() else {
+                    SyscallPathStart::Errno(errno) => { return SyscallAttributeTarget::Errno(errno); }
+                };
+                return SyscallAttributeTarget::Inode(working);
+            }
             return syscall_attributes_fd_target(dirfd);
         }
         SyscallPathResult::Name(found) => { found }

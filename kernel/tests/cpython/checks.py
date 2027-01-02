@@ -156,7 +156,7 @@ def owners():
 
 
 WORKING = r"""
-import errno, os, subprocess, sys, threading
+import ctypes, errno, os, subprocess, sys, threading
 
 def asked(call, *arguments):
     try:
@@ -226,6 +226,10 @@ directory = os.open("gone", os.O_RDONLY | os.O_DIRECTORY)
 os.rmdir("gone")
 os.fchdir(directory)
 print(here())
+# An empty path with AT_EMPTY_PATH names the working directory itself.
+os.chdir(top + "/five")
+libc = ctypes.CDLL(None, use_errno=True)
+print(libc.utimensat(-100, b"", (ctypes.c_long * 4)(7, 0, 7, 0), 0x1000), int(os.stat(".").st_mtime))
 """
 # What Linux 6 prints for it on ext4.
 WORKING_PRINT = """\
@@ -245,6 +249,7 @@ ENOENT ENOENT ENOENT ENOENT ENOENT
 /
 /five []
 ENOENT
+0 7
 """
 
 
