@@ -958,7 +958,8 @@ private fn ext2_inode_parse(slot: borrow Ext2Slot[0], mount: borrow &Ext2Mount,
     if (file_type == 0x8000) { max_size = ext2_max_regular_file_size(); }
     if (file_type == 0x4000) { max_size = ext2_max_directory_size(); }
     if (mode == 0 || size > max_size ||
-        (file_type != 0x8000 && file_type != 0x4000 && file_type != 0xA000) ||
+        (file_type != 0x8000 && file_type != 0x4000 && file_type != 0xA000 &&
+         (file_type != EXT2_MODE_SOCKET || size != 0)) ||
         (file_type == 0x4000 &&
          (direct_block0 == 0 || direct_block0 >= mount.filesystem_blocks)) ||
         (file_type == 0x4000 && size > ext2_direct_file_size() &&
@@ -1039,7 +1040,7 @@ private fn ext2_directory_scan(slot: borrow Ext2Slot[0],
         Ext2InodeResult::Invalid => { return Ext2DirectoryScanResult::Invalid; }
         Ext2InodeResult::Inode(directory) => {
             let kind: usize = directory.mode & 0xF000;
-            if (kind == 0x8000) { return Ext2DirectoryScanResult::NotDirectory; }
+            if (kind == 0x8000 || kind == EXT2_MODE_SOCKET) { return Ext2DirectoryScanResult::NotDirectory; }
             if (kind != 0x4000 ||
                 directory.size < 8 || directory.size > ext2_max_directory_size()) {
                 return Ext2DirectoryScanResult::Invalid;
@@ -3525,7 +3526,8 @@ fn ext2_retirement_complete(retirement: sink Ext2Retirement[stored_inode],
 // The files whose last name unlink takes: regular ones, and symlinks, whose
 // inode or block goes with them.
 private inline fn ext2_mode_unlinks(mode: usize) -> bool {
-    return (mode & 0xF000) == 0x8000 || (mode & 0xF000) == 0xA000;
+    return (mode & 0xF000) == 0x8000 || (mode & 0xF000) == 0xA000 ||
+        (mode & 0xF000) == EXT2_MODE_SOCKET;
 }
 
 private fn ext2_retirement_release_with(
@@ -5627,14 +5629,29 @@ fn ext2_create_empty_file_in(guard: borrow Ext2MutationGuard[&ext2_mutation_lock
         -> Ext2CreateEmptyResult {
     let slot: Ext2Slot[0] = ext2_slot_acquire();
     let result: Ext2CreateEmptyResult = ext2_create_empty_file_in_with(guard, slot,
-            mount, directory_inode, name, permissions, owner);
+            mount, directory_inode, name, 0x8000, permissions, owner);
+    ext2_slot_release(slot);
+    return result;
+}
+
+// i_mode's type of a socket.
+const EXT2_MODE_SOCKET: usize = 0xC000;
+
+// GitHub issue #2384: the file that bind makes for an AF_UNIX socket's path. It has
+// an inode and never a block.
+fn ext2_create_socket_in(guard: borrow Ext2MutationGuard[&ext2_mutation_lock], mount: borrow &Ext2Mount, directory_inode: usize,
+                         name: borrow []const u8, permissions: usize, owner: u64)
+        -> Ext2CreateEmptyResult {
+    let slot: Ext2Slot[0] = ext2_slot_acquire();
+    let result: Ext2CreateEmptyResult = ext2_create_empty_file_in_with(guard, slot,
+            mount, directory_inode, name, EXT2_MODE_SOCKET, permissions, owner);
     ext2_slot_release(slot);
     return result;
 }
 
 private fn ext2_create_empty_file_in_with(guard: borrow Ext2MutationGuard[&ext2_mutation_lock], slot: borrow Ext2Slot[0],
         mount: borrow &Ext2Mount, directory_inode: usize, name: borrow []const u8,
-        permissions: usize, owner: u64)
+        kind: usize, permissions: usize, owner: u64)
         -> Ext2CreateEmptyResult {
     if (atomic_word_load(&ext2_fenced) != 0) { return Ext2CreateEmptyResult::Invalid; }
     match ext2_lookup_directory_with(slot, mount, directory_inode, name) {
@@ -5648,7 +5665,7 @@ private fn ext2_create_empty_file_in_with(guard: borrow Ext2MutationGuard[&ext2_
         Ext2InodeResult::Invalid => { return Ext2CreateEmptyResult::Invalid; }
         Ext2InodeResult::Inode(found) => { found }
     };
-    let mut made: Ext2NewInode = ext2_new_inode_in(slot, &parent, 0x8000, permissions, owner);
+    let mut made: Ext2NewInode = ext2_new_inode_in(slot, &parent, kind, permissions, owner);
     let inode_number: usize = match ext2_inode_pick(slot, mount) {
         Ext2BitmapClaimResult::Full => { return Ext2CreateEmptyResult::NoSpace; }
         Ext2BitmapClaimResult::Invalid => {

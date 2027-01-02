@@ -8,6 +8,7 @@ use "kernel/kernel/cpu_authority.tkb";
 use "kernel/lib/locked_cell.tkb";
 use "kernel/kernel/epoll_watch.tkb";
 use "kernel/kernel/pipe.tkb";
+use "kernel/kernel/unix_files.tkb";
 use "kernel/kernel/process_wait.tkb";
 use "kernel/kernel/ext2_file_position.tkb";
 use "kernel/kernel/file_lock.tkb";
@@ -134,9 +135,10 @@ enum UnifiedFdKind: u8 {
     // GitHub issue #1042: the two ends of a pipe (kernel/kernel/pipe.tkb).
     PipeRead;
     PipeWrite;
-    // GitHub issue #2384: one end of a socketpair, which is two pipes: it reads
-    // one and writes the other.
-    SocketPair;
+    // GitHub issue #2384: an AF_UNIX stream socket. It reads one pipe, which it
+    // has from the start and which says what the socket is now (PipeSocket), and
+    // once it is connected it writes another.
+    UnixSocket;
     // GitHub issue #2381: an epoll instance (kernel/kernel/epoll.tkb), in
     // pipe_address and pipe_generation.
     Epoll;
@@ -276,6 +278,12 @@ fn unified_fd_record_missing_uses() -> usize {
 // quantity, still exact, now that neither factor is a constant.
 struct FdSlotCount {
     private total: usize guarded_by(object_refcount_lock);
+    // GitHub issue #2384: the references that AF_UNIX sockets hold, to files that
+    // nobody has received yet and connections that nobody has accepted
+    // (kernel/kernel/unix_files.tkb). They have no descriptor slot.
+    private messages: usize guarded_by(object_refcount_lock);
+    // Those of them that are files of a sendmsg, for which there is a limit.
+    private passed: usize guarded_by(object_refcount_lock);
 }
 private let mut fd_slot_total: FdSlotCount;
 
@@ -1038,8 +1046,9 @@ struct SharedObject {
     // GitHub issue #1042: the pipe a PipeRead or PipeWrite end belongs to,
     // as the (address, generation) its pool minted. Written once, by
     // unified_pipe_end_create before the end is installed, and read by the
-    // descriptor lookup and by the release that closes the end. A SocketPair
-    // reads this one and writes the one in write_*, written as early.
+    // descriptor lookup and by the release that closes the end. A UnixSocket
+    // reads this one and writes the one in write_*, which are zero until it is
+    // connected (unified_unix_connected, under the refcount lock).
     pipe_address: usize;
     pipe_generation: usize;
     write_address: usize;
@@ -1241,11 +1250,158 @@ must_use variant UnifiedObjectReleaseResult { Invalid; StillHeld; Freed; }
 fn unified_object_retain(handle: UnifiedObjectHandle)
         -> UnifiedObjectRetainResult {
     let guard = object_refcount_take();
-    let bound = guarded_ref(guard, fd_slot_total.total);
+    let total = guarded_ref(guard, fd_slot_total.total);
+    let messages = guarded_ref(guard, fd_slot_total.messages);
     let result: UnifiedObjectRetainResult =
-        unified_object_retain_locked(guard, handle, bound);
+        unified_object_retain_locked(guard, handle, total + messages);
     object_refcount_give(guard);
     return result;
+}
+
+enum UnifiedMessageRetain { Ok; Missing; TooMany; }
+
+// GitHub issue #2384: a reference for an AF_UNIX socket to hold.
+fn unified_object_message_retain(handle: UnifiedObjectHandle) -> UnifiedMessageRetain {
+    let guard = object_refcount_take();
+    let answer: UnifiedMessageRetain = object_message_retain_locked(guard, handle);
+    object_refcount_give(guard);
+    return answer;
+}
+
+// The same for a file that sendmsg passes. TooMany when more than `most` wait
+// already, as Linux's too_many_unix_fds, which counts for each user where this
+// counts for all.
+fn unified_object_passed_retain(handle: UnifiedObjectHandle, most: usize) -> UnifiedMessageRetain {
+    let guard = object_refcount_take();
+    let passed = guarded_ref(guard, fd_slot_total.passed);
+    let mut answer: UnifiedMessageRetain = UnifiedMessageRetain::TooMany;
+    if (passed <= most) {
+        answer = object_message_retain_locked(guard, handle);
+        if (answer == UnifiedMessageRetain::Ok) { guarded_ref(guard, fd_slot_total.passed) = passed + 1; }
+    }
+    object_refcount_give(guard);
+    return answer;
+}
+
+private fn object_message_retain_locked(guard: borrow GuardedFieldGuard[&object_refcount_lock],
+                                        handle: UnifiedObjectHandle) -> UnifiedMessageRetain {
+    let messages = guarded_ref(guard, fd_slot_total.messages);
+    let total = guarded_ref(guard, fd_slot_total.total);
+    match unified_object_retain_locked(guard, handle, total + messages + 1) {
+        UnifiedObjectRetainResult::Invalid => { return UnifiedMessageRetain::Missing; }
+        UnifiedObjectRetainResult::Overflow => { return UnifiedMessageRetain::TooMany; }
+        UnifiedObjectRetainResult::Ok => {}
+    }
+    guarded_ref(guard, fd_slot_total.messages) = messages + 1;
+    return UnifiedMessageRetain::Ok;
+}
+
+// Gives such a reference back, `passed` for one of unified_object_passed_retain.
+// No lock may be held: it can be the last one.
+fn unified_object_message_release(handle: UnifiedObjectHandle, passed: bool) {
+    let mut cleanup = ext2_inode_cleanup_begin(0);
+    match unified_object_release_in(cleanup, handle) {
+        UnifiedObjectReleaseResult::Invalid => {}
+        UnifiedObjectReleaseResult::StillHeld => {}
+        UnifiedObjectReleaseResult::Freed => {}
+    }
+    ext2_inode_cleanup_defer(cleanup);
+    let guard = object_refcount_take();
+    let messages = guarded_ref(guard, fd_slot_total.messages);
+    if (messages != 0) { guarded_ref(guard, fd_slot_total.messages) = messages - 1; }
+    let waiting = guarded_ref(guard, fd_slot_total.passed);
+    if (passed && waiting != 0) { guarded_ref(guard, fd_slot_total.passed) = waiting - 1; }
+    object_refcount_give(guard);
+}
+
+// ---- The pages of files of kernel/kernel/unix_files.tkb ----
+
+fn unified_files_file(page: usize, index: usize) -> UnifiedObjectHandle {
+    let (slot, generation) = unix_page_file(page, index);
+    return unified_object_handle_new(slot, generation);
+}
+
+// Puts a file, with the reference that the caller took, in the page. False when
+// it is full.
+fn unified_files_add(page: usize, file: UnifiedObjectHandle) -> bool {
+    return unix_page_add(page, (file.slot, file.generation));
+}
+
+// A reference for each file of a copied page. What has none left the page.
+fn unified_files_retain(page: usize) {
+    if (page == 0) { return; }
+    let count: usize = unix_page_count(page);
+    for index: usize in 0..<UNIX_FILES_MAX {
+        if (index >= count) { return; }
+        if (unified_object_message_retain(unified_files_file(page, index)) != UnifiedMessageRetain::Ok) {
+            unix_page_shorten(page, index);
+            return;
+        }
+    }
+}
+
+// A connection for accept, with the reference that the caller has. False when
+// there is no memory for it.
+fn unified_connection_push(owner: borrow PipeOwner[p, pipe], peer: UnifiedObjectHandle) -> bool
+        !{allocates} {
+    return pipe_accept_push(owner, (peer.slot, peer.generation));
+}
+
+must_use variant UnifiedConnectionPop { Empty; File(UnifiedObjectHandle); }
+
+fn unified_connection_pop(owner: borrow PipeOwner[p, pipe]) -> UnifiedConnectionPop {
+    match pipe_accept_pop(owner) {
+        UnixFilesPop::Empty => { return UnifiedConnectionPop::Empty; }
+        UnixFilesPop::File(file) => {
+            let (slot, generation) = file;
+            return UnifiedConnectionPop::File(unified_object_handle_new(slot, generation));
+        }
+    }
+}
+
+// Pages whose files are to be released, and whether a CPU is at it.
+struct UnixDropped {
+    first: usize;
+    busy: bool;
+}
+private let mut unix_dropped: LockedCell(UnixDropped);
+
+// Releases the files of the page `first` and of those behind it; 0 for none. The
+// last reference of a socket can drop a list of its own, and so on, so this does
+// not release inside of a release: such a list is left to the call that is at it.
+// No lock may be held, since closing a file takes some.
+fn unified_files_drop(first: usize) {
+    if (first == 0) { return; }
+    let last: usize = unix_pages_last(first);
+    let guard = locked_cell_take(&unix_dropped);
+    let waiting: &mut UnixDropped = locked_cell_record(guard, &unix_dropped);
+    unix_page_join(last, waiting.first);
+    waiting.first = first;
+    let busy: bool = waiting.busy;
+    waiting.busy = true;
+    locked_cell_give(&unix_dropped, guard);
+    if (busy) { return; }
+    while (true) {
+        let page: usize = unix_dropped_next();
+        if (page == 0) { return; }
+        let count: usize = unix_page_count(page);
+        let passed: bool = unix_page_passed(page);
+        for index: usize in 0..<UNIX_FILES_MAX {
+            if (index < count) { unified_object_message_release(unified_files_file(page, index), passed); }
+        }
+        unix_page_free(page);
+    }
+}
+
+// The next page to release, or 0, and then nobody is at it any more.
+private fn unix_dropped_next() -> usize {
+    let guard = locked_cell_take(&unix_dropped);
+    let waiting: &mut UnixDropped = locked_cell_record(guard, &unix_dropped);
+    let page: usize = waiting.first;
+    if (page == 0) { waiting.busy = false; }
+    else { waiting.first = unix_page_next(page); }
+    locked_cell_give(&unix_dropped, guard);
+    return page;
 }
 
 // Boundary probes deliberately ask whether a chosen historical limit is
@@ -1379,9 +1535,15 @@ private fn unified_object_release_in(cleanup: borrow mut Ext2InodeCleanup[scope]
     // object is gone. Read before the release, since the release frees the
     // record; written once at creation, so it cannot change in between.
     let (kind, pipe_address, pipe_generation) = unified_object_pipe_of(handle, false);
-    let (same_kind, write_address, write_generation) = unified_object_pipe_of(handle, true);
+    let mut written: (usize, usize) = (0, 0);
     let locked: usize = unified_object_file_inode(handle);
+    let locker: usize = handle.generation;
     let guard = object_refcount_take();
+    if (kind == UnifiedFdKind::UnixSocket) {
+        // A connect in another thread can have given it its pipe to write until now.
+        let (same_kind, address, generation) = unified_object_pipe_of(handle, true);
+        written = (address, generation);
+    }
     let result: UnifiedObjectReleaseResult =
         unified_object_release_locked(guard, cleanup, handle);
     object_refcount_give(guard);
@@ -1398,7 +1560,7 @@ private fn unified_object_release_in(cleanup: borrow mut Ext2InodeCleanup[scope]
                                kind == UnifiedFdKind::PipeRead);
             }
             // GitHub issue #2652: a flock goes with the last copy.
-            if (locked != 0) { file_lock_drop(handle.generation, file_lock_flock(locked)); }
+            if (locked != 0) { file_lock_drop(locker, file_lock_flock(locked)); }
             if (kind == UnifiedFdKind::Epoll) { epoll_close(pipe_address, pipe_generation); }
             // The peer's poll sees both gone at the second.
             if (kind == UnifiedFdKind::EventFd || kind == UnifiedFdKind::TimerFd) {
@@ -1408,9 +1570,12 @@ private fn unified_object_release_in(cleanup: borrow mut Ext2InodeCleanup[scope]
             if (kind == UnifiedFdKind::PtyMaster || kind == UnifiedFdKind::PtySlave) {
                 pipe_terminal_close(pipe_address, pipe_generation, kind == UnifiedFdKind::PtyMaster);
             }
-            if (kind == UnifiedFdKind::SocketPair) {
-                pipe_end_close(pipe_address, pipe_generation, true);
-                pipe_end_close(write_address, write_generation, false);
+            if (kind == UnifiedFdKind::UnixSocket) {
+                let (write_address, write_generation) = written;
+                pipe_name_forget(pipe_address, pipe_generation);
+                let left: usize = pipe_socket_close(pipe_address, pipe_generation);
+                if (write_address != 0) { pipe_end_close(write_address, write_generation, false); }
+                unified_files_drop(left);
             }
             return UnifiedObjectReleaseResult::Freed;
         }
@@ -1443,7 +1608,7 @@ fn unified_object_flock(handle: UnifiedObjectHandle) -> UnifiedFlockResult {
 }
 
 // An object's kind and, for a pipe end, its pipe; (Empty, 0, 0) when stale. A
-// SocketPair has one to read and one to write.
+// UnixSocket has one to read and, connected, one to write.
 private fn unified_object_pipe_of(handle: UnifiedObjectHandle, write: bool)
         -> (UnifiedFdKind, usize, usize) {
     match object_pin_handle(&object_pool, handle) {
@@ -1453,9 +1618,11 @@ private fn unified_object_pipe_of(handle: UnifiedObjectHandle, write: bool)
             let kind: UnifiedFdKind = object.kind;
             let mut address: usize = object.pipe_address;
             let mut generation: usize = object.pipe_generation;
-            if (write && kind == UnifiedFdKind::SocketPair) {
+            if (write && kind == UnifiedFdKind::UnixSocket) {
                 address = object.write_address;
                 generation = object.write_generation;
+                // A connect in another thread is at it: none yet.
+                if (generation == 0) { address = 0; }
             }
             object_unpin(pin);
             return (kind, address, generation);
@@ -2216,7 +2383,7 @@ private fn unified_object_alloc_blocking(kind: UnifiedFdKind, nonblocking: bool)
     let mut flags: u32 = match kind {
         UnifiedFdKind::Terminal => { FD_STATUS_RDWR }
         UnifiedFdKind::Socket => { FD_STATUS_RDWR }
-        UnifiedFdKind::SocketPair => { FD_STATUS_RDWR }
+        UnifiedFdKind::UnixSocket => { FD_STATUS_RDWR }
         UnifiedFdKind::Epoll => { FD_STATUS_RDWR }
         UnifiedFdKind::EventFd => { FD_STATUS_RDWR }
         UnifiedFdKind::TimerFd => { FD_STATUS_RDWR }
@@ -2583,12 +2750,67 @@ fn unified_pipe_end_create(place: sink FdPlace[number], pipe_address: usize,
     return pipe_object_install(place, kind, (pipe_address, pipe_generation), (0, 0), nonblocking);
 }
 
-// GitHub issue #2384: one end of a socketpair, which reads the pipe `read` and
-// writes the pipe `write`, each an (address, generation). On anything but Ok the
-// caller still owns both pipe ends, as with unified_pipe_end_create.
-fn unified_socket_pair_end_create(place: sink FdPlace[number], read: (usize, usize),
+// GitHub issue #2384: an AF_UNIX socket, which reads the pipe `read` and, when it
+// is an end of a socketpair, writes the pipe `write`, each an (address,
+// generation). On anything but Ok the caller still owns both pipe ends, as with
+// unified_pipe_end_create.
+fn unified_unix_socket_create(place: sink FdPlace[number], read: (usize, usize),
                                   write: (usize, usize), nonblocking: bool) -> UnifiedOpenResult {
-    return pipe_object_install(place, UnifiedFdKind::SocketPair, read, write, nonblocking);
+    return pipe_object_install(place, UnifiedFdKind::UnixSocket, read, write, nonblocking);
+}
+
+// The same without a descriptor, for accept to take out of its listener's queue:
+// its one reference is that of a message. Full: there is no memory for it, and the
+// caller still owns both pipe ends.
+fn unified_unix_socket_queued(read: (usize, usize), write: (usize, usize)) -> UnifiedObjectResult {
+    let UnifiedObjectResult::Allocated(handle) =
+            unified_object_alloc_blocking(UnifiedFdKind::UnixSocket, false) else {
+        UnifiedObjectResult::Invalid => { return UnifiedObjectResult::Full; }
+        UnifiedObjectResult::Full => { return UnifiedObjectResult::Full; }
+    };
+    pipe_object_set(handle, read, write);
+    match unified_object_message_retain(handle) {
+        UnifiedMessageRetain::Ok => { return UnifiedObjectResult::Allocated(handle); }
+        UnifiedMessageRetain::Missing => {}
+        UnifiedMessageRetain::TooMany => {}
+    }
+    unified_object_free(handle.slot, handle.generation);
+    return UnifiedObjectResult::Full;
+}
+
+private fn pipe_object_set(handle: UnifiedObjectHandle, read: (usize, usize), write: (usize, usize)) {
+    match object_pin_handle(&object_pool, handle) {
+        RegionPinned(SharedObject)::Stale => {}
+        RegionPinned(SharedObject)::Pinned(pin) => {
+            let object: &mut SharedObject = region_pin_record(pin);
+            let (address, generation) = read;
+            let (write_address, write_generation) = write;
+            object.pipe_address = address;
+            object.pipe_generation = generation;
+            object.write_address = write_address;
+            object.write_generation = write_generation;
+            object.readable = true;
+            object.writable = true;
+            object_unpin(pin);
+        }
+    }
+}
+
+// connect(2) is done: the pipe that the socket writes from now on. The caller has
+// a hold on the file, whose last release closes that pipe's end.
+fn unified_unix_connected(file: UnifiedObjectHandle, write: (usize, usize)) {
+    let (address, generation) = write;
+    let guard = object_refcount_take();
+    match object_pin_handle(&object_pool, file) {
+        RegionPinned(SharedObject)::Stale => {}
+        RegionPinned(SharedObject)::Pinned(pin) => {
+            let object: &mut SharedObject = region_pin_record(pin);
+            object.write_generation = generation;
+            object.write_address = address;
+            object_unpin(pin);
+        }
+    }
+    object_refcount_give(guard);
 }
 
 // GitHub issue #2381: a descriptor of an epoll instance, which the caller still
@@ -2701,10 +2923,10 @@ fn unified_fd_hold_end(hold: sink FdHold[0]) -> bool {
 private inline fn fd_hold_end(hold: sink FdHold[0]) {
 }
 
-// Is the open file one end of a socketpair?
-fn unified_object_is_pair(file: UnifiedObjectHandle) -> bool {
+// Is the open file an AF_UNIX socket?
+fn unified_object_is_unix(file: UnifiedObjectHandle) -> bool {
     let (kind, address, generation) = unified_object_pipe_of(file, false);
-    return kind == UnifiedFdKind::SocketPair;
+    return kind == UnifiedFdKind::UnixSocket;
 }
 
 // The pipe that a read or a write of an open file uses, as unified_pipe_lookup.
@@ -2712,7 +2934,7 @@ fn unified_object_pipe(file: UnifiedObjectHandle, write: bool) -> UnifiedPipeRes
     let (kind, address, generation) = unified_object_pipe_of(file, write);
     if (kind == UnifiedFdKind::PipeRead) { return UnifiedPipeResult::Found((address, generation, true)); }
     if (kind == UnifiedFdKind::PipeWrite) { return UnifiedPipeResult::Found((address, generation, false)); }
-    if (kind == UnifiedFdKind::SocketPair) {
+    if (kind == UnifiedFdKind::UnixSocket) {
         return UnifiedPipeResult::Found((address, generation, write == false));
     }
     return UnifiedPipeResult::Missing;
@@ -2736,7 +2958,7 @@ fn unified_object_poll_records(handle: UnifiedObjectHandle) -> UnifiedPollRecord
         records.address = slot;
         records.generation = slot_generation;
     }
-    if (kind == UnifiedFdKind::SocketPair) {
+    if (kind == UnifiedFdKind::UnixSocket) {
         let (same, write_address, write_generation) = unified_object_pipe_of(handle, true);
         records.write_address = write_address;
         records.write_generation = write_generation;
@@ -2784,7 +3006,8 @@ private fn pipe_object_install(place: sink FdPlace[number], kind: UnifiedFdKind,
 }
 
 // A pipe end at `fd`: its pipe's (address, generation) and whether it is
-// the read end. Of a SocketPair, the pipe that a write uses or that a read does.
+// the read end. Of a UnixSocket, the pipe that a write uses or that a read does;
+// the first is (0, 0) until the socket is connected.
 must_use variant UnifiedPipeResult { Missing; Found((usize, usize, bool)); }
 
 fn unified_pipe_lookup(process: usize, fd: usize, write: bool) -> UnifiedPipeResult {
@@ -2792,7 +3015,7 @@ fn unified_pipe_lookup(process: usize, fd: usize, write: bool) -> UnifiedPipeRes
     let entry_read: bool = entry.kind == UnifiedFdKind::PipeRead;
     let entry_write: bool = entry.kind == UnifiedFdKind::PipeWrite;
     let mut handle: UnifiedObjectHandle = { entry.object, entry.generation };
-    let entry_pair: bool = entry.kind == UnifiedFdKind::SocketPair;
+    let entry_pair: bool = entry.kind == UnifiedFdKind::UnixSocket;
     if (entry_read == false && entry_write == false && entry_pair == false) {
         return UnifiedPipeResult::Missing;
     }
@@ -2805,7 +3028,7 @@ fn unified_pipe_lookup(process: usize, fd: usize, write: bool) -> UnifiedPipeRes
     if (entry_write && kind == UnifiedFdKind::PipeWrite) {
         return UnifiedPipeResult::Found((address, generation, false));
     }
-    if (entry_pair && kind == UnifiedFdKind::SocketPair) {
+    if (entry_pair && kind == UnifiedFdKind::UnixSocket) {
         return UnifiedPipeResult::Found((address, generation, write == false));
     }
     return UnifiedPipeResult::Missing;
@@ -2910,19 +3133,39 @@ fn unified_fd_set_nonblocking(process: usize, fd: usize, on: bool) -> UnifiedFdR
     match fd_entry_pin(process, fd, &entry) {
         FdEntryPinned::None => { return UnifiedFdResult::Invalid; }
         FdEntryPinned::Object(object_pin) => {
-            let object: &mut SharedObject = region_pin_record(object_pin);
-            let guard = object_refcount_take();
-            let found: bool = entry.kind != UnifiedFdKind::Empty && object.kind == entry.kind;
-            if (found) {
-                object.status_flags = object.status_flags & ~FD_STATUS_NONBLOCK;
-                if (on) { object.status_flags = object.status_flags | FD_STATUS_NONBLOCK; }
-            }
-            object_refcount_give(guard);
+            let done: UnifiedFdResult =
+                object_set_nonblocking(region_pin_record(object_pin), entry.kind, on);
             object_unpin(object_pin);
-            if (found == false) { return UnifiedFdResult::Invalid; }
-            return UnifiedFdResult::Ok;
+            return done;
         }
     }
+}
+
+// For a socket that accept is about to give a descriptor.
+fn unified_unix_set_nonblocking(file: UnifiedObjectHandle) -> UnifiedFdResult {
+    match object_pin_handle(&object_pool, file) {
+        RegionPinned(SharedObject)::Stale => { return UnifiedFdResult::Invalid; }
+        RegionPinned(SharedObject)::Pinned(object_pin) => {
+            let done: UnifiedFdResult =
+                object_set_nonblocking(region_pin_record(object_pin),
+                                       UnifiedFdKind::UnixSocket, true);
+            object_unpin(object_pin);
+            return done;
+        }
+    }
+}
+
+private fn object_set_nonblocking(object: borrow &mut SharedObject, kind: UnifiedFdKind, on: bool)
+        -> UnifiedFdResult {
+    let guard = object_refcount_take();
+    let found: bool = kind != UnifiedFdKind::Empty && object.kind == kind;
+    if (found) {
+        object.status_flags = object.status_flags & ~FD_STATUS_NONBLOCK;
+        if (on) { object.status_flags = object.status_flags | FD_STATUS_NONBLOCK; }
+    }
+    object_refcount_give(guard);
+    if (found == false) { return UnifiedFdResult::Invalid; }
+    return UnifiedFdResult::Ok;
 }
 
 fn unified_fd_set_close_on_exec(process: usize, fd: usize, value: bool)
@@ -3518,7 +3761,8 @@ fn unified_file_is_writable(handle: UnifiedObjectHandle) -> bool {
 // rather than declared. Every reference is held by one descriptor slot --
 // unified_fd_install, _duplicate and _clone are the only retains here, and
 // each is paired with filling an fd-table entry -- so the number of
-// descriptor slots in existence is an exact upper bound, and it is
+// descriptor slots in existence is an exact upper bound (but for what a
+// message holds, which is counted beside them, #2384), and it is
 // fd_slot_total: FD_BLOCK_SLOTS for every descriptor block that has been
 // allocated and not yet given back.
 //
@@ -3545,7 +3789,8 @@ fn unified_file_is_writable(handle: UnifiedObjectHandle) -> bool {
 fn unified_object_ref_bound() -> usize {
     let guard = object_refcount_take();
     let total = guarded_ref(guard, fd_slot_total.total);
-    let bound: usize = total;
+    let messages = guarded_ref(guard, fd_slot_total.messages);
+    let bound: usize = total + messages;
     object_refcount_give(guard);
     return bound;
 }

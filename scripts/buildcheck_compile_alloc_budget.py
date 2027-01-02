@@ -73,8 +73,10 @@ from pass_line import report_pass
 # 2026-12-27: 1,250 million words). It measured 1,114,972,920 words at
 # fa7fb6c76, against 1,011,978,130 for QEMU; main 26a6e3a25 measured
 # 1,135,297,001. The headroom is about 12%, not the 25% above.
+# 1,109,343,767 with the named AF_UNIX sockets of #2384, which add one file and
+# 900 lines; aa4d8b08e was within 1% of the old budget. 1,200 million now.
 BUDGET_WORDS = {
-    "qemu": 1_100_000_000,
+    "qemu": 1_200_000_000,
     "rpi5": 1_250_000_000,
 }
 

@@ -24,7 +24,9 @@ import select
 import shutil
 import signal
 import socket
+import socketserver
 import sqlite3
+import stat
 import subprocess
 import sys
 import tempfile
@@ -863,6 +865,139 @@ def messages():
             assert other.recvfrom(64) == (b"last", None)
 
 
+def unix_sockets():
+    """AF_UNIX: a server with a path, asked from three threads, by asyncio and with files."""
+    path = os.path.join(TMP, "server.sock")
+
+    class Handler(socketserver.StreamRequestHandler):
+        def handle(self):
+            for line in self.rfile:
+                self.wfile.write(line.upper())
+
+    def ask(name):
+        with socket.socket(socket.AF_UNIX) as client:
+            client.connect(path)
+            assert client.getpeername() == path
+            client.sendall(f"{name}\n".encode() * 50)
+            client.shutdown(socket.SHUT_WR)
+            with client.makefile("rb") as answers:
+                return answers.read() == f"{name}\n".upper().encode() * 50
+
+    with socketserver.ThreadingUnixStreamServer(path, Handler) as server:
+        serving = threading.Thread(target=server.serve_forever)
+        serving.start()
+        try:
+            with ThreadPoolExecutor(3) as pool:
+                assert all(pool.map(ask, "abcdefghi"))
+        finally:
+            server.shutdown()
+            serving.join()
+    assert stat.S_ISSOCK(os.stat(path).st_mode)
+    with socket.socket(socket.AF_UNIX) as one:
+        for call, name, wanted in (
+                (one.connect, path, "ECONNREFUSED"), (one.connect, f"{path}/a", "ENOTDIR"),
+                (one.bind, f"{path}/a", "ENOTDIR"), (one.bind, path, "EADDRINUSE"),
+                (one.bind, "/", "EADDRINUSE"), (one.bind, f"{path}2", None),
+                (one.bind, path, "EADDRINUSE"), (one.bind, f"{path}3", "EINVAL")):
+            assert refused(call, name) == wanted, (call, name, wanted)
+    assert not os.path.exists(f"{path}3")
+    os.unlink(f"{path}2")
+    os.unlink(path)
+
+    # A name without a slash in front is looked up from the working directory.
+    before = os.getcwd()
+    os.chdir(TMP)
+    try:
+        for name in "near.sock", "./near.sock":
+            with socket.socket(socket.AF_UNIX) as listener, socket.socket(socket.AF_UNIX) as client:
+                listener.bind(name)
+                listener.listen()
+                client.connect(name)
+                assert client.getpeername() == name
+            assert stat.S_ISSOCK(os.stat(f"{TMP}/near.sock").st_mode)
+            os.unlink(name)
+    finally:
+        os.chdir(before)
+
+    async def over_asyncio():
+        async def serve(reader, writer):
+            writer.write(await reader.readline())
+            writer.close()
+        async with await asyncio.start_unix_server(serve, path):
+            reader, writer = await asyncio.open_unix_connection(path)
+            writer.write(b"through asyncio\n")
+            answer = await reader.read()
+            writer.close()
+            return answer
+    assert asyncio.run(asyncio.wait_for(over_asyncio(), 60)) == b"through asyncio\n"
+
+    # A name that is no file, and files that outlive their sender.
+    with socket.socket(socket.AF_UNIX) as listener, socket.socket(socket.AF_UNIX) as client:
+        listener.bind("\0canary")
+        listener.listen()
+        client.connect("\0canary")
+        server, _ = listener.accept()
+        with server:
+            ends = [os.pipe() for _ in range(20)]
+            socket.send_fds(client, [b"twenty"], [read for read, _ in ends])
+            for read, _ in ends:
+                os.close(read)
+            # MSG_PEEK gives files of its own, and leaves the others there.
+            data, controls, _, _ = server.recvmsg(64, socket.CMSG_LEN(80), socket.MSG_PEEK)
+            (level, kind, numbers), = controls
+            assert (data, level, kind) == (b"twenty", socket.SOL_SOCKET, socket.SCM_RIGHTS)
+            assert len(numbers) == 80
+            for file in memoryview(numbers).cast("i"):
+                os.close(file)
+            data, files, flags, _ = socket.recv_fds(server, 64, 20)
+            assert data == b"twenty" and len(files) == 20 and flags == 0
+            for number, (_, write) in enumerate(ends):
+                os.write(write, bytes([number]))
+                os.close(write)
+            assert [os.read(file, 9) for file in files] == [bytes([number]) for number in range(20)]
+            for file in files:
+                os.close(file)
+            listener.close()
+            assert refused(client.connect, "\0canary") == "ECONNREFUSED"
+            # Linux's SCM_MAX_FD.
+            assert refused(socket.send_fds, client, [b"many"], [0] * 254) == "EINVAL"
+
+
+PROCESSES = """
+import multiprocessing, os, socket
+
+def serve(pipe, listener):
+    client, _ = listener.accept()
+    client.sendall(b"from the child")
+    client.close()
+    pipe.send((os.getppid(), pipe.recv() * 2))
+
+if __name__ == "__main__":
+    assert multiprocessing.get_start_method() == "forkserver"
+    with socket.create_server(("127.0.0.1", 0)) as listener:
+        for round in range(2):
+            ours, theirs = multiprocessing.Pipe()
+            process = multiprocessing.Process(target=serve, args=(theirs, listener))
+            process.start()
+            theirs.close()
+            with socket.create_connection(listener.getsockname()) as client:
+                assert client.recv(64, socket.MSG_WAITALL) == b"from the child"
+            ours.send("ab")
+            parent, answer = ours.recv()
+            process.join()
+            # The server of the forks is the parent.
+            assert answer == "abab" and parent != os.getpid() and process.exitcode == 0
+"""
+
+
+def processes():
+    """multiprocessing as it starts by default: a fork server, which gets files by AF_UNIX."""
+    program = pathlib.Path(TMP, "processes.py")
+    program.write_text(PROCESSES)
+    done = subprocess.run([sys.executable, program], capture_output=True, text=True, timeout=300)
+    assert done.returncode == 0 and done.stderr == "", done.stderr
+
+
 def event_loop():
     """asyncio: a server and its clients, a timer, a thread and a child."""
     async def serve(reader, writer):
@@ -1207,14 +1342,15 @@ CHECKS = (files, owners, working_directory, links, map_file, copy_ranges, splice
           exec_from_thread, threads, thread_probe, thread_children, signals,
           database, file_locks, growing_memory, cpu_clocks, cancelled_thread,
           nonblocking, long_pipe, free_port, loopback, connection_ends,
-          web_server, socket_pair, messages, wait_and_keep, event_loop,
+          web_server, socket_pair, messages, unix_sockets, processes, wait_and_keep, event_loop,
           events, closed_by_another_thread, thread_count, pipe_size,
           lowered_limit, own_descriptors, cpu_timers, awaited_signals,
           terminal, randomness)
 
 # What qemu-aarch64 user mode cannot judge (#3001): an execve there looks for
-# the program on the host, and /proc/self/stat counts no thread.
-NOT_IN_USER_MODE = (thread_probe, thread_count)
+# the program on the host, which for processes is another Python, and
+# /proc/self/stat counts no thread.
+NOT_IN_USER_MODE = (thread_probe, processes, thread_count)
 
 
 def main():

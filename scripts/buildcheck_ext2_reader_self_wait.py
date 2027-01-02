@@ -55,7 +55,7 @@ RELEASERS = (
     "syscall_dispatch_finish", "kernel_syscall_child_exec_return",
     "kernel_syscall_dispatch_action", "syscall_finish_ext2_reader",
     "syscall_execve", "syscall_pipe_io", "syscall_socket_io", "syscall_accept",
-    "syscall_connect", "syscall_fcntl_lock",
+    "syscall_connect", "syscall_unix_connect", "syscall_fcntl_lock",
 )
 
 # The typed retirement cut is one caller-to-drain edge. These body digests
@@ -121,6 +121,7 @@ MUTATING_ARMS = {
     "syscall_chmod": "fchmod (52) and fchmodat (53)",
     "syscall_chown": "fchownat (54) and fchown (55)",
     "syscall_utimensat": "utimensat (88)",
+    "syscall_unix_bind": "bind (200)",
     "syscall_truncate_parked": "truncate (45) to a retained inode",
     "syscall_copy_file_range": "copy_file_range (285), which is no reader (#2659)",
     "syscall_splice": "splice (76), which is no reader (#2659)",
