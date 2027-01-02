@@ -934,8 +934,9 @@ CHECKS = (files, map_file, child, no_child, broken_pipe, all_threads_drop_root,
           terminal, randomness)
 
 # What qemu-aarch64 user mode cannot judge (#3001): an execve there looks for
-# the program on the host, and /proc/self/stat counts no thread.
-NOT_IN_USER_MODE = (thread_probe, thread_count)
+# the program on the host, which for processes is another Python, and
+# /proc/self/stat counts no thread.
+NOT_IN_USER_MODE = (thread_probe, processes, thread_count)
 
 
 def main():
