@@ -2975,7 +2975,7 @@ fn page_mapping_ref_bound_break() {
 // caller passes: how many address spaces there are is not this
 // file's business. `more` is how many references one address space can have
 // for the moment beside its mapping.
-fn page_mapping_retain_count(physical: usize, most: &AtomicWord, more: usize)
+private fn page_mapping_retain_count(physical: usize, most: &AtomicWord, more: usize)
         -> PageMappingRetainCount {
     let guard = locked_cell_take(&boot_page_pool_cell);
     let pool = memory_map_pool_record(guard);

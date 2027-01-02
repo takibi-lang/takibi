@@ -257,7 +257,7 @@ fn address_space_probe_root_release(word: usize) {
 // directly, because the boundary is the point and not how it is reached. And
 // the bound has to follow the address spaces, and not fall when they go.
 #[test_only]
-fn page_mapping_ref_ceiling_probe() -> bool {
+fn page_mapping_ref_ceiling_probe() -> bool !{changes_witness_CowMappingLoan} {
     let first: usize = address_space_probe_root_acquire();
     let second: usize = address_space_probe_root_acquire();
     let most: usize = atomic_word_load(&address_space_most);
@@ -270,23 +270,37 @@ fn page_mapping_ref_ceiling_probe() -> bool {
         PageAllocResult::OutOfMemory => { return false; }
         PageAllocResult::Allocated(owner) => {
             let physical: usize = page_physical_address(owner) as usize;
+            let mut passed: bool = false;
             page_mapping_refcount_set_probe(owner, most - 1);
-            let below: bool = address_space_probe_retains(physical, 0);
-            let at: bool = address_space_probe_retains(physical, 0);
-            let kept: bool = page_mapping_refcount_physical(physical as PhysAddr) == most;
-            let higher: bool = address_space_probe_retains(physical, 1);
+            match page_mapping_retain_physical(physical, &address_space_most, 0) {
+                PageMappingRetainResult::NotMapped => {}
+                PageMappingRetainResult::RefCeilingReached => {}
+                PageMappingRetainResult::Retained(below) => {
+                    // The count is at the bound while `below` is held.
+                    let at: bool = address_space_probe_retains(physical, 0);
+                    let kept: bool = page_mapping_refcount_physical(physical as PhysAddr) == most;
+                    let higher: bool = address_space_probe_retains(physical, 1);
+                    page_mapping_cancel_retained(physical, below);
+                    passed = at == false && kept && higher;
+                }
+            }
             page_free(owner);
-            return below && at == false && kept && higher;
+            return passed;
         }
     }
 }
 
+// Whether a retain is allowed. An allowed one is given back at once.
 #[test_only]
-private fn address_space_probe_retains(physical: usize, more: usize) -> bool {
-    match page_mapping_retain_count(physical, &address_space_most, more) {
-        PageMappingRetainCount::Retained => { return true; }
-        PageMappingRetainCount::NotMapped => { return false; }
-        PageMappingRetainCount::RefCeilingReached => { return false; }
+private fn address_space_probe_retains(physical: usize, more: usize) -> bool
+        !{changes_witness_CowMappingLoan} {
+    match page_mapping_retain_physical(physical, &address_space_most, more) {
+        PageMappingRetainResult::Retained(retained) => {
+            page_mapping_cancel_retained(physical, retained);
+            return true;
+        }
+        PageMappingRetainResult::NotMapped => { return false; }
+        PageMappingRetainResult::RefCeilingReached => { return false; }
     }
 }
 
