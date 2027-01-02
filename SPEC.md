@@ -152,19 +152,23 @@ turn as many potential traps as possible into compile-time errors instead:
 ## Memory safety: the claim and its premises
 
 [docs/MEMORY_MODEL.md](docs/MEMORY_MODEL.md) defines a correct memory access
-and is normative. The claim that it sets for the language is (GitHub issue
-#2131):
+and is normative. Its goal for the language is that, as long as every `unsafe`
+site upholds the obligations in its section 8, a program the compiler accepts
+has no out-of-bounds access, no use after free, no uninitialized read and no
+data race (GitHub issue #2131).
 
-> As long as every `unsafe` site upholds the obligations in section 8 of that
-> document, a program the compiler accepts has no out-of-bounds access, no use
-> after free, no uninitialized read and no data race.
+**Takibi does not claim yet that there is no data race.** Rule S2 is not
+enforced: two pins give two `&mut` of one record with no `unsafe` (GitHub issue
+#2135). What is claimed today is this:
 
-**The compiler does not make this claim true by itself.** It holds for an
-accepted program only when the premises below hold too. Where one is broken,
-none of the four properties is assured: a data race on a value of several
-words, such as a slice, can also put an access out of bounds. What the
-compiler enforces today, rule by rule, is the table in section 10 of that
-document.
+> As long as every `unsafe` site upholds its obligations, and under the
+> premises below, a program the compiler accepts has no out-of-bounds access,
+> no use after free and no uninitialized read.
+
+Where a premise is broken, none of these is assured: a data race on a value of
+several words, such as a slice, can put an access out of bounds. What the
+compiler enforces today, rule by rule, is the table in section 10 of the memory
+model.
 
 The claim does not cover stack overflow, deadlock, leaks, side channels,
 integer truncation that no range proof depends on, reading user memory twice
@@ -1227,6 +1231,11 @@ must still establish its output contract; writes the checker cannot follow
 require a separately audited `assume_init` after the writes. The pointer's
 validity, bounds and unpublished-storage precondition remain trusted at this
 explicit raw boundary.
+
+Such a raw address also satisfies a callee's `requires init` on a raw pointer
+parameter, whether it is passed directly or through a local (GitHub issue
+#2996). The checker does not show that the callee reads only what was written;
+the `unsafe` asserts it.
 
 `scratch let mut g: T;` (or `private scratch let mut ...`) declares per-call
 scratch storage. Whatever an earlier call left in it counts as stale, so
